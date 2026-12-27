@@ -109,6 +109,10 @@ import SwiftUI
         try write(store,scope:scope)
     }
     static func configured(scope:HistoryScope) -> Bool { destination(scope:scope) != nil }
+    static func supportsVision(scope:HistoryScope) -> Bool? {
+        guard let store = try? read(scope),let slot = store.selected,slot.url != nil else { return nil }
+        return Policy.supportsVision(slot.model)
+    }
     static func destination(scope:HistoryScope) -> String? {
         guard let store = try? read(scope) else { return nil }
         return store.selected?.url?.host

@@ -33,6 +33,7 @@
     "app/src/main/assets/anime4k/Anime4K_Upscale_CNN_x2_VL.glsl": "5638fe31c37c151a3443fea3451a3ef91af073f4dbb9615f6c0d1e29db11493d",
     "app/src/main/assets/anime4k/LICENSE": "edc7f247e1189b61c2d5970d162a14f6affbf03d8f5eb65930d5389c69372867",
     "app/src/main/java/com/android/purebilibili/MainActivity.kt": "0e7cf6fc9dfd8e05ff145fb621f0003d8bef4c91feb3dd0b6f460e8caa71bca7",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiImageEncoder.kt": "ddcdfec0746a796d0afca591c2b0a2d56938ab306f927413cb4a5ac40af72bb3",
     "app/src/main/java/com/android/purebilibili/core/ai/AiModelConfigStore.kt": "643960ee686d1cd874d390e56d0bf46a4bab3f29664ae92885cbeb5729ccc250",
     "app/src/main/java/com/android/purebilibili/core/ai/AiModelNativeSpec.kt": "1a0545afaec0cddce5f68513612f78835cde0bca270534b20e7b68c5a41bec8e",
     "app/src/main/java/com/android/purebilibili/core/ai/AiModelProtocol.kt": "c3b1f08976159c150f417a365012aa2bb20d43b829f067393700aadeaa029410",

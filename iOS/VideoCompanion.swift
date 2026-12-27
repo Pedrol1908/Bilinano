@@ -1,5 +1,7 @@
 // GPL-3.0 · AiVideoCompanionHost, VideoFreeAiChatController, VideoFreeAiChatSheet.
 import SwiftUI
+import PhotosUI
+import AVFoundation
 
 // Per Detail instance. Closing the sheet cancels generation; reopening the
 // same part retains completed turns in memory only.
@@ -21,6 +23,7 @@ import SwiftUI
     var attachInfo = true
     var attachSubtitles = true
     var question = ""
+    var photos:[CompanionImage] = []
     var message:String?
     var position = 0
     private(set) var currentTurn:UUID?
@@ -36,6 +39,7 @@ import SwiftUI
     func refreshModel() {
         let next = visit.flatMap { CompanionModel.active(scope:$0.scope) }
         if next != destination {
+            photos.removeAll()
             if !turns.isEmpty {
                 reset()
                 message = "伴读模型已更改，已清空上个模型的对话。"
@@ -54,6 +58,7 @@ import SwiftUI
     func reset() {
         stop()
         turns.removeAll()
+        photos.removeAll()
         question = ""
         message = nil
     }
@@ -87,7 +92,15 @@ import SwiftUI
             message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
             return
         }
-        let request = messages.map { CompanionModelMessage(role:$0.role,content:$0.content) }
+        do { try CompanionImage.validate(photos) } catch {
+            message = (error as? Failure)?.message ?? "图片不可用。"
+            return
+        }
+        let request = messages.enumerated().map { index,entry in
+            CompanionModelMessage(role:entry.role,content:entry.content,
+                                  images:index == messages.count - 1 ? photos : [])
+        }
+        photos.removeAll()
         let turn = Turn(question:text,position:position)
         turns.append(turn)
         currentTurn = turn.id
@@ -131,6 +144,9 @@ struct VideoCompanionSheet:View {
     @AppStorage(CompanionChatPolicy.enabledKey) private var enabled = false
     @State private var sheet:Panel?
     @State private var askReset = false
+    @State private var picked:PhotosPickerItem?
+    @State private var imageJob:Task<Void,Never>?
+    @State private var imageTicket:UUID?
     @State private var trackID:String?
     @State private var rows:[Policy.Cue] = []
     @State private var loaded:Selection?
@@ -308,6 +324,110 @@ struct VideoCompanionSheet:View {
             }
         }.buttonStyle(.borderless)
     }
+    private func cancelImage() {
+        imageTicket = nil
+        imageJob?.cancel()
+        imageJob = nil
+        picked = nil
+    }
+    private func clearImages() {
+        cancelImage()
+        if chat.visit?.id == visit.id { chat.photos.removeAll() }
+    }
+    private var canAttach:Bool {
+        chat.photos.count < CompanionImage.maxCount && imageTicket == nil && chat.currentTurn == nil &&
+            chat.destination != nil
+    }
+    private func insertImage(_ photo:PhotosPickerItem?) {
+        guard current,canAttach,let destination = chat.destination else { picked = nil; return }
+        let output = engine.player.currentItem
+        let ticket = UUID()
+        imageTicket = ticket
+        editing = false
+        chat.message = nil
+        imageJob = Task { @MainActor in
+            defer {
+                if ticket == imageTicket {
+                    picked = nil
+                    imageJob = nil
+                    imageTicket = nil
+                }
+            }
+            func valid() -> Bool {
+                !Task.isCancelled && imageTicket == ticket && current && chat.currentTurn == nil &&
+                    chat.destination == destination && (photo != nil || (output != nil &&
+                        output === engine.player.currentItem && phase == .active &&
+                        PlayerFramePreview.available(engine,library:library)))
+            }
+            guard valid() else { return }
+            do {
+                let bytes:Data
+                if let photo {
+                    guard let data = try await photo.loadTransferable(type:Data.self) else {
+                        throw Failure("无法读取相册图片。")
+                    }
+                    bytes = data
+                } else {
+                    let frame = try await engine.currentFrame()
+                    guard valid() else { return }
+                    guard let data = frame.jpegData(compressionQuality:0.94) else {
+                        throw Failure("这帧画面暂时不能附加。")
+                    }
+                    bytes = data
+                }
+                guard valid() else { return }
+                let result = try await CompanionImage.prepare(bytes)
+                guard valid() else { return }
+                try CompanionImage.validate(chat.photos + [result])
+                chat.photos.append(result)
+            } catch is CancellationError {
+            } catch {
+                if valid() { chat.message = (error as? Failure)?.message ?? "未能添加图片，请重试。" }
+            }
+        }
+    }
+    @ViewBuilder private var attachments:some View {
+        if chat.currentTurn == nil,let target = chat.destination {
+            HStack(spacing:14) {
+                PhotosPicker(selection:$picked,matching:.images) {
+                    Label("选图",systemImage:"photo")
+                }.disabled(!canAttach)
+                Button("截当前帧",systemImage:"viewfinder") { insertImage(nil) }
+                    .disabled(!canAttach || phase != .active || !PlayerFramePreview.available(engine,library:library))
+                Spacer()
+                if imageTicket != nil {
+                    ProgressView().controlSize(.small)
+                    Button("取消") { cancelImage() }
+                } else {
+                    Text("\(chat.photos.count)/\(CompanionImage.maxCount)").monospacedDigit()
+                }
+            }.buttonStyle(.borderless).font(.subheadline)
+            if !chat.photos.isEmpty {
+                HStack {
+                    ForEach(chat.photos) { image in
+                        Button {
+                            chat.photos.removeAll { $0.id == image.id }
+                        } label: {
+                            if let preview = UIImage(data:image.jpeg) {
+                                Image(uiImage:preview).resizable().scaledToFit().frame(width:84,height:54)
+                                    .clipShape(RoundedRectangle(cornerRadius:6))
+                                    .overlay(alignment:.topTrailing) {
+                                        Image(systemName:"xmark.circle.fill").symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white,.black.opacity(0.65))
+                                    }
+                            } else { Label("移除",systemImage:"xmark.circle") }
+                        }.accessibilityLabel("移除 \(image.width) × \(image.height) 图片")
+                    }
+                    VStack(alignment:.leading,spacing:2) {
+                        Text("发送后仅本次向 \(target.host) 附图。")
+                        if CompanionModelPolicy.supportsVision(target.model) == false {
+                            Text("此模型可能不支持图片。").foregroundStyle(.orange)
+                        }
+                    }.font(.caption)
+                }
+            }
+        }
+    }
     private var editor:some View {
         VStack(alignment:.leading,spacing:8) {
             if let message = chat.message {
@@ -317,6 +437,7 @@ struct VideoCompanionSheet:View {
                     Button("关闭提示",systemImage:"xmark.circle.fill") { chat.message = nil }.labelStyle(.iconOnly)
                 }
             }
+            attachments
             HStack(alignment:.bottom) {
                 TextField("想了解视频中的哪一段？",text:Binding(get:{ chat.question },set:{
                     chat.question = Policy.limited($0,to:Policy.questionLimit)
@@ -327,6 +448,9 @@ struct VideoCompanionSheet:View {
                     Button("发送",systemImage:"arrow.up.circle.fill") {
                         guard current,phase == .active,readyToSend else { return }
                         editing = false
+                        if let seconds = Int(exactly:engine.surfaceClock.rounded(.down)) {
+                            chat.position = max(0,seconds)
+                        }
                         chat.send(item:visit.item,part:partTitle,duration:duration,
                                   cues:chat.attachSubtitles && loaded == selection ? rows : [],
                                   authorized:{ current })
@@ -336,7 +460,7 @@ struct VideoCompanionSheet:View {
         }.padding(.horizontal).padding(.vertical,8).background(.bar)
     }
     private var readyToSend:Bool {
-        chat.destination != nil && !chat.question.trimmed.isEmpty && !fetching &&
+        imageTicket == nil && chat.destination != nil && !chat.question.trimmed.isEmpty && !fetching &&
             (!chat.attachSubtitles || selected == nil || loaded == selection)
     }
     @ViewBuilder private func panel(_ value:Panel) -> some View {
@@ -386,12 +510,12 @@ struct VideoCompanionSheet:View {
                             Menu {
                                 Button("官方 AI 视频总结",systemImage:"sparkles") { editing = false; sheet = .summary }
                                 Button("新对话",systemImage:"square.and.pencil") { askReset = true }
-                                    .disabled(chat.turns.isEmpty && chat.question.isEmpty)
+                                    .disabled(chat.turns.isEmpty && chat.question.isEmpty && chat.photos.isEmpty && imageTicket == nil)
                             } label: { Label("伴读操作",systemImage:"ellipsis.circle") }
                         }
                     }
                     .confirmationDialog("清空本次对话并重新开始？",isPresented:$askReset,titleVisibility:.visible) {
-                        Button("新对话",role:.destructive) { chat.reset() }
+                        Button("新对话",role:.destructive) { clearImages(); chat.reset() }
                     }
             }
         }
@@ -406,6 +530,14 @@ struct VideoCompanionSheet:View {
                 dismiss()
             }
         }
-        .onDisappear { if chat.visit?.id == visit.id { chat.stop() } }
+        .onChange(of:picked) {
+            if let picked { insertImage(picked) }
+        }
+        .onChange(of:chat.destination) { clearImages() }
+        .onChange(of:phase) { if phase == .background { clearImages() } }
+        .onDisappear {
+            clearImages()
+            if chat.visit?.id == visit.id { chat.stop() }
+        }
     }
 }

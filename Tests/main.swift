@@ -15622,5 +15622,63 @@ do {
     } else { check(false,"companion visit fixture") }
 }
 
+
+private func checkCompanionImagePolicy() {
+    typealias Policy = CompanionModelPolicy
+    typealias Picture = CompanionImage
+    let wide = Picture.scaled(width:1920,height:1080,edge:960)
+    let tall = Picture.scaled(width:1080,height:1920,edge:960)
+    let tiny = Picture.scaled(width:640,height:360,edge:960)
+    check(wide.width == 960 && wide.height == 540 && tall.width == 540 && tall.height == 960 &&
+          tiny.width == 640 && tiny.height == 360,"companion fits the upstream edge without upscaling")
+    check(Picture.edges == [960,720,528] && Picture.qualities == [0.82,0.68,0.52,0.38] &&
+          Picture.encodingTarget == 380*1024,"companion image compression steps match AiImageEncoder")
+    check(Policy.supportsVision("gpt-5.4-mini") == true && Policy.supportsVision("anthropic/claude-sonnet-5-5") == true &&
+          Policy.supportsVision("gemini-helium") == true && Policy.supportsVision("Qwen/Qwen2.5-VL-72B") == true,
+          "companion vision estimates use direct or aggregated model names")
+    check(Policy.supportsVision("deepseek-chat") == false && Policy.supportsVision("custom-internal-model") == nil,
+          "companion distinguishes likely text-only and unknown models")
+    // Synthetic marker envelopes exercise pure serialization only. Raster
+    // decoding and EXIF removal require real ImageIO fixture coverage.
+    func envelope(_ count:Int) -> Picture {
+        var data = Data([0xff,0xd8,0xff])
+        data.append(Data(repeating:0x12,count:count-5))
+        data.append(contentsOf:[0xff,0xd9])
+        return Picture(jpeg:data,width:960,height:540)
+    }
+    func allowed(_ values:[Picture]) -> Bool {
+        do { try Picture.validate(values); return true } catch { return false }
+    }
+    let sample = envelope(12)
+    let previous = envelope(15)
+    check(allowed([]) && allowed([sample,sample]) && !allowed([sample,sample,sample]),
+          "companion sends at most two selected images")
+    check(allowed([envelope(400*1024)]) && !allowed([envelope(400*1024+1)]) &&
+          allowed([envelope(350*1024),envelope(350*1024)]) && !allowed([envelope(350*1024),envelope(350*1024+1)]),
+          "companion enforces per-image and combined byte budgets before base64 encoding")
+    check(!allowed([Picture(jpeg:Data(),width:960,height:540)]) &&
+          !allowed([Picture(jpeg:sample.jpeg,width:961,height:1)]),"companion rejects empty and unscaled images")
+    func messages(_ images:[Picture]) -> [[String:Any]]? {
+        let turns:[CompanionModelMessage] = [
+            .init(role:"system",content:"context"),.init(role:"user",content:"earlier",images:[previous]),
+            .init(role:"assistant",content:"answer"),.init(role:"user",content:"current",images:images)
+        ]
+        guard let data = try? Policy.body(model:"gpt-5.4-mini",messages:turns),
+              let json = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any] else { return nil }
+        return json["messages"] as? [[String:Any]]
+    }
+    let mixed = messages([sample])
+    let parts = mixed?.last?["content"] as? [[String:Any]]
+    let imagePart = parts?.last?["image_url"] as? [String:String]
+    check(mixed?.count == 4 && mixed?.dropLast().allSatisfy({ $0["content"] is String }) == true &&
+          parts?.count == 2 && parts?.first?["text"] as? String == "current" &&
+          parts?.last?["type"] as? String == "image_url" && imagePart?["detail"] == "auto" &&
+          imagePart?["url"] == "data:image/jpeg;base64," + sample.jpeg.base64EncodedString(),
+          "companion emits only the current user image as inline JPEG after the text part")
+    check(messages([])?.allSatisfy({ $0["content"] is String }) == true && messages([sample,sample,sample]) == nil,
+          "companion follow-ups stay plain text and cannot bypass the image count limit")
+}
+checkCompanionImagePolicy()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

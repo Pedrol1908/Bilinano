@@ -226,9 +226,48 @@ struct CompanionListedModel:Identifiable,Sendable {
     }
 }
 
+// Transient attachment. Exclude it from persistent history and account storage.
+struct CompanionImage:Identifiable,Sendable,Equatable {
+    static let maxCount = 2
+    static let maxSingleBytes = 400 * 1024
+    static let maxTotalBytes = 700 * 1024
+    static let encodingTarget = 380 * 1024
+    static let edges = [960,720,528]
+    static let qualities = [0.82,0.68,0.52,0.38]
+    let id = UUID()
+    let jpeg:Data
+    let width:Int
+    let height:Int
+
+    static func scaled(width:Int,height:Int,edge:Int) -> (width:Int,height:Int) {
+        let w = max(1,width),h = max(1,height),cap = max(1,edge)
+        guard max(w,h) > cap else { return (w,h) }
+        let ratio = Double(cap) / Double(max(w,h))
+        return (max(1,Int((Double(w) * ratio).rounded())),max(1,Int((Double(h) * ratio).rounded())))
+    }
+    static func validate(_ images:[CompanionImage]) throws {
+        guard images.count <= maxCount else { throw Failure("一次最多附带 2 张图片") }
+        var total = 0
+        for image in images {
+            guard image.jpeg.count <= maxSingleBytes else { throw Failure("单张图片不能超过 400 KB") }
+            total += image.jpeg.count
+            guard total <= maxTotalBytes else { throw Failure("图片总大小不能超过 700 KB，请减少附件") }
+            guard (1...edges[0]).contains(image.width),(1...edges[0]).contains(image.height),
+                  image.jpeg.starts(with:[0xff,0xd8,0xff]),image.jpeg.suffix(2).elementsEqual([0xff,0xd9])
+            else { throw Failure("图片格式无效，请重新选择") }
+        }
+    }
+}
+
 struct CompanionModelMessage:Sendable {
     let role:String
     let content:String
+    let images:[CompanionImage]
+    init(role:String,content:String,images:[CompanionImage] = []) {
+        self.role = role
+        self.content = content
+        self.images = images
+    }
 }
 
 enum CompanionModelPolicy {
@@ -313,6 +352,38 @@ enum CompanionModelPolicy {
         guard let saved,let url = endpoint(entered) else { return false }
         return saved == url.absoluteString
     }
+    // Mirrors inferModelSupportsVision. Unknown/custom models are not
+    // classified as text only. A negative estimate is a hint to the picker.
+    static func supportsVision(_ model:String) -> Bool? {
+        let name = model.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard let leaf = name.components(separatedBy:"/").last,!leaf.isEmpty else { return nil }
+        if ["-vl","vision","omni"].contains(where:{ leaf.contains($0) }) { return true }
+        let visual = ["pixtral","llava","cogvlm","gpt-4o","gpt-4.1","gpt-5","gpt-6",
+                      "claude-3","claude-4","claude-sonnet","claude-opus","claude-haiku",
+                      "gemini","grok-4","glm-4v","glm-5"]
+        if visual.contains(where:{ leaf.hasPrefix($0) }) { return true }
+        let text = ["deepseek-chat","deepseek-reasoner","deepseek-r1","deepseek-v3","o1-mini","text-embedding"]
+        if text.contains(where:{ leaf.hasPrefix($0) }) { return false }
+        return nil
+    }
+    private static func wireMessages(_ messages:[CompanionModelMessage]) throws -> [[String:Any]] {
+        guard let current = messages.last,current.role == "user" else { throw Failure("请填写提问") }
+        try CompanionImage.validate(current.images)
+        // Rebuild previous turns strictly as strings, even if the caller kept
+        // the old draft. Never encode the attachment UUID, source URI or label.
+        var result:[[String:Any]] = messages.dropLast().map { ["role":$0.role,"content":$0.content] }
+        if current.images.isEmpty {
+            result.append(["role":current.role,"content":current.content])
+        } else {
+            var parts:[[String:Any]] = [["type":"text","text":current.content]]
+            for image in current.images {
+                let url = "data:image/jpeg;base64," + image.jpeg.base64EncodedString()
+                parts.append(["type":"image_url","image_url":["url":url,"detail":"auto"]])
+            }
+            result.append(["role":current.role,"content":parts])
+        }
+        return result
+    }
     static func body(model:String,messages:[CompanionModelMessage],maxTokens:Int? = nil,
                      provider:String = "自定义",endpoint:URL? = nil,
                      generation:CompanionGeneration = .init()) throws -> Data {
@@ -327,7 +398,7 @@ enum CompanionModelPolicy {
             guard !sensitive(message.content) else { throw Failure("内容可能含有登录凭据或密钥，已停止发送") }
         }
         var fields:[String:Any] = ["model":model,"stream":false,
-                                   "messages":messages.map { ["role":$0.role,"content":$0.content] }]
+                                   "messages":try wireMessages(messages)]
         let profile = CompanionGeneration.Profile(provider:provider,address:endpoint,model:model)
         profile.apply(generation,to:&fields)
         if let maxTokens,maxTokens > 0 {

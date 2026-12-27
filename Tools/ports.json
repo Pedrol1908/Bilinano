@@ -3250,5 +3250,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt"
+  ],
+  "CompanionModelPolicy.swift CompanionModel.swift CompanionImage.swift VideoCompanion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiImageEncoder.kt",
+    "app/src/test/java/com/android/purebilibili/core/ai/AiModelEndpointAndImportTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }

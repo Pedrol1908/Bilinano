@@ -446,6 +446,7 @@ ports["Danmaku.swift Transport.swift DanmakuRenderView.swift"] = "DanmakuManager
 ports["VideoNoteEditor.swift FrameNotePolicy.swift Library.swift PlaybackUI.swift VideoNoteSheet.swift"] = "VideoNoteEditorStatePolicy AiSummaryNoteDraftPolicy VideoNoteModels VideoNoteRepository VideoNoteSection VideoPlaybackViewModel VideoFreeAiChatController"
 ports["CompanionModelPolicy.swift CompanionModel.swift CompanionChatPolicy.swift PluginSettings.swift"] = "AiModelProtocol AiModelNativeSpec AiModelConfigStore VideoFreeAiChatController AiToolProtocol VideoNoteModels AiVideoCompanionHost"
 ports["VideoCompanion.swift PlaybackUI.swift CompanionChatPolicy.swift CompanionModel.swift VideoNoteSheet.swift"] = "AiVideoCompanionHost VideoFreeAiChatController VideoFreeAiChatSheet VideoCompanionSnapshotModels AiSummaryNoteDraftPolicy VideoNoteModels"
+ports["CompanionModelPolicy.swift CompanionModel.swift CompanionImage.swift VideoCompanion.swift"] = "AiImageEncoder AiModelProtocol VideoFreeAiChatController VideoFreeAiChatSheet VideoPlayerSectionHosts"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -453,6 +454,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CompanionModelPolicy.swift CompanionModel.swift CompanionImage.swift VideoCompanion.swift": ["AiModelEndpointAndImportTest", "VideoFreeAiChatPolicyTest"],
     "VideoCompanion.swift PlaybackUI.swift CompanionChatPolicy.swift CompanionModel.swift VideoNoteSheet.swift": ["VideoFreeAiChatPolicyTest", "AiSummaryNoteDraftPolicyTest", "VideoNoteEditorStatePolicyTest"],
     "CompanionModelPolicy.swift CompanionModel.swift CompanionChatPolicy.swift PluginSettings.swift": ["AiModelEndpointAndImportTest", "AiModelNativeSpecTest", "AiSessionGuardTest", "AiToolProtocolAndGateTest", "AiReasoningAndIntelligentUiTest", "VideoFreeAiChatPolicyTest"],
     "VideoNoteEditor.swift FrameNotePolicy.swift Library.swift PlaybackUI.swift VideoNoteSheet.swift": ["VideoNoteEditorStatePolicyTest", "AiSummaryNoteDraftPolicyTest", "VideoNoteTimestampRoundTripTest", "VideoFreeAiChatPolicyTest"],
