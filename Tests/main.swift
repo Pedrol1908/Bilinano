@@ -23939,5 +23939,22 @@ private final class SponsorBackupFixtureE2:@unchecked Sendable {
 SponsorBackupFixtureE2().run()
 #endif
 
+private func checkSeekSoundE1() {
+    typealias Seek = PlaybackSeekPolicy
+    let id = UUID()
+    let seek = Seek(ticket:id,origin:2,target:112,playing:true,now:10)
+    check(Seek.holdSound(picture:id,online:seek,offline:false,soundSeeking:false,silent:false),
+          "already aligned audio must wait until that picture leaves the preceding chapter")
+    check(!Seek.holdSound(picture:UUID(),online:seek,offline:false,soundSeeking:false,silent:false),
+          "a previous presentation cannot hold a different seek")
+    check(Seek.holdSound(picture:nil,online:nil,offline:false,soundSeeking:true,silent:true) &&
+          !Seek.holdSound(picture:nil,online:nil,offline:false,soundSeeking:true,silent:false),
+          "wait for paused preroll without stopping normal running drift correction")
+    check(Seek.holdSound(picture:id,online:nil,offline:true,soundSeeking:false,silent:false) &&
+          !Seek.holdSound(picture:nil,online:nil,offline:true,soundSeeking:false,silent:true),
+          "local timing follows the bounded local seek")
+}
+checkSeekSoundE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

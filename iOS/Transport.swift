@@ -3980,11 +3980,12 @@ private final class StereoTap {
         audioSeek = ticket
         lastCorrection = ProcessInfo.processInfo.systemUptime
         soundDeadline.repositioned()
-        sound.seek(to:CMTime(seconds:target,preferredTimescale:3000),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self,weak item] _ in
+        sound.seek(to:CMTime(seconds:target,preferredTimescale:3000),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self,weak item] finished in
             Task { @MainActor in
                 guard let self,let item,self.audioSeek == ticket,self.sound.currentItem === item else { return }
                 self.audioSeek = nil
                 self.soundDeadline.repositioned()
+                if finished,self.requestedPlay,self.pendingSeek == nil { self.resumeAlignedSound() }
             }
         }
     }
@@ -6723,6 +6724,7 @@ private final class StereoTap {
             // pending work. An old callback cannot clear a newer seek ticket.
             pendingSeek = nil
             samplePosition()
+            if result == .reached,requestedPlay { resumeAlignedSound() }
             if let source = activeBulletSource,bulletWindow.source == source { fetchBullets(discontinuity:true) }
             updateNowPlaying()
         case .hold,.waiting:
@@ -7272,6 +7274,13 @@ private final class StereoTap {
                                           adaptive:adaptive)
         if videoRetry { return scheduleSwitch(main,video:true) }
         if let audio = sound.currentItem {
+            // A deliberately held companion is not a failed audio transfer.
+            // The separate audio deadline resumes once the video seek settles.
+            if let pendingSeek,onlineSeek?.ticket == pendingSeek {
+                audioWatch.interrupt()
+                soundDeadline.interrupt()
+                return false
+            }
             let stalled = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate || audio.status == .unknown || audio.isPlaybackBufferEmpty
             let playingMain = active && !waiting && player.timeControlStatus == .playing
             let audioRetry = audioWatch.check(now:now,waiting:stalled,wantsPlay:playingMain,
@@ -8324,9 +8333,11 @@ private final class StereoTap {
             if sound.isMuted != mutedByUser { sound.isMuted = mutedByUser }
             if sound.volume != player.volume { sound.volume = player.volume }
             let running = player.timeControlStatus == .playing
-            if !running && sound.rate != 0 { sound.pause() }
+            let hold = PlaybackSeekPolicy.holdSound(picture:pendingSeek,online:onlineSeek,offline:offline,
+                                                     soundSeeking:audioSeek != nil,silent:sound.rate == 0)
+            if (!running || hold) && sound.rate != 0 { sound.pause() }
             if nativePause { alignPausedSound() }
-            if main.status == .readyToPlay,audio.status == .readyToPlay {
+            if !hold,main.status == .readyToPlay,audio.status == .readyToPlay {
                 // A native AVKit scrub only seeks the main AVPlayer, including while paused.
                 let audioTime = sound.currentTime().seconds
                 let target = audioTarget(clock)
@@ -9435,7 +9446,9 @@ private final class StereoTap {
         updateNowPlaying()
     }
     private func resumeAlignedSound() {
-        guard !interruption.active,displacedIntent == nil,hasSeparateAudio,player.timeControlStatus == .playing,
+        guard ready,requestedPlay,!interruption.active,displacedIntent == nil,audioHandoff == nil,
+              !usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
+              !sleepDeadlinePassed,!queuedAudioPause,hasSeparateAudio,player.timeControlStatus == .playing,
               sound.rate == 0,sound.timeControlStatus == .paused,
               player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay else { return }
         let now = player.currentTime().seconds
@@ -10370,6 +10383,11 @@ private final class StereoTap {
             onlineSeek = PlaybackSeekPolicy(ticket:ticket,origin:previousPosition,target:clock,
                 playing:requestedPlay || player.rate > 0,now:ProcessInfo.processInfo.systemUptime)
         }
+        if hasSeparateAudio,(onlineSeek != nil || offline) {
+            // Cancel a previously scheduled audio anchor too. Resume only
+            // from this seek's current pair, never from its pre-seek rate.
+            sound.pause()
+        }
         // Chapters, subtitles, BAS buttons, ordinary taps and repeat all
         // need the target window immediately, including when staying paused.
         if replay,activeBulletSource != nil { bulletReplay &+= 1 }
@@ -10393,7 +10411,7 @@ private final class StereoTap {
                 if explicitScrub && !finished { self.bulletJump = nil }
                 // The actual seek may clamp or fail in another segment.
                 if alignBullets { self.fetchBullets(discontinuity:true) }
-                if finished,retainingSound,self.requestedPlay { self.resumeAlignedSound() }
+                if finished,self.requestedPlay { self.resumeAlignedSound() }
                 // Some AVPlayerItems finish an exact seek without delivering
                 // didPlayToEndTime. Both signals share one completion ticket.
                 if finished,self.sponsorCompletion.revision == self.seekRevision,

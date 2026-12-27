@@ -47,6 +47,13 @@ struct PlaybackSeekPolicy {
         }
         return .hold
     }
+    // Media3 seeks the whole presentation. On iOS the separate audio item
+    // can reach a chapter before the video decoder leaves the old frame.
+    // An unrelated audio drift correction must not pause a running pair.
+    static func holdSound(picture:UUID?,online:Self?,offline:Bool,soundSeeking:Bool,silent:Bool) -> Bool {
+        if let picture,offline || online?.ticket == picture { return true }
+        return silent && soundSeeking
+    }
     static func staleDrag(last:Double,now:Double,actual:Double,slider:Double,playing:Bool) -> Bool {
         playing && last.isFinite && last > 0 && now.isFinite && now-last >= 5 &&
             actual.isFinite && slider.isFinite && abs(actual-slider) >= 3
