@@ -186,6 +186,8 @@ struct SponsorBlockCompose: View {
     @State private var submitted = false
     @State private var config = SponsorBlock.config()
     @State private var confirming = false
+    @State private var pending:SponsorSubmission?
+    @State private var localReceipt:SponsorSubmission?
     private var drafts: [SponsorSegmentDraft]? {
         guard let duration = SponsorBlockContribution.ms(engine.duration),duration > 0,!entries.isEmpty else { return nil }
         let rows = entries.compactMap { $0.draft(defaultEnd:defaultEnd,duration:duration) }
@@ -198,81 +200,49 @@ struct SponsorBlockCompose: View {
         if remote { return config.localEnabled ? "保存到本地并提交社区" : "提交到社区" }
         return config.localEnabled ? "保存到本地" : "请先启用本地标注或允许社区投稿"
     }
+    private var submission:SponsorSubmission? {
+        guard let target,target == engine.draftTarget,let drafts else { return nil }
+        return SponsorSubmission(target:target,settings:config,duration:engine.duration,
+                                 drafts:drafts,offline:engine.offline)
+    }
+    private func request(_ plan:SponsorSubmission) {
+        guard !busy,phase == .active,preview == nil,supplement == nil,
+              plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline)
+        else { return }
+        if plan.sends { pending = plan; confirming = true }
+        else { submit(plan) }
+    }
+    @ViewBuilder private func savedSection(_ saved:SponsorSubmission) -> some View {
+        Section {
+            Label("已保存到本地 · \(saved.drafts.count) 个片段",systemImage:"checkmark.circle")
+            Text(message ?? "社区提交未确认").foregroundStyle(.secondary)
+            if saved.accepts(engine.draftTarget,settings:config,offline:engine.offline) {
+                Button(busy ? "提交中…" : "仅重试社区提交") { request(saved) }
+                    .accessibilityIdentifier("sponsor-retry-remote")
+            } else {
+                Text("播放或设置已变更，请关闭后重新打开空降助手。").font(.caption)
+            }
+            Button("完成") { dismiss() }
+        } footer: {
+            Text("重试仅发送原来的标注。网络中断时服务器可能已经收到，可先关闭并查看本集片段。")
+        }
+    }
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    NavigationLink("空降助手设置") { SponsorBlockSettings() }
-                    NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView(current:engine.source) }
-                    if !engine.sponsorSegments.isEmpty {
-                        NavigationLink("本集片段 · \(engine.sponsorSegments.count)") { segmentList }
-                    }
-                    if engine.offline,!config.activeServer.isEmpty,!privateMode,let target {
-                        Button {
-                            supplementMessage = nil
-                            supplement = UUID()
-                        } label: {
-                            HStack {
-                                Text("联网补齐本集空降片段")
-                                if supplement != nil { ProgressView() }
-                            }
-                        }
-                        .accessibilityIdentifier("offline-sponsor-supplement")
-                        .disabled(supplement != nil)
-                        .task(id:supplement) {
-                            guard let request = supplement else { return }
-                            defer { if supplement == request { supplement = nil } }
-                            do {
-                                let result = try await engine.supplementSponsor(for:target,config:config)
-                                if !Task.isCancelled { supplementMessage = result }
-                            } catch is CancellationError {
-                                if !Task.isCancelled { supplementMessage = "播放或设置已变化，未写入" }
-                            } catch {
-                                if !Task.isCancelled { supplementMessage = "补齐失败，已保留原缓存。 " + error.localizedDescription }
-                            }
-                        }
-                        Text(supplementMessage ?? "沿用下载网络设置，仅补齐片段。默认服务器不可用时可能访问备用服务器。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    Text("同一账号、视频与分 P 内，关闭后 5 分钟可继续编辑。未手动设置的结束时间随重开时的进度更新。")
-                }
-                ForEach($entries) { $entry in
-                    Section {
-                        SponsorRowEditor(fields:$entry,engine:engine,defaultEnd:defaultEnd)
-                        if entry.action == "skip" {
-                            let choice = previewPlan(entry)
-                            Button("预览跳过效果",systemImage:"play.rectangle") {
-                                if !busy,phase == .active,preview == nil,engine.canPreviewSponsor {
-                                    message = nil
-                                    preview = choice
-                                }
-                            }.disabled(choice == nil || !engine.canPreviewSponsor || supplement != nil)
-                            .accessibilityIdentifier("sponsor-draft-preview")
-                        }
-                        if entries.count > 1 {
-                            Button("移除此段",role:.destructive) {
-                                let id = entry.id
-                                entries.removeAll { $0.id == id }
-                            }
-                        }
-                    } header: { Text("标记片段") }
-                }
-                Section {
-                    Button("添加片段") { entries.append(SponsorFields()) }
-                    if let message { Text(message).foregroundStyle(.secondary) }
-                    Button(submitTitle) {
-                        if remote { confirming = true } else { submit() }
-                    }.disabled(busy || drafts == nil || target == nil || (!remote && !config.localEnabled))
-                } footer: {
-                    Text("输入秒数、分:秒.毫秒或时:分:秒。普通片段结束必须晚于开始，精彩时刻只填开始。")
+                if let saved = localReceipt {
+                    savedSection(saved)
+                } else {
+                    editor
                 }
             }
             .disabled(busy || preview != nil)
             .navigationTitle("空降助手").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }
-            .confirmationDialog("向 \(config.activeServer) 提交本视频的标注？",isPresented:$confirming,titleVisibility:.visible) {
-                Button("确认提交") { submit() }
+            .confirmationDialog("向 \(pending?.settings.activeServer ?? "") 提交本视频的标注？",
+                                isPresented:$confirming,titleVisibility:.visible,presenting:pending) { plan in
+                Button(localReceipt == nil ? "确认提交" : "确认仅重试社区提交") { submit(plan) }
+                Button("取消",role:.cancel) { pending = nil }
             }
         }
         .opacity(preview == nil ? 1 : 0)
@@ -321,6 +291,75 @@ struct SponsorBlockCompose: View {
         }
     }
 
+    @ViewBuilder private var editor:some View {
+        Section {
+            NavigationLink("空降助手设置") { SponsorBlockSettings() }
+            NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView(current:engine.source) }
+            if !engine.sponsorSegments.isEmpty {
+                NavigationLink("本集片段 · \(engine.sponsorSegments.count)") { segmentList }
+            }
+            if engine.offline,!config.activeServer.isEmpty,!privateMode,let target {
+                Button {
+                    supplementMessage = nil
+                    supplement = UUID()
+                } label: {
+                    HStack {
+                        Text("联网补齐本集空降片段")
+                        if supplement != nil { ProgressView() }
+                    }
+                }
+                .accessibilityIdentifier("offline-sponsor-supplement")
+                .disabled(supplement != nil)
+                .task(id:supplement) {
+                    guard let request = supplement else { return }
+                    defer { if supplement == request { supplement = nil } }
+                    do {
+                        let result = try await engine.supplementSponsor(for:target,config:config)
+                        if !Task.isCancelled { supplementMessage = result }
+                    } catch is CancellationError {
+                        if !Task.isCancelled { supplementMessage = "播放或设置已变化，未写入" }
+                    } catch {
+                        if !Task.isCancelled { supplementMessage = "补齐失败，已保留原缓存。 " + error.localizedDescription }
+                    }
+                }
+                Text(supplementMessage ?? "沿用下载网络设置，仅补齐片段。默认服务器不可用时可能访问备用服务器。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("同一账号、视频与分 P 内，关闭后 5 分钟可继续编辑。未手动设置的结束时间随重开时的进度更新。")
+        }
+        ForEach($entries) { $entry in
+            Section {
+                SponsorRowEditor(fields:$entry,engine:engine,defaultEnd:defaultEnd)
+                if entry.action == "skip" {
+                    let choice = previewPlan(entry)
+                    Button("预览跳过效果",systemImage:"play.rectangle") {
+                        if !busy,phase == .active,preview == nil,engine.canPreviewSponsor {
+                            message = nil
+                            preview = choice
+                        }
+                    }.disabled(choice == nil || !engine.canPreviewSponsor || supplement != nil)
+                    .accessibilityIdentifier("sponsor-draft-preview")
+                }
+                if entries.count > 1 {
+                    Button("移除此段",role:.destructive) {
+                        let id = entry.id
+                        entries.removeAll { $0.id == id }
+                    }
+                }
+            } header: { Text("标记片段") }
+        }
+        Section {
+            Button("添加片段") { entries.append(SponsorFields()) }
+            if let message { Text(message).foregroundStyle(.secondary) }
+            Button(submitTitle) {
+                if let submission { request(submission) }
+            }.disabled(busy || supplement != nil || drafts == nil || target == nil || (!remote && !config.localEnabled))
+        } footer: {
+            Text("输入秒数、分:秒.毫秒或时:分:秒。普通片段结束必须晚于开始，精彩时刻只填开始。")
+        }
+    }
+
     private var segmentList: some View {
         List {
             ForEach(engine.sponsorSegments,id:\.identity) { row in
@@ -343,31 +382,52 @@ struct SponsorBlockCompose: View {
         }.navigationTitle("本集片段")
     }
 
-    private func submit() {
-        guard let target,target == engine.draftTarget,let item = engine.source,let drafts,
-              !busy,preview == nil,config == SponsorBlock.config(),remote || config.localEnabled else { return }
-        let settings = config, length = engine.duration, upload = remote
+    private func submit(_ plan:SponsorSubmission) {
+        guard !busy,phase == .active,preview == nil,supplement == nil,
+              let operation = plan.operation(after:localReceipt),
+              localReceipt != nil || submission == plan,
+              let item = engine.source,
+              plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline)
+        else { message = "播放或设置已变化，请重新确认"; return }
+        pending = nil
         busy = true
         message = nil
-        Task {
+        Task { @MainActor in
             defer { busy = false }
-            if settings.localEnabled {
+            func stillCurrent() -> Bool {
+                !Task.isCancelled && plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline)
+            }
+            guard stillCurrent(),phase == .active else { return }
+            if operation.local {
                 do {
-                    try await SponsorStore.shared.edit { value,now in try value.save(drafts,for:item,duration:length,now:now) }
-                } catch { message = error.localizedDescription; return }
+                    try await SponsorStore.shared.edit { value,now in
+                        try value.save(plan.drafts,for:item,duration:plan.duration,now:now)
+                    }
+                } catch { message = "本地保存失败，草稿已保留。 " + error.localizedDescription; return }
+                submitted = true
+                if operation.remote {
+                    localReceipt = plan
+                    engine.submittedSponsor(plan.target,posted:[])
+                }
             }
-            guard target == engine.draftTarget,settings == SponsorBlock.config() else { return }
-            var remoteRows: [SponsorSegment]?
-            if upload {
-                remoteRows = await SponsorBlockClient.submit(base:settings.activeServer,bvid:item.bv,cid:item.cid,
-                    userID:settings.userID,duration:length,drafts:drafts)
+            guard stillCurrent() else { message = "播放或设置已改变，已停止提交"; return }
+            var posted:[SponsorSegment] = []
+            if operation.remote {
+                guard phase == .active else { message = "应用已离开前台，未发起社区提交"; return }
+                let result = await SponsorBlockClient.submit(base:plan.settings.activeServer,
+                    bvid:plan.target.bv,cid:plan.target.cid,userID:plan.settings.userID,
+                    duration:plan.duration,drafts:plan.drafts)
+                guard stillCurrent() else { message = "播放或设置已变化，无法确认社区提交结果"; return }
+                guard let result else {
+                    message = localReceipt == nil ? "社区提交未确认，草稿已保留" : "社区提交未确认，可手动重试"
+                    return
+                }
+                posted = result
             }
-            guard target == engine.draftTarget,settings == SponsorBlock.config() else { return }
-            if upload && remoteRows == nil && !settings.localEnabled { message = "社区提交失败，草稿已保留"; return }
             submitted = true
-            engine.submittedSponsor(target,posted:remoteRows ?? [])
-            if upload && remoteRows == nil { engine.notice = "已保存到本地，社区提交失败" }
-            else { engine.notice = "已处理 \(drafts.count) 个片段" }
+            engine.submittedSponsor(plan.target,posted:posted)
+            engine.notice = !operation.remote ? "已保存到本地空降库" :
+                (plan.settings.localEnabled ? "已提交到社区并保存本地副本" : "已提交到社区")
             dismiss()
         }
     }

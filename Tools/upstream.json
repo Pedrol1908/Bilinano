@@ -56,6 +56,7 @@
     "app/src/main/java/com/android/purebilibili/core/player/audio/MonoDownmixAudioSink.kt": "23515fabb901152a71aea143c77eb7f10daec0540e2ce3d7465f32fa825dab79",
     "app/src/main/java/com/android/purebilibili/core/player/audio/PlayerAudioEffectController.kt": "6201b841f329fa3572ae8afc4218e8b49d6ab68a6007c96705418bad94f085b1",
     "app/src/main/java/com/android/purebilibili/core/player/audio/PlayerAudioEffectPolicy.kt": "8fed5614c8f67ba1e5f87a5656bbea0fb993f8e9d2350aaa4e26a2a7d1921886",
+    "app/src/main/java/com/android/purebilibili/core/plugin/SponsorBlockSessionApi.kt": "219efaea194744196ce26d2b3d9c9274c923d340e129c1c77ecb776b2e371fdd",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibility.kt": "dee042784ecfa687f84edef62e3ea65bbbf8c04115f4079b8a98cfd9de37d7f3",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt": "e8144d22abc2d55b2a9ca829ad376d953daa64f3bfc3e14e2d81a16d59225763",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt": "b98cc5411c09a71b2a4977da7bf29a9092e01d196329bf1eb2a91f10dad4069a",

@@ -13647,5 +13647,28 @@ func checkSponsorClock928() {
 }
 checkSponsorClock928()
 
+
+
+func checkSponsorSubmission929() {
+    let target = SponsorDraftTarget(session:UUID(),bv:"BV-demo",cid:7)
+    let input = [SponsorSegmentDraft(startMs:500,endMs:2500,category:"sponsor",actionType:"skip")]
+    var settings = SponsorBlockConfig()
+    settings.dataSourceMode = .hybrid
+    settings.enabled = true
+    settings.contributionEnabled = true
+    settings.userID = String(repeating:"x",count:32)
+    let plan = SponsorSubmission(target:target,settings:settings,duration:80,drafts:input,offline:false)
+    check(plan.operation(after:nil)?.local == true && plan.operation(after:nil)?.remote == true,"initial hybrid save")
+    check(plan.operation(after:plan)?.local == false && plan.operation(after:plan)?.remote == true,"retry only publishes")
+    let fresh = SponsorDraftTarget(session:UUID(),bv:target.bv,cid:target.cid)
+    check(!plan.accepts(fresh,settings:settings,offline:false),"account transfer")
+    check(!plan.accepts(target,settings:settings,offline:true),"offline transfer")
+    settings.contributionEnabled = false
+    check(!plan.accepts(target,settings:settings,offline:false),"withdraw consent")
+    let local = SponsorSubmission(target:target,settings:settings,duration:80,drafts:input,offline:false)
+    check(local.operation(after:nil)?.remote == false && local.operation(after:plan) == nil,"no retry after permission change")
+}
+checkSponsorSubmission929()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -344,6 +344,28 @@ struct SponsorFields: Equatable, Identifiable {
     }
 }
 
+// Keep a partial success in this editor only. A retry never re-reads an
+// implicit endpoint from a moving clock, or writes a second local copy.
+struct SponsorSubmission:Equatable {
+    let target:SponsorDraftTarget
+    let settings:SponsorBlockConfig
+    let duration:Double
+    let drafts:[SponsorSegmentDraft]
+    let offline:Bool
+    var sends:Bool { settings.sends(offline:offline) }
+    func accepts(_ current:SponsorDraftTarget?,settings live:SponsorBlockConfig,offline local:Bool) -> Bool {
+        target == current && live == settings && offline == local
+    }
+    func operation(after saved:Self?) -> (local:Bool,remote:Bool)? {
+        if let saved {
+            guard self == saved,settings.localEnabled,sends else { return nil }
+            return (false,true)
+        }
+        guard settings.localEnabled || sends else { return nil }
+        return (settings.localEnabled,sends)
+    }
+}
+
 struct SponsorDraftMemory {
     private var key: SponsorDraftTarget?
     private var entries = [SponsorFields]()
