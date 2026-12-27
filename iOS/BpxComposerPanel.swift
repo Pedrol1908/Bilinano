@@ -1,5 +1,6 @@
 // GPL-3.0 · CommentInputDialog, BpxComposerPanelContent and BpxSandboxRuntime.
 import SwiftUI
+import UIKit
 
 struct BpxComposerPage:Equatable {
     let scope:HistoryScope
@@ -82,6 +83,8 @@ struct BpxComposerPanel:View {
     let undo:BpxCommentFormatterPolicy.Draft?
     let current:() -> Bool
     let commit:(BpxCommentFormatterPolicy.Draft,Bool) -> Void
+    let pictures:PictureDraft?
+    let attach:(DraftPhoto,[UUID]) -> Bool
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -95,6 +98,8 @@ struct BpxComposerPanel:View {
     @State private var proposed:P.Draft?
     @State private var undoing = false
     @State private var choices:[P.Choice] = []
+    @State private var imageAccess = P.ImageAccess()
+    @State private var sticker:BpxImageFetch.Sticker?
     @State private var notice = ""
     @State private var label = ""
     private struct Press:Identifiable {
@@ -111,9 +116,20 @@ struct BpxComposerPanel:View {
         if let selected { return catalog.tools.first { $0.id == selected } }
         return catalog.tools.first
     }
-    private func clear() {
+    private var imageContext:P.ImageAccess.Context? {
+        guard active,let tool,let pictures,!pictures.loading,pictures.photos.count < PictureUse.comment.limit,
+              pictures.owner == nil || pictures.owner == page.scope.primary else { return nil }
+        return .init(scope:page.scope,parent:page.parent,cid:page.cid,tool:tool.id,
+                     revision:catalog.revision,photos:pictures.photos.map(\.id))
+    }
+    private func revokeImage() {
+        imageAccess.revoke()
+        sticker = nil
         task?.cancel()
         task = nil
+    }
+    private func clear() {
+        revokeImage()
         running = nil
         pending = nil
         proposed = nil
@@ -121,6 +137,53 @@ struct BpxComposerPanel:View {
         choices.removeAll()
         notice = ""
         label = ""
+    }
+    private func askImage(_ url:URL,label:String,source:Tool) {
+        guard active,running == nil,pending == nil,task == nil,proposed == nil,
+              imageAccess.ticket == nil,tool?.id == source.id else { return }
+        guard let context = imageContext else {
+            notice = "当前无法添加图片。请等待选图完成，并确保这条评论的图片少于 9 张。"
+            return
+        }
+        guard imageAccess.request(url,label:label,context:context,allowed:source.script.imageDomains) else {
+            notice = "此图片地址不在扩展允许的范围内。"
+            return
+        }
+        notice = ""
+    }
+    private func loadImage(_ ticket:P.ImageAccess.Ticket) {
+        guard imageAccess.ticket == ticket,task == nil,let tool,
+              BpxImagePolicy.request(ticket.url,allowed:tool.script.imageDomains) != nil,
+              imageAccess.allow(ticket,current:imageContext) else { return }
+        let domains = tool.script.imageDomains
+        task = Task { @MainActor in
+            do {
+                guard !Task.isCancelled,imageAccess.ticket == ticket else { return }
+                guard imageContext == ticket.context else { clear(); return }
+                let result = try await BpxImageFetch.sticker(ticket.url,allowed:domains)
+                guard !Task.isCancelled,imageAccess.ticket == ticket else { return }
+                guard imageAccess.received(ticket,current:imageContext) else { clear(); return }
+                sticker = result
+                task = nil
+            } catch {
+                guard !Task.isCancelled,imageAccess.ticket == ticket else { return }
+                revokeImage()
+                notice = "未能加载贴纸。请检查网络和图片格式，重试时需要再次授权。"
+            }
+        }
+    }
+    private func confirmImage(_ ticket:P.ImageAccess.Ticket) {
+        guard let sticker,imageAccess.confirm(ticket,current:imageContext) else { return }
+        self.sticker = nil
+        // Until the user confirms, neither the comment tray nor its temporary
+        // files contain any bytes from the preview.
+        guard let photo = try? DraftPhoto(jpeg:sticker.jpeg,preview:sticker.preview) else {
+            notice = "无法保存这张贴纸，原草稿已保留。"
+            return
+        }
+        if !attach(photo,ticket.context.photos) {
+            notice = "图片重复、已达上限或草稿已变化，未添加贴纸。"
+        }
     }
     private func preview(_ value:P.Draft?,label:String,undoing:Bool = false) {
         self.label = label
@@ -138,10 +201,13 @@ struct BpxComposerPanel:View {
         proposed = value
     }
     private func press(_ key:P.Key,on source:Tool,variant:String? = nil) {
-        guard active,running == nil,pending == nil,source.id == tool?.id,
+        guard active,running == nil,pending == nil,imageAccess.ticket == nil,source.id == tool?.id,
               let context = page.context(library) else { return }
         clear()
-        if let variant {
+        if let url = key.imageURL,variant == nil,
+           source.tab.layout == "stickers" || (key.action == .insert && key.insert.isEmpty) {
+            askImage(url,label:key.label,source:source)
+        } else if let variant {
             guard key.variants.contains(variant) else { return }
             preview(P.edit(.init(label:variant,insert:variant),draft:original,context:context),label:variant)
         } else if key.action == .script {
@@ -159,7 +225,7 @@ struct BpxComposerPanel:View {
             BpxLocalTrackStore.enabled.contains { $0.id == press.tool.script.id && $0.digest == press.tool.script.digest }
     }
     private func run(_ press:Press) {
-        guard active,running == nil,tool?.id == press.tool.id else { return }
+        guard active,running == nil,imageAccess.ticket == nil,tool?.id == press.tool.id else { return }
         pending = nil
         label = press.invocation.key.label
         running = press.id
@@ -172,14 +238,14 @@ struct BpxComposerPanel:View {
                         owns(press) && !Task.isCancelled ? page.scope : nil
                     })
                 guard owns(press),!Task.isCancelled,let payload = result.valueMap else { return }
-                let output = try P.decode(payload,invocation:press.invocation)
+                let output = try P.decode(payload,invocation:press.invocation,imageDomains:press.tool.script.imageDomains)
                 notice = output.message
                 choices = output.choices
                 if let edit = output.direct { preview(edit,label:press.invocation.key.label) }
             } catch {
                 guard !Task.isCancelled,owns(press) else { return }
                 // Never display an arbitrary JavaScript exception containing the input.
-                notice = "脚本未返回可用的文字结果。请确认脚本与 1000 字上限，原草稿已保留。"
+                notice = "脚本未返回可用的结果。请检查图片地址、扩展权限和 1000 字上限，原草稿已保留。"
             }
         }
     }
@@ -187,14 +253,19 @@ struct BpxComposerPanel:View {
         Button {
             press(key,on:tool)
         } label: {
-            Text(verbatim:key.label).font(.subheadline).lineLimit(3).minimumScaleFactor(0.7)
-                .frame(maxWidth:.infinity,minHeight:40)
+            VStack(spacing:3) {
+                if key.imageURL != nil { Image(systemName:"photo").accessibilityLabel("贴纸") }
+                Text(verbatim:key.label).font(.subheadline).lineLimit(3).minimumScaleFactor(0.7)
+            }.frame(maxWidth:.infinity,minHeight:40)
         }
         .buttonStyle(.bordered)
         .tint(key.style == "accent" ? Color.accentColor : key.style == "muted" ? Color.secondary : Color.primary)
-        .disabled(running != nil || pending != nil || (key.action == .undo && undo == nil))
+        .disabled(running != nil || pending != nil || (tool.tab.layout != "stickers" && key.action == .undo && undo == nil))
         .accessibilityHint(Text(verbatim:key.hint))
         .contextMenu {
+            if let url = key.imageURL,tool.tab.layout != "stickers" {
+                Button("查看按键图片") { askImage(url,label:key.label,source:tool) }
+            }
             ForEach(key.variants.indices,id:\.self) { index in
                 Button { press(key,on:tool,variant:key.variants[index]) } label: {
                     Text(verbatim:key.variants[index])
@@ -214,7 +285,7 @@ struct BpxComposerPanel:View {
                         let unit = max(0,(geo.size.width-6*CGFloat(columns-1))/CGFloat(columns))
                         HStack(spacing:6) {
                             ForEach(row.indices,id:\.self) { i in
-                                let width = tool.tab.layout == "kaomoji" ? 1 : row[i].span
+                                let width = tool.tab.layout == "keyboard" ? row[i].span : 1
                                 button(row[i],tool:tool).frame(width:unit*CGFloat(width)+6*CGFloat(width-1))
                             }
                         }
@@ -233,15 +304,23 @@ struct BpxComposerPanel:View {
         }
         if !notice.isEmpty { Text(verbatim:notice).font(.footnote).foregroundStyle(.secondary) }
         if !choices.isEmpty,proposed == nil {
-            Section("选择候选文字") {
+            Section("选择候选内容") {
                 ForEach(choices.indices,id:\.self) { i in
                     let choice = choices[i]
                     Button {
-                        guard active,running == nil,choices.indices.contains(i),choices[i] == choice else { return }
+                        guard active,running == nil,imageAccess.ticket == nil,let tool,
+                              choices.indices.contains(i),choices[i] == choice else { return }
+                        if let url = choice.imageURL {
+                            askImage(url,label:choice.label,source:tool)
+                            return
+                        }
                         preview(choice.draft,label:choice.label)
                     } label: {
                         VStack(alignment:.leading) {
-                            Text(verbatim:choice.label)
+                            HStack {
+                                if choice.imageURL != nil { Image(systemName:"photo").accessibilityLabel("图片") }
+                                Text(verbatim:choice.label)
+                            }
                             if !choice.hint.isEmpty { Text(verbatim:choice.hint).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
@@ -257,6 +336,43 @@ struct BpxComposerPanel:View {
             }
         }
         if running == nil { Button("返回扩展键盘") { clear() } }
+    }
+    @ViewBuilder private func imagePanel(_ ticket:P.ImageAccess.Ticket,source:Tool) -> some View {
+        Section("贴纸来源") {
+            Text(verbatim:source.script.title + " · " + ticket.label)
+            Text(verbatim:ticket.url.host ?? "").font(.headline)
+            Text(verbatim:ticket.url.absoluteString)
+                .font(.footnote.monospaced()).fixedSize(horizontal:false,vertical:true)
+            Text("只允许本次读取这一张图，不携带账号 Cookie。对方可看到你的 IP、请求路径和参数。请先检查地址是否含草稿或其他私人信息。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        Section {
+            switch imageAccess.stage {
+            case .asking:
+                Button("仅本次允许加载") { loadImage(ticket) }
+                    .accessibilityIdentifier("composer-sticker-allow")
+            case .fetching:
+                ProgressView("正在加载贴纸")
+            case .preview:
+                if let sticker,let image = UIImage(data:sticker.jpeg) {
+                    Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:320)
+                        .accessibilityLabel("即将加入草稿的贴纸")
+                    Text("已选 \(ticket.context.photos.count) / 9 张。贴纸以白底静态 JPEG 加入，动图只取首帧。确认不会发布评论。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("确认加入当前草稿") { confirmImage(ticket) }
+                        .accessibilityIdentifier("composer-sticker-attach")
+                } else {
+                    Text("无法预览图片，未加入草稿。")
+                }
+            case .idle:EmptyView()
+            }
+            Button(imageAccess.stage == .asking ? "拒绝并返回" : "撤销本次授权并返回",role:.cancel) {
+                guard imageAccess.ticket == ticket else { return }
+                revokeImage()
+            }.accessibilityIdentifier("composer-sticker-revoke")
+        } footer: {
+            Text("撤销会停止后续加载并丢弃预览，已发出的网络请求无法收回。")
+        }
     }
     @ViewBuilder private func controls(_ tool:Tool) -> some View {
         Section {
@@ -281,14 +397,16 @@ struct BpxComposerPanel:View {
             if tool.rows.isEmpty { Text("请先在扩展设置中添加常用语。").foregroundStyle(.secondary) }
             else { keyboard(tool).id(tool.id) }
         } footer: {
-            Text("长按带变体的按键可选择其他文字。脚本仅在本机运行，确认后只修改文字，不会发布评论。")
+            Text("长按按键可查看变体或附带图片。脚本仅在本机运行，网络贴纸需逐张授权加载。确认只会更新草稿，不会发布评论。")
         }
     }
     var body:some View {
         NavigationStack {
             List {
                 if active,let tool {
-                    if proposed != nil || running != nil || !choices.isEmpty || !notice.isEmpty {
+                    if let ticket = imageAccess.ticket {
+                        imagePanel(ticket,source:tool)
+                    } else if proposed != nil || running != nil || !choices.isEmpty || !notice.isEmpty {
                         suggestions
                     } else {
                         controls(tool)
@@ -303,11 +421,13 @@ struct BpxComposerPanel:View {
                 ToolbarItem(placement:.cancellationAction) {
                     Button("取消") { clear(); dismiss() }
                 }
-                ToolbarItem(placement:.confirmationAction) {
-                    Button("应用到草稿") {
-                        guard active,running == nil,pending == nil,let proposed else { return }
-                        commit(proposed,undoing)
-                    }.disabled(!active || proposed == nil || running != nil || pending != nil)
+                if imageAccess.ticket == nil {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("应用到草稿") {
+                            guard active,running == nil,pending == nil,imageAccess.ticket == nil,let proposed else { return }
+                            commit(proposed,undoing)
+                        }.disabled(!active || proposed == nil || running != nil || pending != nil)
+                    }
                 }
             }
         }
@@ -322,6 +442,12 @@ struct BpxComposerPanel:View {
         }
         .onChange(of:active,initial:true) { _,value in
             if !value { clear(); dismiss() }
+        }
+        .onChange(of:imageContext) { _,value in
+            if let ticket = imageAccess.ticket,ticket.context != value {
+                clear()
+                if active { notice = "当前图片列表已变更，贴纸授权已取消。请重新选择贴纸。" }
+            }
         }
         .onDisappear { clear() }
     }

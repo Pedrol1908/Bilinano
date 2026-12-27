@@ -59,6 +59,20 @@ private struct PickedImage:Transferable,Sendable {
         guard !loading,photos.isEmpty || owner == user else { throw Failure("请重新选择图片") }
         return photos
     }
+    // The sticker preview belongs to a single snapshot of the attachment
+    // tray. A late download must not overwrite a picker edit or another user.
+    func appendCommentSticker(_ image:DraftPhoto,user:Int,expected:[UUID]) -> Bool {
+        guard user > 0,!loading,owner == nil || owner == user,photos.map(\.id) == expected,
+              photos.count < PictureUse.comment.limit else { return false }
+        if photos.contains(where:{ $0.preview == image.preview }) {
+            guard let bytes = try? image.read(),
+                  !photos.contains(where:{ $0.preview == image.preview && (try? $0.read()) == bytes }) else { return false }
+        }
+        owner = user
+        issue = nil
+        photos.append(image)
+        return true
+    }
     func append(_ items:[PhotosPickerItem],use:PictureUse,user:Int) {
         guard !loading,!items.isEmpty,user > 0 else { return }
         if let owner, owner != user { clear() }

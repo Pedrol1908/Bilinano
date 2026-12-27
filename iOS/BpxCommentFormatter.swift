@@ -21,6 +21,7 @@ struct BpxCommentFormatter:View {
     let reply:Bool
     let replyToName:String
     let current:()->Bool
+    var pictures:PictureDraft? = nil
 
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
@@ -40,6 +41,7 @@ struct BpxCommentFormatter:View {
         let undo:Policy.Draft?
         let source:BpxComposerPage?
         let tools:BpxComposerCatalog?
+        let attachmentOwner:ObjectIdentifier?
     }
 
     private var page:BpxComposerPage? {
@@ -79,7 +81,7 @@ struct BpxCommentFormatter:View {
         history.invalidateIfChanged(text)
         restore = focus.wrappedValue ? draft : nil
         panel = Visit(scope:scope,parent:parent,reply:reply,draft:draft,undo:history.undoTarget(text),
-                      source:page,tools:tools)
+                      source:page,tools:tools,attachmentOwner:pictures.map { ObjectIdentifier($0) })
         focus.wrappedValue = false
     }
     private func invalidate() {
@@ -125,6 +127,15 @@ struct BpxCommentFormatter:View {
         selection = nil
         text = approved.text
     }
+    private func attach(_ visit:Visit,_ image:DraftPhoto,expected:[UUID]) -> Bool {
+        guard owns(visit),let pictures,visit.attachmentOwner == ObjectIdentifier(pictures),
+              let me = library.account,me.id == scope.primary,
+              pictures.appendCommentSticker(image,user:me.id,expected:expected) else { return false }
+        // Preserve both the draft and the original selection. Publishing
+        // remains the existing explicit action of this comment editor.
+        panel = nil
+        return true
+    }
     private func refocus() {
         defer { restore = nil }
         guard allowed,phase == .active,let draft = restore,draft.matches(text),
@@ -158,7 +169,8 @@ struct BpxCommentFormatter:View {
         .sheet(item:$panel,onDismiss:refocus) { visit in
             if let tools = visit.tools,let source = visit.source {
                 BpxComposerPanel(catalog:tools,page:source,original:visit.draft,undo:visit.undo,
-                    current:{ owns(visit) },commit:{ approved,undo in applyExtension(visit,approved,undo:undo) })
+                    current:{ owns(visit) },commit:{ approved,undo in applyExtension(visit,approved,undo:undo) },
+                    pictures:pictures,attach:{ image,ids in attach(visit,image,expected:ids) })
                     .id(visit.id)
             } else {
                 BpxCommentFormatterPanel(original:visit.draft,undo:visit.undo,

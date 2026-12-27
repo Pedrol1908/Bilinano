@@ -525,6 +525,7 @@ ports["Recovery.swift Transport.swift DashPolicy.swift"] = "VideoPlaybackPolicie
 ports["VideoPartSwitchPolicy.swift AdaptiveVideoPolicy.swift Transport.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoRepository PlaybackQualityMode NetworkUtils"
 ports["ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift"] = "PortraitVideoPager PortraitPageSupplement SeekPreviewBubble PbpProgressPolicy VideoProgressScrubbingPolicy VideoProgressBar"
 ports["PlayerCastContinuationPolicy.swift PlayerCastRelay.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "LocalProxyServer SsdpCastClient VideoPlayerOverlay"
+ports["BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift"] = "BpxComposerPolicy BpxSandboxRuntime BpxStickerCache BpxComposerPanelContent CommentInputDialog"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -532,6 +533,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift": ["BpxComposerPolicyTest"],
     "PlayerCastContinuationPolicy.swift PlayerCastRelay.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["LocalProxyServerPolicyTest", "SsdpCastClientTest", "VideoPlayerOverlayCastPolicyTest"],
     "ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift": ["PortraitVideoPagerPolicyTest", "PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "VideoPartSwitchPolicy.swift AdaptiveVideoPolicy.swift Transport.swift DashPolicy.swift": ["VideoLoadPolicyTest", "PlaybackQualityModeTest", "VideoLoadRequestPolicyTest"],

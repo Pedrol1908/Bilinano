@@ -1,6 +1,7 @@
 // GPL-3.0 · BpxSheetBlocks and BpxNetworkGuard. No script network API.
 import SwiftUI
 import ImageIO
+import UniformTypeIdentifiers
 import Network
 import Security
 import Darwin
@@ -52,7 +53,7 @@ enum BpxImageAddress {
 
 // Each fetch has its own serial queue. DNS and trust evaluation do not
 // block cancellation or the deadline. Neither can start a second request.
-private final class BpxImageFetch:@unchecked Sendable {
+final class BpxImageFetch:@unchecked Sendable {
     private static let resolver:OperationQueue = {
         let work = OperationQueue()
         work.qualityOfService = .utility
@@ -171,7 +172,7 @@ private final class BpxImageFetch:@unchecked Sendable {
             }
         },onCancel:{ self.queue.async { self.finish() } })
     }
-    static func thumbnail(_ url:URL,allowed:Set<String>) async throws -> CGImage {
+    private static func decoded(_ url:URL,allowed:Set<String>,pixels:Int) async throws -> CGImage {
         let fetch = BpxImageFetch()
         let wire = try await fetch.load(url,allowed:allowed)
         try Task.checkCancellation()
@@ -189,11 +190,47 @@ private final class BpxImageFetch:@unchecked Sendable {
         let options:[CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
                                       kCGImageSourceCreateThumbnailWithTransform:true,
                                       kCGImageSourceShouldCacheImmediately:true,
-                                      kCGImageSourceThumbnailMaxPixelSize:384]
+                                      kCGImageSourceThumbnailMaxPixelSize:pixels]
         guard let result = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary)
         else { throw Failure("无法读取图片") }
         try Task.checkCancellation()
         return result
+    }
+    static func thumbnail(_ url:URL,allowed:Set<String>) async throws -> CGImage {
+        try await decoded(url,allowed:allowed,pixels:384)
+    }
+    struct Sticker:Sendable {
+        let jpeg,preview:Data
+    }
+    // Reuse the single-origin, byte-limited request. Never fetch a second
+    // time for the preview or on attachment. Re-encode only a static first
+    // frame, without carrying source paths or metadata into a comment.
+    static func sticker(_ url:URL,allowed:Set<String>) async throws -> Sticker {
+        let image = try await decoded(url,allowed:allowed,pixels:2048)
+        func encode(limit:Int) throws -> Data {
+            try Task.checkCancellation()
+            let factor = min(1.0,Double(limit)/Double(max(image.width,image.height)))
+            let w = max(1,Int((Double(image.width)*factor).rounded()))
+            let h = max(1,Int((Double(image.height)*factor).rounded()))
+            let body = NSMutableData()
+            guard let space = CGColorSpace(name:CGColorSpace.sRGB),
+                  let canvas = CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:space,
+                                         bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue),
+                  let output = CGImageDestinationCreateWithData(body,UTType.jpeg.identifier as CFString,1,nil)
+            else { throw Failure("无法准备贴纸") }
+            let bounds = CGRect(x:0,y:0,width:CGFloat(w),height:CGFloat(h))
+            canvas.setFillColor(red:1,green:1,blue:1,alpha:1)
+            canvas.fill(bounds)
+            canvas.interpolationQuality = .high
+            canvas.draw(image,in:bounds)
+            guard let result = canvas.makeImage() else { throw Failure("无法读取贴纸") }
+            CGImageDestinationAddImage(output,result,[kCGImageDestinationLossyCompressionQuality:0.9] as CFDictionary)
+            guard CGImageDestinationFinalize(output),body.length > 0,body.length <= PictureUse.maxBytes
+            else { throw Failure("贴纸图片无法保存") }
+            try Task.checkCancellation()
+            return body as Data
+        }
+        return try Sticker(jpeg:encode(limit:2048),preview:encode(limit:220))
     }
 }
 

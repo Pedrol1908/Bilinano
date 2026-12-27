@@ -18365,8 +18365,8 @@ private func checkBpxComposer701() throws {
     let invalid = P.Invocation(tab:tools.id,key:rogue,context:context,draft:draft)
     check(script.handler(.composer,invocation:invalid) == nil && (try? invalid.fields(for:script)) == nil &&
           (try? script.context(["draft":"拒绝"],for:.composer)) == nil,"拒绝替换处理函数和通用上下文旁路")
-    check((try? variant("storage:true")) == nil && (try? variant("draftRead:1")) == nil &&
-          (try? variant(#"networkDomains:["example.org"]"#)) == nil,"纯评论脚本禁止存储、非布尔草稿权限及联网")
+    check((try? variant("storage:true")) == nil && (try? variant("draftRead:1")) == nil,
+          "纯评论脚本禁止存储和非布尔草稿权限")
     for (old,replacement) in [("bpxVersion:2","bpxVersion:1"),("span:2","span:4"),
                               ("^o^",String(repeating:"x",count:201)),("kaomoji","stickers"),
                               ("stringList","text"),("transform","constructor")] {
@@ -18397,7 +18397,7 @@ private func checkBpxComposer701() throws {
           "多候选优先于直接替换且仍需用户选择")
     check((try? P.decode(["choices":[["label":"图","imageUrl":"https://example.org/a.jpg"]]],invocation:invocation)) == nil &&
           (try? P.decode(["insertText":"文字","openUrl":"https://example.org/"],invocation:invocation)) == nil &&
-          (try? P.decode([:],invocation:invocation)) == nil,"拒绝图片、外部动作及无效返回")
+          (try? P.decode([:],invocation:invocation)) == nil,"拒绝未授权图片、外部动作及无效返回")
     var history = BpxCommentFormatterPolicy.History()
     check(!history.applyApproved(original:draft,approved:preview,current:"手工改动",undo:false) && history.count == 0,
           "迟到脚本不得覆盖手工编辑")
@@ -19877,6 +19877,113 @@ do {
               "switching between a direct stream and a local relay preserves the receiver's actual source")
     } else { check(false,"same-TV replacement fixtures must be valid cast URI identities") }
 }
+
+// BpxComposerPolicy, BpxSandboxRuntime and CommentInputDialog. No network.
+private func checkComposerImages701() throws {
+    typealias P = BpxComposerPolicy
+    let address = "https://images.example.org/a.png"
+    let grants = #"networkDomains:["images.example.org"]"#
+    let images = #"{id:"pics",title:"贴纸",layout:"stickers",keys:[{label:"一",imageUrl:"https://images.example.org/a.png"}]}"#
+    let scripts = #"{id:"scripts",title:"候选",keys:[{label:"取图",action:"script",entry:"choose"}]}"#
+    func parse(_ tabs:String,_ permissions:String) throws -> BpxLocalTrack {
+        try BpxLocalTrack("""
+        globalThis.BPX = {
+            manifest:{bpxVersion:2,id:"demo.stickers",name:"图片",author:{name:"本机"},
+            mounts:[{slot:"comment.composer",entry:"choose"}],
+            permissions:{\(permissions)},composer:{tabs:[\(tabs)]}},
+            handlers:{choose(ctx){return {};}}
+        };
+        """)
+    }
+    let script = try parse(images + "," + scripts,grants)
+    let dynamic = try parse(scripts,grants)
+    guard let url = script.composer?.tabs.first?.keys.first?.imageURL,
+          let edit = dynamic.composer?.tabs.first?.keys.first,
+          let draft = P.Draft("甲乙丙",selection:NSRange(location:1,length:1)) else {
+        check(false,"固定贴纸和脚本按键可用")
+        return
+    }
+    check(url.absoluteString == address && script.imageDomains == ["images.example.org"] &&
+          script.composer?.hasImages == true,"固定贴纸保留已声明的精确 HTTPS 地址")
+    check(dynamic.composer?.hasImages == false && dynamic.composer?.canOfferImages == true &&
+          dynamic.imageDomains == script.imageDomains && !dynamic.draftRead && !dynamic.storage,
+          "无固定图片的脚本也能提出贴纸候选，图片来源不授予草稿读取或存储")
+    check((try? parse(images,"")) == nil && (try? parse(images.replacingOccurrences(of:address,with:""),grants)) == nil,
+          "贴纸页要求声明来源且每键有图")
+    check((try? parse(scripts,grants + ",http:true")) == nil &&
+          (try? parse(scripts,grants + ",network:true")) == nil &&
+          (try? parse(scripts,grants + ",storage:true")) == nil,
+          "评论图片授权不放开通用联网和存储")
+    let textOnly = #"{id:"t",title:"文字",keys:[{label:"甲",insert:"甲"}]}"#
+    check((try? parse(textOnly,grants)) == nil,"纯文字无脚本按键不申请图片域名")
+    let context = P.Context(positionMS:83_000,date:"2026-04-21",replyTo:"小明",bvid:"BV1xx411c7mD",
+                            title:"标题",owner:"甲",aid:7,cid:9,ownerMID:11,duration:150,details:"")
+    let call = P.Invocation(tab:"scripts",key:edit,context:context,draft:draft)
+    let result:[String:Any] = ["choices":[["label":"图","imageUrl":address,"replaceText":"不可写入"],
+                                          ["label":"字","replaceText":"文字"]],"insertText":"不可插入"]
+    let choices = try P.decode(result,invocation:call,imageDomains:dynamic.imageDomains)
+    check(choices.direct == nil && choices.choices.count == 2 && choices.choices.first?.imageURL == url &&
+          choices.choices.first?.draft == draft && choices.choices.last?.imageURL == nil &&
+          choices.choices.last?.draft.text == "文字","图片候选优先且不改原选区，文字候选仍可预览")
+    check((try? P.decode(result,invocation:call)) == nil &&
+          (try? P.decode(["choices":[["label":"图","imageUrl":address,"openUrl":address]]],
+                         invocation:call,imageDomains:dynamic.imageDomains)) == nil,
+          "无图片域名或夹带外部操作时不生效")
+    for bad in ["http://images.example.org/a.png","https://cdn.images.example.org/a.png",
+                "https://other.example.org/a.png","file:///a.png","https://user@images.example.org/a.png",
+                "https://images.example.org/a.png?access_key=blocked","https://images.example.org//a.png"] {
+        let row = ["label":"图","imageUrl":bad,"insertText":"不可降级为文字"]
+        check((try? parse(images.replacingOccurrences(of:address,with:bad),grants)) == nil &&
+              (try? P.decode(["choices":[row]],invocation:call,imageDomains:dynamic.imageDomains)) == nil,
+              "固定贴纸和脚本图片候选拒绝未授权地址 " + bad)
+    }
+    typealias Access = P.ImageAccess
+    let user = HistoryScope(primary:22)
+    let selected = [UUID(),UUID()]
+    func owner(_ scope:HistoryScope,parent:String = "7/8",cid:Int = 9,revision:String = "1",
+               tool:String = "demo.stickers/pics",photos:[UUID]) -> Access.Context {
+        .init(scope:scope,parent:parent,cid:cid,tool:tool,revision:revision,photos:photos)
+    }
+    let start = owner(user,photos:selected)
+    var state = Access()
+    let domains = dynamic.imageDomains
+    let full = owner(user,photos:(0..<9).map { _ in UUID() })
+    check(!state.request(url,label:"一",context:full,allowed:domains) &&
+          !state.request(url,label:"一",context:owner(HistoryScope(),photos:[]),allowed:domains) &&
+          !state.request(url,label:"一",context:start,allowed:[]) && state.ticket == nil,
+          "满九张、未登录、无来源授权不创建取图请求")
+    guard state.request(url,label:"一",context:start,allowed:domains),let first = state.ticket else {
+        check(false,"可创建贴纸预览请求")
+        return
+    }
+    check(state.stage == .asking && !state.received(first,current:start) && !state.confirm(first,current:start),
+          "点击贴纸只询问，未经授权不可接收或确认")
+    check(state.allow(first,current:start) && !state.allow(first,current:start) &&
+          !state.request(url,label:"二",context:start,allowed:domains) && !state.confirm(first,current:start),
+          "只可许可一次，加载中不允许二次提交或跳过预览")
+    state.revoke()
+    check(!state.received(first,current:start) && state.stage == .idle && state.ticket == nil,
+          "撤回授权后丢弃迟到的图片")
+    guard state.request(url,label:"一",context:start,allowed:domains),let second = state.ticket else {
+        check(false,"可重新选择同一张贴纸")
+        return
+    }
+    let changed = [owner(HistoryScope(primary:22),photos:selected),owner(HistoryScope(primary:23),photos:selected),
+                   owner(user,parent:"7/10",photos:selected),owner(user,cid:10,photos:selected),
+                   owner(user,revision:"2",photos:selected),owner(user,tool:"demo.stickers/scripts",photos:selected),
+                   owner(user,photos:Array(selected.reversed())),owner(user,photos:[])]
+    check(first.id != second.id && !state.allow(first,current:start) && !state.allow(second,current:nil),
+          "同地址重选仍需新的有效授权")
+    for value in changed { check(!state.allow(second,current:value),"切换草稿归属后不得开始加载") }
+    check(state.allow(second,current:start) && !state.received(first,current:start),"旧请求不干扰新的单次授权")
+    for value in changed { check(!state.received(second,current:value),"切换草稿归属后丢弃下载结果") }
+    check(state.received(second,current:start) && state.stage == .preview && !state.received(second,current:start),
+          "一次授权仅接受一次预览")
+    for value in changed { check(!state.confirm(second,current:value),"切换草稿归属后不能附图") }
+    check(state.confirm(second,current:start) && !state.confirm(second,current:start) &&
+          state.ticket == nil && state.stage == .idle,"预览确认只消费一次并撤回授权")
+}
+try checkComposerImages701()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

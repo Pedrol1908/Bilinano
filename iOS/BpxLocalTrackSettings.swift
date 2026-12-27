@@ -381,7 +381,10 @@ struct BpxLocalTrackSettings:View {
         var lines:[String] = []
         if let composer = script.composer {
             lines.append("评论输入 · " + composer.tabs.map(\.title).joined(separator:"、"))
-            lines.append("只在点按脚本按键时运行。评论按键不能联网、使用扩展存储或直接发布。")
+            lines.append("只在点按脚本按键时运行。评论脚本不能自行联网、使用扩展存储或直接发布。")
+            if composer.canOfferImages && !script.imageDomains.isEmpty {
+                lines.append("应用会逐张询问是否加载评论贴纸。核对图片地址后再授权，预览确认后才会加入当前草稿。动图只保留首帧。")
+            }
             if script.draftRead { lines.append("每次确认后可读取当前完整评论草稿、选中文字和回复对象昵称。") }
             else if script.comments { lines.append("评论按键可读取回复对象昵称。") }
             if script.metadata { lines.append("评论按键可读取公开视频信息和 UP 主信息。") }
@@ -400,7 +403,11 @@ struct BpxLocalTrackSettings:View {
             lines.append("在本机按安装和账号分别保存数据。每个账号最多 128 项，每项 64 KiB。停用保留数据，移除时清除。")
         }
         if !script.imageDomains.isEmpty {
-            lines.append("面板显示时，应用可从以下主机获取图片。对方能看到你的网络地址。")
+            if script.panel != nil || !script.actions.isEmpty {
+                lines.append("菜单或详情面板显示时，应用可从以下主机获取图片。对方能看到你的网络地址和请求路径。")
+            } else {
+                lines.append("授权后，以下图片来源可看到你的网络地址和请求路径。")
+            }
             lines.append(script.imageDomains.sorted().joined(separator:"、"))
         }
         if script.clipboardWrite { lines.append("可提出复制内容，需你点按确认。") }
@@ -530,7 +537,7 @@ struct BpxLocalTrackSettings:View {
                 }
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("支持本机菜单、详情面板、播放轨道、评论文字扩展和 BPX 2 播放事件。查看和安装不会运行脚本。启用评论扩展后，在视频评论或回复框点按排版按钮使用。暂不支持贴纸和评论按键存储。")
+                Text("支持本机菜单、详情面板、播放轨道、评论输入扩展和 BPX 2 播放事件。查看和安装不会运行脚本。启用评论扩展后，在视频评论或回复框点按排版按钮使用。网络贴纸需逐张授权和预览确认，只会加入当前草稿。暂不支持本地贴纸包导入和评论按键存储。")
             }
             ForEach(rows) { row in
                 Section {

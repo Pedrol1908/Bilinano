@@ -81,6 +81,7 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt": "c777bc7774b99de2619a64b5ecde857aba8773ad349759ede4a18b1a902b2c25",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt": "0a03b09ec386bf87ee4e2050013265bb84bf0387e109c8d5f18de9ab2d66628a",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSettingsPolicy.kt": "e41def1541c66c421bd7d863aeda4ec43d36b47cd2364b7b7b78043bb6f9f96f",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxStickerCache.kt": "49289c3aaa66111ab5478a940a6145e3c49363be0df55fe409bc331914e7df89",
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsModuleResultCache.kt": "63b22c3c00933b1a2b132713c24f236becdd7018102ad7d37ce50b487c305c9a",
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsPluginInstallStore.kt": "1dc6310510237d130093e9a4472d032375d78689582901906674a028c55b93aa",
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsPluginModels.kt": "1ebe8771dbbb19c196aebdf34b8ee6990b5b23a62a278be6d80df781fe82b4a2",

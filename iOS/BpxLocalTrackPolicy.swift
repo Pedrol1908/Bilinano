@@ -346,9 +346,15 @@ struct BpxLocalTrack:Identifiable,Sendable {
         trackEntry = track
         actions = entries
         let settingsForm = try BpxForm(manifest["settings"])
+        var composerDomains = Set<String>()
         if let composerMount {
+            if let grants = manifest["permissions"] as? [String:Any],let raw = grants["networkDomains"] {
+                guard let names = raw as? [String] else { throw unsupported }
+                composerDomains = try BpxImagePolicy.domains(names)
+            }
             composer = try BpxComposerPolicy.Spec(manifest["composer"],priority:composerMount.priority,
-                                                 entry:composerMount.entry,version:level,form:settingsForm)
+                                                 entry:composerMount.entry,version:level,form:settingsForm,
+                                                 imageDomains:composerDomains)
         } else {
             guard manifest["composer"] == nil || manifest["composer"] is NSNull else { throw unsupported }
             composer = nil
@@ -384,6 +390,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
         }
         storage = localStorage
         var domains = Set<String>()
+        if composer?.canOfferImages == true,var grants = permissions as? [String:Any] {
+            // These names are only a ceiling for explicit host image loads.
+            // The comment script still has no HTTP or storage API.
+            grants.removeValue(forKey:"networkDomains")
+            domains = composerDomains
+            permissions = grants
+        }
         var copy = false,links = false,canReadComments = false,position = false
         if composerMount != nil,entries.isEmpty,companion == nil,var grants = permissions as? [String:Any],
            let fields = grants["videoContext"] as? [String] {

@@ -1847,7 +1847,7 @@ struct Discussion: View {
                         CommentMentionField(text:$replyDraft,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
                             current:{ canAct && target?.id == item.id && !working && !picture },
-                            replyToName:item.name,inputHint:childHint)
+                            replyToName:item.name,inputHint:childHint,pictures:replyPictures)
                     } else {
                         TextField("写下回复",text:$replyDraft,axis:.vertical)
                             .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
@@ -1899,7 +1899,7 @@ struct Discussion: View {
                         reply:false,enabled:!working,scope:library.historyScope,parent:subject.id+"/"+(root?.id ?? "0"),
                         current:{ canAct && target == nil && !working && !picture && openedThread == nil },
                         replyToName:root?.name ?? "",
-                        inputHint:root == nil ? (pageHeader?.mainHint ?? "") : childHint.or("写下回复"))
+                        inputHint:root == nil ? (pageHeader?.mainHint ?? "") : childHint.or("写下回复"),pictures:pictures)
                 } else {
                     TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
                         .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")

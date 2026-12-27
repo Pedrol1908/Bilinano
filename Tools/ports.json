@@ -4013,5 +4013,13 @@
     "app/src/test/java/com/android/purebilibili/feature/cast/LocalProxyServerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
+  ],
+  "BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxStickerCache.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt"
   ]
 }

@@ -15,6 +15,7 @@ enum BpxComposerPolicy {
         var style = "normal"
         var variants:[String] = []
         var entry:String?
+        var imageURL:URL?
     }
     struct Tab:Identifiable,Sendable {
         let id,title,layout:String
@@ -39,7 +40,7 @@ enum BpxComposerPolicy {
             var output = [[Key]]()
             var used = 0
             for key in resolved(values) {
-                let width = layout == "kaomoji" ? 1 : key.span
+                let width = layout == "keyboard" ? key.span : 1
                 if used == 0 || used+width > columns { output.append([]); used = 0 }
                 let last = output.count-1
                 output[last].append(key)
@@ -75,7 +76,9 @@ enum BpxComposerPolicy {
     struct Spec:Sendable {
         let priority:Int
         let tabs:[Tab]
-        init(_ raw:Any?,priority:Int,entry:String?,version:Int,form:BpxForm) throws {
+        var hasImages:Bool { tabs.contains { $0.keys.contains { $0.imageURL != nil } } }
+        var canOfferImages:Bool { hasImages || tabs.contains { $0.keys.contains { $0.action == .script } } }
+        init(_ raw:Any?,priority:Int,entry:String?,version:Int,form:BpxForm,imageDomains:Set<String> = []) throws {
             let invalid = Failure("请检查评论扩展的标签、按键、处理函数和常用语设置。")
             guard let raw,let bytes = try? JSONSerialization.data(withJSONObject:raw,options:.fragmentsAllowed),
                   let parsed = try? JSONDecoder().decode(RawSpec.self,from:bytes),
@@ -87,10 +90,10 @@ enum BpxComposerPolicy {
                 let columns = item.columns ?? 4
                 let dynamic = item.settingsKey?.trimmed ?? ""
                 let keys = item.keys ?? []
-                if layout == "stickers" { throw Failure("当前评论扩展仅支持本机文字与颜文字，暂不支持贴纸。") }
                 guard !item.id.trimmed.isEmpty,item.id.utf16.count <= 64,names.insert(item.id).inserted,
                       !item.title.trimmed.isEmpty,item.title.utf16.count <= 24,
-                      layout == "keyboard" || layout == "kaomoji",(2...8).contains(columns),keys.count <= 160,
+                      ["keyboard","kaomoji","stickers"].contains(layout),(2...8).contains(columns),keys.count <= 160,
+                      layout != "stickers" || dynamic.isEmpty,
                       (dynamic.isEmpty ? !keys.isEmpty : form.fields.contains(where:{ $0.key == dynamic && $0.type == "stringList" }))
                 else { throw invalid }
                 let loaded = try keys.map { key -> Key in
@@ -101,8 +104,16 @@ enum BpxComposerPolicy {
                     let insert = key.insert ?? ""
                     guard !key.label.trimmed.isEmpty,key.label.utf16.count <= 48,(1...columns).contains(span),
                           ["normal","accent","muted"].contains(style),insert.utf16.count <= 500,
-                          choices.count <= 12,choices.allSatisfy({ (1...200).contains($0.utf16.count) }),
-                          (key.imageUrl ?? "").trimmed.isEmpty else { throw invalid }
+                          choices.count <= 12,choices.allSatisfy({ (1...200).contains($0.utf16.count) }) else { throw invalid }
+                    let rawImage = key.imageUrl?.trimmed ?? ""
+                    var image:URL?
+                    if !rawImage.isEmpty || layout == "stickers" {
+                        guard let url = BpxImagePolicy.url(rawImage,allowed:imageDomains),
+                              BpxImagePolicy.request(url,allowed:imageDomains) != nil else {
+                            throw Failure("贴纸需要清单已声明的公开 HTTPS 图片地址。")
+                        }
+                        image = url
+                    }
                     var handler:String?
                     if action == .script {
                         let name = (key.entry ?? entry ?? "").trimmed
@@ -112,7 +123,7 @@ enum BpxComposerPolicy {
                         handler = name
                     }
                     return Key(label:key.label,insert:insert,action:action,span:span,hint:key.hint ?? "",
-                               style:style,variants:choices,entry:handler)
+                               style:style,variants:choices,entry:handler,imageURL:image)
                 }
                 tabs.append(Tab(id:item.id,title:item.title,layout:layout,columns:columns,
                                 settingsKey:dynamic.isEmpty ? nil : dynamic,keys:loaded))
@@ -205,13 +216,14 @@ enum BpxComposerPolicy {
     struct Choice:Equatable {
         let label,hint:String
         let draft:Draft
+        var imageURL:URL?
     }
     struct Output {
         let message:String
         let choices:[Choice]
         let direct:Draft?
     }
-    static func decode(_ payload:[String:Any],invocation:Invocation) throws -> Output {
+    static func decode(_ payload:[String:Any],invocation:Invocation,imageDomains:Set<String> = []) throws -> Output {
         let invalid = Failure("扩展返回了不支持的草稿操作。")
         let long = Failure("结果超出 1000 字或选区无效，原草稿已保留。")
         func string(_ row:[String:Any],_ key:String) throws -> String? {
@@ -237,11 +249,17 @@ enum BpxComposerPolicy {
               let choices = (payload["choices"] ?? []) as? [[String:Any]] else { throw invalid }
         let message = try string(payload,"toast")?.trimmed ?? ""
         let results = try choices.map { item -> Choice in
-            let image = try string(item,"imageUrl")
+            let image = try string(item,"imageUrl")?.trimmed ?? ""
             guard Set(item.keys).isSubset(of:["label","hint","insertText","replaceText","imageUrl"]),
-                  (image ?? "").trimmed.isEmpty,
-                  let label = try string(item,"label"),!label.trimmed.isEmpty,
-                  let draft = try candidate(item) else { throw invalid }
+                  let label = try string(item,"label"),!label.trimmed.isEmpty else { throw invalid }
+            // CommentInputDialog gives an image candidate priority. It is
+            // never an implicit replacement of the current draft text.
+            if !image.isEmpty {
+                guard let url = BpxImagePolicy.url(image,allowed:imageDomains),
+                      BpxImagePolicy.request(url,allowed:imageDomains) != nil else { throw invalid }
+                return Choice(label:label,hint:try string(item,"hint") ?? "",draft:invocation.draft,imageURL:url)
+            }
+            guard let draft = try candidate(item) else { throw invalid }
             return Choice(label:label,hint:try string(item,"hint") ?? "",draft:draft)
         }
         let direct:Draft?
@@ -249,5 +267,49 @@ enum BpxComposerPolicy {
         else { direct = nil }
         guard direct != nil || !results.isEmpty || !message.isEmpty else { throw invalid }
         return Output(message:message,choices:results,direct:direct)
+    }
+
+    // A host download grant is local to one tap, source and draft. A
+    // second press on the same URL always requires a new user decision.
+    struct ImageAccess {
+        struct Context:Equatable {
+            let scope:HistoryScope
+            let parent:String
+            let cid:Int
+            let tool,revision:String
+            let photos:[UUID]
+        }
+        struct Ticket:Equatable,Identifiable {
+            let id = UUID()
+            let url:URL
+            let label:String
+            let context:Context
+        }
+        enum Stage { case idle,asking,fetching,preview }
+        private(set) var ticket:Ticket?
+        private(set) var stage = Stage.idle
+        mutating func request(_ url:URL,label:String,context:Context,allowed:Set<String>) -> Bool {
+            guard stage == .idle,context.scope.primary > 0,context.cid > 0,!context.parent.isEmpty,
+                  context.photos.count < 9,BpxImagePolicy.request(url,allowed:allowed) != nil else { return false }
+            ticket = Ticket(url:url,label:label,context:context)
+            stage = .asking
+            return true
+        }
+        mutating func allow(_ request:Ticket,current:Context?) -> Bool {
+            guard request == ticket,stage == .asking,request.context == current else { return false }
+            stage = .fetching
+            return true
+        }
+        mutating func received(_ request:Ticket,current:Context?) -> Bool {
+            guard request == ticket,stage == .fetching,request.context == current else { return false }
+            stage = .preview
+            return true
+        }
+        mutating func confirm(_ request:Ticket,current:Context?) -> Bool {
+            guard request == ticket,stage == .preview,request.context == current else { return false }
+            revoke()
+            return true
+        }
+        mutating func revoke() { self = Self() }
     }
 }

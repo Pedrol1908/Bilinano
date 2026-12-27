@@ -81,6 +81,7 @@ struct CommentMentionField:View {
     let current:()->Bool
     var replyToName = ""
     var inputHint = ""
+    var pictures:PictureDraft? = nil
     @Environment(Library.self) private var library
     @AppStorage("privateMode") private var privateMode = false
     @State private var selection:TextSelection?
@@ -137,7 +138,8 @@ struct CommentMentionField:View {
                 .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
             if enabled,scope.primary > 0,!privateMode {
                 BpxCommentFormatter(text:$text,selection:$selection,focus:focus,scope:scope,
-                                    parent:parent,reply:reply,replyToName:replyToName,current:{ permitted && picker == nil })
+                                    parent:parent,reply:reply,replyToName:replyToName,current:{ permitted && picker == nil },
+                                    pictures:pictures)
                 Button(action:open) {
                     Image(systemName:"at").frame(width:36,height:40)
                 }
