@@ -127,7 +127,7 @@ struct VideoNoteText: Equatable, Sendable {
     // identical words have different styles. Splice at that range instead
     // of looking for a matching string in the paragraph.
     func replacing(_ range:NSRange,with replacement:String,
-                   typing pending:Set<VideoNoteStyles.Format>? = nil) -> VideoNoteText? {
+                   typing pending:Set<VideoNoteStyles.Format>? = nil,pasted:[Run]? = nil) -> VideoNoteText? {
         guard range.location >= 0,range.length >= 0,range.location <= text.utf16.count,
               range.length <= text.utf16.count-range.location,Range(range,in:text) != nil else { return nil }
         let lower = range.location,upper = NSMaxRange(range)
@@ -146,7 +146,10 @@ struct VideoNoteText: Equatable, Sendable {
             }
             start = end
         }
-        if !replacement.isEmpty {
+        if let pasted {
+            guard !pasted.isEmpty,pasted.map(\.text).joined().utf8.elementsEqual(replacement.utf8) else { return nil }
+            prefix.append(contentsOf:pasted)
+        } else if !replacement.isEmpty {
             let nearby = prefix.last?.formats ?? suffix.first?.formats
             let inherited:Set<VideoNoteStyles.Format> = selected ?? nearby ?? segments.first?.formats ?? []
             prefix.append(.init(text:replacement,formats:pending ?? inherited))

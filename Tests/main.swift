@@ -24699,5 +24699,93 @@ private func checkPortraitHeatAndOverlay701() {
 }
 checkPortraitHeatAndOverlay701()
 
+// RichTextClipboardCompatibilityTest, VideoNoteContentCodecTest,
+// VideoNoteEditorStatePolicyTest and VideoNoteTimestampRoundTripTest (701).
+private func checkNoteClipboard392() throws {
+    typealias Clipboard = VideoNoteClipboard
+    typealias Surface = VideoNoteSelection
+    typealias Piece = Clipboard.Piece
+    let site = "https://www.bilibili.com/video/BV1xx411c7mD?p=2"
+    let raw = #"""
+    [{"insert":"前间后","attributes":{"font":"keep","extra":{"v":17}},"owner":9},
+     {"insert":{"tag":{"cid":81,"seconds":30,"title":"00:30","index":0,"cidCount":2,"opaque":"tag"}}},
+     {"insert":"原句\n","attributes":{"blockquote":true,"indent":4}}]
+    """#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"链接","content":raw]),id:"701",aid:7)
+    guard var editor = base.saved else { throw Failure("剪贴板样本创建失败") }
+    let initial = editor
+    var state = VideoNoteDraftState(editor,savedCount:3)
+    var history = Surface.History()
+    let selection = NSRange(location:1,length:1)
+    let pieces:[Piece] = [
+        .init(text:"甲",styles:[.bold,.highlight]),
+        .init(text:"乙",styles:[.italic,.strike]),
+        .init(text:"链接",styles:[.underline],address:site),
+        .init(text:"标题",styles:[.bold,.underline],address:site),
+        .init(text:"\r"),
+        .init(text:"\n列表\n",styles:[.list])
+    ]
+    guard let edit = Clipboard.paste(pieces,at:selection),
+          let applied = history.replace(edit,shown:Surface(editor),editor:&editor,draft:&state),
+          case .text(let changed) = editor.blocks[0] else { throw Failure("无法粘贴带样式内容") }
+    check(edit.text == "甲乙链接标题 (\(site))\n列表\n" &&
+          changed.text == "前"+edit.text+"后" && applied.cursor.location == 1+edit.text.utf16.count &&
+          state.origins == [0,1,2],"multi-run anchors emit one visible destination and normalize CRLF across separate runs")
+    check(changed.segments.contains { $0.text == "甲" && $0.formats == [.bold,.highlight] } &&
+          changed.segments.contains { $0.text == "乙" && $0.formats == [.italic,.strike] } &&
+          changed.segments.contains { $0.text == "链接" && $0.formats == [.underline] } &&
+          changed.segments.contains { $0.text == "列表\n" && $0.formats == [.list] },
+          "native rich paste keeps the six supported styles without importing an attachment or raw HTML")
+    let saved = try base.encode(editor,origins:state.origins)
+    guard let rows = try JSONSerialization.jsonObject(with:Data(saved.content.utf8)) as? [[String:Any]],
+          let tags = try JSONSerialization.jsonObject(with:Data(saved.tags.utf8)) as? [[String:Any]],
+          rows.count > 3,let time = tags.first else { throw Failure("剪贴板样本编码失败") }
+    let inherited = rows.dropLast(2).allSatisfy { row in
+        let attributes = row["attributes"] as? [String:Any]
+        return row["owner"] as? Int == 9 && attributes?["font"] as? String == "keep" &&
+            (attributes?["extra"] as? [String:Any])?["v"] as? Int == 17 && attributes?["link"] == nil
+    }
+    check(inherited && time["cid"] as? Int == 81 && time["pos"] as? Int == rows.count-2 &&
+          VideoNoteCodec.decode(title:editor.title,content:saved.content) == editor.operations.document,
+          "supported styles and visible URLs survive the cloud codec without inventing an unsupported link field")
+    let formatted = editor
+    let undone = history.restore(&editor,draft:&state,redo:false)
+    check(undone == selection && editor == initial && state.origins == [0,1,2],
+          "one undo covers the whole paste, including its URL expansion and source rows")
+    let redone = history.restore(&editor,draft:&state,redo:true)
+    check(redone == applied.cursor && editor == formatted,"redo uses the saved paste without reading the clipboard again")
+    let plain = Clipboard.paste([.init(text:"普通👩‍💻")],at:selection)
+    check(plain?.pasted == nil && plain?.text == "普通👩‍💻","an unstyled paste uses the caret's existing style")
+    check(Clipboard.paste([.init(text:site,address:site)],at:selection)?.text == site &&
+          Clipboard.paste([.init(text:"保持文字",address:"javascript:alert(1)")],at:selection)?.text == "保持文字" &&
+          Clipboard.paste([.init(text:"\u{fffc}")],at:selection) == nil &&
+          Clipboard.paste([.init(text:"abc\0def")],at:selection) == nil,
+          "visible web addresses are not duplicated, private schemes are not imported and attachments cannot delete the selection")
+    let same = Clipboard.paste([.init(text:"间",styles:[.bold])],at:selection)
+    let identical = Surface.Edit.committed(from:"前间后",to:"前间后",proposed:same)
+    check(same != nil && identical == same,"pasting an identical word with a new style still commits its attributes")
+    var invalid = edit
+    invalid.pasted = [.init(text:"伪造",formats:[.bold])]
+    var clean = initial,prior = VideoNoteDraftState(initial,savedCount:3)
+    var reject = Surface.History()
+    let denied = reject.replace(invalid,shown:Surface(clean),editor:&clean,draft:&prior)
+    check(denied == nil && clean == initial && !reject.canUndo(clean),
+          "format spans must match the exact UTF-8 contents of the committed paste")
+    let bad = ["javascript:alert(1)","file:///tmp/item","mailto:nobody@example.org",
+               "bilipai://jump/3","https://user:pass@example.org/path","https://bad host.com","//example.org"]
+    check(bad.allSatisfy { Clipboard.web($0) == nil } && Clipboard.web(site)?.host == "www.bilibili.com",
+          "only explicitly displayed HTTP(S) addresses without credentials can become tappable links")
+    let body = "👋 查看 " + site + " 以及 https://example.org/page"
+    let hits = Clipboard.websites(body)
+    check(hits.count == 2 && hits.first.map { (body as NSString).substring(with:$0.range) } == site &&
+          hits.last?.url.host == "example.org","preview link ranges use UTF-16 offsets even after emoji")
+    let request = Clipboard.LinkRequest(shown:Surface(initial),range:selection)
+    let append = request.insertion(site,current:initial)
+    check(append?.range == NSRange(location:2,length:0) && append?.text == " (\(site))" &&
+          request.insertion(site,current:formatted) == nil && request.insertion("file:///private",current:initial) == nil,
+          "manual link insertion retains the selected label and rejects stale documents and non-web schemes")
+}
+try checkNoteClipboard392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

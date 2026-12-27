@@ -536,16 +536,18 @@ struct VideoNoteSelection {
     struct Edit:Equatable {
         let range:NSRange
         let text:String
+        var pasted:[VideoNoteText.Run]? = nil
         func valid(in string:String) -> Bool {
             range.location >= 0 && range.length >= 0 && range.location <= string.utf16.count &&
                 range.length <= string.utf16.count-range.location && Range(range,in:string) != nil
         }
         static func committed(from old:String,to new:String,proposed:Self?) -> Self? {
-            guard !old.utf8.elementsEqual(new.utf8) else { return nil }
+            guard proposed?.pasted != nil || !old.utf8.elementsEqual(new.utf8) else { return nil }
             if let proposed,proposed.valid(in:old),
                (old as NSString).replacingCharacters(in:proposed.range,with:proposed.text).utf8.elementsEqual(new.utf8) {
                 return proposed
             }
+            guard !old.utf8.elementsEqual(new.utf8) else { return nil }
             // Autocorrect, dictation and the final IME candidate can span
             // more text than UIKit's last shouldChangeTextIn callback.
             var left = old.startIndex,start = new.startIndex
@@ -709,6 +711,10 @@ struct VideoNoteSelection {
             guard editor.blocks == shown.source,draft.origins.count == editor.blocks.count,
                   edit.valid(in:shown.string),!edit.text.contains("\u{fffc}"),!edit.text.contains("\0") else { return nil }
             let text = edit.text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+            if let pasted = edit.pasted {
+                guard !pasted.isEmpty,pasted.allSatisfy({ !$0.text.isEmpty }),
+                      pasted.map(\.text).joined().utf8.elementsEqual(text.utf8) else { return nil }
+            }
             var output = editor,state = draft
             var start = edit.range.location
             var anchor:Int?
@@ -730,7 +736,8 @@ struct VideoNoteSelection {
                 // shift the source row used by its neighbours.
                 for index in ranges.keys.sorted(by:>) {
                     guard let range = ranges[index],case .text(let row) = shown.source[index],
-                          let changed = row.replacing(range,with:index == first ? text : "") else { return nil }
+                          let changed = row.replacing(range,with:index == first ? text : "",
+                                                      pasted:index == first ? edit.pasted : nil) else { return nil }
                     if changed.text.isEmpty,output.blocks.count > 1 {
                         output.blocks.remove(at:index)
                         state.removeRow(index)
@@ -746,7 +753,8 @@ struct VideoNoteSelection {
                 let host = shown.textHost(at:point)
                 if let host,case .text(let row) = shown.source[host.index] {
                     let offset = point-host.range.location
-                    guard let changed = row.replacing(NSRange(location:offset,length:0),with:text,typing:pending) else { return nil }
+                    guard let changed = row.replacing(NSRange(location:offset,length:0),with:text,typing:pending,
+                                                      pasted:edit.pasted) else { return nil }
                     output.blocks[host.index] = .text(changed)
                     anchor = host.index
                     localOffset = offset+text.utf16.count
@@ -754,7 +762,8 @@ struct VideoNoteSelection {
                     if case .text = $0 { return true }
                     return false
                 }),case .text(let row) = shown.source[index] {
-                    guard let changed = row.replacing(NSRange(location:0,length:0),with:text,typing:pending) else { return nil }
+                    guard let changed = row.replacing(NSRange(location:0,length:0),with:text,typing:pending,
+                                                      pasted:edit.pasted) else { return nil }
                     output.blocks[index] = .text(changed)
                     anchor = index
                     localOffset = text.utf16.count
@@ -764,7 +773,9 @@ struct VideoNoteSelection {
                     }) else { return nil }
                     let index = shown.parts.first(where:{ $0.range.location >= point })?.index ?? output.blocks.count
                     let run = VideoNoteText.Run(text:text,formats:pending ?? [])
-                    output.blocks.insert(.text(run.row(text,bullet:true)),at:index)
+                    var new = run.row(text,bullet:true)
+                    if let pasted = edit.pasted { new.setSegments(pasted) }
+                    output.blocks.insert(.text(new),at:index)
                     state.insertLocal(at:index,count:1)
                     anchor = index
                     localOffset = text.utf16.count
@@ -784,6 +795,95 @@ struct VideoNoteSelection {
             editor = output
             draft = state
             return .init(surface:result,cursor:cursor,protected:kept)
+        }
+    }
+}
+
+// RichTextClipboardCompatibilityTest requires the platform clipboard. Map
+// only the six styles supported by VideoNoteContentCodec. It has no anchor
+// field, so a link's destination must remain visible in the saved text.
+enum VideoNoteClipboard {
+    typealias Format = VideoNoteStyles.Format
+    struct Piece:Equatable {
+        let text:String
+        var styles:Set<Format> = []
+        var address:String? = nil
+    }
+    struct Website:Equatable {
+        let range:NSRange
+        let url:URL
+    }
+    static func web(_ input:String) -> URL? {
+        let raw = input.trimmed
+        guard !raw.isEmpty,!raw.contains("\\"),
+              raw.rangeOfCharacter(from:.whitespacesAndNewlines) == nil,
+              raw.rangeOfCharacter(from:.controlCharacters) == nil,
+              let parts = URLComponents(string:raw),let scheme = parts.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",let host = parts.host,!host.isEmpty,
+              parts.user == nil,parts.password == nil,
+              parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
+        return parts.url
+    }
+    static func websites(_ text:String) -> [Website] {
+        guard text.range(of:"http",options:.caseInsensitive) != nil,
+              let detector = try? NSDataDetector(types:NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        let body = text as NSString
+        return detector.matches(in:text,range:NSRange(location:0,length:body.length)).compactMap { item in
+            guard item.range.length > 0,let url = web(body.substring(with:item.range)) else { return nil }
+            return Website(range:item.range,url:url)
+        }
+    }
+    static func paste(_ pieces:[Piece],at range:NSRange) -> VideoNoteSelection.Edit? {
+        var segments:[VideoNoteText.Run] = []
+        var link:URL?
+        var label = ""
+        var trailingCR = false
+        func add(_ value:String,_ styles:Set<Format>) {
+            guard !value.isEmpty else { return }
+            if segments.last?.formats == styles { segments[segments.count-1].text += value }
+            else { segments.append(.init(text:value,formats:styles)) }
+        }
+        func finishLink() {
+            defer { link = nil; label = "" }
+            guard let link,web(label) != link else { return }
+            let address = link.absoluteString
+            add(label.trimmed.isEmpty ? address : " (\(address))",[])
+        }
+        for piece in pieces {
+            guard !piece.text.contains("\u{fffc}"),!piece.text.contains("\0") else { return nil }
+            var raw = piece.text
+            if trailingCR,raw.hasPrefix("\n") { raw.removeFirst() }
+            trailingCR = raw.hasSuffix("\r")
+            let text = raw.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+            let address = piece.address.flatMap(web)
+            if link != address { finishLink(); link = address }
+            if link != nil { label += text }
+            add(text,piece.styles)
+        }
+        finishLink()
+        let text = segments.map(\.text).joined()
+        guard !text.isEmpty else { return nil }
+        // A plain paste inherits the selected or pending typing style.
+        // An attributed paste includes unstyled regions between styled runs.
+        let rich = segments.contains { !$0.formats.isEmpty }
+        return .init(range:range,text:text,pasted:rich ? segments : nil)
+    }
+    struct LinkRequest {
+        let shown:VideoNoteSelection
+        let range:NSRange
+        func insertion(_ input:String,current:VideoNoteDocument) -> VideoNoteSelection.Edit? {
+            guard current.blocks == shown.source,let url = VideoNoteClipboard.web(input),
+                  VideoNoteSelection.Edit(range:range,text:"").valid(in:shown.string) else { return nil }
+            let point = NSMaxRange(range)
+            let target = NSRange(location:point,length:0)
+            guard shown.typing(at:target) != nil else { return nil }
+            let string = shown.string as NSString
+            let left = point > 0 ? string.substring(with:string.rangeOfComposedCharacterSequence(at:point-1)) : ""
+            let right = point < string.length ? string.substring(with:string.rangeOfComposedCharacterSequence(at:point)) : ""
+            let address = url.absoluteString
+            let value = range.length > 0 ? " (\(address))" :
+                (left.trimmed.isEmpty ? "" : " ") + address + (right.trimmed.isEmpty ? "" : " ")
+            return .init(range:target,text:value)
         }
     }
 }

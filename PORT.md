@@ -581,6 +581,8 @@
 
 - 竖屏翻页按真实视口和媒体控制字幕、弹幕与底部留白。热度曲线按会话、BV、CID 和 AID 暂存，最多四页、十二万个点。完整的官方曲线优先，弹幕密度重新判断权限与时长。离线和私密模式不跨页复用。
 
+- 播放页笔记对照 VideoNoteSection、VideoNoteContentCodec 与 RichTextClipboardCompatibilityTest 接入 UIKit 富文本剪贴。映射上游支持的六种样式，一次粘贴只占一次撤销。上游没有 href 字段，含标题的网页链接保留标题和可见地址，仅接无账号信息的 HTTP 和 HTTPS。高亮统一为黄色，不导入附件、图片及其余样式。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

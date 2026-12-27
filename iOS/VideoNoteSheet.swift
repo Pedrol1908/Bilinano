@@ -352,9 +352,10 @@ struct VideoNoteSheet: View {
             let rows = Dictionary(uniqueKeysWithValues:reading.rows.map { ($0.id,$0) })
             ForEach(editor.lines()) { line in
                 if line.indices.count > 1 {
-                    Text(inlineText(line,links:true))
+                    Text(webLinks(inlineText(line,links:true)))
                         .textSelection(.enabled)
                         .environment(\.openURL,OpenURLAction { url in
+                            if VideoNoteClipboard.web(url.absoluteString) != nil { return .systemAction }
                             let prefix = "#note-stamp-"
                             guard url.absoluteString.hasPrefix(prefix),
                                   let index = Int(url.absoluteString.dropFirst(prefix.count)),
@@ -365,14 +366,8 @@ struct VideoNoteSheet: View {
                         })
                 } else if let row = rows[line.id] {
                     switch row.block {
-                case .text(let value) where !value.runs.isEmpty:
-                    Text(NoteSelectionEditor.preview(value)).textSelection(.enabled)
                 case .text(let value):
-                    Text(verbatim:row.text).bold(value.bold).italic(value.italic)
-                        .underline(value.underline).strikethrough(value.strike)
-                        .foregroundStyle(value.highlight ? Color.black : Color.primary)
-                        .background(value.highlight ? Color(red:1,green:243.0/255,blue:89.0/255) : Color.clear)
-                        .textSelection(.enabled)
+                    Text(webLinks(NoteSelectionEditor.preview(value))).textSelection(.enabled)
                 case .quote:
                     Text(verbatim:row.text).foregroundStyle(.secondary).padding(.leading,10)
                         .overlay(alignment:.leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width:3) }
@@ -391,6 +386,21 @@ struct VideoNoteSheet: View {
 
     private var titleBinding: Binding<String> {
         Binding(get: { editor.title }, set: { editor.title = $0 })
+    }
+
+    private func webLinks(_ input:AttributedString) -> AttributedString {
+        var value = input
+        if value.characters.last?.isNewline == true { value.characters.removeLast() }
+        let raw = String(value.characters)
+        for hit in VideoNoteClipboard.websites(raw) {
+            guard let range = Range(hit.range,in:raw) else { continue }
+            let start = value.characters.index(value.startIndex,offsetBy:raw.distance(from:raw.startIndex,to:range.lowerBound))
+            let end = value.characters.index(start,offsetBy:raw[range].count)
+            // A custom timestamp label has its own in-app navigation.
+            guard value[start..<end].runs.allSatisfy({ $0.link == nil }) else { continue }
+            value[start..<end].link = hit.url
+        }
+        return value
     }
 
     private func inlineText(_ line:VideoNoteDocument.Line,links:Bool) -> AttributedString {
@@ -874,6 +884,9 @@ private struct NoteSelectionEditor:View {
     @State private var composing = false
     @State private var keyboard = NoteSelectionKeyboard()
     @State private var typing = VideoNoteSelection.Typing()
+    @State private var linkRequest:VideoNoteClipboard.LinkRequest?
+    @State private var showingLink = false
+    @State private var address = ""
 
     static func preview(_ row:VideoNoteText,lineStart initial:Bool = true) -> AttributedString {
         var result = AttributedString()
@@ -931,6 +944,22 @@ private struct NoteSelectionEditor:View {
         range = result.cursor
         warning = result.protected ? "已替换选中的正文，保留了引用和时间点。" : nil
         return result
+    }
+    private func requestLink(_ shown:VideoNoteSelection) {
+        guard active(),!composing,shown.source == editor.blocks else { return }
+        linkRequest = .init(shown:shown,range:range)
+        address = ""
+        keyboard.finish()
+        showingLink = true
+    }
+    private func insertLink() {
+        defer { linkRequest = nil; address = "" }
+        guard active(),!composing,let request = linkRequest else { return }
+        guard let edit = request.insertion(address,current:editor) else {
+            warning = "请输入完整的网页地址，并将光标放在可编辑的正文中。"
+            return
+        }
+        _ = replace(edit,request.shown)
     }
     private func format(_ style:VideoNoteStyles.Format,in shown:VideoNoteSelection) {
         guard active(),!composing,shown.source == editor.blocks else { return }
@@ -1049,6 +1078,12 @@ private struct NoteSelectionEditor:View {
                             .accessibilityValue(selected ? "已启用" : "未全部启用")
                             .accessibilityIdentifier("note-range-"+format.icon)
                         }
+                        Button { requestLink(shown) } label: {
+                            Image(systemName:"link").frame(width:44,height:44)
+                        }
+                        .disabled(composing || enabled == nil)
+                        .accessibilityLabel("插入网页链接")
+                        .accessibilityIdentifier("note-range-web-link")
                     }
                 }.padding(.horizontal)
                 Text(range.length == 0 ? "先选格式再输入，或长按选中文字后改格式。" : "跨段替换保留引用和时间点。")
@@ -1056,6 +1091,14 @@ private struct NoteSelectionEditor:View {
                     .padding(.horizontal).padding(.bottom,8)
             }
             .navigationTitle("连续编辑").navigationBarTitleDisplayMode(.inline)
+            .alert("插入网页链接",isPresented:$showingLink) {
+                TextField("https://",text:$address).keyboardType(.URL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("取消",role:.cancel) { linkRequest = nil; address = "" }
+                Button("插入") { insertLink() }.disabled(VideoNoteClipboard.web(address) == nil)
+            } message: {
+                Text("网址将写在光标处或所选文字之后，可在笔记预览中点开。")
+            }
             .toolbar {
                 ToolbarItemGroup(placement:.topBarLeading) {
                     Button("撤销",systemImage:"arrow.uturn.backward") { restore(redo:false) }
@@ -1082,10 +1125,11 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     let active:() -> Bool
     let commit:(VideoNoteSelection.Edit,VideoNoteSelection) -> VideoNoteSelection.Replacement?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @MainActor final class Coordinator:NSObject,UITextViewDelegate {
+    @MainActor final class Coordinator:NSObject,UITextViewDelegate,UITextPasteDelegate {
         var owner:NoteSelectionSurface
         var surface:VideoNoteSelection
         var proposed:VideoNoteSelection.Edit?
+        private var paste:(source:[VideoNoteBlock],edit:VideoNoteSelection.Edit)?
         var rendering = false
         var blocks:[VideoNoteBlock]?
         var size:DynamicTypeSize?
@@ -1093,9 +1137,45 @@ private struct NoteSelectionSurface:UIViewRepresentable {
             self.owner = owner
             surface = owner.shown
         }
+        // UIKit resolves pasteboard providers and performs the user's
+        // native paste. A paste may arrive asynchronously. Never apply its
+        // runs to a later document, selection or unrelated IME change.
+        func textPasteConfigurationSupporting(_ target:any UITextPasteConfigurationSupporting,
+                combineItemAttributedStrings items:[NSAttributedString],for textRange:UITextRange) -> NSAttributedString {
+            paste = nil
+            guard let view = target as? UITextView,view === owner.keyboard.view,owner.active(),
+                  view.markedTextRange == nil,!rendering else { return NSAttributedString(string:"\u{fffc}") }
+            let first = view.offset(from:view.beginningOfDocument,to:textRange.start)
+            let last = view.offset(from:view.beginningOfDocument,to:textRange.end)
+            guard first >= 0,last >= first,last <= surface.string.utf16.count else {
+                return NSAttributedString(string:"\u{fffc}")
+            }
+            let range = NSRange(location:first,length:last-first)
+            var pieces:[VideoNoteClipboard.Piece] = []
+            for item in items where item.length > 0 {
+                if let prior = pieces.last,!prior.text.hasSuffix("\n"),!item.string.hasPrefix("\n") {
+                    pieces.append(.init(text:"\n"))
+                }
+                pieces.append(contentsOf:NoteSelectionSurface.pieces(item))
+            }
+            guard let edit = VideoNoteClipboard.paste(pieces,at:range) else {
+                // The model refuses the object replacement character. Do
+                // not turn an unsupported attachment paste into a deletion.
+                return NSAttributedString(string:"\u{fffc}")
+            }
+            paste = (surface.source,edit)
+            // Only model-owned attributes are redrawn after the native
+            // transaction. No pasted attachment, script or hidden link is
+            // retained in the view, draft, cloud document or undo stack.
+            return NSAttributedString(string:edit.text)
+        }
         func textView(_ textView:UITextView,shouldChangeTextIn range:NSRange,replacementText text:String) -> Bool {
             guard !rendering,owner.active() else { return false }
-            proposed = .init(range:range,text:text)
+            if let paste,paste.source == surface.source,paste.edit.range == range,
+               paste.edit.text.utf8.elementsEqual(text.utf8) {
+                proposed = paste.edit
+            } else { proposed = .init(range:range,text:text) }
+            paste = nil
             return true
         }
         private func pending(_ view:UITextView) -> Bool {
@@ -1105,15 +1185,23 @@ private struct NoteSelectionSurface:UIViewRepresentable {
         }
         func textViewDidChange(_ textView:UITextView) {
             guard !rendering,!pending(textView) else { return }
-            defer { proposed = nil }
+            defer { proposed = nil; paste = nil }
+            let candidate = paste.flatMap { $0.source == surface.source ? $0.edit : nil } ?? proposed
             guard let edit = VideoNoteSelection.Edit.committed(from:surface.string,to:textView.textStorage.string,
-                                                                proposed:proposed) else { return }
+                                                                proposed:candidate) else {
+                if candidate?.pasted != nil {
+                    blocks = nil
+                    present(textView,selection:owner.selection)
+                }
+                return
+            }
             if let applied = owner.commit(edit,surface) {
                 surface = applied.surface
                 present(textView,selection:applied.cursor)
             } else {
                 // A protected marker or stale account never gets written
                 // back as user text, even during paste or autocorrection.
+                blocks = nil
                 present(textView,selection:owner.selection)
             }
         }
@@ -1174,7 +1262,7 @@ private struct NoteSelectionSurface:UIViewRepresentable {
         view.isSelectable = true
         // Use UIKit's own copy, cut and paste menu. Do not fetch the system
         // pasteboard in advance or import arbitrary attachment attributes.
-        view.allowsEditingTextAttributes = false
+        view.allowsEditingTextAttributes = true
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
@@ -1183,6 +1271,7 @@ private struct NoteSelectionSurface:UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.backgroundColor = .clear
         view.delegate = context.coordinator
+        view.pasteDelegate = context.coordinator
         view.textContainerInset = .init(top:12,left:12,bottom:16,right:12)
         view.adjustsFontForContentSizeCategory = true
         keyboard.view = view
@@ -1197,7 +1286,46 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     }
     static func dismantleUIView(_ view:UITextView,coordinator:Coordinator) {
         if coordinator.owner.keyboard.view === view { coordinator.owner.keyboard.view = nil }
+        view.pasteDelegate = nil
         view.delegate = nil
+    }
+    private static func pieces(_ value:NSAttributedString) -> [VideoNoteClipboard.Piece] {
+        var result:[VideoNoteClipboard.Piece] = []
+        let text = value.string as NSString
+        var index = 0
+        while index < value.length {
+            var effective = NSRange(location:0,length:0)
+            let fields = value.attributes(at:index,effectiveRange:&effective)
+            // Attribute runs can end inside an emoji, ZWJ sequence or a
+            // combining accent. Consume the complete grapheme just once.
+            let last = min(value.length,max(index+1,NSMaxRange(effective)))
+            let end = NSMaxRange(text.rangeOfComposedCharacterSequence(at:last-1))
+            let part = text.substring(with:NSRange(location:index,length:end-index))
+            var flags = Set<VideoNoteStyles.Format>()
+            if let font = fields[.font] as? UIFont {
+                let traits = font.fontDescriptor.symbolicTraits
+                if traits.contains(.traitBold) { flags.insert(.bold) }
+                if traits.contains(.traitItalic) { flags.insert(.italic) }
+            }
+            if let underline = fields[.underlineStyle] as? NSNumber,underline.intValue != 0 { flags.insert(.underline) }
+            if let strike = fields[.strikethroughStyle] as? NSNumber,strike.intValue != 0 { flags.insert(.strike) }
+            if let background = fields[.backgroundColor] as? UIColor,background.cgColor.alpha > 0.01 {
+                flags.insert(.highlight)
+            }
+            if let paragraph = fields[.paragraphStyle] as? NSParagraphStyle {
+                let bullet = paragraph.textLists.contains { list in
+                    let symbol = String(describing:list.markerFormat).lowercased()
+                    return symbol.contains("disc") || symbol.contains("circle") || symbol.contains("square")
+                }
+                if bullet || (paragraph.firstLineHeadIndent == 18 && paragraph.headIndent == 18) {
+                    flags.insert(.list)
+                }
+            }
+            let url = (fields[.link] as? URL)?.absoluteString ?? (fields[.link] as? String)
+            result.append(.init(text:part,styles:flags,address:url))
+            index = end
+        }
+        return result
     }
     private static func rendered(_ shown:VideoNoteSelection) -> NSAttributedString {
         let base = UIFont.preferredFont(forTextStyle:.body)
