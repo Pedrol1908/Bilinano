@@ -484,6 +484,8 @@ ports["AdaptiveVideoPolicy.swift Transport.swift"] = "VideoPlaybackViewModel Ada
 ports["SystemPicture.swift ChapterControls.swift MiniPlayerPolicy.swift Transport.swift"] = "MainActivity MiniPlayerManager PlayerPipEntryAction"
 ports["ChapterControls.swift FullscreenTools.swift NativePlaybackPanel.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift"] = "DanmakuManager DanmakuClickPolicy HotDanmakuPolicy DanmakuContextMenu VideoDetailOverlayHost BasDanmakuOverlay VideoPlayerSectionHosts"
 ports["ShortVideo.swift PortraitChrome.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitPageSupplement PortraitMainPlayerSyncPolicy PortraitPagerSwitchPolicy"
+ports["Social.swift Discussion.swift"] = "SentCommentReplyStore VideoCommentViewModel VideoCommentPagePreparation ReplyPreviewReactionViewModel"
+ports["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift"] = "ContentFilterHistory ContentFilterRules GoodsReplyFilter AiReplyFilter RepeatedReplyDetector CommentContentProjection ReplyPreviewState ContentFilterHistoryScreen CommentSearchSheet CommentSearchLoader TabletVideoLayout"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -491,6 +493,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift": ["AiReplyFilterTest", "RepeatedReplyDetectorTest", "GoodsReplyFilterTest", "TabletVideoLayoutPolicyTest", "CommentSearchLoaderTest"],
+    "Social.swift Discussion.swift": ["VideoCommentViewModelTest", "VideoCommentThreadRecoveryTest"],
     "ShortVideo.swift PortraitChrome.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitPageSupplementUiTest", "PortraitVideoPagerPolicyTest"],
     "ChapterControls.swift FullscreenTools.swift NativePlaybackPanel.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": ["DanmakuClickCaptureTest", "DanmakuClickPolicyTest", "HotDanmakuPolicyTest", "DanmakuContextMenuPolicyTest"],
     "SystemPicture.swift ChapterControls.swift MiniPlayerPolicy.swift Transport.swift": ["PlayerPipEntryActionTest", "MainActivityPipRenderPolicyTest", "VideoDetailPipPlayerLayerPolicyTest"],
@@ -749,6 +753,9 @@ mapping["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSetti
 mapping["VideoBookmarkPolicy.swift VideoBookmarkStore.swift VideoBookmarkSyncPolicy.swift VideoBookmarkSync.swift VideoBookmarkSheet.swift PlaybackUI.swift PluginSettings.swift BpxImageRow.swift"].append("plugins/bpx-cookbook/video-bookmarks.bpx.js")
 mapping["BpxLocalTrackSettings.swift BpxLifecycleHost.swift BpxLocalTrackPolicy.swift BpxRowMenu.swift BpxMenuPolicy.swift"].append("plugins/bpx-cookbook/menu-notes.bpx.js")
 mapping["BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift PluginSettings.swift"].append("plugins/bpx-cookbook/comment-formatter.bpx.js")
+comment_preferences = "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferences.kt"
+original(comment_preferences)
+mapping["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift"].append(comment_preferences)
 import import_anime4k
 if import_anime4k.PIN != SHA:
     raise ValueError("Update the Anime4K generator pin for this upstream revision")

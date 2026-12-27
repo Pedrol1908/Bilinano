@@ -1,7 +1,73 @@
 // GPL-3.0 · CommentBlockPreference, local-only rule editor
 import SwiftUI
 
+// AiReplyFilterPreference. Edit a delta so another window's changes survive.
+private struct CommentAIAllowlist:View {
+    let scope:HistoryScope
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(LocalCommentRules.storage) private var stored = Data()
+    @State private var original:Set<Int>?
+    @State private var draft = ""
+    @State private var message:String?
+    private var available:Bool {
+        !privateMode && phase == .active && CommentHitHistory.allowed(scope,library:library)
+    }
+    private func discard() {
+        draft = ""
+        original = nil
+        dismiss()
+    }
+    private func save() {
+        guard available,let original,let desired = CommentProjectionPolicy.Options.parseAllowed(draft) else { return }
+        var value = LocalCommentRules.read(stored)
+        value.detection.editAllowed(from:original,to:desired)
+        do {
+            stored = try JSONEncoder().encode(value)
+            discard()
+        } catch { message = "排除设置未保存" }
+    }
+    var body:some View {
+        let valid = CommentProjectionPolicy.Options.parseAllowed(draft) != nil
+        Form {
+            if available {
+                Section {
+                    TextEditor(text:$draft).frame(minHeight:144)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel("每行一个排除 UID").privacySensitive()
+                    if !valid { Text("请在每行填写一个有效的正整数 UID。").foregroundStyle(.red) }
+                } header: {
+                    Text("不作 AI 识别的 UID")
+                } footer: {
+                    Text("每行一个 UID，留空可移除原列表。新增排除会取消对该 UID 的手动 AI 标记，不影响本地屏蔽和重复长评规则。")
+                }
+            }
+        }
+        .navigationTitle("编辑 AI 排除名单")
+        .toolbar {
+            ToolbarItem(placement:.confirmationAction) {
+                Button("保存") { save() }.disabled(!available || !valid || original == nil)
+            }
+        }
+        .onChange(of:available,initial:true) {
+            guard available,original == nil else { return }
+            let existing = LocalCommentRules.read(stored).detection.allowed
+            original = existing
+            draft = existing.sorted().map { String($0) }.joined(separator:"\n")
+        }
+        .onChange(of:library.historyScope) { if scope != library.historyScope { discard() } }
+        .onChange(of:privateMode) { if privateMode { discard() } }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { discard() } }
+        .problem($message)
+    }
+}
+
 struct CommentBlockSettings: View {
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
     @AppStorage("subReplyThreadedEnabled") private var replyTree = false
     @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
@@ -25,14 +91,16 @@ struct CommentBlockSettings: View {
             commit(result)
         })
     }
-    private func authorList(_ title:String,_ authors:Set<Int>) -> some View {
+    private func authorList(_ title:String,_ authors:Set<Int>,scope:HistoryScope,allowed:Bool) -> some View {
         DisclosureGroup(title + " · \(authors.count)") {
             ForEach(authors.sorted(),id:\.self) { mid in
                 HStack {
                     Text(verbatim:"UID \(mid)").textSelection(.enabled)
                     Spacer()
                     Button("移除") {
+                        guard !privateMode,phase == .active,CommentHitHistory.allowed(scope,library:library) else { return }
                         var next = rules
+                        guard (allowed ? next.detection.allowed.contains(mid) : next.detection.confirmed.contains(mid)) else { return }
                         next.detection.set(.reset,for:mid)
                         commit(next)
                     }.buttonStyle(.borderless)
@@ -41,6 +109,8 @@ struct CommentBlockSettings: View {
         }
     }
     @ViewBuilder private func detectionSettings(_ options:CommentProjectionPolicy.Options) -> some View {
+        let scope = library.historyScope
+        let available = phase == .active && !privateMode && CommentHitHistory.allowed(scope,library:library)
         Section {
             Toggle("识别疑似 AI 评论",isOn:setting(\.detection.ai))
             if options.ai {
@@ -48,8 +118,16 @@ struct CommentBlockSettings: View {
                     Text("折叠").tag(false)
                     Text("隐藏").tag(true)
                 }
-                if !options.allowed.isEmpty { authorList("不作 AI 识别",options.allowed) }
-                if !options.confirmed.isEmpty { authorList("手动标记",options.confirmed) }
+            }
+            if available {
+                NavigationLink("编辑 AI 排除名单") { CommentAIAllowlist(scope:scope) }
+                    .accessibilityIdentifier("comment-ai-allowlist")
+                if !options.allowed.isEmpty {
+                    authorList("不作 AI 识别",options.allowed,scope:scope,allowed:true)
+                }
+                if !options.confirmed.isEmpty {
+                    authorList("手动标记",options.confirmed,scope:scope,allowed:false)
+                }
             }
         } header: {
             Text("视频评论识别")
@@ -65,6 +143,13 @@ struct CommentBlockSettings: View {
             }))
         } footer: {
             Text("同一视频中，15 分钟内至少 3 位作者发布相同或高度相似的长评时折叠。两种识别都只处理已加载的评论，跳过当前账号和视频 UP 主。")
+        }
+        Section {
+            NavigationLink("评论命中记录") { CommentHitList(scope:scope) }
+                .disabled(!available)
+                .accessibilityIdentifier("comment-filter-history")
+        } footer: {
+            Text("仅保留当前会话最近 100 条，退出账号、切换账号、进入无痕或隐私锁定时清除。无痕期间不记录。")
         }
     }
     var body: some View {

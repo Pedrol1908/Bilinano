@@ -3642,5 +3642,32 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitPageSupplementUiTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt"
+  ],
+  "Social.swift Discussion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/SentCommentReplyStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentPagePreparation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/ReplyPreviewReactionViewModel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModelTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
+  ],
+  "CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/GoodsReplyFilter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchLoader.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSearchSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentContentProjection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/AiReplyFilter.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/RepeatedReplyDetector.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterHistory.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/ContentFilterHistoryScreen.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/AiReplyFilterTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/RepeatedReplyDetectorTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/GoodsReplyFilterTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchLoaderTest.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferences.kt"
   ]
 }

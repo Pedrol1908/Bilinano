@@ -212,6 +212,11 @@ struct LocalCommentFilter {
     func blocks(_ row:CommentContent,root:Bool = false) -> Bool {
         if rules.blockGoods && !root && row.goods { return true }
         if projection?.decision(row,root:root) == .hidden { return true }
+        return blocksLocally(row)
+    }
+    // ReplyContentFilter records a local rule before a goods or detector hit.
+    // Keep one matcher for both the displayed row and the history reason.
+    func blocksLocally(_ row:CommentContent) -> Bool {
         guard rules.enabled else { return false }
         if authors.contains(row.mid) { return true }
         if !exact.isEmpty || !names.isEmpty {

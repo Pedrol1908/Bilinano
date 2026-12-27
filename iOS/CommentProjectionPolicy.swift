@@ -2,6 +2,131 @@
 // RepeatedReplyDetector and ContentFilterRules. Local display decisions only.
 import Foundation
 
+// ContentFilterHistory, ContentFilterHit and ReplyContentFilter.record.
+// One in-memory comment category shared by the current account session.
+// Keep the original plain text, never a full reply, attachment or signature.
+enum CommentHitPolicy {
+    enum Reason:Equatable,Sendable {
+        case local,goods,ai,repeated
+        var title:String {
+            switch self {
+            case .local:return "本地评论屏蔽规则"
+            case .goods:return "带货评论"
+            case .ai:return "疑似 AI 评论"
+            case .repeated:return "疑似重复评论"
+            }
+        }
+    }
+    struct Hit:Identifiable,Equatable,Sendable {
+        let id:String
+        let text,author:String
+        let mid:Int
+        let reason:Reason
+    }
+    struct Visit:Equatable,Sendable {
+        let index:Int
+        var previewOf:Int? = nil
+        var threadRoot = false
+    }
+    static let limit = 100
+    struct Ticket:Equatable,Sendable {
+        let scope:HistoryScope
+        let generation:UUID
+    }
+    struct Recent:Sendable {
+        private(set) var rows:[Hit] = []
+        private var owner:Ticket?
+        func ticket(_ scope:HistoryScope) -> Ticket? {
+            owner?.scope == scope ? owner : nil
+        }
+        mutating func begin(_ scope:HistoryScope) -> Ticket {
+            if let current = ticket(scope) { return current }
+            let next = Ticket(scope:scope,generation:UUID())
+            rows.removeAll()
+            owner = next
+            return next
+        }
+        mutating func record(_ incoming:[Hit],for request:Ticket) {
+            guard owner == request else { return }
+            for hit in incoming {
+                if let old = rows.firstIndex(where:{ $0.id == hit.id }) {
+                    // Redrawing an unchanged reply must not make it recent.
+                    guard rows[old] != hit else { continue }
+                    rows.remove(at:old)
+                }
+                rows.insert(hit,at:0)
+                if rows.count > CommentHitPolicy.limit { rows.removeLast() }
+            }
+        }
+        mutating func remove(_ hit:Hit,for request:Ticket) {
+            guard request == owner,let index = rows.firstIndex(of:hit) else { return }
+            // A projection begun before an explicit removal must not restore it.
+            owner = Ticket(scope:request.scope,generation:UUID())
+            rows.remove(at:index)
+        }
+        mutating func clear(_ request:Ticket) {
+            if owner == request { self = .init() }
+        }
+    }
+    private static func belongs(_ row:CommentContent,to object:Int) -> Bool {
+        object > 0 && !row.invisible && (Int(row.replyID) ?? 0) > 0 &&
+            (row.replyType == 0 || row.replyType == 1) &&
+            (row.objectID.isEmpty || row.objectID == "0" || Int(row.objectID) == object)
+    }
+    // A search result can be folded solely because of its parent. Attribute
+    // that label to the actual root, never to an unrelated matching reply.
+    // Only call for a rendered excerpt, not the detector's evidence pool.
+    static func excerpt(_ row:CommentContent,parent:CommentContent?,object:Int,
+                        filter:LocalCommentFilter) -> Hit? {
+        guard let result = filter.projection,belongs(row,to:object),!filter.blocks(row) else { return nil }
+        if let parent {
+            guard belongs(parent,to:object),!filter.blocks(parent),
+                  row.rootID.isEmpty || row.rootID == parent.replyID else { return nil }
+        }
+        let source:CommentContent
+        if result.decision(row).label != nil { source = row }
+        else if let parent,result.decision(parent).label != nil { source = parent }
+        else { return nil }
+        guard let id = Int(source.replyID) else { return nil }
+        return Hit(id:String(id),text:source.body,author:source.name,mid:source.author,
+                   reason:result.matchesAI(source) ? .ai : .repeated)
+    }
+    static func hits(_ rows:[CommentContent],visits:[Visit],object:Int,rules:LocalCommentRules,
+                     result:CommentProjectionPolicy.Result) -> [Hit] {
+        guard object > 0 else { return [] }
+        let filter = LocalCommentFilter(rules)
+        var output = [Hit]()
+        var suppressed = Set<Int>()
+        for visit in visits {
+            if Task.isCancelled { return [] }
+            guard rows.indices.contains(visit.index) else { continue }
+            if let parent = visit.previewOf,suppressed.contains(parent) { continue }
+            let row = rows[visit.index]
+            guard belongs(row,to:object),let id = Int(row.replyID) else {
+                suppressed.insert(visit.index)
+                continue
+            }
+            let reason:Reason
+            if filter.blocksLocally(row) {
+                reason = .local
+                suppressed.insert(visit.index)
+            } else if rules.blockGoods,!visit.threadRoot,row.goods {
+                reason = .goods
+                suppressed.insert(visit.index)
+            } else if result.matchesAI(row) {
+                // A hidden AI root is still recorded even though the sheet
+                // keeps it as context. A simultaneous repeat gets one reason.
+                reason = .ai
+                if result.options.hide && !visit.threadRoot { suppressed.insert(visit.index) }
+            } else if result.decision(row,root:visit.threadRoot) == .repeated {
+                reason = .repeated
+            } else { continue }
+            output.append(Hit(id:String(id),text:row.body,author:row.name,mid:row.author,reason:reason))
+        }
+        return output
+    }
+}
+
 enum CommentProjectionPolicy {
     struct Options:Codable,Equatable,Sendable {
         var ai = true
@@ -19,6 +144,24 @@ enum CommentProjectionPolicy {
             confirmed.remove(author)
             if action == .allow { allowed.insert(author) }
             if action == .confirm { confirmed.insert(author) }
+        }
+        // ContentFilterRules.updateAiReplyAllowlist changes only what the
+        // user edited. Do not overwrite marks added from a different window.
+        static func parseAllowed(_ input:String) -> Set<Int>? {
+            var output = Set<Int>()
+            for line in input.split(whereSeparator:{ $0.isNewline }) {
+                let value = String(line).trimmed
+                if value.isEmpty { continue }
+                guard let mid = Int(value),mid > 0 else { return nil }
+                output.insert(mid)
+            }
+            return output
+        }
+        mutating func editAllowed(from original:Set<Int>,to desired:Set<Int>) {
+            let additions = desired.subtracting(original).filter { $0 > 0 }
+            allowed.subtract(original.subtracting(desired))
+            allowed.formUnion(additions)
+            confirmed.subtract(additions)
         }
     }
 
@@ -40,11 +183,14 @@ enum CommentProjectionPolicy {
         var authors = Set<Int>()
         var repeated = Set<String>()
 
-        func decision(_ row:CommentContent,root:Bool = false) -> Decision {
+        func matchesAI(_ row:CommentContent) -> Bool {
             let mid = row.author
-            guard mid > 0,!exempt.contains(mid) else { return .visible }
-            let ai = options.ai && !options.allowed.contains(mid) &&
+            return mid > 0 && !exempt.contains(mid) && options.ai && !options.allowed.contains(mid) &&
                 (options.confirmed.contains(mid) || authors.contains(mid))
+        }
+        func decision(_ row:CommentContent,root:Bool = false) -> Decision {
+            guard row.author > 0,!exempt.contains(row.author) else { return .visible }
+            let ai = matchesAI(row)
             let copy = options.scansRepeated && repeated.contains(row.replyID)
             // A reply sheet still needs its original context in hide mode.
             if ai && options.hide && !root { return .hidden }
@@ -61,6 +207,10 @@ enum CommentProjectionPolicy {
         func project(_ rows:[CommentContent],options:Options,creator:Int,viewer:Int,session:UUID) -> Result {
             if scope != session { cache.removeAll(); scope = session }
             return CommentProjectionPolicy.analyze(rows,options:options,creator:creator,viewer:viewer,cache:&cache)
+        }
+        func hits(_ rows:[CommentContent],visits:[CommentHitPolicy.Visit],object:Int,
+                  rules:LocalCommentRules,result:Result) -> [CommentHitPolicy.Hit] {
+            CommentHitPolicy.hits(rows,visits:visits,object:object,rules:rules,result:result)
         }
     }
 

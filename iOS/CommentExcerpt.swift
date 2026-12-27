@@ -6,8 +6,14 @@ struct CommentExcerpt<Content:View>:View {
     let row:Remark
     let parent:Remark?
     let filter:LocalCommentFilter
+    let subject:Subject
+    let scope:HistoryScope
+    let recordable:Bool
     let current:() -> Bool
     @ViewBuilder let content:() -> Content
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
     private struct Disclosure:Equatable {
         let row:CommentContent
         let parent:CommentContent?
@@ -15,6 +21,21 @@ struct CommentExcerpt<Content:View>:View {
         let options:CommentProjectionPolicy.Options
     }
     @State private var revealed:Disclosure?
+    @State private var visible = false
+
+    // The search loader can retrieve hundreds of pages without showing a
+    // single result. Never record at publication, prefetch or List creation.
+    private var visibleHit:CommentHitPolicy.Hit? {
+        guard visible,recordable,!privateMode,phase == .active,current(),
+              subject.type == 1,let object = Int(subject.id),
+              CommentHitHistory.allowed(scope,library:library) else { return nil }
+        return CommentHitPolicy.excerpt(row.content,parent:parent?.content,object:object,filter:filter)
+    }
+    private func record(_ hit:CommentHitPolicy.Hit?) {
+        let history = CommentHitHistory.shared
+        guard let hit,visibleHit == hit,let ticket = history.begin(scope,library:library) else { return }
+        history.publish([hit],for:ticket,library:library)
+    }
 
     private var disclosure:Disclosure? {
         guard let projection = filter.projection else { return nil }
@@ -41,6 +62,9 @@ struct CommentExcerpt<Content:View>:View {
                     .accessibilityIdentifier("comment-excerpt-fold-"+row.id)
                     if expanded { content() }
                 }
+                .onScrollVisibilityChange(threshold:0.1) { visible = $0 }
+                .onChange(of:visibleHit,initial:true) { _,hit in record(hit) }
+                .onDisappear { visible = false }
             } else { content() }
         }
     }
@@ -55,6 +79,8 @@ struct TabletCommentPreview<Heading:View>:View {
     @ViewBuilder let heading:() -> Heading
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var privateIDs = Set<String>()
     @State private var worker = CommentProjectionPolicy.Worker()
 
     private struct Input:Equatable {
@@ -63,6 +89,7 @@ struct TabletCommentPreview<Heading:View>:View {
         let viewer,creator:Int
         let rules:Data
         let rows:[CommentContent]
+        let privacy:Bool
     }
     private struct Published {
         let input:Input
@@ -78,7 +105,7 @@ struct TabletCommentPreview<Heading:View>:View {
             for child in item.previews { rows.append(child.content.enclosing(item.id)) }
         }
         return Input(page:ObjectIdentifier(page),scope:page.session,viewer:library.account?.id ?? 0,
-                     creator:creator,rules:rules,rows:rows)
+                     creator:creator,rules:rules,rows:rows,privacy:privateMode)
     }
     private func update(_ request:Input?) async {
         guard !Task.isCancelled else { return }
@@ -88,6 +115,7 @@ struct TabletCommentPreview<Heading:View>:View {
             return
         }
         guard request != published?.input else { return }
+        if request.privacy { privateIDs.formUnion(request.rows.map(\.replyID)) }
         var filter = LocalCommentFilter(LocalCommentRules.read(request.rules))
         let options = filter.rules.detection
         if options.active {
@@ -108,7 +136,9 @@ struct TabletCommentPreview<Heading:View>:View {
                 if !rows.isEmpty {
                     heading()
                     ForEach(rows) { row in
-                        CommentExcerpt(row:row,parent:nil,filter:filter,current:{ input == request }) {
+                        CommentExcerpt(row:row,parent:nil,filter:filter,subject:page.subject,scope:request.scope,
+                                       recordable:!request.privacy && !privateIDs.contains(row.id),
+                                       current:{ input == request }) {
                             Button {
                                 if input == request { open() }
                             } label: {

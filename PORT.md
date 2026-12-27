@@ -335,6 +335,10 @@
 
 - 按 PortraitVideoPager、PortraitPageSupplement 和 PortraitMainPlayerSyncPolicy 区分滑动经过的页面与停稳页面。列表变化后丢弃旧几何，页面借用与归还进度按播放实例、分 P 和账号隔离。字幕与章节只交给对应的停稳页，取消不写成加载失败。尚未实测旋转、翻页及字幕网络请求。
 
+- 按 SentCommentReplyStore、VideoCommentViewModel、VideoCommentPagePreparation 和 ReplyPreviewReactionViewModel 合并当前视频评论页已确认的发送、删除与赞踩。首屏刷新、补查、楼中楼与对话不应用旧数据撤销同一页已确认的操作，游标保持服务端语义。未接跨页面销毁后的全局写入缓存。
+
+- 按 ContentFilterHistory、ContentFilterRules 和 CommentContentProjection 接入评论命中历史。主楼、子楼、对话、可见搜索和紧凑预览中的过滤原因可在评论设置查看。上限 100 条，内存警告、切换账号、锁定与无痕切换时清空。排除 UID 只跳过 AI 识别。没有引入外部检测服务，未使用真实账号执行任何写入。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

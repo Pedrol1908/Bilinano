@@ -44,6 +44,10 @@ extension Subject {
 struct CommentPreview:Identifiable,Sendable {
     let id:String
     let content:CommentContent
+    init(confirmed row:Remark) {
+        id = row.id
+        content = row.content
+    }
     init?(_ raw:Wire,index:Int? = nil) {
         let value = raw.first("rpid_str","rpid")
         if !value.isEmpty,value != "0" { id = value }
@@ -82,7 +86,7 @@ struct Remark: Identifiable {
     let translationAvailable:Bool
     let createdAt:Int
     let charged:Bool
-    let searchChildren:[Remark]
+    var searchChildren:[Remark]
     let mid:Int
     var replies:Int
     let pictures: [String]
@@ -132,6 +136,128 @@ struct Remark: Identifiable {
         content = CommentContent(raw)
         let selected = raw["replies"].list.enumerated().compactMap { CommentPreview($0.element,index:$0.offset) }
         previews = CommentPreview.merge(selected,with:[],excluding:id,limit:10)
+    }
+}
+// SentCommentReplyStore and VideoCommentReactions. These are confirmed
+// writes for one live video page and its sheets, never a second remote
+// cursor. A late page can add metadata but cannot reverse those writes.
+struct CommentWritePolicy {
+    let subject:Subject
+    let scope:HistoryScope
+    private struct Thread {
+        var sent:[Remark] = []
+        var count = 0
+        var revision:UInt = 0
+    }
+    private struct Reaction {
+        let liked,disliked:Bool
+        let likes:Int
+    }
+    enum Change {
+        case sent(Remark,known:Bool)
+        case removed(String)
+        case reaction(Remark)
+    }
+    private var roots:[Remark] = []
+    private var threads:[String:Thread] = [:]
+    private var removed = Set<String>()
+    private var actions:[String:Reaction] = [:]
+    private(set) var revision:UInt = 0
+    var hasWrites:Bool { revision != 0 || !actions.isEmpty }
+    init(subject:Subject,scope:HistoryScope) {
+        self.subject = subject
+        self.scope = scope
+    }
+    func matches(_ subject:Subject,_ scope:HistoryScope) -> Bool {
+        self.subject == subject && self.scope == scope
+    }
+    func deleted(_ id:String) -> Bool { removed.contains(id) }
+    // nil means a duplicate deletion or a result for an already deleted
+    // target. An acknowledged row may still need storing for another sort.
+    mutating func record(_ change:Change,under parent:Remark?) -> Int? {
+        if let parent,deleted(parent.id) { return nil }
+        let delta:Int
+        switch change {
+        case .reaction(let row):
+            guard !deleted(row.id) else { return nil }
+            actions[row.id] = Reaction(liked:row.liked,disliked:row.disliked,likes:max(0,row.likes))
+            return 0
+        case .sent(let row,let known):
+            guard !deleted(row.id),row.id != parent?.id else { return nil }
+            if let parent {
+                var entry = threads[parent.id] ?? Thread()
+                guard !entry.sent.contains(where:{ $0.id == row.id }) else { return 0 }
+                entry.sent.append(row)
+                threads[parent.id] = entry
+                delta = known || parent.previews.contains(where:{ $0.id == row.id }) ? 0 : 1
+            } else {
+                guard !roots.contains(where:{ $0.id == row.id }) else { return 0 }
+                roots.append(row)
+                delta = known ? 0 : 1
+            }
+        case .removed(let id):
+            guard id != parent?.id,removed.insert(id).inserted else { return nil }
+            actions[id] = nil
+            if let parent { threads[parent.id]?.sent.removeAll { $0.id == id } }
+            else {
+                threads[id] = nil
+                roots.removeAll { $0.id == id }
+            }
+            delta = -1
+        }
+        revision &+= 1
+        if let parent {
+            var entry = threads[parent.id] ?? Thread()
+            let before = max(entry.count,parent.replies,parent.previews.count)
+            entry.count = delta > 0 ? min(Int.max-1,before)+1 : max(0,before+delta)
+            entry.revision = revision
+            threads[parent.id] = entry
+        }
+        return delta
+    }
+    func reaction(_ original:Remark) -> Remark {
+        guard let action = actions[original.id] else { return original }
+        var item = original
+        item.liked = action.liked
+        item.disliked = action.disliked
+        item.likes = action.likes
+        return item
+    }
+    func supplements(_ rows:[CommentPreview],for root:String) -> [CommentPreview] {
+        guard !deleted(root) else { return [] }
+        return rows.filter { $0.id != root && !deleted($0.id) }
+    }
+    func replies(_ remote:[Remark],root:String,includeSends:Bool) -> [Remark] {
+        guard !deleted(root) else { return [] }
+        // Dialog pages are a strict subset of a floor. Do not inject the
+        // rest of that floor into an anchor-specific conversation.
+        let local = includeSends ? threads[root]?.sent ?? [] : []
+        var seen = Set<String>()
+        return (remote + local).compactMap { row in
+            guard !deleted(row.id),seen.insert(row.id).inserted else { return nil }
+            return reaction(row)
+        }
+    }
+    func main(_ remote:[Remark],includeSends:Bool,started:UInt) -> [Remark] {
+        guard hasWrites else { return remote }
+        let ids = Set(remote.map(\.id))
+        let pending = includeSends ? roots.reversed().filter { !ids.contains($0.id) } : []
+        return (pending + remote).compactMap { row in
+            guard !deleted(row.id) else { return nil }
+            var item = reaction(row)
+            item.searchChildren = item.searchChildren.filter { !deleted($0.id) }.map { reaction($0) }
+            guard let thread = threads[item.id] else { return item }
+            // Newest local sends lead the compact preview. Detail pages
+            // independently append their local copies in send order.
+            let sent = thread.sent.reversed().prefix(10).map { CommentPreview(confirmed:$0) }
+            let current = supplements(row.previews,for:row.id)
+            let removals = row.previews.count - current.count
+            item.previews = CommentPreview.merge(sent,with:current,excluding:item.id,limit:10)
+            let reported = max(0,row.replies)-removals
+            let count = thread.revision > started ? thread.count : max(reported,thread.count)
+            item.replies = max(count,item.previews.count)
+            return item
+        }
     }
 }
 extension Media {

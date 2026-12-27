@@ -131,7 +131,8 @@ struct VideoCommentSearch:View {
             active && published?.id == snapshot.id && query == text && scope == range && sort == order
         }
         return CommentExcerpt(row:hit.row,parent:hit.child == nil ? nil : hit.root,
-                              filter:snapshot.filter,current:valid) {
+                              filter:snapshot.filter,subject:page.subject,scope:snapshot.owner.scope,
+                              recordable:!text.trimmed.isEmpty,current:valid) {
             BpxReplyMenuHost(item:hit.row,allowed:valid()) { choice in
                 resultButton(hit,choice:choice,valid:valid)
             }

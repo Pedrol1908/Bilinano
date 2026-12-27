@@ -91,10 +91,12 @@ struct BiliPaiApp: App {
                 }
                 .onChange(of:library.historyScope) {
                     VideoCommentPreviewCache.shared.clear()
+                    CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)
                 }
                 .onChange(of:privateMode) {
                     VideoCommentPreviewCache.shared.clear()
+                    CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)
                     library.playbackRelease.flush()
                     library.resetTemporaryQueue()
@@ -102,6 +104,7 @@ struct BiliPaiApp: App {
                 }
                 .onChange(of:library.privacy.locked) {
                     VideoCommentPreviewCache.shared.clear()
+                    CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)
                     if library.privacy.locked {
                         library.playbackRelease.flush()
@@ -110,6 +113,7 @@ struct BiliPaiApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     VideoCommentPreviewCache.shared.clear()
+                    CommentHitHistory.shared.purge()
                     library.playbackRelease.flush()
                     library.discardCaptionShelf()
                 }

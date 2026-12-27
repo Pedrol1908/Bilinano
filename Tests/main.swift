@@ -17671,5 +17671,192 @@ do {
     } else { check(false,"portrait ownership fixtures") }
 }
 
+private func checkCommentHits701() {
+    typealias H = CommentHitPolicy
+    typealias P = CommentProjectionPolicy
+    let message = "这是一个用于判断三位不同作者在较短时间发布完全相同内容的本地示例评论"
+    func comment(_ id:Int,_ mid:Int,_ object:Int = 10,_ text:String? = nil) -> CommentContent {
+        CommentContent(Wire(["rpid":id,"mid":mid,"oid":object,"type":1,"ctime":100,
+            "member":["mid":mid,"uname":"作者\(mid)"],"content":["message":text ?? message]] as [String:Any]))
+    }
+    var rules = LocalCommentRules()
+    rules.detection.keywordFilteringEnabled = true
+    rules.detection.repeated = true
+    rules.detection.ai = false
+    let rows = [comment(1,11),comment(2,22),comment(3,33)]
+    let visits = rows.indices.map { H.Visit(index:$0) }
+    let result = P.project(rows,options:rules.detection)
+    let hits = H.hits(rows,visits:visits,object:10,rules:rules,result:result)
+    check(hits.count == 3 && hits.allSatisfy { $0.reason == .repeated && $0.text == message },
+          "重复评论命中记录保留原文")
+    var recent = H.Recent()
+    let scope = HistoryScope(primary:5)
+    let session = recent.begin(scope)
+    recent.record(hits,for:session)
+    recent.record(hits,for:session)
+    check(recent.rows.map(\.id) == ["3","2","1"] && recent.rows.first?.author == "作者33",
+          "相同 RPID 和内容仅记录一次，按最近命中倒序排列")
+    rules.detection.ai = true
+    rules.detection.set(.confirm,for:11)
+    rules.detection.hide = true
+    let both = P.project(rows,options:rules.detection)
+    let first = H.hits(rows,visits:[.init(index:0,threadRoot:true)],object:10,rules:rules,result:both)
+    check(first.count == 1 && first.first?.reason == .ai && both.decision(rows[0],root:true) == .repeated,
+          "保留根楼上下文，AI 和重复命中只记 AI 原因")
+    recent.record(first,for:session)
+    check(recent.rows.map(\.id) == ["1","3","2"] && recent.rows.first?.reason == .ai,
+          "同条评论命中原因变化后移到最前")
+    let exempt = P.project(rows,options:rules.detection,creator:11,viewer:22)
+    check(H.hits(rows,visits:visits,object:10,rules:rules,result:exempt).isEmpty,
+          "UP 主和本人不产生 AI 或重复识别记录")
+    rules.detection.set(.allow,for:11)
+    let allowed = P.project(rows,options:rules.detection)
+    check(H.hits(rows,visits:visits,object:10,rules:rules,result:allowed).first?.reason == .repeated,
+          "AI 排除不取消独立的重复评论折叠")
+    _ = rules.add(.author,"11")
+    let preview:[H.Visit] = [.init(index:0),.init(index:1,previewOf:0)]
+    let local = H.hits(rows,visits:preview,object:10,rules:rules,result:allowed)
+    check(local.count == 1 && local.first?.reason == .local,
+          "本地规则优先，屏蔽的父楼不会另记其预览")
+    let bad = [comment(0,11),comment(9,11,20)]
+    check(H.hits(bad,visits:[.init(index:0),.init(index:1)],object:10,rules:rules,result:allowed).isEmpty,
+          "无效 RPID 和其他视频楼层不能进入当前记录")
+    rules.blockGoods = true
+    let goods = [comment(7,77,10,"https://gaoneng.bilibili.com/tetris")]
+    check(H.hits(goods,visits:[.init(index:0)],object:10,rules:rules,result:allowed).first?.reason == .goods &&
+          H.hits(goods,visits:[.init(index:0,threadRoot:true)],object:10,rules:rules,result:allowed).isEmpty,
+          "带货命中不套用到打开的楼中楼根评论")
+    let many = (1...103).map { H.Hit(id:String($0),text:message,author:"",mid:$0,reason:.local) }
+    recent.record(many,for:session)
+    check(recent.rows.count == 100 && recent.rows.first?.id == "103" && recent.rows.last?.id == "4",
+          "只保留当前会话最新 100 条评论")
+    recent.remove(many[102],for:session)
+    recent.record([many[102]],for:session)
+    check(recent.rows.count == 99 && recent.rows.first?.id == "102","删除后迟到的投影不能复活旧记录")
+    let renewed = recent.begin(scope)
+    recent.clear(renewed)
+    recent.record(many,for:renewed)
+    check(recent.rows.isEmpty,"清空同时取消已经发出的旧命中记录")
+    let prior = recent.begin(scope)
+    recent.record(many,for:prior)
+    let other = recent.begin(HistoryScope(primary:5))
+    recent.record(hits,for:other)
+    recent.record(many,for:prior)
+    recent.clear(prior)
+    check(recent.ticket(scope) == nil && recent.rows.count == 3,
+          "同 UID 再登录也会隔离旧会话和旧的清除操作")
+    check(P.Options.parseAllowed(" 11\r\n22\n11\n") == Set([11,22]) &&
+          P.Options.parseAllowed("11\n0") == nil && P.Options.parseAllowed("11,22") == nil &&
+          P.Options.parseAllowed(" \n") == Set<Int>(),"排除名单每行一个有效 UID，重复去重并允许清空")
+    var options = P.Options()
+    options.allowed = [11,22,44]
+    options.confirmed = [33,55]
+    options.editAllowed(from:[11,22],to:[22,33])
+    check(options.allowed == [22,33,44] && options.confirmed == [55],
+          "增量保存排除名单，保留并行修改并取消新增 UID 的手动标记")
+    var previewRules = LocalCommentRules()
+    previewRules.detection.set(.confirm,for:11)
+    var excerpt = LocalCommentFilter(previewRules)
+    excerpt.projection = P.project(rows,options:previewRules.detection)
+    check(H.excerpt(rows[0],parent:nil,object:10,filter:excerpt)?.reason == .ai &&
+          H.excerpt(rows[1],parent:nil,object:10,filter:excerpt) == nil,
+          "平板紧凑预览只记录带折叠标记的原文")
+    let parentHit = H.excerpt(rows[1].enclosing("1"),parent:rows[0],object:10,filter:excerpt)
+    check(parentHit?.id == "1" && parentHit?.mid == 11 &&
+          H.excerpt(rows[1].enclosing("3"),parent:rows[0],object:10,filter:excerpt) == nil,
+          "搜索命中回复继承的折叠原因只记入正确父楼")
+    previewRules.detection.keywordFilteringEnabled = true
+    previewRules.detection.repeated = true
+    excerpt = LocalCommentFilter(previewRules)
+    excerpt.projection = P.project(rows,options:previewRules.detection)
+    let directHit = H.excerpt(rows[1].enclosing("1"),parent:rows[0],object:10,filter:excerpt)
+    check(directHit?.id == "2" && directHit?.reason == .repeated,
+          "回复自身的折叠标签优先于继承父楼标签")
+    previewRules.detection.hide = true
+    excerpt = LocalCommentFilter(previewRules)
+    excerpt.projection = P.project(rows,options:previewRules.detection)
+    check(H.excerpt(rows[0],parent:nil,object:10,filter:excerpt) == nil &&
+          H.excerpt(rows[1],parent:rows[0],object:10,filter:excerpt) == nil &&
+          H.excerpt(rows[1],parent:nil,object:20,filter:excerpt) == nil,
+          "隐藏的楼层及其子回复和跨视频数据不进入搜索预览记录")
+}
+checkCommentHits701()
+
+// SentCommentReplyStore, VideoCommentReactions and VideoCommentViewModel.
+private func checkConfirmedCommentWrites701() throws {
+    let scope = HistoryScope(primary:21,history:22)
+    let subject = Subject(id:"110",type:1)
+    var writes = CommentWritePolicy(subject:subject,scope:scope)
+    func row(_ id:String,likes:Int = 0,children:[String] = []) throws -> Remark {
+        let raw:[String:Any] = ["rpid_str":id,"like":likes,"rcount":children.count,
+            "replies":children.map { ["rpid_str":$0] },"content":["message":"reply-"+id]]
+        guard let item = Remark(Wire(raw)) else { throw Failure("评论合并样本创建失败") }
+        return item
+    }
+    check(writes.matches(subject,scope) && !writes.matches(Subject(id:"110",type:17),scope) &&
+          !writes.matches(Subject(id:"111",type:1),scope) &&
+          !writes.matches(subject,HistoryScope(primary:21,history:22)),
+          "subject, video and login-session boundaries isolate accepted writes")
+    let first = try row("100",likes:4,children:["101","102"])
+    let other = try row("200"),posted = try row("300"),recent = try row("400")
+    let start = writes.revision
+    check(writes.record(.sent(posted,known:false),under:nil) == 1 &&
+          writes.record(.sent(posted,known:false),under:nil) == 0 &&
+          writes.record(.sent(recent,known:false),under:nil) == 1,
+          "a successful root write contributes exactly once")
+    let landing = writes.main([first,other],includeSends:true,started:start)
+    check(landing.map(\.id) == ["400","300","100","200"] &&
+          writes.main([first,posted],includeSends:true,started:start).map(\.id) == ["400","100","300"] &&
+          writes.main([other],includeSends:false,started:start).map(\.id) == ["200"],
+          "old first pages retain newest-first roots, preserve server order on acknowledgement and never inject sends into later pages")
+    let child = try row("103"),next = try row("104")
+    check(writes.record(.sent(child,known:false),under:first) == 1 &&
+          writes.record(.sent(child,known:false),under:first) == 0 &&
+          writes.record(.sent(next,known:false),under:first) == 1,
+          "direct and nested replies share one root counter")
+    let late = writes.main([first],includeSends:false,started:start).first
+    check(late?.replies == 4 && late?.previews.map(\.id) == ["104","103","101","102"],
+          "stale first-page previews retain newest-first confirmed children")
+    check(writes.replies([],root:first.id,includeSends:true).map(\.id) == ["103","104"] &&
+          writes.replies([child],root:first.id,includeSends:true).map(\.id) == ["103","104"] &&
+          writes.replies([],root:other.id,includeSends:true).isEmpty &&
+          writes.replies([],root:first.id,includeSends:false).isEmpty,
+          "details show oldest confirmed send first with no duplicate, cross-floor or cross-dialog injection")
+    var liked = first
+    liked.liked = true
+    liked.likes = 5
+    var hated = child
+    hated.disliked = true
+    let beforeReactions = writes.revision
+    check(writes.record(.reaction(liked),under:nil) == 0 &&
+          writes.record(.reaction(hated),under:first) == 0 && writes.revision == beforeReactions,
+          "like and dislike confirmations do not change the preview count or cursor")
+    let stale = writes.main([first],includeSends:false,started:start).first
+    check(stale?.liked == true && stale?.likes == 5 && stale?.replies == 4 &&
+          writes.replies([child],root:first.id,includeSends:true).first?.disliked == true,
+          "late main and thread responses cannot undo current reactions")
+    check(writes.record(.reaction(first),under:nil) == 0 && !writes.reaction(liked).liked &&
+          writes.reaction(liked).likes == 4,"a confirmed unlike also overrides stale positive actions")
+    check(writes.record(.removed("101"),under:first) == -1 &&
+          writes.record(.removed("101"),under:first) == nil &&
+          writes.record(.removed(child.id),under:first) == -1 &&
+          writes.record(.sent(child,known:false),under:first) == nil &&
+          writes.record(.reaction(hated),under:first) == nil,
+          "deleting a remote or local child is idempotent and prevents late resurrection")
+    let after = writes.main([first],includeSends:false,started:start).first
+    check(after?.replies == 2 && after?.previews.map(\.id) == ["104","102"] &&
+          after?.searchChildren.map(\.id) == ["102"] &&
+          writes.supplements(first.previews,for:first.id).map(\.id) == ["102"] &&
+          writes.replies([child],root:first.id,includeSends:true).map(\.id) == ["104"],
+          "deleted replies stay absent from stale previews, preview supplements, search seeds and details")
+    check(writes.record(.removed(first.id),under:nil) == -1 &&
+          writes.main([first,other],includeSends:false,started:start).map(\.id) == ["200"] &&
+          writes.replies([next],root:first.id,includeSends:true).isEmpty &&
+          writes.supplements(first.previews,for:first.id).isEmpty &&
+          writes.record(.sent(next,known:false),under:first) == nil,
+          "a removed root suppresses its late page, open conversation and attempted child echo")
+}
+try checkConfirmedCommentWrites701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
