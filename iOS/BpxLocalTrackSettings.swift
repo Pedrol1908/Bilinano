@@ -39,6 +39,9 @@ import UniformTypeIdentifiers
         guard !UserDefaults.standard.bool(forKey:"privateMode"),let rows = try? installed() else { return [] }
         return rows.filter(\.enabled).map(\.script)
     }
+    static var panels:[BpxLocalTrack] {
+        enabled.filter { $0.panel != nil }.sorted { ($0.panel?.priority ?? 0) > ($1.panel?.priority ?? 0) }
+    }
     static var hasEnabled:Bool { enabled.contains { $0.trackEntry != nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
@@ -231,6 +234,16 @@ struct BpxLocalTrackSettings:View {
         } catch { issue = error.localizedDescription }
     }
     private func capabilities(_ script:BpxLocalTrack) -> String {
+        var lines:[String] = []
+        if let panel = script.panel {
+            lines.append("点开详情面板后在本机运行。可点击时间点跳转。")
+            if script.metadata { lines.append("可读取视频标题、简介、编号、时长、公开链接和 UP 主信息。") }
+            if panel.subtitles { lines.append("允许读取首条公开视频字幕的前 320 句。") }
+        }
+        if script.trackEntry != nil || script.subscription != nil { lines.append(playbackCapabilities(script)) }
+        return lines.joined(separator:"\n")
+    }
+    private func playbackCapabilities(_ script:BpxLocalTrack) -> String {
         if let sub = script.subscription {
             let labels:[BpxControl.Event:String] = [.started:"开始",.paused:"暂停",.position:"进度",.rateChanged:"变速",.ended:"结束"]
             let names = BpxControl.Event.allCases.filter { sub.accepts($0) }.compactMap { labels[$0] }
@@ -256,6 +269,7 @@ struct BpxLocalTrackSettings:View {
                 LabeledContent("版本",value:script.version)
                 LabeledContent("协议",value:"BPX \(script.protocolVersion)")
                 LabeledContent("挂载点",value:script.slot)
+                if let panel = script.panel { LabeledContent("详情函数",value:panel.entry) }
                 if let entry = script.trackEntry { LabeledContent("轨道函数",value:entry) }
                 if let entry = script.controlEntry { LabeledContent("事件函数",value:entry) }
                 if !script.license.isEmpty { LabeledContent("许可",value:script.license) }
@@ -292,7 +306,7 @@ struct BpxLocalTrackSettings:View {
                     .accessibilityIdentifier("bpx-track-import")
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("支持播放轨道和 BPX 2 播放事件。一个文件可同时提供这两种功能。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
+                Text("支持详情面板、播放轨道和 BPX 2 播放事件。一个文件可同时提供多个入口。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
             }
             ForEach(rows) { row in
                 Section {
@@ -300,6 +314,9 @@ struct BpxLocalTrackSettings:View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(verbatim:row.script.title).font(.headline)
                             Text(verbatim:row.script.id).font(.caption).foregroundStyle(.secondary)
+                            if let panel = row.script.panel {
+                                Label(panel.name,systemImage:"rectangle.bottomthird.inset.filled").font(.caption)
+                            }
                             if row.script.trackEntry != nil {
                                 Label("播放轨道",systemImage:"list.bullet.rectangle").font(.caption).foregroundStyle(.secondary)
                             }

@@ -3339,5 +3339,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/LiveDanmakuRenderPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/live/LiveDanmakuSettingsPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LiveDanmakuRenderPolicyTest.kt"
+  ],
+  "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDocumentPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxVideoDetailSlots.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSheetBlocks.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
   ]
 }

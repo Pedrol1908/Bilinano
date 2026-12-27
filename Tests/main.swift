@@ -16066,5 +16066,120 @@ private func checkLiveBulletProfiles() {
 }
 checkLiveBulletProfiles()
 
+
+
+private func checkBpxOfflineCompanion701() {
+    typealias P = BpxDocumentPolicy
+    typealias O = [String:Any]
+    func unpack(_ blocks:[O],navigation:String = "replace") -> P.Document? {
+        try? P.decode(["title":"互动导览","blocks":blocks,"navigation":navigation])
+    }
+    let buttons:[O] = [
+        ["id":"same","label":"查看分段表","callbackAction":"switch_tab","callbackPayload":"segments"],
+        ["id":"same","label":"跳到中段","seekSec":32.125],
+        ["id":"same","label":"回到开头","seekSec":0]
+    ]
+    let guide = unpack([
+        ["type":"callout","title":"导览概览","content":"当前视频"],
+        ["type":"kv","rows":[["label":"UP 主","value":"示例"]]],
+        ["type":"actions","buttons":buttons]
+    ])
+    check(guide?.title == "互动导览" && guide?.blocks.first?.title == "导览概览" &&
+          guide?.blocks.first?.content == "当前视频" &&
+          guide?.blocks.first(where:{ $0.type == "kv" })?.rows.first?.subtitle == "示例",
+          "BPX interactive-guide callout and labeled values")
+    let actions = guide?.blocks.first(where:{ $0.type == "actions" })?.rows
+    check(actions?.map(\.id) == [1,2] && actions?.compactMap(\.seekSec) == [32.125,0] &&
+          guide?.blocks.last?.type == "notice","BPX inactive callbacks and stable local action IDs")
+    let stamps:[O] = [
+        ["label":"起点","summary":"简介","timeSec":0],
+        ["label":"分段","summary":"下一段","timeSec":10.625]
+    ]
+    let timeline = unpack([["type":"timestamps","items":stamps]])?.blocks.first
+    check(timeline?.rows.first?.subtitle == "简介" && timeline?.rows.last?.seekSec == 10.625,
+          "BPX timestamps retain fractional seconds and summary")
+    for bad in [true,"5",-1,Double.nan,Double.infinity,Double.greatestFiniteMagnitude,NSNull()] as [Any] {
+        let row:O = ["label":"bad","timeSec":bad]
+        check(unpack([["type":"timestamps","items":[row]]]) == nil,"BPX timestamp rejects invalid scalar")
+    }
+    let list:[O] = [
+        ["id":"a","title":"本地跳转","seekSec":3.5,"badge":"开始","meta":"00:03","subtitle":"说明"],
+        ["id":"a","title":"混合回调","seekSec":9,"callbackAction":"open_detail"],
+        ["title":"混合外链","openUri":"https://example.invalid","seekSec":4],
+        ["title":"混合复制","copyText":"hidden","seekSec":10],
+        ["title":"混合导航","navigate":"pop","seekSec":11],
+        ["title":"未知操作","command":"hidden","seekSec":12]
+    ]
+    let mixed = unpack([["type":"list","listItems":list]],navigation:"push")
+    check(mixed?.blocks.first?.rows.compactMap(\.seekSec) == [3.5] &&
+          mixed?.blocks.first?.rows.first?.badge == "开始" &&
+          mixed?.blocks.first?.rows.first?.meta == "00:03" && mixed?.blocks.last?.content.contains("导航") == true,
+          "BPX mixed capabilities never fall through to a local seek")
+    let many = Array(repeating:list[0],count:61)
+    let clipped = unpack([["type":"list","listItems":many]])
+    check(clipped?.blocks.first?.rows.count == 60 && clipped?.blocks.first?.rows.last?.id == 59 &&
+          clipped?.blocks.last?.type == "notice","BPX list keeps first sixty even with repeated plugin IDs")
+    let cells = [["开场"]] + Array(repeating:["1","2","3","4","5","6","7"],count:50)
+    let table = unpack([["type":"table","headers":["阶段","位置"],"tableRows":cells]])?.blocks.first
+    check(table?.headers.count == 6 && table?.rows.count == 50 &&
+          table?.rows.first?.cells == ["开场","","","","",""] &&
+          table?.rows.last?.cells == ["1","2","3","4","5","6"],"BPX table pads and clips to 50 × 6")
+    let markdown = unpack([["type":"markdown","content":"### 标题\r\n- **重点** [资料](https://example.invalid)"]])
+    check(markdown?.blocks.first?.content == "标题\n• 重点 资料" && markdown?.blocks.last?.type == "notice",
+          "BPX markdown projects inert headings, bullets, emphasis and labels")
+    let omitted = unpack([
+        ["type":"imageCard","cards":[["imageUrl":"https://example.invalid/cover"]]],
+        ["type":"managedAi","managedAiTask":"hidden"],
+        ["type":"form","formFields":[["key":"name","type":"text"]]],
+        ["type":"unknown","content":"hidden"],
+        ["type":"markdown","content":"<script>hidden</script>"]
+    ])
+    check(omitted?.blocks.count == 1 && omitted?.blocks.first?.type == "notice" &&
+          omitted?.blocks.first?.content.contains("hidden") == false,
+          "BPX unsupported content produces host-owned notice without plugin arguments")
+    func callback(_ name:String,_ payload:String) -> Bool {
+        let raw:O = ["label":"not executed","callbackAction":name,"callbackPayload":payload]
+        return unpack([["type":"actions","buttons":[raw]]]) != nil
+    }
+    check(callback(String(repeating:"🔵",count:32),String(repeating:"a",count:4096)) &&
+          !callback(String(repeating:"🔵",count:33),"") &&
+          !callback("go",String(repeating:"界",count:1366)),"BPX callback limits use UTF-16 names and UTF-8 bytes")
+    check(unpack([["type":"list","listItems":"wrong"]]) == nil &&
+          unpack([["type":"table","tableRows":[[42]]]]) == nil &&
+          unpack([],navigation:"unknown") == nil && unpack([])?.blocks.first?.type == "notice" &&
+          unpack([["type":"markdown","content":String(repeating:"a",count:1_048_576)]]) == nil,
+          "BPX empty response, malformed collections, navigation and worker byte budget")
+}
+checkBpxOfflineCompanion701()
+private func checkBpxVideoPanelInput() {
+    func source(_ fields:String,extra:String = "") -> String {
+        """
+        globalThis.BPX = {
+          manifest: { bpxVersion:2,id:"local.panel.sample",name:"示例",author:{name:"测试"},
+            mounts:[{slot:"detail.companion",title:"时间表",priority:13},{slot:"player.track"}],
+            permissions:{videoContext:\(fields)\(extra)} },
+          handlers:{onOpenSheet(ctx){return {blocks:[]};}}
+        };
+        """
+    }
+    let text = source(#"["metadata","subtitles"]"#)
+    guard let panel = try? BpxLocalTrack(text) else { check(false,"BPX 面板清单"); return }
+    let input:[String:Any] = ["bvid":"BV1xx411c7mD","cid":22,"page":3,"ownerMid":7,"cookie":"not included",
+        "subtitles":Array(repeating:Subtitle(start:1,end:2,text:"示例"),count:330)]
+    let a = try? panel.context(input,for:.detail)
+    let b = try? panel.context(input,for:.track)
+    check(panel.handler(.detail) == "onOpenSheet" && panel.panel?.priority == 13 &&
+          panel.panel?.name == "时间表","BPX 面板标题与优先级")
+    check(a?["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD?p=3" &&
+          a?["ownerMid"] as? Int == 7 && a?["cookie"] == nil && (a?["subtitles"] as? [[String:Any]])?.count == 320,
+          "BPX 当前分 P 及 320 行公开视频字幕上限")
+    check(b?["subtitles"] == nil && b?["ownerMid"] == nil && b?["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD",
+          "BPX 同一文件的轨道不继承面板上下文")
+    let silent = try? BpxLocalTrack(source("[]")).context(input,for:.detail)
+    check(silent?.isEmpty == true && (try? BpxLocalTrack(source("[]",extra:",storage:true"))) == nil,
+          "未授权的面板不接收视频信息，离线面板不开放存储")
+}
+checkBpxVideoPanelInput()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

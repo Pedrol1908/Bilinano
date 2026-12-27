@@ -3133,7 +3133,32 @@ struct DetailPlayer: View {
     @AppStorage(CompanionChatPolicy.enabledKey) private var companionEnabled = false
     @State private var companion = VideoCompanionSession()
     @State private var companionVisit:VideoSummaryPolicy.Visit?
-    private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil }
+    @State private var localPanel:BpxPanelVisit?
+    @AppStorage(BpxLocalTrackStore.revisionKey) private var panelRevision = ""
+    private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil || localPanel != nil }
+    @ViewBuilder private var panelActions:some View {
+        if canPresentSummary,!privateOwnerMode,!library.showLogin {
+            let panels = BpxLocalTrackStore.panels
+            if !panels.isEmpty {
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:8) {
+                        ForEach(panels) { script in
+                            Button {
+                                guard canPresentSummary,!showingSummary,!privateOwnerMode,phase == .active,
+                                      !library.showLogin,panelRevision == BpxLocalTrackStore.revision,
+                                      let source = engine.source,let visit = VideoSummaryPolicy.Visit(source,
+                                          scope:library.historyScope,seat:token) else { return }
+                                localPanel = BpxPanelVisit(video:visit,script:script,revision:panelRevision)
+                            } label: {
+                                Label(script.panel?.name ?? script.title,systemImage:"puzzlepiece.extension")
+                                    .lineLimit(1)
+                            }.buttonStyle(.bordered)
+                        }
+                    }
+                }.id(panelRevision).font(.subheadline)
+            }
+        }
+    }
     private var companionOwner:String? {
         guard companionEnabled,canPresentSummary,let source = engine.source else { return nil }
         return source.key
@@ -4206,6 +4231,9 @@ struct DetailPlayer: View {
         }
         .sheet(item:$summaryVisit) { visit in
             VideoSummary(visit:visit,engine:engine).id(visit.id)
+        }
+        .sheet(item:$localPanel) { visit in
+            BpxDetailPanel(visit:visit,engine:engine).id(visit.id)
         }
         .sheet(item:$companionVisit) { visit in
             VideoCompanionSheet(visit:visit,engine:engine,chat:companion).id(visit.id)
@@ -5336,6 +5364,7 @@ struct DetailPlayer: View {
                     }
                 }
             }
+            panelActions
             if companionOwner != nil {
                 Button(action:presentCompanion) {
                     Label("视频伴读",systemImage:"bubble.left.and.text.bubble.right")

@@ -134,14 +134,34 @@ struct BpxLocalTrack:Identifiable,Sendable {
     static let maxSource = 192 * 1024
     let source,id,title,author,version,summary,license:String
     let entry,digest:String
-    // One installation, two independent invocations. Runtime callers select
+    // An installation can contain several entry points. Callers select
     // the mount explicitly so an event field cannot change the handler.
     enum Mount:String,Sendable {
-        case track = "player.track",control = "player.control"
+        case track = "player.track",control = "player.control",detail = "detail.companion"
+        var timeout:Double {
+            switch self {
+            case .track:return 12
+            case .control:return 2
+            case .detail:return 25
+            }
+        }
     }
     let trackEntry:String?
     var controlEntry:String? { subscription != nil ? entry : nil }
-    func handler(_ mount:Mount) -> String? { mount == .track ? trackEntry : controlEntry }
+    struct Panel:Sendable {
+        let name:String
+        let entry:String
+        let priority:Int
+        let subtitles:Bool
+    }
+    let panel:Panel?
+    func handler(_ mount:Mount) -> String? {
+        switch mount {
+        case .track:return trackEntry
+        case .control:return controlEntry
+        case .detail:return panel?.entry
+        }
+    }
     struct Subscription:Sendable {
         let events:Set<BpxControl.Event>
         let position,canControl:Bool
@@ -149,7 +169,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     }
     let subscription:Subscription?
     var slot:String {
-        [Mount.track,.control].filter { handler($0) != nil }.map(\.rawValue).joined(separator:" + ")
+        [Mount.track,.control,.detail].filter { handler($0) != nil }.map(\.rawValue).joined(separator:" + ")
     }
     let metadata:Bool
     let protocolVersion:Int
@@ -230,10 +250,11 @@ struct BpxLocalTrack:Identifiable,Sendable {
               let version = (manifest["version"] ?? "1.0.0") as? String,
               version.range(of:#"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"#,options:.regularExpression) != nil
         else { throw Failure("扩展标识、名称、作者或版本无效。") }
-        let unsupported = Failure("支持一个播放轨道和一个 BPX 2 播放事件挂载。请移除重复或不支持的挂载。")
-        guard let mounts = manifest["mounts"] as? [[String:Any]],(1...2).contains(mounts.count) else { throw unsupported }
+        let unsupported = Failure("支持播放轨道、详情面板和 BPX 2 播放事件各一个。请移除重复或不支持的挂载。")
+        guard let mounts = manifest["mounts"] as? [[String:Any]],(1...3).contains(mounts.count) else { throw unsupported }
         var track:String?
         var controller:String?
+        var companion:(name:String,handler:String,priority:Int)?
         for mount in mounts {
             guard let key = mount["slot"] as? String,let kind = Mount(rawValue:key) else { throw unsupported }
             switch kind {
@@ -245,16 +266,31 @@ struct BpxLocalTrack:Identifiable,Sendable {
                 guard level == 2,controller == nil,let name = mount["entry"] as? String,Self.identifier(name)
                 else { throw Failure("请在 BPX 2 的 player.control 中明确指定唯一处理函数。") }
                 controller = name
+            case .detail:
+                guard companion == nil,let name = (mount["entry"] ?? "onOpenSheet") as? String,Self.identifier(name),
+                      let priority = Self.integer(mount["priority"],default:0),Int32(exactly:priority) != nil,
+                      let label = (mount["title"] ?? "") as? String else { throw unsupported }
+                companion = (label.trimmed.isEmpty ? title : label.trimmed,name,priority)
             }
         }
         trackEntry = track
-        guard let entry = controller ?? track else { throw unsupported }
+        guard let entry = controller ?? track ?? companion?.handler else { throw unsupported }
+        var permissions = manifest["permissions"]
+        if let companion {
+            var subtitles = false
+            if var values = permissions as? [String:Any],let fields = values["videoContext"] as? [String] {
+                subtitles = fields.contains("subtitles")
+                values["videoContext"] = fields.filter { $0 != "subtitles" }
+                permissions = values
+            }
+            panel = Panel(name:companion.name,entry:companion.handler,priority:companion.priority,subtitles:subtitles)
+        } else { panel = nil }
         if controller != nil {
-            let grants = try Self.playerPermissions(manifest["permissions"])
+            let grants = try Self.playerPermissions(permissions)
             metadata = grants.0
             subscription = grants.1
         } else {
-            metadata = try Self.permissions(manifest["permissions"])
+            metadata = try Self.permissions(permissions)
             subscription = nil
         }
         self.source = source
@@ -272,7 +308,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     func context(_ input:[String:Any]) throws -> [String:Any] {
         // Legacy single-mount previews have no ambiguity. A dual-mount caller
         // must select an endpoint explicitly.
-        guard trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
+        guard panel == nil,trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
         return try context(input,for:trackEntry != nil ? .track : .control)
     }
     func context(_ input:[String:Any],for mount:Mount) throws -> [String:Any] {
@@ -290,12 +326,31 @@ struct BpxLocalTrack:Identifiable,Sendable {
             }
             return output
         }
-        guard metadata else { return [:] }
+        var output:[String:Any] = [:]
+        if mount == .detail,panel?.subtitles == true {
+            let rows = input["subtitles"] as? [Subtitle] ?? []
+            output["subtitles"] = rows.prefix(320).compactMap { line -> [String:Any]? in
+                guard line.start.isFinite,line.end.isFinite,line.start >= 0,line.end > line.start else { return nil }
+                return ["fromSec":line.start,"toSec":line.end,"content":line.text]
+            }
+        }
+        guard metadata else { return output }
         guard let bv = input["bvid"] as? String,bv.range(of:#"^BV[A-Za-z0-9]{10}\z"#,options:.regularExpression) != nil,
               let cid = Self.integer(input["cid"],default:0),cid > 0 else { throw Failure("当前视频信息不完整。") }
-        return ["bvid":bv,"cid":cid,"aid":max(0,Self.integer(input["aid"],default:0) ?? 0),
-                "title":input["title"] as? String ?? "","desc":input["desc"] as? String ?? "",
-                "url":"https://www.bilibili.com/video/" + bv,
-                "durationSec":max(0,Self.integer(input["durationSec"],default:0) ?? 0)]
+        output["bvid"] = bv
+        output["aid"] = max(0,Self.integer(input["aid"],default:0) ?? 0)
+        output["cid"] = cid
+        output["title"] = input["title"] as? String ?? ""
+        output["desc"] = input["desc"] as? String ?? ""
+        output["durationSec"] = max(0,Self.integer(input["durationSec"],default:0) ?? 0)
+        var url = "https://www.bilibili.com/video/" + bv
+        if mount == .detail {
+            let page = Self.integer(input["page"],default:1) ?? 1
+            if page > 1 { url += "?p=\(page)" }
+            output["ownerName"] = input["ownerName"] as? String ?? ""
+            output["ownerMid"] = max(0,Self.integer(input["ownerMid"],default:0) ?? 0)
+        }
+        output["url"] = url
+        return output
     }
 }

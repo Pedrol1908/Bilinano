@@ -160,7 +160,7 @@ import WebKit
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
         let revision = BpxLocalTrackStore.revision
         let runner = ScriptRuntime()
-        runner.offlineLimit = min(mount == .track ? 12 : 2,budget)
+        runner.offlineLimit = min(mount.timeout,budget)
         runner.arguments = ["scriptSource":script.source,"entry":entry,
                             "video":try script.context(input,for:mount),"defaults":try BpxLocalTrackStore.options(for:script)]
         runner.body = #"""
@@ -202,6 +202,10 @@ import WebKit
         try Task.checkCancellation()
         guard revision == BpxLocalTrackStore.revision,!UserDefaults.standard.bool(forKey:"privateMode")
         else { throw CancellationError() }
+        if mount == .detail {
+            guard result.valueMap != nil else { throw Failure("详情面板返回格式错误") }
+            return result
+        }
         if mount == .control {
             guard result.valueMap != nil else { throw Failure("播放事件返回格式错误") }
             return result
