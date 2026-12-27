@@ -4732,5 +4732,12 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt"
+  ],
+  "BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxActions.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
   ]
 }

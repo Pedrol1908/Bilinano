@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct VideoBookmarkSettings:View {
+    private typealias Authorization = VideoBookmarkPolicy.Authorization
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privacy = false
@@ -20,11 +21,19 @@ struct VideoBookmarkSettings:View {
     var body:some View {
         Form {
             Section {
-                Toggle("视频书签与笔记",isOn:$enabled)
+                Toggle("视频书签与笔记",isOn:Binding(get:{ enabled },set:{ next in
+                    guard next != Authorization.live.enabled else { return }
+                    UserDefaults.standard.set(UUID().uuidString,forKey:Authorization.revisionKey)
+                    enabled = next
+                }))
                 Picker("默认分类",selection:$tag) {
                     ForEach(VideoBookmarkPolicy.tags,id:\.self) { Text($0).tag($0) }
                 }
-                Toggle("复制 Markdown 时包含跳转链接",isOn:$links)
+                Toggle("复制 Markdown 时包含跳转链接",isOn:Binding(get:{ links },set:{ next in
+                    guard next != (UserDefaults.standard.object(forKey:"bookmarks.links") as? Bool ?? true) else { return }
+                    UserDefaults.standard.set(UUID().uuidString,forKey:Authorization.linksKey)
+                    links = next
+                }))
             } footer: {
                 Text("在普通视频的更多菜单里记下当前时间点，从简介打开书签。相距两秒以内的快速标记会更新时间，保留原有分类和笔记。")
             }
@@ -79,7 +88,8 @@ struct VideoBookmarkSettings:View {
                                 clock:engine.surfaceClock,duration:engine.surfaceDuration)
     }
     static func mark(_ visit:Visit,engine:Transport,library:Library,tag:String) {
-        guard let point = Self.point(visit,engine:engine,library:library),
+        let authorization = VideoBookmarkPolicy.Authorization.live
+        guard authorization.enabled,let point = Self.point(visit,engine:engine,library:library),
               let playback = engine.videoNoteSession(for:visit.item) else {
             engine.showFeedback(.message("当前无法获取视频位置。","exclamationmark.circle"))
             return
@@ -91,7 +101,7 @@ struct VideoBookmarkSettings:View {
         Task { @MainActor in
             let valid:@MainActor () -> Bool = {
                 UIApplication.shared.applicationState == .active &&
-                UserDefaults.standard.bool(forKey:"bookmarks.enabled") &&
+                authorization.allows(.live) &&
                 !UserDefaults.standard.bool(forKey:"privateMode") &&
                 available(visit,engine:engine,library:library) && engine.ready &&
                 !engine.storySwitching && engine.videoNoteSession(for:visit.item) == playback
@@ -112,7 +122,10 @@ struct VideoBookmarkSheet:View {
     typealias P = VideoBookmarkPolicy
     let visit:VideoSummaryPolicy.Visit
     let engine:Transport
+    let authorization:P.Authorization
     var playback:VideoNotePlayback.Session?
+    @AppStorage(P.Authorization.revisionKey) private var authorizationRevision = ""
+    @AppStorage(P.Authorization.linksKey) private var linksRevision = ""
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -142,7 +155,8 @@ struct VideoBookmarkSheet:View {
         }
     }
     private var current:Bool {
-        enabled && !privacy && BookmarkAccess.available(visit,engine:engine,library:library) &&
+        enabled && !privacy && authorization.revision == authorizationRevision && authorization.allows(.live) &&
+            BookmarkAccess.available(visit,engine:engine,library:library) &&
             (playback == nil || engine.videoNoteSession(for:visit.item) == playback)
     }
     private func read() {
@@ -303,13 +317,13 @@ struct VideoBookmarkSheet:View {
                         copy(BookmarkAccess.prepare(visit,engine:engine,from:record).markdown(includeURL:links))
                     }
                     Button("同步到 Webhook",systemImage:"square.and.arrow.up") {
-                        guard current,phase == .active,sheet == nil,clearTask == nil,
+                        guard current,phase == .active,sheet == nil,clearTask == nil,linksRevision == P.Authorization.linkRevision,
                               self.snapshot?.edition === snapshot.edition,
                               VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
                         let prepared = BookmarkAccess.prepare(visit,engine:engine,from:record)
                         do {
                             sheet = .sync(try .init(scope:visit.scope,edition:snapshot.edition.id,
-                                                   includeURL:links,record:prepared))
+                                                   includeURL:links,record:prepared,linksRevision:linksRevision))
                         }
                         catch { status = error.localizedDescription }
                     }
@@ -342,10 +356,11 @@ struct VideoBookmarkSheet:View {
                               links:links,current:{ current })
             case .sync(let selection):
                 VideoBookmarkSync(scope:visit.scope,payload:selection.payload,current:{
-                    guard current,sheet?.id == selection.id.uuidString,let snapshot,let record = snapshot.record,
+                    guard current,sheet?.id == selection.id.uuidString,linksRevision == P.Authorization.linkRevision,
+                          let snapshot,let record = snapshot.record,
                           VideoBookmarkStore.isCurrent(snapshot.edition,bvid:visit.item.bv,scope:visit.scope) else { return false }
                     return selection.matches(scope:visit.scope,edition:snapshot.edition.id,includeURL:links,
-                        record:BookmarkAccess.prepare(visit,engine:engine,from:record))
+                        record:BookmarkAccess.prepare(visit,engine:engine,from:record),linksRevision:linksRevision)
                 })
             }
         }
@@ -367,6 +382,12 @@ struct VideoBookmarkSheet:View {
             dismiss()
         }) { panel($0) }
         .interactiveDismissDisabled(clearTask != nil)
+        .onChange(of:linksRevision) {
+            if case .sync(let selection) = sheet,selection.linksRevision != linksRevision {
+                sheet = nil
+                status = "链接偏好已变化，请重新预览同步内容。"
+            }
+        }
         .confirmationDialog("清空该视频所有分 P 的书签？",isPresented:$confirmClear,
                             titleVisibility:.visible,presenting:clearRequest) { request in
             Button("确认清空",role:.destructive) { clear(request) }

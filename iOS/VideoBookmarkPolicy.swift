@@ -8,6 +8,21 @@ enum VideoBookmarkPolicy {
     static let maxNote = 300
     static var nowMS:Int { Int(Date().timeIntervalSince1970 * 1000) }
 
+    // A queued tap must not survive disable + re-enable. Existing installations
+    // have an empty revision until the first deliberate switch of the option.
+    struct Authorization:Equatable,Sendable {
+        static let revisionKey = "bookmarks.authorizationRevision"
+        static let linksKey = "bookmarks.linksRevision"
+        let enabled:Bool
+        let revision:String
+        static var live:Self {
+            Self(enabled:UserDefaults.standard.bool(forKey:"bookmarks.enabled"),
+                 revision:UserDefaults.standard.string(forKey:revisionKey) ?? "")
+        }
+        static var linkRevision:String { UserDefaults.standard.string(forKey:linksKey) ?? "" }
+        func allows(_ live:Self) -> Bool { enabled && self == live }
+    }
+
     enum Issue:LocalizedError,Equatable {
         case noVideo,emptyNote,invalidTime,full,missing,invalidRecord,stale
         var errorDescription:String? {

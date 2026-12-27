@@ -47,34 +47,36 @@ import UIKit
             !UserDefaults.standard.bool(forKey:"privateMode") &&
             scope.accepts(library.historyScope,loggedIn:library.account?.id)
     }
-    private static func requireAccess(_ bvid:String,_ scope:HistoryScope,_ library:Library,
+    private static func requireAccess(_ bvid:String,_ scope:HistoryScope,_ library:Library,_ grant:P.Authorization,
                                       _ current:@MainActor () -> Bool) throws {
         try Task.checkCancellation()
-        guard allowed(scope,library),current() else { throw CancellationError() }
+        guard grant.allows(.live),allowed(scope,library),current() else { throw CancellationError() }
         guard CacheJob.validBV(bvid) else { throw Failure("无法识别当前视频的 BV 号") }
     }
     static func read(_ bvid:String,scope:HistoryScope,library:Library,
                      current:@MainActor () -> Bool) async throws -> Snapshot {
+        let grant = P.Authorization.live
         try await enter(scope.primary)
         defer { leave(scope.primary) }
-        try requireAccess(bvid,scope,library,current)
+        try requireAccess(bvid,scope,library,grant,current)
         var snapshot = try await disk.read(bvid,scope:scope)
-        try requireAccess(bvid,scope,library,current)
+        try requireAccess(bvid,scope,library,grant,current)
         snapshot.edition = editors[scope.primary,default:P.Editors()].open(bvid,at:snapshot.revision)
         return snapshot
     }
     static func save(_ change:P.Change,editing:P.Edition? = nil,scope:HistoryScope,library:Library,
                      current:@MainActor () -> Bool) async throws -> (snapshot:Snapshot,notice:String?) {
+        let grant = P.Authorization.live
         try await enter(scope.primary)
         defer { leave(scope.primary) }
-        try requireAccess(change.bvid,scope,library,current)
+        try requireAccess(change.bvid,scope,library,grant,current)
         let approved = try editors[scope.primary,default:P.Editors()].authorize(change,editing:editing)
         let pending = try await disk.stage(approved,scope:scope)
         // The heavy read, JSON validation, encoding and protected-file write
         // have finished off the main actor. Only the atomic directory entry
         // swap is synchronous with the final privacy and ownership checks.
         do {
-            try requireAccess(change.bvid,scope,library,current)
+            try requireAccess(change.bvid,scope,library,grant,current)
             let result = pending.file.withUnsafeFileSystemRepresentation { from in
                 pending.destination.withUnsafeFileSystemRepresentation { to -> Int32 in
                     guard let from,let to else { return -1 }
@@ -93,7 +95,7 @@ import UIKit
             change.bvid,from:pending.previous,to:pending.revision)
         let revision = pending.revision
         DispatchQueue.main.async { [weak library] in
-            guard let library,allowed(scope,library) else { return }
+            guard let library,grant.allows(.live),allowed(scope,library) else { return }
             NotificationCenter.default.post(name:changed,object:NSNumber(value:scope.primary),
                                             userInfo:["revision":revision])
         }

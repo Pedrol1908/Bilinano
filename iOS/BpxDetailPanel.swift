@@ -11,6 +11,10 @@ struct BpxPanelVisit:Identifiable {
     var playback:VideoNotePlayback.Session?
     var scope:HistoryScope? { video?.scope ?? rowOwner }
     var mount:BpxLocalTrack.Mount { menu == nil ? .detail : .action }
+    @MainActor var authorized:Bool {
+        BpxMenuPolicy.authorizes(script,menu:menu,revision:revision,
+                                 liveRevision:BpxLocalTrackStore.revision,enabled:BpxLocalTrackStore.enabled)
+    }
 }
 
 // The custom fullscreen overflow and AVKit menu both use PLAYER mounts.
@@ -21,18 +25,19 @@ struct BpxPlayerActions {
         let id = UUID()
         let visit:VideoSummaryPolicy.Visit
         let playback:VideoNotePlayback.Session
+        let authorization = VideoBookmarkPolicy.Authorization.live
         var extensionVisit:BpxPanelVisit?
 
         @MainActor func current(_ engine:Transport,_ library:Library) -> Bool {
             guard BookmarkAccess.available(visit,engine:engine,library:library),
                   engine.videoNoteSession(for:visit.item) == playback,
                   !UserDefaults.standard.bool(forKey:"privateMode") else { return false }
-            if let extensionVisit { return extensionVisit.revision == BpxLocalTrackStore.revision }
-            return UserDefaults.standard.bool(forKey:"bookmarks.enabled")
+            if let extensionVisit { return extensionVisit.authorized }
+            return authorization.allows(.live)
         }
         @MainActor @ViewBuilder func content(_ engine:Transport) -> some View {
             if let extensionVisit { BpxDetailPanel(visit:extensionVisit,engine:engine) }
-            else { VideoBookmarkSheet(visit:visit,engine:engine,playback:playback) }
+            else { VideoBookmarkSheet(visit:visit,engine:engine,authorization:authorization,playback:playback) }
         }
     }
     enum Choice:Identifiable {
@@ -63,6 +68,7 @@ struct BpxPlayerActions {
     let playback:VideoNotePlayback.Session
     let revision:String
     let choices:[Choice]
+    let authorization:VideoBookmarkPolicy.Authorization
 
     @MainActor init?(_ engine:Transport,_ library:Library) {
         guard !UserDefaults.standard.bool(forKey:"privateMode"),engine.inFullScreen,engine.ready,
@@ -71,12 +77,14 @@ struct BpxPlayerActions {
               let token = engine.seat.detail,let visit = VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token),
               BookmarkAccess.available(visit,engine:engine,library:library),
               let playback = engine.videoNoteSession(for:source) else { return nil }
-        var choices:[Choice] = UserDefaults.standard.bool(forKey:"bookmarks.enabled") ? [.quick,.bookmarks] : []
+        let grant = VideoBookmarkPolicy.Authorization.live
+        var choices:[Choice] = grant.enabled ? [.quick,.bookmarks] : []
         choices += BpxLocalTrackStore.shortcuts(.player).map(Choice.handler)
         guard !choices.isEmpty else { return nil }
         self.visit = visit
         self.playback = playback
         self.choices = choices
+        authorization = grant
         revision = BpxLocalTrackStore.revision
     }
 
@@ -87,10 +95,13 @@ struct BpxPlayerActions {
         let video = live.visit
         switch accepted {
         case .quick:
+            guard authorization.allows(live.authorization) else { return nil }
             BookmarkAccess.mark(video,engine:engine,library:library,
                                 tag:UserDefaults.standard.string(forKey:"bookmarks.tag") ?? "重点")
             return nil
-        case .bookmarks:return .init(visit:video,playback:playback)
+        case .bookmarks:
+            guard authorization.allows(live.authorization) else { return nil }
+            return .init(visit:video,playback:playback)
         case .handler(let shortcut):
             guard let action = shortcut.action,action.target == .player else { return nil }
             let point = BookmarkAccess.point(video,engine:engine,library:library)
@@ -139,10 +150,13 @@ struct BpxDetailPanel:View {
     @State private var focus:UUID?
     @State private var copied = false
     @State private var opened = false
+    @State private var confirmingDisable = false
+    @State private var closed = false
     @Environment(\.openURL) private var openURL
 
     private var current:Bool {
-        guard !privacy,!library.privacy.locked,!library.showLogin,revision == visit.revision,
+        guard !closed,!privacy,library.ready,!library.privacy.locked,!library.showLogin,
+              revision == visit.revision,visit.authorized,
               visit.scope?.accepts(library.historyScope,loggedIn:library.account?.id) == true else { return false }
         if let video = visit.video {
             guard let engine,library.activeVideo === engine,engine.detailConfirmed,!engine.offline,!engine.live else { return false }
@@ -359,11 +373,42 @@ struct BpxDetailPanel:View {
         if let pending { _ = callbacks.cancel(pending) }
         pending = nil
     }
-    private func close() {
+    private func disable() {
+        guard current,phase == .active else { return }
+        do {
+            let rows = try BpxLocalTrackStore.installed()
+            guard let row = rows.first(where:{ $0.enabled && $0.id == visit.script.id &&
+                                                $0.script.digest == visit.script.digest }),
+                  visit.revision == BpxLocalTrackStore.revision else { close(); return }
+            if let events = try BpxLocalTrackStore.change(row,enabled:false) {
+                BpxLifecycleHost.changed(row.script,events:events,library:library,resetSequence:false)
+            }
+            close()
+        } catch {
+            if current { problem = (error as? Failure)?.message ?? "未能停用扩展，请在设置中重试。" }
+            else { close() }
+        }
+    }
+    private func clearPanel() {
+        closed = true
+        confirmingDisable = false
         callbacks.cancel()
         pending = nil
         original = [:]
         pages = Policy.Pages()
+        notePreview = nil
+        refreshedMenu = nil
+        output = nil
+        outputID = UUID()
+        copied = false
+        opened = false
+        focus = nil
+        problem = nil
+        failure = nil
+    }
+    private func close() {
+        guard !closed else { return }
+        clearPanel()
         dismiss()
     }
     private func canSeek(_ time:Double) -> Bool {
@@ -477,6 +522,18 @@ struct BpxDetailPanel:View {
                     Section {
                         Label(visit.script.title,systemImage:"puzzlepiece.extension")
                         if missingCaptions { Text("没有读取到可用的公开视频字幕。").font(.footnote) }
+                        Button("停用此扩展",role:.destructive) {
+                            guard current,phase == .active else { return }
+                            confirmingDisable = true
+                        }
+                        .accessibilityIdentifier("bpx-panel-disable")
+                        .confirmationDialog("在这台设备上停用「\(visit.script.title)」？",
+                                            isPresented:$confirmingDisable,titleVisibility:.visible) {
+                            Button("停用并关闭面板",role:.destructive) { disable() }
+                            Button("取消",role:.cancel) {}
+                        } message: {
+                            Text("将停用该扩展的所有入口，保留本机数据和设置。已复制的内容不受影响。可在扩展设置中重新开启。")
+                        }
                     } footer: { Text("此面板来自本机扩展。应用按授权获取图片，复制与打开外部链接需单独确认。") }
                     if callbacks.busy {
                         HStack {
@@ -524,8 +581,9 @@ struct BpxDetailPanel:View {
         }
         .onChange(of:current,initial:true) { if !current { close() } }
         .onChange(of:phase) { _,next in
+            if next != .active { confirmingDisable = false }
             if next == .background,BpxMenuNotes.edition(visit.script) == .bundled { close() }
         }
-        .onDisappear { cancelTurn(); callbacks.cancel(); original = [:] }
+        .onDisappear { if !closed { clearPanel() } }
     }
 }

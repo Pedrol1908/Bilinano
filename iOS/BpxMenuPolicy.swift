@@ -29,6 +29,16 @@ enum BpxMenuPolicy {
         }
     }
     static let defaultEntry = "onAction"
+    // BpxActions.resolveBpxActions considers only active records and the
+    // selected mount. An update, even to the same version, expires the UI.
+    static func authorizes(_ script:BpxLocalTrack,menu:BpxMenuInvocation?,revision:String,
+                           liveRevision:String,enabled:[BpxLocalTrack]) -> Bool {
+        guard revision == liveRevision,
+              let installed = enabled.first(where:{ $0.id == script.id }),
+              installed.digest == script.digest else { return false }
+        guard let menu else { return installed.panel != nil }
+        return menu.input.target == menu.action.target && installed.actions.contains(menu.action)
+    }
     static func handler(_ entry:String?) -> String {
         let name = entry?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
         return name.isEmpty ? defaultEntry : name

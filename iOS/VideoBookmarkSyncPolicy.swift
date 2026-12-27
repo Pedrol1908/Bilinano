@@ -10,18 +10,23 @@ enum VideoBookmarkSyncPolicy {
         let scope:HistoryScope
         let edition:UUID
         let includeURL:Bool
+        let linksRevision:String
         let record:VideoBookmarkPolicy.Record
         let payload:Data
-        init(scope:HistoryScope,edition:UUID,includeURL:Bool,record:VideoBookmarkPolicy.Record) throws {
+        init(scope:HistoryScope,edition:UUID,includeURL:Bool,record:VideoBookmarkPolicy.Record,
+             linksRevision:String = "") throws {
             guard !record.items.isEmpty else { throw VideoBookmarkPolicy.Issue.missing }
             self.scope = scope
             self.edition = edition
             self.includeURL = includeURL
+            self.linksRevision = linksRevision
             self.record = record
             payload = try record.webhook(includeURL:includeURL)
         }
-        func matches(scope:HistoryScope,edition:UUID,includeURL:Bool,record:VideoBookmarkPolicy.Record) -> Bool {
-            self.scope == scope && self.edition == edition && self.includeURL == includeURL && self.record == record
+        func matches(scope:HistoryScope,edition:UUID,includeURL:Bool,record:VideoBookmarkPolicy.Record,
+                     linksRevision:String = "") -> Bool {
+            self.scope == scope && self.edition == edition && self.includeURL == includeURL &&
+                self.linksRevision == linksRevision && self.record == record
         }
     }
     struct Settings:Equatable,Sendable,Codable {
@@ -30,7 +35,18 @@ enum VideoBookmarkSyncPolicy {
         let method:Method
         let authenticated:Bool
     }
-    struct Review:Equatable,Sendable {
+    // A confirmation belongs to one presentation, even if another preview
+    // later shows exactly the same address, bytes and account.
+    struct Revocation:Identifiable,Equatable,Sendable {
+        let id = UUID()
+        let scope:HistoryScope
+        let settings:Settings
+        func matches(scope:HistoryScope,settings:Settings?) -> Bool {
+            self.scope == scope && self.settings == settings
+        }
+    }
+    struct Review:Identifiable,Equatable,Sendable {
+        let id = UUID()
         let scope:HistoryScope
         let settings:Settings
         let payload:Data

@@ -24184,5 +24184,54 @@ private func checkPortraitChainedPaging701() {
 }
 checkPortraitChainedPaging701()
 
+private func checkBookmarkConsent667() throws {
+    typealias P = VideoBookmarkPolicy
+    typealias S = VideoBookmarkSyncPolicy
+    let old = P.Authorization(enabled:true,revision:"")
+    let disabled = P.Authorization(enabled:false,revision:"off")
+    let live = P.Authorization(enabled:true,revision:"on")
+    check(old.allows(old) && !old.allows(disabled) && !old.allows(live) &&
+          !disabled.allows(disabled) && live.allows(live),"书签停用再启用不能恢复旧菜单或排队写入")
+    let scope = HistoryScope(primary:8)
+    let revision = UUID()
+    var record = P.Record(bvid:"BV1234567890",title:"视频",ownerName:"UP",now:1)
+    _ = try record.quick(positionMS:2_000,now:2)
+    let selection = try S.Selection(scope:scope,edition:revision,includeURL:true,record:record,linksRevision:"first")
+    check(selection.matches(scope:scope,edition:revision,includeURL:true,record:record,linksRevision:"first") &&
+          !selection.matches(scope:scope,edition:revision,includeURL:true,record:record,linksRevision:"second"),
+          "同步链接开关切回原值也应重新确认")
+    guard let target = S.endpoint("https://notes.example.org/submit") else { throw Failure("测试同步地址解析失败") }
+    let original = S.Settings(revision:UUID(),endpoint:target,method:.post,authenticated:true)
+    let changed = S.Settings(revision:UUID(),endpoint:target,method:.post,authenticated:true)
+    let remove = S.Revocation(scope:scope,settings:original)
+    check(remove.matches(scope:scope,settings:original) &&
+          !remove.matches(scope:scope,settings:nil) && !remove.matches(scope:scope,settings:changed) &&
+          !remove.matches(scope:HistoryScope(primary:8),settings:original) &&
+          !remove.matches(scope:HistoryScope(primary:9),settings:original) &&
+          remove != S.Revocation(scope:scope,settings:original),"撤销只针对本次确认和原账号、原端点配置")
+    let first = try S.review(scope:scope,settings:original,payload:selection.payload)
+    let reopened = try S.review(scope:scope,settings:original,payload:selection.payload)
+    check(first != reopened && first.payload == reopened.payload &&
+          !first.matches(scope:scope,settings:nil,payload:selection.payload),
+          "预览内容相同也不复用旧确认，撤销后不再允许发送")
+}
+try checkBookmarkConsent667()
+
+private func checkBpxPanelGrant667() throws {
+    guard let script = BpxMenuNotes.bundled,
+          let action = script.actions.first(where:{ $0.target == .player }) else { throw Failure("缺少随手摘录样本") }
+    let changed = try BpxLocalTrack(script.source + "\n// changed script\n")
+    let player = BpxMenuInvocation(action:action,input:.video(Media(),target:.player))
+    let card = BpxMenuInvocation(action:action,input:.video(Media(),target:.card))
+    func permits(_ menu:BpxMenuInvocation?,_ enabled:[BpxLocalTrack],revision:String = "a") -> Bool {
+        BpxMenuPolicy.authorizes(script,menu:menu,revision:"a",liveRevision:revision,enabled:enabled)
+    }
+    check(permits(player,[script]) && !permits(card,[script]) && !permits(nil,[script]),
+          "随手摘录只允许原有菜单挂载点，不接受跨页替换或未声明的面板")
+    check(!permits(player,[]) && !permits(player,[changed]) && !permits(player,[script],revision:"b"),
+          "停用、同 ID 替换、撤权后重新启用均不得沿用旧摘录确认")
+}
+try checkBpxPanelGrant667()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

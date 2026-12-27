@@ -3263,14 +3263,16 @@ struct DetailPlayer: View {
     @State private var companionVisit:VideoSummaryPolicy.Visit?
     @State private var localPanel:BpxPanelVisit?
     @AppStorage("bookmarks.enabled") private var bookmarkEnabled = false
+    @AppStorage(VideoBookmarkPolicy.Authorization.revisionKey) private var bookmarkRevision = ""
     @AppStorage("bookmarks.tag") private var bookmarkTag = "重点"
     @State private var bookmarkVisit:BpxPlayerActions.Panel?
     private var bookmarkTarget:VideoSummaryPolicy.Visit? {
         guard bookmarkEnabled,!privateOwnerMode,!library.showLogin,canPresentSummary,let source = engine.source else { return nil }
         return VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token)
     }
-    private func openBookmarks(_ visit:VideoSummaryPolicy.Visit,quick:Bool) {
+    private func openBookmarks(_ visit:VideoSummaryPolicy.Visit,quick:Bool,revision:String) {
         guard !showingSummary,phase == .active,bookmarkEnabled,!privateOwnerMode,
+              revision == bookmarkRevision,VideoBookmarkPolicy.Authorization(enabled:true,revision:revision).allows(.live),
               BookmarkAccess.available(visit,engine:engine,library:library) else { return }
         guard quick else {
             guard let playback = engine.videoNoteSession(for:visit.item) else { return }
@@ -5517,8 +5519,9 @@ struct DetailPlayer: View {
                         Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { openMusic(nil) }
                         if let visit = bookmarkTarget {
-                            Button("记书签（当前进度）",systemImage:"bookmark.fill") { openBookmarks(visit,quick:true) }
-                            Button("书签笔记",systemImage:"book") { openBookmarks(visit,quick:false) }
+                            let grant = bookmarkRevision
+                            Button("记书签（当前进度）",systemImage:"bookmark.fill") { openBookmarks(visit,quick:true,revision:grant) }
+                            Button("书签笔记",systemImage:"book") { openBookmarks(visit,quick:false,revision:grant) }
                         }
                         playerExtensionMenu
                         if entry.episode == 0 { Button("AI 视频总结",action:presentVideoSummary).disabled(!canPresentSummary) }
@@ -5627,7 +5630,8 @@ struct DetailPlayer: View {
                 }
             }
             if let visit = bookmarkTarget {
-                Button("书签笔记",systemImage:"bookmark") { openBookmarks(visit,quick:false) }
+                let grant = bookmarkRevision
+                Button("书签笔记",systemImage:"bookmark") { openBookmarks(visit,quick:false,revision:grant) }
                     .font(.subheadline.weight(.medium)).accessibilityIdentifier("detail-video-bookmarks")
             }
             panelActions

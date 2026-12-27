@@ -597,6 +597,7 @@ ports["RemotePlaybackPolicy.swift Transport.swift Recovery.swift PlayerRouteAudi
 ports["VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteEditorStatePolicy VideoNoteTagPolicy"
 ports["PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift"] = "AudioOutputRouteMonitor BluetoothAudioExperiencePolicy PlayerLifecyclePlaybackPolicy BackgroundAudioService"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift"] = "PortraitVideoPager PortraitPagerSwitchPolicy PortraitProgressSyncPolicy PortraitMainPlayerSyncPolicy"
+ports["BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift"] = "BpxActions BpxInstaller BpxLifecycle"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -604,6 +605,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift": ["PortraitPagerSwitchPolicyTest", "PortraitProgressSyncPolicyTest", "PortraitVideoPagerPolicyTest"],
     "PlayerRouteAudioPolicy.swift Transport.swift Recovery.swift RemotePlaybackPolicy.swift": ["BluetoothAudioExperiencePolicyTest", "PlayerLifecyclePlaybackPolicyTest", "BackgroundPlaybackPolicyTest"],
     "VideoNoteEditor.swift VideoNoteSheet.swift VideoNotePolicy.swift": ["RichTextClipboardCompatibilityTest", "VideoNoteEditorStatePolicyTest", "VideoNoteContentCodecTest", "VideoNoteTimestampRoundTripTest"],

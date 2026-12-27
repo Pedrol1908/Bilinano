@@ -13,7 +13,7 @@ import Network
         let token:String
     }
     private static var failure:Failure { Failure("无法访问同步设置，请解锁设备后重试。") }
-    private static var changed:Failure { Failure("同步设置已变更，请重新打开确认。") }
+    private static var staleSettings:Failure { Failure("同步设置已变更，请重新打开确认。") }
     private static func attributes(_ scope:HistoryScope) -> [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,
          kSecAttrService as String:(Bundle.main.bundleIdentifier ?? "BiliPai") + ".VideoBookmarkWebhook",
@@ -37,7 +37,7 @@ import Network
     static func save(_ scope:HistoryScope,expected:Policy.Settings?,endpoint:URL?,
                      method:Policy.Method,token:String,keep:Bool) throws -> Policy.Settings? {
         let old = try read(scope)
-        guard old?.settings == expected else { throw changed }
+        guard old?.settings == expected else { throw staleSettings }
         let query = attributes(scope)
         guard let endpoint else {
             let status = SecItemDelete(query as CFDictionary)
@@ -46,7 +46,7 @@ import Network
         }
         var secret = token.trimmingCharacters(in:.whitespacesAndNewlines)
         if keep,secret.isEmpty {
-            guard let old,old.settings.endpoint.absoluteString == endpoint.absoluteString else { throw changed }
+            guard let old,old.settings.endpoint.absoluteString == endpoint.absoluteString else { throw staleSettings }
             secret = old.token
         }
         guard Policy.endpoint(endpoint.absoluteString) == endpoint,Policy.allowed(secret,for:endpoint),
@@ -64,7 +64,7 @@ import Network
         return next
     }
     static func request(_ review:Policy.Review) throws -> Data {
-        guard let slot = try read(review.scope),review.settings == slot.settings else { throw changed }
+        guard let slot = try read(review.scope),review.settings == slot.settings else { throw staleSettings }
         return try Policy.request(review,token:slot.token)
     }
 }
@@ -229,6 +229,8 @@ struct VideoBookmarkSync:View {
     @State private var token = ""
     @State private var keep = false
     @State private var review:Policy.Review?
+    @State private var removal:Policy.Revocation?
+    @State private var confirmingRemoval = false
     @State private var client:BookmarkHookClient?
     @State private var task:Task<Void,Never>?
     @State private var message:String?
@@ -259,10 +261,38 @@ struct VideoBookmarkSync:View {
         do { populate(try BookmarkHookVault.settings(scope)); message = nil }
         catch { message = "无法读取同步设置，请解锁后重试。" }
     }
+    private func announceChange() {
+        // No endpoint, token or bookmark content on the notification bus.
+        NotificationCenter.default.post(name:BookmarkHookVault.changed,object:NSNumber(value:scope.primary),
+                                        userInfo:["origin":origin])
+    }
+    private func askRemoval(_ settings:Policy.Settings) {
+        guard valid,ready,phase == .active,settings == saved,removal == nil else { return }
+        // Stop immediately. Dismissing the prompt must not resume a send.
+        cancel()
+        removal = Policy.Revocation(scope:scope,settings:settings)
+        confirmingRemoval = true
+    }
+    private func remove(_ request:Policy.Revocation) {
+        guard request == removal else { return }
+        defer { removal = nil }
+        guard valid,ready,phase == .active,client == nil,request.matches(scope:scope,settings:saved) else { return }
+        do {
+            // save compares the exact stored revision before deleting.
+            _ = try BookmarkHookVault.save(scope,expected:request.settings,endpoint:nil,
+                                          method:request.settings.method,token:"",keep:false)
+            populate(nil)
+            message = "已关闭当前账号的同步并清除本机设置。已发出的内容无法撤回。" +
+                (request.settings.authenticated ? "请到接收端撤销令牌。" : "")
+            announceChange()
+        } catch {
+            settingsChanged()
+            message = "未能清除设置。请解锁设备并重新读取，已发出的内容可能已到达接收端。"
+        }
+    }
     private func save() {
-        guard valid,ready,phase == .active,client == nil else { return }
-        let target = enabled ? Policy.endpoint(address) : nil
-        if enabled,target == nil {
+        guard valid,enabled,ready,phase == .active,client == nil,review == nil,removal == nil else { return }
+        guard let target = Policy.endpoint(address) else {
             message = "请填写公网 HTTPS 域名和接口路径，不要包含账号、密码或令牌。"
             return
         }
@@ -270,14 +300,12 @@ struct VideoBookmarkSync:View {
             let next = try BookmarkHookVault.save(scope,expected:saved,endpoint:target,
                                                   method:method,token:token,keep:keep)
             populate(next)
-            message = next == nil ? "已关闭同步并清除当前账号的设置。" : "已保存。发送前还需确认内容。"
-            // No endpoint, token or bookmark content on the notification bus.
-            NotificationCenter.default.post(name:BookmarkHookVault.changed,object:NSNumber(value:scope.primary),
-                                            userInfo:["origin":origin])
+            message = "已保存。发送前还需确认内容。"
+            announceChange()
         } catch { message = (error as? Failure)?.message ?? "设置未保存，请重新打开后再试。" }
     }
     private func prepare() {
-        guard valid,phase == .active,unchanged,let payload,let saved,client == nil else { return }
+        guard valid,phase == .active,unchanged,let payload,let saved,client == nil,review == nil,removal == nil else { return }
         do {
             let page = try Policy.review(scope:scope,settings:saved,payload:payload)
             // Reject an expired endpoint or secret echo before showing the preview.
@@ -293,6 +321,8 @@ struct VideoBookmarkSync:View {
         task = nil
         client = nil
         review = nil
+        confirmingRemoval = false
+        removal = nil
         token = ""
         if sending { message = "已停止等待。发送中的内容可能已到达接收端，请先核对再试。" }
     }
@@ -309,7 +339,7 @@ struct VideoBookmarkSync:View {
             "同步设置已变化，旧预览和未保存的令牌已清除。请重新读取设置。"
     }
     private func send(_ page:Policy.Review) {
-        guard valid,phase == .active,unchanged,let payload,client == nil,page == review,
+        guard valid,phase == .active,unchanged,let payload,client == nil,page == review,removal == nil,
               page.matches(scope:scope,settings:saved,payload:payload) else { return }
         let job = BookmarkHookClient()
         client = job
@@ -319,7 +349,7 @@ struct VideoBookmarkSync:View {
             }
             do {
                 try Task.checkCancellation()
-                guard current(),client === job,phase == .active,
+                guard valid,client === job,review == page,phase == .active,
                       try BookmarkHookVault.settings(scope) == page.settings else { throw CancellationError() }
                 let status = try await job.run(url:page.settings.endpoint) {
                     guard valid,phase == .active,client === job,review == page,unchanged,
@@ -360,8 +390,8 @@ struct VideoBookmarkSync:View {
                 SecureField("可选 Bearer 令牌",text:$token)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
             }
-            if enabled || saved != nil {
-                Button(enabled ? "保存同步设置" : "关闭并清除同步设置",role:enabled ? nil : .destructive) { save() }
+            if enabled {
+                Button("保存同步设置") { save() }
                     .disabled(!ready || unchanged || phase != .active)
             }
         } header: { Text("自建笔记服务") } footer: {
@@ -407,6 +437,23 @@ struct VideoBookmarkSync:View {
                     if let review { confirmation(review) }
                     else if ready { settings }
                     else { Button("重新读取同步设置") { load() } }
+                    if ready,let saved {
+                        Section {
+                            Button(client == nil ? "关闭并清除本机同步设置" : "停止发送并清除本机同步设置",role:.destructive) {
+                                askRemoval(saved)
+                            }
+                            .disabled(phase != .active)
+                            .accessibilityIdentifier("bookmark-webhook-revoke")
+                            .confirmationDialog("关闭当前账号到 \(saved.endpoint.host ?? "") 的同步？",
+                                isPresented:$confirmingRemoval,titleVisibility:.visible,presenting:removal) { request in
+                                Button("清除本机地址和令牌",role:.destructive) { remove(request) }
+                                Button("取消",role:.cancel) { if request == removal { removal = nil } }
+                            } message: { request in
+                                Text("本地书签会保留。已发出的内容无法撤回。" +
+                                     (request.settings.authenticated ? "请另到接收端撤销令牌。" : ""))
+                            }
+                        }
+                    }
                 }
             }
             .navigationTitle(payload == nil ? "书签同步设置" : review == nil ? "视频书签同步" : "确认同步")
@@ -422,6 +469,7 @@ struct VideoBookmarkSync:View {
             else if !ready { load() }
         }
         .onChange(of:scope) { cancel(); dismiss() }
+        .onChange(of:confirmingRemoval) { if !confirmingRemoval { removal = nil } }
         .onChange(of:payload) { cancel(); message = "书签内容已变化，请重新确认。" }
         .onReceive(NotificationCenter.default.publisher(for:BookmarkHookVault.changed)) { change in
             guard (change.object as? NSNumber)?.intValue == scope.primary,
