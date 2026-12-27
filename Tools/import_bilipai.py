@@ -411,6 +411,7 @@ ports["PlayerSurfacePolicy.swift ChapterControls.swift Transport.swift"] = "Vide
 ports["Transport.swift SponsorLibraryPolicy.swift PlaybackSessionPolicy.swift"] = "PlaybackPostLoadPlan PluginPollingPolicy VideoPlaybackViewModel"
 ports["BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift"] = "BpxPlayerControlHost BpxPolicy BpxSandboxRuntime BpxLifecycle VideoPlaybackViewModel"
 ports["BpxLocalTrackPolicy.swift BpxControlPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift"] = "BpxPlayerControlHost BpxPolicy BpxSandboxRuntime BpxLifecycle BpxInstaller BpxInstallAuditSheet VideoPlaybackViewModel"
+ports["BpxFormPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift"] = "BpxSettingsPolicy BpxSettingsRenderer BpxModels BpxSandboxRuntime BpxInstaller"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -418,6 +419,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxFormPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift": ["BpxV2CorePolicyTest", "BpxCompatibilityTest"],
     "BpxLocalTrackPolicy.swift BpxControlPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest", "BpxCompatibilityTest"],
     "BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "Transport.swift SponsorLibraryPolicy.swift PlaybackSessionPolicy.swift": ["PluginPollingPolicyTest", "PlaybackPostLoadPlanPolicyTest"],

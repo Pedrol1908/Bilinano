@@ -163,7 +163,7 @@ import WebKit
         let runner = ScriptRuntime()
         runner.offlineLimit = min(12,budget)
         runner.arguments = ["scriptSource":script.source,"entry":script.entry,
-                            "video":try script.context(input),"defaults":script.settings]
+                            "video":try script.context(input),"defaults":try BpxLocalTrackStore.options(for:script)]
         runner.body = #"""
         const prefix = [
           '"use strict";',

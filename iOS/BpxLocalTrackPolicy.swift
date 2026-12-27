@@ -145,10 +145,8 @@ struct BpxLocalTrack:Identifiable,Sendable {
     var slot:String { subscription == nil ? "player.track" : "player.control" }
     let metadata:Bool
     let protocolVersion:Int
-    private let defaults:Data
-    var settings:[String:Any] {
-        (try? JSONSerialization.jsonObject(with:defaults)) as? [String:Any] ?? [:]
-    }
+    let form:BpxForm
+    var settings:[String:Any] { form.typed([:]) }
     private static func integer(_ raw:Any?,default fallback:Int) -> Int? {
         guard let raw else { return fallback }
         guard let number = raw as? NSNumber,CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
@@ -210,42 +208,6 @@ struct BpxLocalTrack:Identifiable,Sendable {
         }
         return (fields.contains("metadata"),Subscription(events:events,position:fields.contains("playbackPosition"),canControl:control))
     }
-    private static func settingDefaults(_ raw:Any?) throws -> Data {
-        let unsupported = Failure("该脚本的设置项无效，或要求输入密钥和其他非默认值。")
-        guard let fields = (raw ?? []) as? [[String:Any]] else { throw unsupported }
-        var result:[String:Any] = [:]
-        for field in fields {
-            guard let type = field["type"] as? String,let key = field["key"] as? String,
-                  !key.trimmed.isEmpty,!["__proto__","constructor","prototype"].contains(key) else { throw unsupported }
-            if type == "header" || type == "divider" { continue }
-            guard result[key] == nil else { throw unsupported }
-            let value = field["default"]
-            if value == nil,field["required"] as? Bool == true { throw unsupported }
-            switch type {
-            case "switch":
-                guard let flag = Self.flag(value ?? false) else { throw unsupported }
-                result[key] = flag
-            case "slider":
-                guard let low = (field["min"] ?? 0) as? NSNumber,let high = (field["max"] ?? 100) as? NSNumber,
-                      let n = (value ?? low) as? NSNumber,high.doubleValue > low.doubleValue,
-                      (low.doubleValue...high.doubleValue).contains(n.doubleValue) else { throw unsupported }
-                result[key] = n
-            case "select","segment":
-                guard let options = field["options"] as? [[String:Any]],
-                      let first = options.first?["value"] as? String,let chosen = (value ?? first) as? String,
-                      options.contains(where:{ $0["value"] as? String == chosen }) else { throw unsupported }
-                result[key] = chosen
-            case "text":
-                guard let text = (value ?? "") as? String else { throw unsupported }
-                result[key] = text
-            case "stringList":
-                guard let list = (value ?? []) as? [String] else { throw unsupported }
-                result[key] = list
-            default:throw unsupported
-            }
-        }
-        return try JSONSerialization.data(withJSONObject:result)
-    }
     init(_ source:String) throws {
         guard !source.isEmpty,source.utf8.count <= Self.maxSource else { throw Failure("扩展必须是 192 KB 以内的 UTF-8 文件。") }
         var reader = TrackManifestReader(source)
@@ -289,7 +251,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
         self.protocolVersion = level
         summary = manifest["description"] as? String ?? ""
         license = manifest["license"] as? String ?? ""
-        defaults = try Self.settingDefaults(manifest["settings"])
+        form = try BpxForm(manifest["settings"])
         digest = SHA256.hash(data:Data(source.utf8)).map { String(format:"%02x",$0) }.joined()
     }
     func context(_ input:[String:Any]) throws -> [String:Any] {

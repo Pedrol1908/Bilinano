@@ -9,10 +9,12 @@ import UniformTypeIdentifiers
     private struct Record:Codable {
         let source,digest:String
         var enabled:Bool
+        var values:[String:String]?
     }
     struct Installed:Identifiable {
         let script:BpxLocalTrack
         let enabled:Bool
+        var values:[String:String] = [:]
         var id:String { script.id }
     }
     private static var cache:(revision:String,rows:[Installed])?
@@ -27,7 +29,8 @@ import UniformTypeIdentifiers
             guard script.digest == record.digest,seen.insert(script.id).inserted else {
                 throw Failure("扩展内容与安装时不一致，已停止加载。")
             }
-            return Installed(script:script,enabled:record.enabled)
+            let values = script.form.resolved(record.values ?? [:])
+            return Installed(script:script,enabled:record.enabled && script.form.issue(values) == nil,values:values)
         }
         cache = (revision,rows)
         return rows
@@ -39,7 +42,7 @@ import UniformTypeIdentifiers
     static var hasEnabled:Bool { enabled.contains { $0.subscription == nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
-        let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled) }
+        let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,values:$0.values) }
         try LibraryFiles.write(persisted,name:file)
         let next = UUID().uuidString
         cache = (next,rows)
@@ -50,15 +53,32 @@ import UniformTypeIdentifiers
         guard !current.contains(where:{ $0.id == script.id }) else {
             throw Failure("此扩展已安装。请先移除旧版，再确认新版的来源和权限。")
         }
-        try save(current + [Installed(script:script,enabled:false)])
+        try save(current + [Installed(script:script,enabled:false,values:script.form.resolved())])
     }
     static func change(_ script:BpxLocalTrack,enabled:Bool?) throws {
         var rows = try installed()
         guard let index = rows.firstIndex(where:{ $0.script.digest == script.digest && $0.id == script.id })
         else { throw Failure("扩展已变化，请重新查看清单。") }
-        if let enabled { rows[index] = Installed(script:rows[index].script,enabled:enabled) }
-        else { rows.remove(at:index) }
+        if let enabled {
+            let row = rows[index]
+            if enabled,let message = row.script.form.issue(row.values) { throw Failure(message) }
+            rows[index] = Installed(script:row.script,enabled:enabled,values:row.values)
+        } else { rows.remove(at:index) }
         try save(rows)
+    }
+    static func configure(_ original:Installed,values:[String:String]) throws {
+        var rows = try installed()
+        guard let index = rows.firstIndex(where:{ $0.script.digest == original.script.digest && $0.id == original.id }),
+              rows[index].values == original.values else { throw Failure("配置已变化，请重新打开设置。") }
+        let form = rows[index].script.form
+        if let message = form.issue(values) { throw Failure(message) }
+        rows[index].values = form.resolved(values)
+        try save(rows)
+    }
+    static func options(for script:BpxLocalTrack) throws -> [String:Any] {
+        guard let row = try installed().first(where:{ $0.enabled && $0.script.digest == script.digest }),
+              row.script.form.issue(row.values) == nil else { throw CancellationError() }
+        return row.script.form.typed(row.values)
     }
     static func run(input:[String:Any]) async -> [Wire] {
         let start = ProcessInfo.processInfo.systemUptime
@@ -78,6 +98,93 @@ import UniformTypeIdentifiers
         guard token == revision,!Task.isCancelled,!UserDefaults.standard.bool(forKey:"privateMode")
         else { return [] }
         return results
+    }
+}
+
+private struct BpxPlayerOptions:View {
+    let row:BpxLocalTrackStore.Installed
+    @Environment(\.dismiss) private var dismiss
+    @State private var values:[String:String]
+    @State private var error:String?
+    init(row:BpxLocalTrackStore.Installed) {
+        self.row = row
+        _values = State(initialValue:row.values)
+    }
+    private var form:BpxForm { row.script.form }
+    private func text(_ field:BpxForm.Field) -> Binding<String> {
+        Binding(get:{ values[field.key] ?? field.initial },set:{ values[field.key] = $0 })
+    }
+    private func number(_ field:BpxForm.Field) -> Binding<Double> {
+        let raw = text(field)
+        return Binding(get:{ Double(raw.wrappedValue) ?? field.low },set:{ new in
+            let snapped = field.low + ((new-field.low)/field.step).rounded()*field.step
+            raw.wrappedValue = BpxForm.format(min(field.high,max(field.low,snapped)))
+        })
+    }
+    @ViewBuilder private func item(_ field:BpxForm.Field) -> some View {
+        let raw = text(field)
+        switch field.type {
+        case "header": Text(verbatim:field.title).font(.headline)
+        case "divider": Divider()
+        case "switch":
+            Toggle(field.title,isOn:Binding(get:{ raw.wrappedValue == "true" },
+                                             set:{ raw.wrappedValue = $0 ? "true" : "false" }))
+        case "slider":
+            VStack(alignment:.leading,spacing:6) {
+                LabeledContent(field.title,value:raw.wrappedValue + " " + field.unit)
+                Slider(value:number(field),in:field.low...field.high)
+                    .accessibilityLabel(field.title).accessibilityValue(raw.wrappedValue + field.unit)
+            }
+        case "segment","select":
+            let picker = Picker(field.title,selection:raw) {
+                ForEach(field.options,id:\.value) { choice in
+                    Text(verbatim:choice.label).tag(choice.value)
+                }
+            }
+            if field.type == "segment",field.options.count <= 4 {
+                VStack(alignment:.leading) {
+                    Text(verbatim:field.title)
+                    picker.pickerStyle(.segmented)
+                }
+            } else { picker.pickerStyle(.menu) }
+        case "text","stringList":
+            VStack(alignment:.leading,spacing:6) {
+                Text(verbatim:field.title + (field.required ? " *" : ""))
+                TextField(field.hint.or(field.type == "stringList" ? "每行一项，或用逗号分隔" : "请输入内容"),
+                          text:raw,axis:field.multiline ? .vertical : .horizontal)
+                    .lineLimit(field.multiline ? 6 : 1).textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+            }
+        default:EmptyView()
+        }
+        if !field.detail.isEmpty {
+            Text(verbatim:field.detail).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    var body:some View {
+        Form {
+            Section {
+                ForEach(Array(form.fields.enumerated()),id:\.offset) { _,field in
+                    if field.visible(values) { item(field) }
+                }
+            } header: {
+                Text(verbatim:row.script.title)
+            } footer: {
+                Text("配置保存在本机，运行时只传入可见字段。请勿填写密码、密钥或账号信息。保存后，播放轨道在下次打开视频时生效。")
+            }
+            Section {
+                Button("恢复默认值") { values = form.resolved() }
+                if let message = form.issue(values) { Text(verbatim:message).font(.caption).foregroundStyle(.red) }
+            }
+        }.navigationTitle("扩展设置")
+        .toolbar {
+            ToolbarItem(placement:.confirmationAction) {
+                Button("保存") {
+                    do { try BpxLocalTrackStore.configure(row,values:values); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }.disabled(form.issue(values) != nil || row.values == values)
+            }
+        }.problem($error)
     }
 }
 
@@ -150,7 +257,7 @@ struct BpxLocalTrackSettings:View {
             }
             Section("运行权限") {
                 Text(capabilities(script))
-                Text("仅离线运行。禁止联网、持久存储和读取账号。扩展使用清单中的默认设置。")
+                Text("仅离线运行。禁止联网、持久存储和读取账号。可更改清单中声明的非敏感设置。")
             }
             Section("文件摘要 · SHA-256") {
                 Text(verbatim:script.digest).font(.caption.monospaced()).textSelection(.enabled)
@@ -193,6 +300,9 @@ struct BpxLocalTrackSettings:View {
                                     .font(.caption).foregroundStyle(.tint)
                             }
                         }
+                    }
+                    if row.script.form.fields.contains(where:\.editable) {
+                        NavigationLink("扩展设置") { BpxPlayerOptions(row:row) }
                     }
                     Toggle("允许此扩展运行",isOn:toggle(row))
                     Button("移除扩展",role:.destructive) { removing = row.script }

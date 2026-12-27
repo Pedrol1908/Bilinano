@@ -14033,5 +14033,30 @@ func checkControllerManifest945() {
 }
 checkControllerManifest945()
 
+
+
+func checkBpxForm946() {
+    let fields:[[String:Any]] = [
+        ["key":"advanced","type":"switch","default":false],
+        ["key":"rate","type":"slider","min":0.5,"max":2.5,"step":0.25,"default":1],
+        ["key":"mode","type":"segment","options":[["value":"a","label":"默认"],["value":"b","label":"自定义"]]],
+        ["key":"names","type":"stringList","required":true,"visibleWhen":["key":"advanced","equals":"TRUE"]]
+    ]
+    guard let form = try? BpxForm(fields) else { check(false,"parse BPX settings"); return }
+    let base = form.resolved()
+    check(form.issue(base) == nil && form.typed(base)["names"] == nil,"hidden required list not injected")
+    var changed = form.resolved(["advanced":"1","rate":"8","other":"hidden"])
+    check(form.issue(changed) != nil && changed["rate"] == "2.5" && changed["other"] == nil,"required, clamp, unknown field")
+    changed["names"] = "甲，乙\n 甲,丙 "
+    let payload = form.typed(changed)
+    check(payload["names"] as? [String] == ["甲","乙","丙"] && payload["advanced"] as? Bool == true,"typed BPX values")
+    check(form.issue(changed) == nil && form.resolved() == base,"reset")
+    changed["mode"] = "unknown"
+    check(form.issue(changed) != nil,"reject stale select option")
+    check((try? BpxForm(fields + [fields[0]])) == nil,"reject duplicate editable keys")
+    check((try? BpxForm([["key":"key","type":"secret"]])) == nil,"no credential fields")
+}
+checkBpxForm946()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

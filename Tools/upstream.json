@@ -353,6 +353,7 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/VideoTagFilter.kt": "d3cf97e1530e37dc11253ea23bf095f6f89a08ab15857125f01c708dcc107611",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt": "e05e582daf01f868c8b1826226706ee71074af0d7111fa392b01c2c59ce2b994",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxPlayerControlHost.kt": "ee199780558a009b4f5edf35cecd9228b02290b31c5c034a19bd473bf5c5fcb1",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSettingsRenderer.kt": "1413e9743c11798d0e8fcd5ebf500a0ff902e1d2198be4354c9773c2800744ce",
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt": "54e3bd70e6bab874790ecc2e6e5b64842be1c11b4d4a7f4d152c52ce553b5650",
     "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicy.kt": "00ca71391f1231c0f77c9a57310981a5df0ea9afc31e5443f159187699b00ef1",
     "app/src/main/java/com/android/purebilibili/feature/plugin/googlecast/CastOptionsProvider.kt": "3f821ea0445a732cfb50069da53c19033d850bf55431065fbd36af1d5debc6d6",
