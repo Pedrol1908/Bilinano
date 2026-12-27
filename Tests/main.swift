@@ -13981,5 +13981,29 @@ func checkPluginStartup943() {
 }
 checkPluginStartup943()
 
+
+
+func checkStudy944() {
+    var events = BpxControl.Events()
+    check(events.sample(playing:true,finished:false,rate:1,now:0) == [.started],"start once")
+    check(events.sample(playing:true,finished:false,rate:2,now:1) == [.rateChanged],"rate event")
+    check(events.sample(playing:true,finished:false,rate:2,now:4.999).isEmpty,"no early position")
+    check(events.sample(playing:true,finished:false,rate:2,now:5) == [.position],"five second position")
+    check(events.sample(playing:false,finished:false,rate:2,now:6) == [.paused],"pause event")
+    check(events.sample(playing:false,finished:true,rate:2,now:7) == [.ended],"end event")
+    check(events.sample(playing:false,finished:true,rate:2,now:8).isEmpty,"end once")
+    let seek = Wire(["action":"seek","seekSec":999])
+    check(BpxControl.Action(seek,canControl:false,duration:120) == nil,"seek permission")
+    check(BpxControl.Action(seek,canControl:true,duration:120)?.operation == .seek(120),"end clamp")
+    check(BpxControl.Action(Wire(["action":"setRate","playbackRate":8]),canControl:true,duration:120)?.operation == .setRate(3),"rate cap")
+    check(BpxControl.Action(Wire(["action":"seek","seekSec":true]),canControl:true,duration:120) == nil,"booleans are not timestamps")
+    check(BpxControl.Action(Wire(["action":"toast","toast":"提示"]),canControl:false,duration:0)?.operation == .toast,"toast only")
+    var cooldown = BpxControl.Cooldown()
+    check(cooldown.allow(.seek(20),by:"a",now:1),"first action")
+    check(!cooldown.allow(.pause,by:"a",now:1.5) && cooldown.allow(.pause,by:"b",now:1.5),"independent cooldown")
+    check(!cooldown.allow(.seek(21),by:"a",now:3) && cooldown.allow(.seek(21),by:"a",now:4),"nearby seek cooldown")
+}
+checkStudy944()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

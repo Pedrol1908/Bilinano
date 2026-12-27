@@ -194,7 +194,7 @@ blue = "app/src/main/res/mipmap-xxxhdpi/ic_launcher_bilipai_foreground.png"
 out("iOS/AppIcon.icon/Assets/mark.png", original(blue))
 out("LICENSE", original("LICENSE"))
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
-samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js")]
+samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js","smart-player-control.bpx.js")]
 rows.append("    static let samples: [String:String] = [")
 for path in samples:
     body = original(path).decode("utf8")
@@ -409,6 +409,7 @@ ports["VideoQueuePolicy.swift Preferences.swift ChapterControls.swift PlaybackUI
 ports["VideoQueuePolicy.swift Transport.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift"] = "FullscreenRelatedVisibility PlayerUpNextAndDrawerOverlays PlaylistManager VideoPlayerSection"
 ports["PlayerSurfacePolicy.swift ChapterControls.swift Transport.swift"] = "VideoDetailPlatformPolicy VideoDetailScreenStateHolder"
 ports["Transport.swift SponsorLibraryPolicy.swift PlaybackSessionPolicy.swift"] = "PlaybackPostLoadPlan PluginPollingPolicy VideoPlaybackViewModel"
+ports["BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift"] = "BpxPlayerControlHost BpxPolicy BpxSandboxRuntime BpxLifecycle VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -416,6 +417,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "Transport.swift SponsorLibraryPolicy.swift PlaybackSessionPolicy.swift": ["PluginPollingPolicyTest", "PlaybackPostLoadPlanPolicyTest"],
     "PlayerSurfacePolicy.swift ChapterControls.swift Transport.swift": ["FullscreenPlaybackPositionPolicyTest"],
     "VideoQueuePolicy.swift Transport.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift": ["FullscreenRelatedVisibilityPolicyTest", "PlaylistUiStatePolicyTest", "ExternalPlaylistSyncPolicyTest"],
@@ -596,6 +598,7 @@ vertical_sample = "app/src/debug/assets/player_portrait.mp4"
 original(vertical_sample)
 mapping["PlayerViewport.swift"].append(vertical_sample)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
+mapping["BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift"].append("plugins/bpx-cookbook/smart-player-control.bpx.js")
 mapping["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift"].append("plugins/bpx-cookbook/desc-chapters.bpx.js")
 import import_anime4k
 if import_anime4k.PIN != SHA:

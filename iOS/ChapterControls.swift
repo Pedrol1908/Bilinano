@@ -431,6 +431,9 @@ struct PlaybackGestures: View {
         Form {
             Section {
                 Toggle("BiliPai 播放控件",isOn:$custom)
+                Toggle("播放页显示相关推荐",isOn:$showRelated)
+                    .accessibilityHint("同时控制全屏推荐。保留手动队列、外部列表及单独的续播设置。")
+                NavigationLink("智能倍速与学习模式") { BpxStudySettings() }
                 Toggle("竖屏视频卡片直接进入短视频",isOn:$directPortrait)
                     .accessibilityHint("保留普通详情、合集和稍后再看的播放顺序")
                 PlayerAmbientSettings()
@@ -448,8 +451,6 @@ struct PlaybackGestures: View {
                     NavigationLink("全屏顶部按钮") { PlayerHeaderSettings() }
                     Toggle("横屏全屏返回先显示评论",isOn:$commentsOnBack)
                         .accessibilityHint("再次返回时保留横屏并离开播放页。关闭评论请点叉号。")
-                    Toggle("播放页显示相关推荐",isOn:$showRelated)
-                        .accessibilityHint("同时控制全屏推荐。保留手动队列、外部列表及单独的续播设置。")
                     Toggle("全屏显示上滑推荐入口",isOn:$drawerHint).disabled(!showRelated)
                     Picker("片尾下一条提示",selection:$nextPrompt) {
                         Text("关闭").tag(0)

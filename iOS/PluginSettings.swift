@@ -2,6 +2,29 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct BpxStudySettings:View {
+    @AppStorage(BpxControl.Study.key) private var enabled = false
+    @AppStorage(BpxControl.Study.skipKey) private var intro = 0
+    @AppStorage(BpxControl.Study.rateKey) private var speed = 1.0
+    @AppStorage("privateMode") private var privateMode = false
+    var body:some View {
+        Form {
+            Section {
+                Toggle("智能倍速与学习模式",isOn:$enabled)
+                if privateMode { Label("无痕模式下暂停运行",systemImage:"eye.slash") }
+            } footer: {
+                Text("使用 BiliPai 自带的智能播放示例，在本机处理普通在线视频的播放事件。不会改变记住的常用倍速。")
+            }
+            Section {
+                Stepper("学习倍速 \(speed.formatted())×",value:$speed,in:0.5...2.5,step:0.25)
+                Stepper(intro == 0 ? "不跳过片头" : "片头结束于第 \(intro) 秒",value:$intro,in:0...120,step:5)
+            } footer: {
+                Text("开始或恢复播放时应用学习倍速，设为 1× 保留原速。每 5 秒检查一次进度，尚在片头时跳到指定秒数。")
+            }.disabled(!enabled)
+        }.navigationTitle("学习模式")
+    }
+}
+
 struct PluginSettings: View {
     @AppStorage("activeRules") private var enabled = ""
     @AppStorage("sakura") private var skin = false
@@ -56,6 +79,7 @@ struct PluginSettings: View {
                     Text("下次播放时在本机识别简介中的时间点。与官方章节重叠的起点保留官方标题。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                NavigationLink("智能倍速与学习模式") { BpxStudySettings() }
                 NavigationLink("本机播放轨道扩展") { BpxLocalTrackSettings() }
                 NavigationLink("查看来源和许可") {
                     List(Pai.samples.keys.sorted(),id:\.self) { name in

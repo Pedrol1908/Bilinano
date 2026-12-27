@@ -4957,6 +4957,7 @@ private final class StereoTap {
         inspectMini()
         #endif
         if countdown != nil,!expireSleepTimer() { adjustVolume(0) }
+        sampleControls()
         updateHeartbeat(flush:false)
         updatePreheat()
         if hasPlayed && abs(Int(clock) - lastSaved) >= 10 { save() }
@@ -5603,10 +5604,80 @@ private final class StereoTap {
     @ObservationIgnored private var extensionJob:Task<Void,Never>?
     @ObservationIgnored private var extensionRequest = UUID()
     @ObservationIgnored private var officialChapters:[Chapter] = []
+    @ObservationIgnored private var controlEvents = BpxControl.Events()
+    @ObservationIgnored private var controlCooldown = BpxControl.Cooldown()
+    @ObservationIgnored private var controlJob:Task<Void,Never>?
+    @ObservationIgnored private var controlRequest = UUID()
+    private func clearControlEvents() {
+        controlJob?.cancel()
+        controlJob = nil
+        controlRequest = UUID()
+        controlEvents = BpxControl.Events()
+        controlCooldown = BpxControl.Cooldown()
+    }
+    private var canDispatchControls:Bool {
+        guard let library,let item = source,item.kind == .video,item.episode == 0,item.cid > 0,
+              item.interactive != true,!item.bv.isEmpty,ready,!busy,!offline,!live,!portraitPager,
+              !audioOnly,library.activeVideo === self,historyScope == library.historyScope,
+              owner == library.account?.id,!library.privacy.locked,!library.showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode"),UIApplication.shared.applicationState == .active,
+              !usingProjection,!player.isExternalPlaybackActive,!inPictureInPicture,!requestingPicture,
+              !dlna.active,!dlna.busy,!interruption.active,displacedIntent == nil,error == nil,
+              previewOwner == nil,dragPreview == nil,pendingSeek == nil,!heldRate.pressing,!heldRate.locked,
+              !abLoop.isActive,story == nil,!storySwitching,seat.floating == nil,
+              clock.isFinite,clock >= 0,duration.isFinite,duration > 0,duration < Double(Int32.max)
+        else { return false }
+        return true
+    }
+    private func sampleControls(finished:Bool = false) {
+        let prefs = UserDefaults.standard
+        guard let study = BpxControl.Study(prefs),canDispatchControls,let item = source else { return }
+        let running = !finished && player.timeControlStatus == .playing && player.rate > 0
+        if !finished && player.timeControlStatus == .waitingToPlayAtSpecifiedRate { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let events = controlEvents.sample(playing:running,finished:finished,rate:rate,now:now)
+        guard let event = events.first(where:{ study.handles($0,position:clock,rate:rate) }) else { return }
+        let token = iteration,seek = seekRevision,observed = rate,request = UUID(),route = outputRevision
+        let input:[String:Any] = ["event":event.rawValue,"bvid":item.bv,"aid":item.aid,"cid":item.cid,
+            "durationSec":Int(duration),"positionMs":Int(min(duration,clock)*1000),"rate":rate,"isPlaying":running]
+        controlJob?.cancel()
+        controlRequest = request
+        controlJob = Task { @MainActor [weak self] in
+            defer { if self?.controlRequest == request { self?.controlJob = nil } }
+            guard let result = try? await ScriptRuntime.cookbook("smart-player-control",handler:"onPlayerEvent",
+                                                               input:input,settings:study.options),
+                  let self,!Task.isCancelled,self.controlRequest == request,self.iteration == token,
+                  self.seekRevision == seek,self.outputRevision == route,self.rate == observed,
+                  self.source?.key == item.key,self.canDispatchControls,self.player.timeControlStatus == .playing,
+                  study == BpxControl.Study(prefs),study.handles(event,position:self.clock,rate:self.rate),
+                  let action = BpxControl.Action(result,canControl:true,duration:self.duration)
+            else { return }
+            self.applyControl(action,id:BpxControl.Study.id,name:"学习模式")
+        }
+    }
+    private func applyControl(_ action:BpxControl.Action,id:String,name:String) {
+        guard canDispatchControls,controlCooldown.allow(action.operation,by:id,now:ProcessInfo.processInfo.systemUptime) else { return }
+        let fallback:String
+        switch action.operation {
+        case .seek(let target):
+            seek(target)
+            fallback = "已跳转到 " + Format.clock(Int(target))
+        case .setRate(let value):
+            applyRate(value)
+            fallback = "已切换至 \(value)×"
+        case .pause:
+            pause()
+            fallback = "已暂停"
+        case .toast:
+            fallback = ""
+        }
+        notice = String(name.prefix(32)) + " · " + action.message.or(fallback)
+    }
     @ObservationIgnored private var extensionResult:BpxPlayerTrackPolicy?
     @ObservationIgnored private var captionFallback = false
 
     private func clearPlayerExtensions() {
+        clearControlEvents()
         extensionJob?.cancel()
         extensionJob = nil
         extensionRequest = UUID()
@@ -6532,6 +6603,7 @@ private final class StereoTap {
         if inlineProbe { inlineEnded = true }
         #endif
         clock = duration
+        sampleControls(finished:true)
         let waiting = source?.interactive == true && !audioOnly && !offline && !portraitPager
         let keepCountdown = storyPrompt != nil && promptPauseVersion == storyPauseVersion
         if waiting || story != nil { storyPresentation.didEnd(visible:storyPrompt?.id) }

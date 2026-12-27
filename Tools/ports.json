@@ -808,7 +808,8 @@
     "plugins/bpx-cookbook/three-material-skin.bpx.json",
     "plugins/bpx-cookbook/hidden-gems-lens.bpx.js",
     "plugins/bpx-cookbook/comment-rep.bpx.js",
-    "plugins/bpx-cookbook/desc-chapters.bpx.js"
+    "plugins/bpx-cookbook/desc-chapters.bpx.js",
+    "plugins/bpx-cookbook/smart-player-control.bpx.js"
   ],
   "ScriptModule.swift ScriptPage.swift": [
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsRuntime.kt",
@@ -2857,5 +2858,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlan.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt"
+  ],
+  "BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxPlayerControlHost.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "plugins/bpx-cookbook/smart-player-control.bpx.js"
   ]
 }
