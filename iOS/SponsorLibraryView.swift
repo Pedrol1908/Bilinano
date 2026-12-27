@@ -34,24 +34,29 @@ struct SponsorPlaybackBanner:View {
         .padding(.trailing,12).padding(.top,custom ? 44 : 10)
     }
     var body:some View {
-        let prompt = engine.sponsorPlaybackPrompt
-        Group {
-            if phase == .active,let prompt {
-                switch prompt.kind {
-                case .undo:
-                    Button { engine.performSponsor(.undo,prompt:prompt) } label: {
-                        Label("已跳过\(prompt.row.title) · 撤销",systemImage:"arrow.uturn.backward")
-                            .font(.caption.weight(.medium)).padding(.horizontal,12).frame(height:36)
-                            .foregroundStyle(.white).background(.black.opacity(0.72),in:.capsule)
-                    }.buttonStyle(.plain).accessibilityIdentifier("sponsor-skip-undo")
-                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                        .padding(.leading,12).padding(.bottom,62)
-                case .offer:
-                    offer(prompt)
-                        .transition(reduced ? .opacity : .move(edge:.trailing).combined(with:.opacity))
+        let undo = engine.sponsorPrompt(.undo)
+        let manual = engine.sponsorPrompt(.offer)
+        // A short manual interval can fit entirely inside the previous
+        // skip's undo timeout. Keep the two actions independently available.
+        ZStack {
+            if phase == .active,let undo {
+                Button { engine.performSponsor(.undo,prompt:undo) } label: {
+                    Label("已跳过\(undo.row.title) · 撤销",systemImage:"arrow.uturn.backward")
+                        .font(.caption.weight(.medium)).padding(.horizontal,12).frame(height:36)
+                        .foregroundStyle(.white).background(.black.opacity(0.72),in:.capsule)
                 }
+                .buttonStyle(.plain).accessibilityIdentifier("sponsor-skip-undo")
+                .accessibilityHint("返回片段开头，本次观看到片段末尾前不会自动跳过")
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                .padding(.leading,12).padding(.bottom,62)
             }
-        }.animation(reduced ? nil : .easeInOut(duration:0.2),value:prompt)
+            if phase == .active,let manual {
+                offer(manual)
+                    .transition(reduced ? .opacity : .move(edge:.trailing).combined(with:.opacity))
+            }
+        }
+        .animation(reduced ? nil : .easeInOut(duration:0.2),value:undo)
+        .animation(reduced ? nil : .easeInOut(duration:0.2),value:manual)
     }
 }
 

@@ -4763,5 +4763,13 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt"
+  ],
+  "SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModelSponsorBlockPolicyTest.kt"
   ]
 }

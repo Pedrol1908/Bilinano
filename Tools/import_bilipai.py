@@ -600,6 +600,7 @@ ports["ShortVideo.swift PortraitSwitchPolicy.swift"] = "PortraitVideoPager Portr
 ports["BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift"] = "BpxActions BpxInstaller BpxLifecycle"
 ports["Recovery.swift PlaybackResumeFeedback.swift PlaybackUI.swift Transport.swift FullscreenTools.swift ShortVideo.swift"] = "PlayerLifecyclePlaybackPolicy AudioOutputRouteMonitor BluetoothAudioExperiencePolicy BackgroundAudioService VideoPlayerState"
 ports["ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitProgressSyncPolicy PortraitPagerSwitchPolicy PortraitMainPlayerSyncPolicy PlaybackSeekController"
+ports["SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockPlaybackSession VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -607,6 +608,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift": ["SponsorBlockPluginPolicyTest", "SponsorBlockPlaybackSessionTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "ShortVideo.swift PortraitProgressBar.swift PortraitProgressPolicy.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitProgressSyncPolicyTest", "PlaybackSeekControllerTest", "PortraitVideoPagerPolicyTest"],
     "Recovery.swift PlaybackResumeFeedback.swift PlaybackUI.swift Transport.swift FullscreenTools.swift ShortVideo.swift": ["PlayerLifecyclePlaybackPolicyTest", "BluetoothAudioExperiencePolicyTest", "MiniPlayerMediaControlPolicyTest"],
     "BpxDetailPanel.swift BpxMenuPolicy.swift VideoBookmarkPolicy.swift VideoBookmarkSheet.swift VideoBookmarkStore.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift PlaybackUI.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],

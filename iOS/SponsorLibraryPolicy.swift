@@ -334,6 +334,11 @@ struct SponsorCursor {
     private var playback = SponsorPlaybackClock()
     private var target:SponsorDraftTarget?
     private var pendingMutes = Set<String>()
+    // Undo is a request to watch a time interval, not just one UUID. Another
+    // overlapping skip, including one fetched later, must not jump over it.
+    private var watchUntil:Double?
+    // AVKit can seek independently of Transport's explicit seek ticket.
+    private(set) var rewindRevision:UInt = 0
     // SponsorBlockPlaybackSession.applyResolvedSegments keeps both skip
     // sets until the playback changes, even across an empty refresh.
     mutating func prepareRefresh(for next:SponsorDraftTarget) {
@@ -352,15 +357,14 @@ struct SponsorCursor {
         muted = muted.filter { id in rows.contains { $0.identity == id && config.behavior($0).skips } }
     }
     mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {
+        watchUntil = nil
         playback.relocate(position,afterAutomaticSkipAt:now)
     }
     mutating func online(_ time:Double,now:Double,rows:[SponsorSegment],config:SponsorBlockConfig,
                          advancing:Bool,polling:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?)? {
         let sample = playback.observe(time,now:now,moving:advancing,polling:polling)
         guard sample.dispatch else { return nil }
-        if sample.rearm {
-            for row in rows where time <= row.end { consumed.remove(row.identity) }
-        }
+        if sample.rearm { rearm(time,rows:rows) }
         return update(time,rows:rows,config:config,advancing:advancing)
     }
     private var consumed = Set<String>()
@@ -381,17 +385,25 @@ struct SponsorCursor {
         return enabled ? row : nil
     }
     var shouldMute:Bool { !muted.isEmpty }
-    mutating func seek(_ time:Double,rows:[SponsorSegment]) {
-        playback.relocate(time)
+    private mutating func rearm(_ time:Double,rows:[SponsorSegment]) {
+        rewindRevision &+= 1
+        watchUntil = nil
         pendingMutes.removeAll()
         for row in rows where time <= row.end { consumed.remove(row.identity) }
+    }
+    mutating func seek(_ time:Double,rows:[SponsorSegment]) {
+        playback.relocate(time)
+        rearm(time,rows:rows)
         retainMutes(at:time,rows:rows)
     }
-    // Treat undo as a user seek everywhere except for the exact segment
-    // the viewer has chosen to watch. Skip-once history survives replay.
+    // Keep skip-once history. Defer any overlapping automatic jumps until
+    // the returned interval ends without marking another row as consumed.
     mutating func jumpBack(_ row:SponsorSegment,rows:[SponsorSegment],config:SponsorBlockConfig) {
         seek(row.start,rows:rows)
         consume(row,behavior:config.behavior(row))
+        if row.coversRange,row.start.isFinite,row.end.isFinite,row.end > row.start {
+            watchUntil = row.end
+        }
     }
     mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
         playback.invalidateRows()
@@ -406,7 +418,10 @@ struct SponsorCursor {
     mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
         var skip:SponsorSegment?, marker:SponsorSegment?
-        var boundary = Double.infinity
+        if let end = watchUntil,time >= end { watchUntil = nil }
+        // Keep the release boundary even if the original row is removed
+        // during a local or community refresh.
+        var boundary = watchUntil ?? Double.infinity
         for row in rows where row.coversRange && time < row.end {
             if row.start > time {
                 boundary = min(boundary,row.start)
@@ -431,7 +446,7 @@ struct SponsorCursor {
                 // Pre-mute both tracks before resume without spending a one-time action.
                 active.insert(id)
                 if advancing && behavior == .skipOnce { once.insert(id) }
-            } else if advancing && skip == nil {
+            } else if advancing && skip == nil && watchUntil == nil {
                 skip = row
                 consume(row,behavior:behavior)
             }
@@ -453,6 +468,22 @@ struct SponsorPlaybackPrompt:Equatable {
     let seek:UInt
     let row:SponsorSegment
     let kind:Kind
+    var rewind:UInt = 0
+    static func resolve(_ kind:Kind,target:SponsorDraftTarget,playback:UUID,seek:UInt,rewind:UInt,
+                        undo:SponsorSegment?,offer:SponsorSegment?,seeking:Bool,
+                        rows:[SponsorSegment],config:SponsorBlockConfig) -> Self? {
+        let selected:SponsorSegment
+        switch kind {
+        case .undo:
+            guard let undo,rows.contains(undo) else { return nil }
+            selected = undo
+        case .offer:
+            guard !seeking,let offer,rows.contains(offer),offer.identity != undo?.identity,
+                  config.behavior(offer) == .manual else { return nil }
+            selected = offer
+        }
+        return Self(target:target,playback:playback,seek:seek,row:selected,kind:kind,rewind:rewind)
+    }
     func accepts(_ action:Action,current:Self?,position:Double) -> Bool {
         guard self == current else { return false }
         if kind == .undo { return action == .undo }

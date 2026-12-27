@@ -24361,5 +24361,80 @@ private func checkPortraitProgressOwnership701() {
 }
 checkPortraitProgressOwnership701()
 
+// SponsorBlockPlugin.resetSkippedSegmentsForSeek / SponsorBlockPlaybackSession.onUserSeek.
+private func checkSponsorOverlapUndoE5() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.minimumSeconds = 0
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    config.behaviors["intro"] = SponsorBehavior.skipOnce.rawValue
+    config.behaviors["outro"] = SponsorBehavior.manual.rawValue
+    let part = SponsorDraftTarget(session:UUID(),bv:"BV1234567890",cid:3)
+    let earlier = SponsorSegment(start:6,end:12,category:"sponsor",action:"skip",uuid:"earlier")
+    let returned = SponsorSegment(start:10,end:20,category:"sponsor",action:"skip",uuid:"returned")
+    let nested = SponsorSegment(start:13,end:17,category:"intro",action:"skip",uuid:"once")
+    let mute = SponsorSegment(start:14,end:16,category:"sponsor",action:"mute",uuid:"mute")
+    let tail = SponsorSegment(start:18,end:25,category:"sponsor",action:"skip",uuid:"tail")
+    let manual = SponsorSegment(start:19,end:21,category:"outro",action:"skip",uuid:"short")
+    let rows = [earlier,returned,nested,mute,tail]
+    var cursor = SponsorCursor()
+    cursor.prepareRefresh(for:part)
+    cursor.consume(earlier,behavior:.automatic)
+    cursor.consume(returned,behavior:.automatic)
+    cursor.jumpBack(returned,rows:rows,config:config)
+    check(cursor.update(10,rows:rows,config:config).skip == nil &&
+          cursor.update(13,rows:rows,config:config).skip == nil,
+          "撤销后较早片段的尾部与嵌套的一次跳过都不能把用户带走")
+    check(cursor.update(14,rows:rows,config:config).skip == nil && cursor.shouldMute,
+          "撤销自动跳过不关闭独立的静音规则")
+    cursor.prepareRefresh(for:part)
+    cursor.replaceRows(at:18,rows:[],config:config)
+    cursor.prepareRefresh(for:part)
+    cursor.replaceRows(at:18,rows:[tail],config:config)
+    let before = cursor.online(18.5,now:10,rows:[tail],config:config,advancing:true)
+    let after = cursor.online(20,now:10.2,rows:[tail],config:config,advancing:true,polling:false)
+    check(before != nil && before?.skip == nil && after?.skip == tail,
+          "原片段被刷新移除后仍保护至右端点，下一条只跳过剩余部分")
+    cursor.seek(13,rows:rows)
+    check(cursor.update(13,rows:[nested],config:config).skip == nested,
+          "撤销期间略过的一次性动作没有被提前消费")
+    cursor.seek(13,rows:rows)
+    check(cursor.update(13,rows:[nested],config:config).skip == nil,
+          "一次性动作实际执行后再次回拖仍保持已消费")
+    cursor.jumpBack(returned,rows:rows,config:config)
+    cursor.seek(11,rows:rows)
+    check(cursor.update(11,rows:rows,config:config).skip == earlier,
+          "再次主动回拖立即解除撤销保护并按时间顺序重选")
+    cursor.jumpBack(returned,rows:rows,config:config)
+    _ = cursor.online(18,now:50,rows:rows,config:config,advancing:true)
+    let previous = cursor.rewindRevision
+    let rewind = cursor.online(11,now:51,rows:rows,config:config,advancing:true)
+    check(cursor.rewindRevision != previous && rewind?.skip == earlier,
+          "原生播放器明显回拉时同步重置片段及提示身份")
+    cursor.jumpBack(returned,rows:rows,config:config)
+    cursor.prepareRefresh(for:.init(session:part.session,bv:part.bv,cid:4))
+    check(cursor.update(11,rows:rows,config:config).skip == earlier,
+          "同一 BV 的下一分 P 不继承撤销保护")
+    typealias Prompt = SponsorPlaybackPrompt
+    let token = UUID()
+    func prompt(_ kind:Prompt.Kind,_ rewind:UInt = 1,seeking:Bool = false) -> Prompt? {
+        Prompt.resolve(kind,target:part,playback:token,seek:4,rewind:rewind,undo:returned,
+            offer:manual,seeking:seeking,rows:[returned,manual],config:config)
+    }
+    guard let undo = prompt(.undo),let offer = prompt(.offer) else {
+        check(false,"上一条撤销与当前短手动片段应能同时操作")
+        return
+    }
+    check(undo.row == returned && offer.row == manual &&
+          undo.accepts(.undo,current:undo,position:20) && offer.accepts(.skip,current:offer,position:20) &&
+          !offer.accepts(.skip,current:offer,position:21),
+          "相邻两条提示按所属片段及半开区间单独执行")
+    check(prompt(.offer,seeking:true) == nil && prompt(.undo,seeking:true) == undo &&
+          !offer.accepts(.watch,current:prompt(.offer,2),position:20) &&
+          !undo.accepts(.undo,current:prompt(.undo,2),position:20),
+          "尚未落位不显示手动按钮，回拉后旧撤销和关闭按钮均失效")
+}
+checkSponsorOverlapUndoE5()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

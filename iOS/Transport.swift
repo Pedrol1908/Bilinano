@@ -2221,22 +2221,19 @@ private final class StereoTap {
         sponsorMessage = nil
         lastSponsorSkip = nil
     }
-    var sponsorPlaybackPrompt:SponsorPlaybackPrompt? {
+    func sponsorPrompt(_ kind:SponsorPlaybackPrompt.Kind) -> SponsorPlaybackPrompt? {
         guard let target = draftTarget,sponsorConfig.enabled,ready,!busy,!live,!audioOnly,
               previewOwner == nil,!storySwitching,storyPrompt == nil,error == nil,!controlsLocked,
               !usingProjection,!dlna.active,!dlna.busy,!inPictureInPicture,!requestingPicture,
               let library,!library.privacy.locked,!library.showLogin,library.activeVideo === self,
               owner == library.account?.id else { return nil }
-        if let row = lastSponsorSkip,sponsorSegments.contains(row) {
-            return .init(target:target,playback:iteration,seek:seekRevision,row:row,kind:.undo)
-        }
-        guard pendingSeek == nil,let row = sponsorMarker,sponsorSegments.contains(row),
-              sponsorConfig.behavior(row) == .manual else { return nil }
-        return .init(target:target,playback:iteration,seek:seekRevision,row:row,kind:.offer)
+        return SponsorPlaybackPrompt.resolve(kind,target:target,playback:iteration,seek:seekRevision,
+            rewind:sponsorCursor.rewindRevision,undo:lastSponsorSkip,offer:sponsorMarker,
+            seeking:pendingSeek != nil,rows:sponsorSegments,config:sponsorConfig)
     }
     func performSponsor(_ action:SponsorPlaybackPrompt.Action,prompt:SponsorPlaybackPrompt) {
         guard UIApplication.shared.applicationState == .active,
-              prompt.accepts(action,current:sponsorPlaybackPrompt,position:player.currentTime().seconds) else { return }
+              prompt.accepts(action,current:sponsorPrompt(prompt.kind),position:player.currentTime().seconds) else { return }
         switch action {
         case .undo:undoSponsorSkip()
         case .skip:skipSponsorNow()
@@ -3957,6 +3954,8 @@ private final class StereoTap {
         // Online AVKit jumps are classified by SponsorPlaybackClock. Local
         // playback keeps its own immediate rewind rule.
         if offline,position < clock - 0.5 && !sponsorSegments.isEmpty {
+            dismissSponsorSkip()
+            sponsorMarker = nil
             sponsorCursor.seek(position,rows:sponsorSegments)
             applySponsorMute()
         }
@@ -8253,8 +8252,13 @@ private final class StereoTap {
                 step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
             } else {
                 let now = ProcessInfo.processInfo.systemUptime
+                let priorRewind = sponsorCursor.rewindRevision
                 step = sponsorCursor.online(clock,now:now,rows:sponsorSegments,config:sponsorConfig,
                     advancing:advancing,polling:postLoad.remaining(.polling,now:now) == 0)
+                if priorRewind != sponsorCursor.rewindRevision {
+                    dismissSponsorSkip()
+                    sponsorMarker = nil
+                }
             }
             if let step {
                 applySponsorMute()
@@ -10182,7 +10186,7 @@ private final class StereoTap {
             notice = "上一条片段反馈正在提交，请稍候"
             return
         }
-        let reviewed = sponsorPlaybackPrompt
+        let reviewed = sponsorPrompt(.offer)
         Task { @MainActor [weak self] in
             defer { self?.sponsorFeedback.end(ticket) }
             guard !Task.isCancelled,self?.allowsSponsorFeedback(ticket,row:row,config:config) == true else { return }
