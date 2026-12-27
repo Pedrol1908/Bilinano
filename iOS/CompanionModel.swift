@@ -18,6 +18,7 @@ import SwiftUI
     private struct Store:Codable {
         // Optional for accounts whose original keychain entry predates generation controls.
         var generation:CompanionGeneration?
+        var systemPrompt:String?
         var active:String?
         var slots:[String:Slot] = [:]
         var revision = UUID()
@@ -29,6 +30,7 @@ import SwiftUI
         let endpoint:String?
         let model:String?
         let generation:CompanionGeneration
+        let systemPrompt:String
         let revision:UUID?
     }
     private static func attributes(_ scope:HistoryScope) -> [String:Any] {
@@ -74,7 +76,7 @@ import SwiftUI
         let name = provider ?? store.active ?? "DeepSeek"
         let slot = store.slots[name]
         return Preview(provider:name,active:store.active,endpoint:slot?.endpoint,model:slot?.model,
-                       generation:store.generation ?? .init(),revision:store.slots.isEmpty ? nil : store.revision)
+                       generation:store.generation ?? .init(),systemPrompt:store.systemPrompt ?? "",revision:store.slots.isEmpty ? nil : store.revision)
     }
     private static func editable(_ preview:Preview,scope:HistoryScope) throws -> Store {
         let store = try read(scope)
@@ -85,7 +87,7 @@ import SwiftUI
         return store
     }
     fileprivate static func save(_ preview:Preview,scope:HistoryScope,address:String,model:String,key:String,
-                                 generation:CompanionGeneration = .init()) throws {
+                                 generation:CompanionGeneration = .init(),systemPrompt:String = "") throws {
         var store = try editable(preview,scope:scope)
         let name = model.trimmingCharacters(in:.whitespacesAndNewlines)
         guard let url = Policy.endpoint(address) else { throw Failure("请填写有效的 HTTPS 地址，去掉参数和登录信息") }
@@ -97,6 +99,10 @@ import SwiftUI
         guard Policy.keyAllowed(secret) else { throw Failure("请填写该服务地址对应的 API 密钥") }
         let slot = Slot(endpoint:url.absoluteString,model:name,key:secret)
         guard slot.url != nil else { throw Failure("请确认服务地址与模型名称中没有密钥") }
+        guard let instructions = CompanionChatPolicy.instructions(systemPrompt),
+              !instructions.contains(secret),!store.slots.values.contains(where:{ instructions.contains($0.key) })
+        else { throw Failure("自定义提示词不能包含密钥、Cookie 或登录凭据") }
+        store.systemPrompt = instructions.isEmpty ? nil : instructions
         store.slots[preview.provider] = slot
         store.active = preview.provider
         store.generation = generation
@@ -119,11 +125,12 @@ import SwiftUI
     }
     struct Destination:Equatable {
         let host,model:String
+        let systemPrompt:String
         let revision:UUID
     }
     static func active(scope:HistoryScope) -> Destination? {
         guard let store = try? read(scope),let slot = store.selected,let host = slot.url?.host else { return nil }
-        return Destination(host:host,model:slot.model,revision:store.revision)
+        return Destination(host:host,model:slot.model,systemPrompt:store.systemPrompt ?? "",revision:store.revision)
     }
     static func answer(scope:HistoryScope,messages:[CompanionModelMessage],expected:UUID,
                        onText:(@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
@@ -286,6 +293,7 @@ struct CompanionModelSettings:View {
     @State private var message = ""
     @State private var deleting = false
     @State private var generation = CompanionGeneration()
+    @State private var systemPrompt = ""
     @State private var catalog:[CompanionListedModel] = []
     @State private var lookup:Task<Void,Never>?
     private var profile:CompanionGeneration.Profile {
@@ -358,6 +366,7 @@ struct CompanionModelSettings:View {
             let saved = try CompanionModel.preview(scope:scope,provider:name)
             preview = saved
             generation = saved.generation
+            systemPrompt = saved.systemPrompt
             address = saved.endpoint.map(CompanionModelPolicy.editableAddress) ?? provider?.endpoint ?? ""
             model = saved.model ?? provider?.models.first ?? ""
         } catch { message = error.localizedDescription }
@@ -368,7 +377,8 @@ struct CompanionModelSettings:View {
             stopLookup()
             var preferences = generation
             preferences.effort = profile.effective(generation.effort)
-            try CompanionModel.save(preview,scope:scope,address:address,model:model,key:key,generation:preferences)
+            try CompanionModel.save(preview,scope:scope,address:address,model:model,key:key,generation:preferences,
+                                    systemPrompt:systemPrompt)
             key = ""
             dismiss()
         } catch { message = error.localizedDescription }
@@ -419,6 +429,20 @@ struct CompanionModelSettings:View {
                 }
                 generationSection
                 Section {
+                    TextField("例如，回答时先列出视频中的时间点",text:Binding(
+                        get:{ systemPrompt },
+                        set:{ systemPrompt = CompanionChatPolicy.limited($0,to:CompanionChatPolicy.questionLimit) }),
+                        axis:.vertical)
+                        .lineLimit(3...9).autocorrectionDisabled().privacySensitive()
+                    HStack {
+                        Button("清空") { systemPrompt = "" }.disabled(systemPrompt.isEmpty)
+                        Spacer()
+                        Text("\(systemPrompt.utf16.count) / 2000").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                } header: { Text("自定义系统提示词") } footer: {
+                    Text("同一账号的伴读模型共用此设置。保存后，每次提问都会附上这段文字。")
+                }
+                Section {
                     Button("保存并启用",action:save)
                     if preview.endpoint != nil {
                         Button("删除此服务商配置",role:.destructive) { deleting = true }
@@ -438,7 +462,7 @@ struct CompanionModelSettings:View {
         .onAppear { if preview == nil { load(nil) } }
         .onDisappear { stopLookup(); key = "" }
         .onChange(of:current,initial:true) { _,valid in
-            if !valid { stopLookup(); key = ""; preview = nil; dismiss() }
+            if !valid { stopLookup(); key = ""; systemPrompt = ""; preview = nil; dismiss() }
         }
         .confirmationDialog("删除此服务商保存在本机的地址、模型和密钥？",isPresented:$deleting,titleVisibility:.visible) {
             Button("删除配置",role:.destructive,action:remove)

@@ -111,7 +111,7 @@ import AVFoundation
         let activeSkill = skillConfig?.select(question:text,pin:pinnedSkillID)
         let messages = Policy.messages(question:text,history:valid,title:item.title,description:item.details,
             part:part,position:position,duration:duration,cues:cues,attachInfo:attachInfo,attachSubtitles:attachSubtitles,
-            activeSkill:activeSkill)
+            customSystemPrompt:destination.systemPrompt,activeSkill:activeSkill)
         guard !messages.isEmpty else {
             message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
             return
@@ -184,6 +184,7 @@ struct VideoCompanionSheet:View {
     @State private var fetching = false
     @State private var captionIssue:String?
     @State private var retry = 0
+    @State private var copied:UUID?
     @FocusState private var editing:Bool
     private enum Panel:Identifiable {
         case settings,summary,note(VideoNoteDraftInput)
@@ -289,6 +290,11 @@ struct VideoCompanionSheet:View {
                     }.buttonStyle(.borderless)
                 }.font(.subheadline)
             }
+            if let target = chat.destination,!target.systemPrompt.isEmpty {
+                DisclosureGroup("发送时附上自定义提示词") {
+                    Text(verbatim:target.systemPrompt).font(.footnote).privacySensitive()
+                }
+            }
             CompanionSkillControls(chat:chat,authorized:{ current })
             Toggle("附上视频信息",isOn:$chat.attachInfo)
             Toggle("附上字幕片段",isOn:$chat.attachSubtitles)
@@ -354,6 +360,11 @@ struct VideoCompanionSheet:View {
                             }
                         }.font(.caption.monospacedDigit()).buttonStyle(.bordered)
                     }
+                }
+                Button(copied == turn.id ? "已复制" : "复制回答",systemImage:"doc.on.doc") {
+                    guard current,phase == .active else { return }
+                    UIPasteboard.general.setItems([["public.utf8-plain-text":turn.answer]],options:[.localOnly:true])
+                    copied = turn.id
                 }
                 if library.account != nil,visit.item.aid > 0 {
                     Button(turn.appended ? "已加入笔记草稿" : "加入笔记草稿",systemImage:"note.text.badge.plus") {
@@ -525,6 +536,18 @@ struct VideoCompanionSheet:View {
         ScrollViewReader { scroll in
             List {
                 header
+                if chat.turns.isEmpty,chat.destination != nil,chat.question.isEmpty {
+                    Section("可以这样问") {
+                        ForEach(Policy.suggestions(subtitles:chat.attachSubtitles && !rows.isEmpty && loaded == selection),
+                                id:\.self) { text in
+                            Button(text) {
+                                guard current,phase == .active,chat.question.isEmpty else { return }
+                                chat.question = text
+                                editing = true
+                            }
+                        }
+                    }
+                }
                 if !chat.turns.isEmpty {
                     Section("本次对话") {
                         ForEach(chat.turns) { turn in bubble(turn).id(turn.id) }

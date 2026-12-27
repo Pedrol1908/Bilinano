@@ -3296,5 +3296,12 @@
     "app/src/test/java/com/android/purebilibili/feature/live/LiveRealtimeMessagePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LiveDanmakuRenderPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuAdaptiveContrastPolicyTest.kt"
+  ],
+  "CompanionChatPolicy.swift CompanionModel.swift VideoCompanion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelConfigStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/test/java/com/android/purebilibili/core/ai/AiSessionGuardTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }

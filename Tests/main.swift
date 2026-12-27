@@ -15882,5 +15882,23 @@ private func checkLiveOverlayPalette() {
 }
 checkLiveOverlayPalette()
 
+
+private func checkCompanionPrompt() {
+    typealias P = CompanionChatPolicy
+    check(P.instructions("  ") == "" && P.instructions(" 你好\n") == "你好","伴读系统提示可清空")
+    check(P.instructions("Cookie=fixture") == nil && P.instructions("api_key: fixture") == nil,"伴读提示拒绝凭据")
+    let full = String(repeating:"字",count:1999)
+    check(P.instructions(full + "🌙") == full,"提示词 UTF16 截断保留完整字符")
+    check(P.suggestions(subtitles:true).count == 4 && P.suggestions(subtitles:false).count == 3,
+          "按字幕可用性显示不同的提问建议")
+    func make(_ raw:String) -> [P.Message] {
+        P.messages(question:"内容",history:[],title:"",description:"",part:"",position:0,duration:0,cues:[],
+                   attachInfo:false,attachSubtitles:false,customSystemPrompt:raw)
+    }
+    check(make("列出重点").first?.content.hasSuffix("列出重点") == true &&
+          make("SESSDATA=demo").isEmpty,"系统提示跟随伴读请求，包含凭据时不发送")
+}
+checkCompanionPrompt()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
