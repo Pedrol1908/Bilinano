@@ -1,8 +1,10 @@
-# BiliPai 0.15.5 与 iOS 0.8.55 源码功能对照
+# BiliPai 0.15.6 与 iOS 0.8.55 源码功能对照
 
-上游为 [jay3-yy/BiliPai 的 eda178a](https://github.com/jay3-yy/BiliPai/tree/eda178aacb24e7473b0fe59677c50338b745513b)，版本 0.15.5（700）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 2029a08](https://github.com/jay3-yy/BiliPai/tree/2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0)，版本 0.15.6（701）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
 ## 0.8.55 源码进度
+
+[上游 701](https://github.com/jay3-yy/BiliPai/compare/eda178aacb24e7473b0fe59677c50338b745513b...2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0) 更新了版本说明和更新提示的展示时机。来源固定到 0.15.6（701），播放相关实现沿用 700 末的代码。个人镜像可按完整提交号取回 701，镜像的 main 仍在 700。
 
 [构建 700 后续提交](https://github.com/jay3-yy/BiliPai/compare/0343aa5041362953f77d499b42593b95996095f8...eda178aacb24e7473b0fe59677c50338b745513b) 共 19 次提交，涉及 244 个文件。版本号仍为 0.15.5（700）。更新包含循环播放的弹幕同步、深色弹幕对比度、缓存截断、听视频播放条、AI 伴读、笔记草稿等变化。此处更新来源引用，移植情况见下文各项。
 

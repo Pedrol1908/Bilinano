@@ -2,7 +2,7 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.5（700）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.15.6（701）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
 ## 播放页开发中的源码
 
@@ -24,7 +24,7 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 按实际响应检查下载轨道长度与分段范围，避免把中途断开的响应标记为已完成。
 
-本次来源同步至 0.15.5（700）之后的 eda178a。Android 版本号沿用 700，以提交号区分两次来源。
+当前来源固定至 BiliPai 0.15.6（701），子模块按提交号检出。
 
 无线网络和移动网络可分别指定首播画质，自动最高及省流量模式仍优先。
 
@@ -1611,7 +1611,7 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/eda178aacb24e7473b0fe59677c50338b745513b) 固定到 [jay3-yy/BiliPai 的 eda178a](https://github.com/jay3-yy/BiliPai/commit/eda178aacb24e7473b0fe59677c50338b745513b)（0.15.5，700）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0) 固定到 [jay3-yy/BiliPai 的 2029a08](https://github.com/jay3-yy/BiliPai/commit/2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0)（0.15.6，701）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android

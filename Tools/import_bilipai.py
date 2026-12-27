@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "eda178aacb24e7473b0fe59677c50338b745513b"
+SHA = "2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])

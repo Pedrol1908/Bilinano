@@ -295,7 +295,7 @@ GitHub 的模拟器阶段使用 Xcode 27.2 和 iOS 27.2，设备包仍使用 xco
 
 本版接入 VideoInfoSection 和相关推荐的父页返回。用同 BV 的两个 CID 测试重排与删除，分别核对暂停、播放、切换账号和导航取消。不要代用户点赞、投币或发布评论。构建 139 起核对 `player-comments.png`，140 起再核对 `player-introduction.png`。两张图都必须来自对应提交同一轮的模拟器测试，缺失或重复按未通过处理。
 
-`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `eda178aacb24e7473b0fe59677c50338b745513b`（0.15.5，700）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
+`Android` 子模块与 `Tools/import_bilipai.py` 固定到上游 `2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0`（0.15.6，701）。更新前先核对两处提交号和个人镜像。0.8.7（136）是上游 676 的基线。0.8.8（137）首次模拟器复测发现换线后播放命令被旧缓冲状态拦截。检查 0.8.9 及之后的 recovery-check.txt 和 subtitles-check.txt，确认换线播放、暂停换轨及静默段跳转结果。播放器界面测试使用上游离线影片和本地构造的弹幕，不能作为真实发送或公网验收的依据。0.8.10 起另查 player-comments.png 和 testPlayerActions 的评论步骤，确认补齐预览、打开楼中楼、切换排序。
 
 ## 核对来源与更新
 

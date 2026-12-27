@@ -1,5 +1,5 @@
 {
-  "commit": "eda178aacb24e7473b0fe59677c50338b745513b",
+  "commit": "2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0",
   "sha256": {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "app/src/androidTest/java/com/Android/purebilibili/core/ui/components/AnimatedCountTextUiTest.kt": "6b3d1e5329b5a6064484bee15443f8727964063e447c1090e0d19890c73ce1f8",
@@ -801,7 +801,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt": "1477f4978d6ba0444afe555fd28692c399e501100a2baa90855c3d62449139e9",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterPlaybackPolicy.kt": "7e14bf60516e0cbd25dd52c079618178556b5af33791fddfaf4442edacd35166",
     "app/src/main/java/com/android/purebilibili/feature/watchlater/WatchLaterScreen.kt": "abc3e9634fc952d9782c8a3dd4b6de87833e07b7979570dab43ff15ad63e60a9",
-    "app/src/main/java/com/android/purebilibili/navigation/AppNavigation.kt": "53f1cef1030e005d1113c2e0c9f707c69a3fbb598a9761e8ed0ae1e54e207c58",
+    "app/src/main/java/com/android/purebilibili/navigation/AppNavigation.kt": "adf9942dee90d979ae2727fbc4127341905e82a4bc72e8a8f963fbf44c2b843f",
     "app/src/main/java/com/android/purebilibili/navigation/AppNavigationBottomChrome.kt": "69a49498babfb05967f7c76854bad7ac27501c218c314561f95b9d1ba4d2d180",
     "app/src/main/java/com/android/purebilibili/navigation/PortraitStoryNavigationPolicy.kt": "db6acd4e2437714daf595fa29fb2ab4aefb554ebdd6dea54cb8354c2ef011f57",
     "app/src/main/java/com/android/purebilibili/navigation/ScreenRoutes.kt": "d3a8e23e587aed468027ac93698fbd4fdf2e503ad58cb6dfd198723d9da3034c",

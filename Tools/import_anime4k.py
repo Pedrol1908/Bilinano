@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 
-PIN = "eda178aacb24e7473b0fe59677c50338b745513b"
+PIN = "2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0"
 ASSETS = "app/src/main/assets/anime4k/"
 REPOSITORY = ("app/src/main/java/com/android/purebilibili/feature/anime4k/gl/"
               "Anime4KShaderRepository.kt")
