@@ -14944,5 +14944,41 @@ private func checkPlaybackAudioFocus965() throws {
 }
 try checkPlaybackAudioFocus965()
 
+
+do {
+    typealias Turn = PlayerRotation
+    for preset in Turn.Sensitivity.allCases {
+        let angle = preset.thresholds
+        check(preset.candidate(angle.enter,expanded:false) == .topRight &&
+              preset.candidate(angle.enter + 180,expanded:false) == .topLeft,"both physical sides enter at the preset edge")
+        check(preset.candidate(angle.enter-1,expanded:false) == nil &&
+              preset.candidate(180-angle.keep,expanded:true) == .topRight,"landscape retention has its own threshold")
+        check(preset.candidate(180,expanded:true) == nil && preset.candidate(-1,expanded:false) == nil &&
+              preset.candidate(360-angle.snap,expanded:true) == .upright,"inverted and unknown posture are never upright")
+    }
+    check(Turn.Sensitivity.sensitive.candidate(55,expanded:false) != nil &&
+          Turn.Sensitivity.steady.candidate(55,expanded:false) == nil,"sensitive enters earlier")
+    check(Turn.degrees(x:1,y:0,z:0) == 90 && Turn.degrees(x:-1,y:0,z:0) == 270 &&
+          Turn.degrees(x:0,y:-1,z:0) == 0 && Turn.degrees(x:0,y:0,z:1) == nil &&
+          Turn.degrees(x:.nan,y:1,z:0) == nil,"handle both physical sides and ignore flat or invalid sensor readings")
+    var session = Turn()
+    func move(_ value:Int,_ full:Bool,_ time:Double,_ hold:Bool = false) -> Turn.Target? {
+        session.update(value,expanded:full,hold:hold,sensitivity:.standard,now:time)
+    }
+    session.manual(expanding:true)
+    check(move(0,true,1) == nil && move(90,true,2) == .topRight,"manual entry waits for a real landscape posture")
+    check(move(0,true,2.49) == nil && move(0,true,2.5,true) == nil && move(0,true,2.51) == .upright,
+          "settling and landscape hold prevent accidental collapse")
+    check(move(270,false,2.8) == nil && move(270,false,3.1) == .topLeft,"portrait settle also gates reentry")
+    check(move(180,true,3.2) == nil && move(90,true,3.25) == .topRight,"allow a direct side-to-side flip")
+    session.manual(expanding:false)
+    check(move(270,false,4) == nil && move(180,false,5) == nil && move(90,false,6) == nil &&
+          move(0,false,7) == nil && move(270,false,8) == .topLeft,"explicit exit holds until upright")
+    let screen = CGSize(width:400,height:800)
+    check(Turn.wholeWindow(CGSize(width:800,height:400),screen:screen) &&
+          Turn.wholeWindow(CGSize(width:376,height:800),screen:screen) &&
+          !Turn.wholeWindow(CGSize(width:360,height:800),screen:screen),"ignore insets up to six percent but not floating windows")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

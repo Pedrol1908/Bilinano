@@ -164,6 +164,15 @@ private final class StereoTap {
         let delegate:NativePlayer.Coordinator
     }
     @ObservationIgnored var seat = VideoSeat()
+    var rotationScene:UIWindowScene? {
+        guard seat.ownsDetail,let display,display.player === player,
+              let scene = display.viewIfLoaded?.window?.windowScene,
+              scene.activationState == .foregroundActive,scene.traitCollection.userInterfaceIdiom == .phone,
+              PlayerRotation.wholeWindow(scene.coordinateSpace.bounds.size,screen:scene.screen.bounds.size)
+        else { return nil }
+        return scene
+    }
+    @ObservationIgnored var sensorLandscape:UIInterfaceOrientationMask?
     var miniPlaybackScene:UIWindowScene? {
         guard seat.floating != nil,let display,display.player === player else { return nil }
         return display.viewIfLoaded?.window?.windowScene

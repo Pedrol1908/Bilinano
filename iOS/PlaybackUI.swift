@@ -2,6 +2,7 @@
 import SwiftUI
 import AVKit
 import UIKit.UIGestureRecognizerSubclass
+import CoreMotion
 
 import Photos
 
@@ -2593,11 +2594,64 @@ struct DetailPlayer: View {
             if tabletMotion?.id == id { tabletMotion = nil }
         }
     }
-    private func requestExpansion(_ next:Bool) {
+    @AppStorage(PlayerRotation.enabledKey) private var autoTurn = false
+    @AppStorage(PlayerRotation.holdKey) private var stayHorizontal = false
+    @AppStorage(PlayerRotation.sensitivityKey) private var turnPreset = 0
+    @State private var rotationIntent = PlayerRotation()
+    private var canObserveRotation:Bool {
+        autoTurn && custom && phase == .active && UIDevice.current.userInterfaceIdiom == .phone &&
+        PhoneExpansion.request(phoneMode,phone:true,portraitAction:portraitAction) == .horizontal &&
+        !leavingDetail && !returningVideo && !engine.audioOnly && !engine.live && !engine.portraitPager &&
+        engine.ready && engine.error == nil && !engine.controlsLocked && !engine.requestingPicture &&
+        !engine.inPictureInPicture && !engine.usingProjection && !engine.dlna.active && !engine.dlna.busy &&
+        !detailModal && !library.privacy.locked && !library.showLogin && library.activeVideo === engine
+    }
+    @MainActor private func followPhoneRotation() async {
+        guard canObserveRotation else { return }
+        let sensor = CMMotionManager()
+        guard sensor.isAccelerometerAvailable else { return }
+        sensor.accelerometerUpdateInterval = 0.1
+        sensor.startAccelerometerUpdates()
+        defer { sensor.stopAccelerometerUpdates() }
+        var lastSample:TimeInterval = -1
+        while !Task.isCancelled {
+            do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
+            guard !Task.isCancelled,canObserveRotation else { return }
+            guard let scene = engine.rotationScene,engine.seat.detail == token,
+                  expanded == engine.inFullScreen,!inlineReturn.consumesBack,
+                  engine.dragPreview == nil,!engine.heldRate.pressing,!engine.storySwitching,engine.storyPrompt == nil,
+                  !engine.player.isExternalPlaybackActive,let sample = sensor.accelerometerData,
+                  sample.timestamp > lastSample else { continue }
+            lastSample = sample.timestamp
+            let g = sample.acceleration
+            guard let degrees = PlayerRotation.degrees(x:g.x,y:g.y,z:g.z) else { continue }
+            var next = rotationIntent
+            let target = next.update(degrees,expanded:expanded,hold:stayHorizontal,
+                sensitivity:.init(rawValue:turnPreset) ?? .standard,now:sample.timestamp)
+            if next != rotationIntent { rotationIntent = next }
+            guard let target else { continue }
+            if target == .upright {
+                requestExpansion(false,sensor:true)
+            } else {
+                let side:UIInterfaceOrientationMask = target == .topRight ? .landscapeLeft : .landscapeRight
+                if expanded {
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations:side)) { _ in }
+                } else {
+                    engine.sensorLandscape = side
+                    requestExpansion(true,sensor:true)
+                }
+            }
+        }
+    }
+    private func requestExpansion(_ next:Bool,sensor:Bool = false) {
         if UIDevice.current.userInterfaceIdiom == .pad {
             guard next != expanded else { return }
             applyTabletTransition(next)
             return
+        }
+        if !sensor,next != expanded,!inlineReturn.consumesBack {
+            engine.sensorLandscape = nil
+            if autoTurn { rotationIntent.manual(expanding:next) }
         }
         if next {
             guard !expanded else { return }
@@ -3252,6 +3306,11 @@ struct DetailPlayer: View {
             if !wide,inlineReturn.phase == .waitingForPortrait,let ticket = inlineReturn.revision {
                 completeRotation(ticket,timeout:false)
             }
+        }
+        .task(id:canObserveRotation) { await followPhoneRotation() }
+        .onChange(of:autoTurn) {
+            rotationIntent = PlayerRotation()
+            if autoTurn && expanded { rotationIntent.manual(expanding:true) }
         }
         .task(id:inlineReturn.revision) { await waitForInline(inlineReturn.revision) }
         .task(id:tabletMotion?.id) { await animateTablet(tabletMotion?.id) }

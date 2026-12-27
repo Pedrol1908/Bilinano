@@ -6,6 +6,8 @@
     <true/>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>仅在你选择保存时，将登录二维码、视频封面、截图批注、明信片或视频分享卡片添加到相册。</string>
+    <key>NSMotionUsageDescription</key>
+    <string>开启自动横竖屏后，仅在播放页使用设备倾斜方向来切换全屏，不保存或上传传感器数据。</string>
     <key>NSCameraUsageDescription</key>
     <string>扫描本人设备的 BiliPai 传输码、推送配置或哔哩哔哩官方登录二维码。</string>
     <key>NSFaceIDUsageDescription</key>

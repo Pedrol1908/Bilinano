@@ -381,6 +381,9 @@ struct PlaybackGestures: View {
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
     @AppStorage("phoneExpansion") private var direction = 0
+    @AppStorage(PlayerRotation.enabledKey) private var autoTurn = false
+    @AppStorage(PlayerRotation.holdKey) private var holdLandscape = false
+    @AppStorage(PlayerRotation.sensitivityKey) private var turnSensitivity = 0
     @AppStorage("playerFineScrub") private var fine = true
     @AppStorage("playerRelativeDrag") private var relative = false
     @AppStorage("playerSnap") private var snap = true
@@ -442,6 +445,19 @@ struct PlaybackGestures: View {
                     if UIDevice.current.userInterfaceIdiom == .phone {
                         Picker("全屏方向",selection:$direction) {
                             ForEach(PhoneExpansion.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
+                        }
+                        if PhoneExpansion.request(direction,phone:true,portraitAction:false) == .horizontal {
+                            Toggle("自动横竖屏",isOn:$autoTurn)
+                            if autoTurn {
+                                Picker("旋转灵敏度",selection:$turnSensitivity) {
+                                    ForEach(PlayerRotation.Sensitivity.allCases,id:\.rawValue) { preset in
+                                        Text(preset.title).tag(preset.rawValue)
+                                    }
+                                }
+                                Toggle("横屏保持",isOn:$holdLandscape)
+                                Text("横放手机进入全屏。开启横屏保持后，竖起手机也会保留全屏，可点返回退出。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Button("全屏更多菜单") { editMoreMenu = true }
@@ -1784,10 +1800,18 @@ struct NativePlayer: UIViewControllerRepresentable {
             let previous = scene.effectiveGeometry.interfaceOrientation
             guard previous.isLandscape || previous.isPortrait else { return }
             let wantPortrait = request == .vertical
+            let exact = wantPortrait ? nil : engine.sensorLandscape
+            engine.sensorLandscape = nil
+            if let exact,previous.isLandscape {
+                expandedScene = scene
+                restoreMask = .portrait
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations:exact)) { _ in }
+                return
+            }
             guard previous.isPortrait != wantPortrait else { return }
             expandedScene = scene
             restoreMask = previous.isPortrait ? .portrait : (previous == .landscapeLeft ? .landscapeLeft : .landscapeRight)
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations:wantPortrait ? .portrait : .landscape)) { [weak self] _ in
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations:wantPortrait ? .portrait : (exact ?? .landscape))) { [weak self] _ in
                 // iOS can deny rotation. Keep the existing expanded view fully operable.
                 guard let self,self.rotationID == ticket,self.expandedScene === scene else { return }
                 self.restoreMask = nil

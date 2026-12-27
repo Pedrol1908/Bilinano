@@ -434,6 +434,7 @@ ports["DashPolicy.swift PlaybackSessionPolicy.swift Account.swift Preferences.sw
 ports["PortraitSwitchPolicy.swift Transport.swift ShortVideo.swift"] = "MiniPlayerManager BluetoothAudioExperiencePolicy PortraitVideoPager PlaylistManager PortraitMainPlayerSyncPolicy"
 ports["PlayerSurfacePolicy.swift PlaybackSeekPolicy.swift Transport.swift"] = "VideoDetailPlatformPolicy VideoDetailScreenStateHolder PlaybackSeekController VideoPlayerSection"
 ports["Recovery.swift Transport.swift Audio.swift PlaybackInformation.swift MiniPlayer.swift Preferences.swift"] = "MiniPlayerManager VideoDetailPlayerFactory PlayerLifecyclePlaybackPolicy BackgroundAudioService SystemMediaPreferences PlaybackSettingsScreen PlaybackSettingDirectory SettingsManager PlaybackPreferencesSettings"
+ports["MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift Preferences.swift"] = "PlayerRotationSensitivity PlayerAutoRotateObserver VideoDetailPlatformPolicy VideoDetailScreenStateHolder ContentDisplayPreferences SettingsManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -441,6 +442,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift Preferences.swift": ["PlayerRotationSensitivityTest", "VideoDetailLayoutModePolicyTest", "VideoDetailFullscreenOrientationPolicyTest"],
     "Recovery.swift Transport.swift Audio.swift PlaybackInformation.swift MiniPlayer.swift Preferences.swift": ["BackgroundPlaybackPolicyTest", "BackgroundAudioPolicyTest"],
     "PlayerSurfacePolicy.swift PlaybackSeekPolicy.swift Transport.swift": ["FullscreenPlaybackPositionPolicyTest", "VideoPlaybackUserSeekPolicyTest", "PlaybackSeekControllerTest"],
     "PortraitSwitchPolicy.swift Transport.swift ShortVideo.swift": ["MiniPlayerMediaControlPolicyTest", "MediaQueueSyncPolicyTest", "BluetoothAudioExperiencePolicyTest", "PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PortraitCollectionPolicyTest"],

@@ -24,6 +24,78 @@ struct InlineRotationReturn:Equatable,Sendable {
     }
 }
 
+// PlayerAutoRotateObserver and PlayerRotationSensitivity (700).
+// Accelerometer samples are consumed in memory only by the visible detail.
+struct PlayerRotation:Equatable,Sendable {
+    static let enabledKey = "auto_rotate_enabled"
+    static let holdKey = "landscape_hold_enabled"
+    static let sensitivityKey = "player_rotation_sensitivity"
+
+    enum Target:Sendable { case upright,topLeft,topRight }
+    enum Sensitivity:Int,CaseIterable,Sendable {
+        case standard,steady,sensitive
+        var title:String { ["标准","稳重","灵敏"][rawValue] }
+        var thresholds:(snap:Int,enter:Int,keep:Int) {
+            switch self {
+            case .standard:return (25,60,40)
+            case .steady:return (15,70,50)
+            case .sensitive:return (35,50,35)
+            }
+        }
+        func candidate(_ degrees:Int,expanded:Bool) -> Target? {
+            guard degrees != -1 else { return nil }
+            let angle = (degrees % 360 + 360) % 360
+            let t = thresholds
+            if angle <= t.snap || angle >= 360 - t.snap { return .upright }
+            let edge = expanded ? t.keep : t.enter
+            if (edge...(180-edge)).contains(angle) { return .topRight }
+            if ((180+edge)...(360-edge)).contains(angle) { return .topLeft }
+            return nil // upside down can be the midpoint of a side-to-side flip
+        }
+    }
+    static func degrees(x:Double,y:Double,z:Double) -> Int? {
+        guard x.isFinite,y.isFinite,z.isFinite else { return nil }
+        let plane = x*x + y*y
+        guard plane > 0.16,(0.49...1.69).contains(plane + z*z) else { return nil }
+        return (Int((atan2(x,-y) * 180 / Double.pi).rounded()) + 360) % 360
+    }
+    static func wholeWindow(_ size:CGSize,screen:CGSize) -> Bool {
+        let a = min(size.width,size.height),b = max(size.width,size.height)
+        let x = min(screen.width,screen.height),y = max(screen.width,screen.height)
+        guard [a,b,x,y].allSatisfy({ $0.isFinite && $0 > 1 }) else { return false }
+        return !(a + 4 < x && a < x * 0.94 || b + 4 < y && b < y * 0.94)
+    }
+
+    private var waitForUpright = false
+    private var waitForLandscape = false
+    private var last:Target?
+    private var appliedAt:Double?
+    mutating func manual(expanding:Bool) {
+        waitForUpright = !expanding
+        waitForLandscape = expanding
+        last = nil
+        appliedAt = nil
+    }
+    mutating func update(_ sample:Int,expanded:Bool,hold:Bool,sensitivity:Sensitivity,now:Double) -> Target? {
+        guard now.isFinite,let target = sensitivity.candidate(sample,expanded:expanded) else { return nil }
+        if waitForUpright {
+            if target == .upright { waitForUpright = false }
+            return nil
+        }
+        if target == .upright {
+            guard expanded,!waitForLandscape,!hold else { return nil }
+        } else { waitForLandscape = false }
+        if let last,let appliedAt,now >= appliedAt {
+            let sameAxis = (last == .upright) == (target == .upright)
+            if !sameAxis && now - appliedAt < 0.5 { return nil }
+            if target == last,expanded == (target != .upright) { return nil }
+        }
+        last = target
+        appliedAt = now
+        return target
+    }
+}
+
 enum MiniFullscreenRotationPolicy {
     static let timeoutMS = 450
     // Compare the scene and its own display in points. The axes can change

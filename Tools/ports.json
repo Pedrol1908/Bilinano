@@ -3107,5 +3107,16 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSettingDirectory.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/player/BackgroundAudioPolicyTest.kt"
+  ],
+  "MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/ContentDisplayPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/PlayerRotationSensitivity.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerAutoRotateObserver.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSensitivityTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailLayoutModePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailFullscreenOrientationPolicyTest.kt"
   ]
 }
