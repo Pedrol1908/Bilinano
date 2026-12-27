@@ -1489,18 +1489,18 @@ actor Service {
             throw Failure(code == -101 ? "Bili HD 授权已失效" : "平台未提供 HDR Vivid（\(code)）",code)
         }
         try Streams.requireAccess(payload)
-        let info = payload["video_info"].exists ? payload["video_info"] : payload
-        guard info["dash"]["video"].list.contains(where:{ Streams.Track($0)?.id == 129 }) else {
-            throw Failure("平台本次没有提供 HDR Vivid")
-        }
         return payload
     }
 
-    // A manual advertised tier is a single account-bound, signed read.
+    // Each exact tier lookup is a single account-bound, signed read.
     // A denial, different part or challenge can never trigger a guest retry.
     func fetchVideoTier(_ media:Media,quality:Int,language:String,scope:HistoryScope,
-                        revision:Int,preference:TrackPreference) async throws -> Streams {
+                        revision:Int,preference:TrackPreference,automaticHDR:Bool = false) async throws -> Streams {
         guard scope.primary > 0 else { throw CancellationError() }
+        if automaticHDR {
+            guard [129,126,125].contains(quality),hasHDPlaybackAccess(scope:scope,revision:revision)
+            else { throw CancellationError() }
+        }
         try validateSession(scope,version:revision)
         let wait = qualityCooldown.remaining(for:quality,revision:revision,now:ProcessInfo.processInfo.systemUptime)
         guard wait == 0 else { throw Failure("平台要求验证，请在 \(wait) 秒后再尝试获取该画质") }
@@ -1518,6 +1518,14 @@ actor Service {
         guard !payload["cid"].exists || payload["cid"].int == media.cid,
               !payload["bvid"].exists || payload["bvid"].text == media.bv else {
             throw Failure("返回的播放分 P 已变化")
+        }
+        // A valid DASH response with only lower tracks can advance the
+        // automatic candidate list. Login, rights and verification errors
+        // have already thrown and must never be retried as another tier.
+        if automaticHDR {
+            guard hasHDPlaybackAccess(scope:scope,revision:revision) else { throw CancellationError() }
+        } else if quality == 129,!payload["dash"]["video"].list.contains(where:{ Streams.Track($0)?.id == 129 }) {
+            throw Failure("平台本次没有提供 HDR Vivid")
         }
         let result = try Streams(data,preference:preference,requestedLanguage:language)
         guard result.isDash,result.language == language else { throw Failure("未取得相同配音的 DASH 线路") }

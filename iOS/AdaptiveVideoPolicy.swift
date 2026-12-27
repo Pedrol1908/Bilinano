@@ -3,6 +3,26 @@
 import Foundation
 
 struct AdaptiveVideoPolicy:Sendable {
+    // VideoLoadPolicy.resolveHdrAutoUpgradeCandidates. This is a one-shot
+    // promotion after an SDR start, independent of the same-range ABR ladder.
+    enum PremiumStart {
+        static func eligible(initial:Bool,mode:PlaybackQualityMode,vip:Bool,hdAccess:Bool,
+                             link:PlaybackQualityMode.Connection,quality:Int,selected:Bool) -> Bool {
+            initial && mode.automatic && !mode.continuingPart && !mode.saving && vip && hdAccess &&
+                link.canReusePreheat && (1..<125).contains(quality) && !selected
+        }
+        static func candidates(advertised:Set<Int>,hdr:Bool,dolby:Bool) -> [Int] {
+            var values:[Int] = []
+            if hdr && advertised.contains(129) { values.append(129) }
+            if dolby && (advertised.contains(126) || !hdr) { values.append(126) }
+            if hdr { values.append(125) }
+            return values
+        }
+        static func withinWindow(start:TimeInterval,now:TimeInterval) -> Bool {
+            let elapsed = now - start
+            return elapsed.isFinite && elapsed >= 0 && elapsed < 30
+        }
+    }
     // Adaptive DASH can change video while using the same representation
     // for sound. Keep only already accepted, still authorized audio routes.
     // In particular, do not restore a mirror retired during audio recovery.

@@ -20024,5 +20024,39 @@ do {
     }
 }
 
+private func checkPremiumStart701() {
+    typealias P = AdaptiveVideoPolicy.PremiumStart
+    typealias Link = PlaybackQualityMode.Connection
+    let wifi = Link(wifi:true,cellular:false)
+    let mode = PlaybackQualityMode(preferred:80,automatic:true,saving:false)
+    func allowed(_ link:Link,initial:Bool = true,setting:PlaybackQualityMode? = nil,
+                 vip:Bool = true,access:Bool = true,current:Int = 80,selected:Bool = false) -> Bool {
+        P.eligible(initial:initial,mode:setting ?? mode,vip:vip,hdAccess:access,
+                   link:link,quality:current,selected:selected)
+    }
+    check(P.candidates(advertised:[126,129],hdr:true,dolby:true) == [129,126,125] &&
+          P.candidates(advertised:[126,129],hdr:true,dolby:false) == [129,125] &&
+          P.candidates(advertised:[],hdr:true,dolby:true) == [125] &&
+          P.candidates(advertised:[],hdr:false,dolby:true) == [126] &&
+          P.candidates(advertised:[129,126],hdr:false,dolby:false).isEmpty,
+          "仅 HDR Vivid 和同时支持 HDR 时的杜比视界依赖清单声明")
+    check(allowed(wifi) && !allowed(wifi,initial:false) && !allowed(wifi,access:false) &&
+          !allowed(wifi,vip:false) && !allowed(wifi,selected:true) &&
+          !allowed(wifi,current:0) && !allowed(wifi,current:125) && !allowed(wifi,current:127),
+          "仅首次会员 SDR 起播，授权和用户偏好都必须仍然有效")
+    check(!allowed(.unknown) && !allowed(.init(wifi:false,cellular:true)) &&
+          !allowed(.init(wifi:true,cellular:true)) && !allowed(.init(wifi:true,cellular:false,expensive:true)) &&
+          !allowed(.init(wifi:true,cellular:false,constrained:true)),
+          "蜂窝、未知、昂贵或受限网络不能触发自动高清查询")
+    check(!allowed(wifi,setting:.init(preferred:80,automatic:false,saving:false)) &&
+          !allowed(wifi,setting:.init(preferred:80,automatic:true,saving:true)) &&
+          !allowed(wifi,setting:.init(preferred:80,automatic:true,saving:false,continuingPart:true)),
+          "手动设置、省流及延续分 P 均不自动提档")
+    check(P.withinWindow(start:20,now:49.9) && !P.withinWindow(start:20,now:50) &&
+          !P.withinWindow(start:20,now:19.9) && !P.withinWindow(start:20,now:.nan),
+          "过期的起播任务不能在长暂停后突然升档")
+}
+checkPremiumStart701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

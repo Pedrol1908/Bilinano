@@ -639,10 +639,105 @@ private final class StereoTap {
     @ObservationIgnored private var tierRequestWork:Task<Void,Never>?
     private var tierRequest:(id:UUID,quality:Int)?
     private func cancelTierRequest() {
+        premiumStart = nil
+        premiumWork?.cancel()
+        premiumWork = nil
         tierRequestWork?.cancel()
         tierRequestWork = nil
         if tierRequest != nil { tierRequest = nil }
     }
+    // The pending start is owned by the installed pair. Taking it before
+    // the first await means a later tick cannot start a duplicate lookup.
+    private final class PremiumStart {
+        let visit,pair,response,output:UUID
+        let revision:Int
+        let scope:HistoryScope
+        let voice:String
+        let network = NWPathMonitor()
+        let began = ProcessInfo.processInfo.systemUptime
+        init(visit:UUID,pair:UUID,response:UUID,output:UUID,revision:Int,scope:HistoryScope,voice:String) {
+            self.visit = visit
+            self.pair = pair
+            self.response = response
+            self.output = output
+            self.revision = revision
+            self.scope = scope
+            self.voice = voice
+            network.start(queue:DispatchQueue.global(qos:.utility))
+        }
+        deinit { network.cancel() }
+    }
+    @ObservationIgnored private var premiumStart:PremiumStart?
+    @ObservationIgnored private var premiumWork:Task<Void,Never>?
+    @ObservationIgnored private var pendingPremium:UUID?
+
+    private func premiumCandidates(_ streams:Streams) -> [Int] {
+        let hdr = AVPlayer.eligibleForHDRPlayback
+        return AdaptiveVideoPolicy.PremiumStart.candidates(advertised:streams.advertised,
+            hdr:hdr,dolby:hdr && AVPlayer.availableHDRModes.contains(.dolbyVision) && VideoCodec.available.contains(.dolby))
+    }
+    private func allowsPremium(_ start:PremiumStart) -> Bool {
+        let path = start.network.currentPath
+        guard start.visit == iteration,start.pair == logPair,start.output == outputRevision,
+              start.scope == historyScope,start.response == streams?.response,start.voice == language,
+              path.status == .satisfied,Self.playbackConnection(path).canReusePreheat,
+              library?.account?.activeVIP == true,hasHDPlaybackAccess,
+              UserDefaults.standard.bool(forKey:PlaybackQualityMode.autoKey),
+              PlaybackQualityMode.saver() != .always,effectiveVideoMode.locked == nil,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,!sleepDeadlinePassed,
+              AdaptiveVideoPolicy.PremiumStart.withinWindow(start:start.began,now:ProcessInfo.processInfo.systemUptime)
+        else { return false }
+        return true
+    }
+    private func considerPremiumStart(_ main:AVPlayerItem) {
+        guard let start = premiumStart else { return }
+        guard AdaptiveVideoPolicy.PremiumStart.withinWindow(start:start.began,now:ProcessInfo.processInfo.systemUptime),
+              start.pair == logPair,start.output == outputRevision else { premiumStart = nil; return }
+        guard canAdaptVideo(main),canRequestTier,loadingQualityTiers == nil,tierRequest == nil,
+              upgrade == nil,player.timeControlStatus == .playing,sound.timeControlStatus == .playing,
+              Self.forward(main) >= 4 * Double(rate),let item = source,let original = currentVideo,
+              let directory = streams else { return }
+        premiumStart = nil
+        guard allowsPremium(start) else { return }
+        let targets = premiumCandidates(directory)
+        guard !targets.isEmpty else { return }
+        let seek = seekRevision,preference = TrackPreference.saved()
+        premiumWork = Task { @MainActor [weak self,weak main] in
+            defer { if !Task.isCancelled { self?.premiumWork = nil } }
+            guard let self,let main else { return }
+            func ownsStart() -> Bool {
+                !Task.isCancelled && self.allowsPremium(start) && self.canRequestTier &&
+                    self.source?.bv == item.bv && self.source?.cid == item.cid &&
+                    self.currentVideo == original && self.canAdaptVideo(main) &&
+                    self.tierRequest == nil && self.upgrade == nil && self.seekRevision == seek &&
+                    self.player.timeControlStatus == .playing && self.sound.timeControlStatus == .playing
+            }
+            for id in targets {
+                guard await Service.shared.hasHDPlaybackAccess(scope:start.scope,revision:start.revision),
+                      ownsStart(),let current = self.streams,self.premiumCandidates(current).contains(id)
+                else { return }
+                if self.codecs.exact(current,id) == nil {
+                    if current.receivedQualities.contains(id) { continue }
+                    do {
+                        let result = try await Service.shared.fetchVideoTier(item,quality:id,language:start.voice,
+                            scope:start.scope,revision:start.revision,preference:preference,automaticHDR:true)
+                        guard await Service.shared.playbackRevision == start.revision,ownsStart(),
+                              let latest = self.streams else { return }
+                        self.streams = latest.addingVideos(result)
+                    } catch { return }
+                }
+                guard let latest = self.streams,let target = self.codecs.exact(latest,id),target.id == id,
+                      self.automaticVideo?.rejected.contains(target) != true else { continue }
+                // Never substitute a lower SDR result or reopen the old item
+                // if a speculative decoder cannot be prepared in time.
+                guard ownsStart(),self.premiumCandidates(latest).contains(id) else { return }
+                self.automaticVideo?.interrupt()
+                _ = self.prepareUpgrade(target,from:original,streams:latest,explicit:false,premium:start)
+                return
+            }
+        }
+    }
+
     private var canRequestTier:Bool {
         guard let source,let scope = historyScope,scope.primary > 0,source.episode == 0,
               source.kind == .video,source.interactive != true,source.cid > 0,source.bv.hasPrefix("BV"),
@@ -801,8 +896,8 @@ private final class StereoTap {
                   richer.vipQualities != original.vipQualities || richer.loginQualities != original.loginQualities ||
                   richer.receivedQualities != original.receivedQualities || richer.castRestricted != original.castRestricted ||
                   richer.clipRestricted != original.clipRestricted || richer.vibrationFile != original.vibrationFile else { return }
-            // This only updates the menu. An explicit selection is required
-            // to change the installed track, bitrate or playback position.
+            // Directory enrichment never replaces the installed track.
+            // An eligible SDR start can consult this menu after first frame.
             self.streams = richer
         }
     }
@@ -4969,6 +5064,14 @@ private final class StereoTap {
             inherited:finalMode.continuingPart ? inherited?.mode : nil)
         install(track:selected,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,
                 prepared:preparedVideo,preparedAudio:preparedSound)
+        if let pair = logPair,result.isDash,item.kind == .video,item.episode == 0,item.interactive != true,
+           item.episodeRestriction == nil,!audioOnly,!premiumCandidates(result).isEmpty,
+           AdaptiveVideoPolicy.PremiumStart.eligible(initial:preparedPart == nil && inherited == nil,
+               mode:finalMode,vip:library.account?.activeVIP == true,hdAccess:hasHD,link:network,
+               quality:selected.id,selected:effectiveVideoMode.locked != nil) {
+            premiumStart = PremiumStart(visit:iteration,pair:pair,response:result.response,output:outputRevision,
+                revision:revision,scope:scope,voice:result.language)
+        }
         if let preparedPart,let previous = preparedPart.previous,ready,previous.item.bv == item.bv,
            previous.item.cid != item.cid,previous.revision == revision {
             let guardID = VideoPartSwitchPolicy.Opening(scope:scope,visit:iteration,pair:failurePair,
@@ -5460,7 +5563,8 @@ private final class StereoTap {
             }
         }
         if let track = currentVideo,let streams,let rolled = qualitySwitch.rollback(for:track) {
-            let automatic = pendingManualQuality != rolled.id && automaticVideo != nil
+            let automatic = pendingManualQuality != rolled.id && (automaticVideo != nil || pendingPremium == rolled.id)
+            pendingPremium = nil
             pendingManualQuality = nil
             automaticVideo?.interrupt()
             automaticVideo?.rejected.reject(rolled.target)
@@ -5782,8 +5886,9 @@ private final class StereoTap {
     // representation has data near the advancing position. Downgrades and
     // urgent recovery must never wait for a speculative decoder.
     private func prepareUpgrade(_ target:Streams.Track,from original:Streams.Track,streams:Streams,
-                                explicit:Bool) -> Bool {
-        guard upgrade == nil,target.id >= original.id,target.bandwidth > original.bandwidth,
+                                explicit:Bool,premium:PremiumStart? = nil) -> Bool {
+        guard upgrade == nil,target.id >= original.id,target.bandwidth > 0,
+              premium != nil || target.bandwidth > original.bandwidth,
               original.bandwidth > 0,target.hasDashByteRanges,!ProcessInfo.processInfo.isLowPowerModeEnabled,
               !requestingPicture,!sleepDeadlinePassed,let main = player.currentItem,canAdaptVideo(main),
               player.timeControlStatus == .playing,player.rate == rate,let media = source,
@@ -5794,7 +5899,8 @@ private final class StereoTap {
               let stage = AdaptiveVideoPolicy.Upgrade(position:main.currentTime().seconds,
                   time:ProcessInfo.processInfo.systemUptime,rate:rate,buffer:Self.forward(main),explicit:explicit)
         else { return false }
-        let network = automaticVideo?.network ?? weakMonitor ?? portraitProbe ?? preheatMonitor
+        let ordinaryNetwork = automaticVideo?.network ?? weakMonitor ?? portraitProbe ?? preheatMonitor
+        let network = premium?.network ?? ordinaryNetwork
         let initialPath = network?.currentPath
         if let initialPath,initialPath.status != .satisfied || initialPath.isConstrained { return false }
         let link = initialPath.map(Self.playbackConnection)
@@ -5825,6 +5931,10 @@ private final class StereoTap {
                       self.automaticVideo === selection,PlaybackQualityMode.saver() == saver,
                       let latest = self.streams,latest.response == streams.response,latest.variants.contains(target),
                       !self.requestingPicture,self.reportedDenial == nil else { return }
+                if let premium {
+                    guard self.allowsPremium(premium),self.premiumCandidates(latest).contains(target.id)
+                    else { return }
+                }
                 if let path = network?.currentPath {
                     guard path.status == .satisfied,Self.playbackConnection(path) == link else { return }
                 }
@@ -5843,7 +5953,7 @@ private final class StereoTap {
                     guard self.routeOrder(target.urls,preferred:self.chosenMirrors?.video).first == url,
                           PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970),
                           self.sound.timeControlStatus == .playing,
-                          explicit || self.automaticVideo?.rejected.contains(target) == false,
+                          explicit || self.automaticVideo?.rejected.contains(target) != true,
                           let prepared = candidate.take() else { return }
                     // Nothing can suspend from the final ownership check to
                     // installing the item. Never rewind to the menu tap time.
@@ -5852,6 +5962,7 @@ private final class StereoTap {
                     self.upgradeWork = nil
                     self.qualitySwitch.begin(from:original,to:target,position:position,autoplay:true)
                     self.pendingManualQuality = explicit ? self.qualitySwitch.pending?.id : nil
+                    self.pendingPremium = premium != nil ? self.qualitySwitch.pending?.id : nil
                     self.install(track:target,streams:latest,jump:position,autoplay:true,
                         selection:latest.selection(requested,rate:self.rate),prepared:prepared)
                     if !explicit { self.rememberAutomaticChange(from:pair,streams:latest) }
@@ -6902,6 +7013,7 @@ private final class StereoTap {
            inspectLocalSeek(main,now:ProcessInfo.processInfo.systemUptime) { return false }
         if inFullScreen || zoomScale > 1.01 || requestedFlip.enabled || displayedFlip.enabled { applyFrame() }
         refreshStereo()
+        considerPremiumStart(main)
         observeAutomaticVideo(main)
         checkWeakPlayback(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
@@ -6953,12 +7065,17 @@ private final class StereoTap {
                qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive ||
                    (dlna.active && !requestedPlay && audioSeek == nil),current:track) {
                 let manual = pendingManualQuality == change.id
+                let premium = pendingPremium == change.id && !manual
                 pendingManualQuality = nil
+                pendingPremium = nil
                 automaticVideo?.transition = nil
                 if manual { setVideoMode(.manual(track.id)) }
+                else if premium,effectiveVideoMode.cap != nil {
+                    setVideoMode(.automatic(cap:track.id,explicit:false))
+                }
                 if change.previous.id != track.id,pendingCodec == nil,logPair != nil,!controlsLocked,
                    !player.isExternalPlaybackActive,!inPictureInPicture,!audioOnly,!storySwitching {
-                    let prefix = !manual && automaticVideo != nil ? "自动调整至 " : "已切换至 "
+                    let prefix = !manual && (premium || automaticVideo != nil) ? "自动调整至 " : "已切换至 "
                     showFeedback(.message(prefix + (Pai.quality[track.id] ?? String(track.id)),"checkmark.circle"))
                 }
                 if let codec = pendingCodec,codec == currentCodec {
@@ -9201,6 +9318,7 @@ private final class StereoTap {
         outputRevision = UUID()
         gainRequest = nil
         setVideoMode(.preset)
+        pendingPremium = nil
         pendingManualQuality = nil
         chosenMirrors = nil
         stopWeakPlayback()

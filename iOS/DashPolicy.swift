@@ -490,7 +490,7 @@ struct Streams: Sendable {
         }
     }
     // PlaybackStreamDataSource.buildSignedAppPlayUrlParams, HD credentials only.
-    // No Web discovery, automatic upgrade or prefetch may call this method.
+    // Reserved for an exact HD-authorized 129 selection after user opt-in or a manual tap.
     static func vividFields(_ media:Media,language:String,access:String?,timestamp:Int) -> [String:String]? {
         guard media.kind == .video,media.episode == 0,media.interactive != true,media.episodeRestriction == nil,
               media.bv.hasPrefix("BV"),media.bv.utf8.count == 12,
