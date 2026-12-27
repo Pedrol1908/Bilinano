@@ -28,6 +28,82 @@ enum CaptionPlacementPolicy {
         if comments { return 36 }
         return controls && !locked ? 88 : 40
     }
+    // PlayerPanelViewportState, resolvePlayerPanelVisibleEndInsetPx. Measure
+    // the player and every obstruction in the same detail view's coordinates.
+    // iOS can move comments to either side. No device-screen width is needed.
+    struct Region:Equatable,Sendable {
+        enum Kind:Equatable,Sendable { case player,leading,trailing,film }
+        let kind:Kind
+        let rect:CGRect
+        var usable:Bool {
+            rect.minX.isFinite && rect.maxX.isFinite && rect.minY.isFinite && rect.maxY.isFinite &&
+                rect.size.width > 0 && rect.size.height > 0
+        }
+    }
+    struct Space:Equatable,Sendable {
+        let size:CGSize
+        var leading:CGFloat = 0
+        var trailing:CGFloat = 0
+        var bottom:CGFloat = 0
+
+        static func measure(_ regions:[Region],rtl:Bool) -> Self? {
+            guard let video = regions.first(where:{ $0.kind == .player && $0.usable })?.rect else { return nil }
+            var space = Self(size:video.size)
+            for region in regions where region.usable && region.rect.intersects(video) {
+                let rect = region.rect
+                switch region.kind {
+                case .player:continue
+                case .film:
+                    space.bottom = max(space.bottom,min(video.height,video.maxY-rect.minY))
+                case .leading:
+                    let visible = rtl ? video.maxX-rect.minX : rect.maxX-video.minX
+                    space.leading = max(space.leading,min(video.width,visible))
+                case .trailing:
+                    let visible = rtl ? rect.maxX-video.minX : video.maxX-rect.minX
+                    space.trailing = max(space.trailing,min(video.width,visible))
+                }
+            }
+            return space.leading > 0 || space.trailing > 0 || space.bottom > 0 ? space : nil
+        }
+        func current(_ viewport:CGSize,portrait:Bool) -> Bool {
+            !portrait && viewport.width.isFinite && viewport.height.isFinite &&
+                abs(viewport.width-size.width) < 1 && abs(viewport.height-size.height) < 1
+        }
+    }
+
+    struct Room:Equatable,Sendable {
+        let leading,trailing,top,bottom,width,height:CGFloat
+        init(viewport:CGSize,space:Space?,portrait:Bool,safeTop:CGFloat,safeBottom:CGFloat,
+             reservedTop:CGFloat,reservedBottom:CGFloat) {
+            let active = space?.current(viewport,portrait:portrait) == true ? space : nil
+            func band(_ height:CGFloat,_ safe:CGFloat) -> CGFloat {
+                guard !portrait,height.isFinite,height > 0 else { return 0 }
+                return height+8+(safe.isFinite ? max(0,safe) : 0)
+            }
+            leading = active?.leading ?? 0
+            trailing = active?.trailing ?? 0
+            top = band(reservedTop,safeTop)
+            bottom = max(band(reservedBottom,safeBottom),band(active?.bottom ?? 0,0))
+            width = viewport.width.isFinite ? max(0,viewport.width-leading-trailing) : 0
+            height = viewport.height.isFinite ? max(0,viewport.height-top-bottom) : 0
+        }
+        var usable:Bool { width >= 48 && height >= 18 }
+        func lineBudget(count:Int,glass:Bool) -> CGFloat? {
+            guard usable,(1...2).contains(count),height >= 18*CGFloat(count) else { return nil }
+            return height/CGFloat(count)-(glass ? 0 : 4)
+        }
+        static func lineLimit(budget:CGFloat?,lineHeight:CGFloat,glass:Bool) -> Int {
+            let preferred = glass ? 2 : 4
+            guard let budget,budget.isFinite,lineHeight.isFinite,lineHeight > 0 else { return preferred }
+            return Int(min(CGFloat(preferred),max(1,floor(budget/lineHeight))))
+        }
+    }
+    // PiliExternalSubtitleLinesContent uses explicit typography and scale
+    // even in glass mode. Cached native files and plugin tracks stay native.
+    static func imported(_ track:CaptionTrack?) -> Bool {
+        guard let track else { return false }
+        return track.url == nil && track.file == nil && !BpxPlayerTrackPolicy.isExternal(track)
+    }
     // VideoSubtitleOverlayHost uses the margin defaults independently from
     // PiliDualSubtitleLines' stricter check for the default glass text style.
     struct Appearance:Equatable {
@@ -54,13 +130,15 @@ enum CaptionPlacementPolicy {
             }
             return (min(limit,CGFloat(max(0,padding))),bottom)
         }
-        func pointSize(width:CGFloat,large:Bool,prominent:Bool,glass:Bool,fullscreen:Bool) -> CGFloat {
+        func pointSize(width:CGFloat,large:Bool,prominent:Bool,glass:Bool,fullscreen:Bool,
+                       external:Bool = false) -> CGFloat {
             let base:CGFloat
-            if width >= 840 { base = large ? 26 : 22 }
+            if external { base = large ? 18 : 16 }
+            else if width >= 840 { base = large ? 26 : 22 }
             else if width >= 600 { base = large ? 24 : 20 }
             else { base = large ? 18 : 16 }
-            let points = prominent ? base : base - (large && width >= 600 ? 3 : 2)
-            if glassText(glass) { return points }
+            let points = prominent ? base : base - (!external && large && width >= 600 ? 3 : 2)
+            if !external && glassText(glass) { return points }
             let multiplier = fullscreen ? full : scale
             return points * CGFloat(multiplier.isFinite ? min(2.5,max(0.5,multiplier)) : 1)
         }
@@ -77,9 +155,11 @@ enum CaptionPlacementPolicy {
         }
         var secondaryAsPrimary:Bool { secondary != nil && primary == nil }
     }
-    static func edge(top:Bool,margin:Int,base:CGFloat,offset:Double,height:CGFloat,lines:CGFloat) -> CGFloat {
+    static func edge(top:Bool,margin:Int,base:CGFloat,offset:Double,height:CGFloat,lines:CGFloat,
+                     offsetHeight:CGFloat? = nil) -> CGFloat {
         guard height.isFinite,height > 0,base.isFinite,lines.isFinite else { return 0 }
-        let shift = height * CGFloat(normalized(offset)) * (top ? 1 : -1)
+        let reference = offsetHeight.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? height
+        let shift = reference * CGFloat(normalized(offset)) * (top ? 1 : -1)
         let padding = max(0,base) + CGFloat(min(200,max(0,margin))) + shift
         return min(max(0,padding),max(0,height-max(0,lines)))
     }
@@ -89,6 +169,7 @@ enum CaptionPlacementPolicy {
         let revision:UUID
         let seek:UInt
         let offset:Double
+        var space:Space? = nil
     }
     struct Owner:Equatable,Sendable {
         let mount,session:UUID

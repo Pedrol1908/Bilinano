@@ -568,6 +568,7 @@ ports["PlayerSurfacePolicy.swift PortraitProgressPolicy.swift PlayerSurface.swif
 ports["PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift Transport.swift"] = "PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy PortraitVideoPager VideoDetailPortraitOverlayAdapter VideoDetailScreenStateHolder"
 ports["VideoNoteEditor.swift VideoNoteSheet.swift Transport.swift"] = "PiliVideoContentActions VideoNoteSection VideoNoteContentCodec"
 ports["Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift"] = "SubReplyDetailComponents SubReplyThreadRows VideoContentSection"
+ports["CaptionPlacementPolicy.swift SubtitleUI.swift PlayerSurface.swift PlaybackUI.swift PlayerDrawer.swift LandscapeComments.swift"] = "VideoPlayerSection PlayerPanelViewport LandscapeSidePanel VideoPlayerSectionPolicy PiliSubtitleTools PiliSubtitleSession PortraitSubtitleOverlay"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -575,6 +576,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CaptionPlacementPolicy.swift SubtitleUI.swift PlayerSurface.swift PlaybackUI.swift PlayerDrawer.swift LandscapeComments.swift": ["PlayerPanelViewportTest", "LandscapeEndDrawerLayoutPolicyTest", "VideoPlayerSectionPolicyTest", "BiliSubtitlePolicyTest", "PortraitSubtitleOverlayPolicyTest"],
     "Discussion.swift VideoCommentPolicy.swift ReplyThreadView.swift PortraitComments.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplyThreadRowsTest"],
     "VideoNoteEditor.swift VideoNoteSheet.swift Transport.swift": ["PiliVideoContentActionsTest", "VideoNoteTimestampRoundTripTest", "VideoNoteContentCodecTest"],
     "PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift Transport.swift": ["PortraitMainPlayerSyncPolicyTest", "PortraitProgressSyncPolicyTest", "PortraitSeekUiSyncPolicyTest", "PortraitVideoPagerPolicyTest"],

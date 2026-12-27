@@ -69,6 +69,7 @@ struct LandscapeComments:View {
                 .background(Color.canvas.opacity(0.94))
                 .clipShape(.rect(cornerRadius:18))
                 .contentShape(.rect)
+                .background(CaptionRegionProbe(left ? .leading : .trailing))
                 .offset(x:left ? -distance : distance)
                 .animation(animation,value:drag == .zero)
                 .simultaneousGesture(dismissGesture(width))

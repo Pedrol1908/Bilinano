@@ -89,6 +89,7 @@ struct PlayerDrawer:View {
                 }
                 .foregroundStyle(.white).buttonStyle(.plain)
                 .frame(width:min(392,geo.size.width),height:geo.size.height)
+                .background(CaptionRegionProbe(.trailing))
                 .background(.black.opacity(0.83))
                 .background(.ultraThinMaterial)
                 .colorScheme(.dark)

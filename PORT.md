@@ -499,6 +499,8 @@
 
 - 按 SubReplyDetailComponents 的末两行和不满屏续页条件更新楼中楼，折叠时等待触底及尾行变化。普通、竖屏、搜索和定向楼层复用同一载入策略，保留手动按钮。标题总数取楼层声明、服务端总数和已载入数的最大值。
 
+- 对照 VideoSubtitleOverlayHost、PlayerPanelViewport 和 PiliExternalSubtitleLinesContent，按同一窗口内的实际重叠区域为横屏侧栏、可换侧评论和精准胶片条留出字幕空间。导入文件使用独立字号和描边。极窄区域限制行数，面板完全覆盖画面时隐藏字幕。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

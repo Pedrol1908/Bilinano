@@ -22469,5 +22469,78 @@ private func checkThreadPaging701() {
 }
 checkThreadPaging701()
 
+// PlayerPanelViewportTest, VideoPlayerSectionPolicyTest, BiliSubtitlePolicyTest
+// and PortraitSubtitleOverlayPolicyTest, including the iOS left-side panel.
+private func checkCaptionLayout7b() {
+    typealias P = CaptionPlacementPolicy
+    let video = P.Region(kind:.player,rect:CGRect(x:0,y:0,width:1200,height:600))
+    let right = P.Region(kind:.trailing,rect:CGRect(x:680,y:10,width:500,height:580))
+    let narrower = P.Region(kind:.trailing,rect:CGRect(x:700,y:10,width:480,height:580))
+    let left = P.Region(kind:.leading,rect:CGRect(x:-100,y:0,width:310,height:600))
+    let strip = P.Region(kind:.film,rect:CGRect(x:13,y:470,width:1174,height:124))
+    let moved = P.Region(kind:.trailing,rect:CGRect(x:1010,y:10,width:500,height:580))
+    let screen = video.rect.size
+    func measure(_ panels:[P.Region]) -> P.Space? { P.Space.measure([video]+panels,rtl:false) }
+    let one = measure([right])
+    check(one?.trailing == 520 && one?.leading == 0,
+          "the right-side panel reserves the safe inset back to the actual edge of the video")
+    let shifted = P.Region(kind:.player,rect:CGRect(x:280,y:0,width:900,height:600))
+    check(P.Space.measure([shifted,right],rtl:false)?.trailing == 500,
+          "a player with a different window origin uses its own right edge")
+    let split = P.Region(kind:.player,rect:CGRect(x:0,y:0,width:600,height:600))
+    check(P.Space.measure([split,right],rtl:false) == nil,
+          "an already separated iPad window does not reserve panel width twice")
+    check(measure([right,narrower])?.trailing == 520 && measure([narrower])?.trailing == 500 && measure([]) == nil,
+          "overlapping panel lifetimes take the wider obstruction until each view disappears")
+    check(measure([moved])?.trailing == 190 && measure([left])?.leading == 210,
+          "drag-to-close measures only the visible part and respects a left-hand comment drawer")
+    let rtl = P.Region(kind:.leading,rect:right.rect)
+    check(P.Space.measure([video,rtl],rtl:true)?.leading == 520,
+          "logical leading is the physical right edge in a right-to-left layout")
+    let empty = P.Region(kind:.trailing,rect:CGRect(x:400,y:0,width:0,height:600))
+    let outside = P.Region(kind:.trailing,rect:CGRect(x:400,y:640,width:400,height:200))
+    check(measure([empty,outside]) == nil,"zero-sized and vertically disjoint views cannot displace text")
+    let shared = measure([right,left,strip])
+    func room(_ size:CGSize,_ panels:P.Space?,portrait:Bool = false) -> P.Room {
+        P.Room(viewport:size,space:panels,portrait:portrait,safeTop:0,safeBottom:0,
+               reservedTop:0,reservedBottom:0)
+    }
+    let box = room(screen,shared)
+    check(box.width == 470 && box.leading == 210 && box.trailing == 520 && box.bottom == 138 && box.height == 462,
+          "both language lines fit between side panels and above the measured precision strip")
+    let turn = room(CGSize(width:600,height:1200),shared)
+    check(turn.width == 600 && turn.bottom == 0 && room(screen,shared,portrait:true).width == 1200,
+          "stale landscape regions cannot shrink rotated or portrait-pager captions")
+    let blocked = P.Region(kind:.trailing,rect:video.rect)
+    check(room(screen,measure([blocked])).lineBudget(count:2,glass:false) == nil,
+          "an entirely covered player contributes no painted or draggable cue")
+    let reserved = P.Room(viewport:screen,space:shared,portrait:false,safeTop:12,safeBottom:16,
+                          reservedTop:30,reservedBottom:24)
+    check(reserved.top == 50 && reserved.bottom == 138,
+          "chapter bands and a filmstrip on the same edge combine by maximum rather than addition")
+    check(P.Room.lineLimit(budget:52,lineHeight:22,glass:false) == 2 &&
+          P.Room.lineLimit(budget:120,lineHeight:18,glass:true) == 2 &&
+          P.Room.lineLimit(budget:120,lineHeight:18,glass:false) == 4,
+          "short bilingual windows cap wrapping while preserving normal two and four line styles")
+    check(P.edge(top:false,margin:0,base:0,offset:-0.2,height:300,lines:40,offsetHeight:600) == 120,
+          "the persisted offset remains a fraction of the full viewport after reserving the bottom strip")
+    let imported = CaptionTrack(id:"import-1",language:"",label:"episode.srt",ai:false)
+    let native = CaptionTrack(id:"public",language:"zh-CN",label:"中文",ai:false,url:URL(string:"https://i0.hdslb.com/subtitle/test.json"))
+    check(P.imported(imported) && !P.imported(native) && !P.imported(.legacy) && !P.imported(BpxPlayerTrackPolicy.external),
+          "uploaded documents use external styling while cached native and plugin tracks keep their renderer")
+    let style = P.Appearance()
+    check(style.pointSize(width:1024,large:false,prominent:true,glass:true,fullscreen:true,external:true) == 24 &&
+          style.pointSize(width:1024,large:true,prominent:false,glass:true,fullscreen:false,external:true) == 16,
+          "external tracks use the 16/14 or 18/16 text pair and the configured fullscreen multiplier")
+    let session = UUID(),revision = UUID()
+    let timing = P.Timing(revision:revision,seek:7,offset:0,space:one)
+    let owner = P.Owner(mount:UUID(),session:session,size:screen,portrait:false,full:true,top:false,locked:false,
+                        mode:3,primary:"zh",secondary:"en",timing:timing)
+    check(!owner.accepts(session:session,size:screen,portrait:false,full:true,mode:3,primary:"zh",secondary:"en",
+                         timing:P.Timing(revision:revision,seek:7,offset:0,space:measure([moved]))),
+          "an in-flight caption pan cannot apply the previous drawer's text bounds")
+}
+checkCaptionLayout7b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

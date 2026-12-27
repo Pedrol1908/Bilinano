@@ -277,6 +277,7 @@ private struct ShotPrecisionPreview:View {
             .clipShape(.rect(cornerRadius:4))
         }
         .frame(width:layout.width)
+        .background(CaptionRegionProbe(.film))
         .padding(.bottom,6)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
         .accessibilityHidden(true).allowsHitTesting(false)

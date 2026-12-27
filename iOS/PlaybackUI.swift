@@ -3532,6 +3532,7 @@ struct DetailPlayer: View {
                     let bar = !custom && chapterPosition != 0 && (!segments.isEmpty || !engine.sponsorTracks.isEmpty || engine.abLoop.hasAnyPoint)
                     if bar && chapterPosition == 2 { ChapterRibbon(engine:engine,segments:segments) }
                     screen(landscape,covered:pane.folded)
+                        .background(CaptionRegionProbe(.player))
                         .portraitWindowStage(pane.progress > 0 || split ? nil : portraitWindow(geo.size,inline:preferred),
                                              expanded:expanded,height:max(1,height - (bar ? 23 : 0)))
                         .accessibilityHidden(pane.folded)
@@ -3623,6 +3624,7 @@ struct DetailPlayer: View {
                         .move(edge:commentsLeft ? .leading : .trailing).combined(with:.opacity))
             }
         }
+        .modifier(CaptionViewportReader(engine:engine,seat:token,media:entry.key))
         .animation(reduceReturnMotion || steadyPlayer ? nil : .easeOut(duration:0.18),value:commentsOpen)
         .overlay { fullscreenComposer }
         .onChange(of:canKeepComposer) {
