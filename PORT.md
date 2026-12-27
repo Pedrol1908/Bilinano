@@ -491,6 +491,8 @@
 
 - 按 VideoPlayerState.onEvents 与 PlayerLifecyclePlaybackPolicy 的暂停优先顺序处理来电和缓冲。系统恢复许可绑定首个实际装入的音画对。原两秒内等主副轨和定位就绪，检查仍在排队的耳机暂停，激活前后核对同一输出与会话。需要真机确认各类设备返回路由的顺序。
 
+- 对照 AppVelocityAdaptiveTickTracker、SeekTickHapticPolicy 和两种进度条。将旧的快慢两档改成按相邻有效跨秒间隔计算的连续强度，24 毫秒至 150 毫秒从 0.36 增至 1。iOS 用轻触反馈发生器表达相对强度，保留吸附与精细模式的独立提示。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

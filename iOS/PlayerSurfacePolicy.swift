@@ -362,26 +362,42 @@ extension PlayerShots {
 }
 
 // SeekTickHapticPolicy and VideoProgressBar. One state per finger.
-struct TimelinePulse:Sendable {
-    private var last:Double?
+struct TimelinePulse:Equatable,Sendable {
+    private var lastFeedbackMS:Double?
+    private var lastTickMS:Double?
     private var second:Double?
     private var fine = false
     private var snapped:Double?
+
+    // AppVelocityAdaptiveTickTracker uses time since the last emitted
+    // ordinary tick. The initial light impact and snap are separate effects.
+    static func tickScale(milliseconds:Double) -> Double? {
+        guard milliseconds.isFinite,milliseconds >= 24 else { return nil }
+        if milliseconds >= 150 { return 1 }
+        return 0.36 + (milliseconds-24)/126 * 0.64
+    }
     mutating func update(target:Double,fine:Bool,snap:Bool,now:Double) -> Double? {
-        guard target.isFinite,target >= 0,now.isFinite,now >= (last ?? now) else { return nil }
+        let ms = floor(now*1000)
+        guard target.isFinite,target >= 0,ms.isFinite,ms >= 0,
+              ms >= (lastFeedbackMS ?? ms) else { return nil }
         let strong = (fine && !self.fine) || (snap && snapped != target)
         self.fine = fine
         snapped = snap ? target : nil
         let next = floor(target)
         let crossed = second != next
         second = next
-        let previous = last
-        if strong { last = now; return 1 }
-        guard let previous else { last = now; return 0.55 }
-        let elapsed = now-previous
-        guard crossed,elapsed >= 0.024 else { return nil }
-        last = now
-        return elapsed >= 0.15 ? 0.8 : 0.4
+        if strong { lastFeedbackMS = ms; return 1 }
+        guard let previous = lastFeedbackMS else { lastFeedbackMS = ms; return 0.55 }
+        // Consume a skipped crossing even when the finger then stays still.
+        guard crossed,ms-previous >= 24 else { return nil }
+        let scale:Double
+        if let lastTickMS {
+            guard let step = Self.tickScale(milliseconds:ms-lastTickMS) else { return nil }
+            scale = step
+        } else { scale = 1 }
+        lastFeedbackMS = ms
+        lastTickMS = ms
+        return 0.8 * scale
     }
 }
 

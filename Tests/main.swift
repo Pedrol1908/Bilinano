@@ -22027,8 +22027,8 @@ private func checkPreciseFilmC6() {
     }
     check(feedback(5,0) == 0.55 && feedback(5.9,0.1) == nil && feedback(6,0.2) == 0.8,
           "scrub feedback starts once and a slow second crossing is distinct")
-    check(feedback(7,0.21) == nil && feedback(8,0.25) == 0.4,
-          "integer tick feedback observes the upstream 24 ms rate limit")
+    check(feedback(7,0.21) == nil && abs((feedback(8,0.25) ?? 0) - 0.8*(0.36+26.0/126*0.64)) < 1e-8,
+          "24 ms rate limit and 50 ms velocity attenuation from the last delivered tick")
     check(feedback(8,0.26,true) == 1 && feedback(8,0.27,true) == nil,
           "fine mode gives one clear confirmation even within the same second")
     check(feedback(8,0.28,false,true) == 1 && feedback(8,0.3,false,true) == nil &&
@@ -22285,6 +22285,32 @@ private func checkAudioInstallation701() {
     check(!box.hasPendingPause(in:receiver),"较旧或同一条耳机命令不会撤销后一次授权")
 }
 checkAudioInstallation701()
+
+// AppRichHapticEngineTest and the 24/150 ms constants in VideoProgressBar.
+private func checkAdaptiveTimeline701() {
+    func scale(_ ms:Double) -> Double { TimelinePulse.tickScale(milliseconds:ms) ?? -1 }
+    check(scale(23) == -1 && scale(.infinity) == -1 && scale(.nan) == -1,
+          "too-fast and non-finite crossings stay silent")
+    check(scale(24) == 0.36 && abs(scale(87)-0.68) < 1e-8 && scale(150) == 1 && scale(400) == 1,
+          "the full range is continuous up to the crisp threshold")
+    var normal = TimelinePulse()
+    guard var portrait = PortraitProgressPolicy.Drag(origin:0,x:0,width:100,duration:100,relative:false,now:1)
+    else { check(false,"portrait tick fixture"); return }
+    _ = normal.update(target:0,fine:false,snap:false,now:1)
+    func shared(_ target:Double,_ seconds:Double) -> Double? {
+        let value = normal.update(target:target,fine:false,snap:false,now:seconds)
+        check(value == portrait.move(x:target,now:seconds),"both timelines use the same tick scale")
+        return value
+    }
+    check(shared(1,1.024) == 0.8 && shared(2,1.035) == nil && shared(2,1.08) == nil,
+          "the first accepted tick is crisp, a held crossing is never replayed")
+    check(abs((shared(3,1.111) ?? 0) - 0.8*0.68) < 1e-8 && shared(2,1.4) == 0.8,
+          "after a skipped burst the interval is measured from the last accepted tick")
+    check(normal.update(target:2,fine:true,snap:false,now:1.401) == 1 &&
+          normal.update(target:2,fine:true,snap:false,now:1.402) == nil,
+          "entering fine mode once stays distinct from velocity ticks")
+}
+checkAdaptiveTimeline701()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

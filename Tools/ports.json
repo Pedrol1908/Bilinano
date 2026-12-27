@@ -4414,5 +4414,14 @@
     "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
+  ],
+  "PlayerSurfacePolicy.swift PortraitProgressPolicy.swift PlayerSurface.swift PortraitProgressBar.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/SeekTickHapticPolicy.kt",
+    "design-system/src/main/java/com/android/purebilibili/core/ui/AppRichHapticEngine.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/SeekTickHapticPolicyTest.kt",
+    "design-system/src/test/java/com/android/purebilibili/core/ui/AppRichHapticEngineTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarPolicyTest.kt"
   ]
 }

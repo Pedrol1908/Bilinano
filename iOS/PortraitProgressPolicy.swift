@@ -188,8 +188,8 @@ enum PortraitProgressPolicy {
         let origin,width,duration:Double
         let relative:Bool
         private(set) var target:Double
-        private var anchorX,anchorTime,lastTick:Double
-        private var second:Double
+        private var anchorX,anchorTime:Double
+        private var pulse = TimelinePulse()
         init?(origin:Double,x:Double,width:Double,duration:Double,relative:Bool,now:Double) {
             guard origin.isFinite,now.isFinite,
                   let touch = PortraitProgressPolicy.target(x:x,width:width,duration:duration) else { return nil }
@@ -201,11 +201,9 @@ enum PortraitProgressPolicy {
             anchorX = x
             target = relative ? start : touch
             anchorTime = target
-            second = floor(target)
-            lastTick = now
+            _ = pulse.update(target:target,fine:false,snap:false,now:now)
         }
-        // Nil means no haptic. Integer crossings are rate limited to 24 ms
-        // with the upstream 150 ms threshold for a more distinct tick.
+        // Use the same 24–150 ms curve as the ordinary and fullscreen bars.
         mutating func move(x:Double,now:Double) -> Double? {
             guard x.isFinite,now.isFinite else { return nil }
             if relative {
@@ -219,13 +217,7 @@ enum PortraitProgressPolicy {
             } else if let absolute = PortraitProgressPolicy.target(x:x,width:width,duration:duration) {
                 target = absolute
             }
-            let next = floor(target)
-            let crossed = next != second
-            second = next
-            let elapsed = now-lastTick
-            guard crossed,elapsed >= 0.024 else { return nil }
-            lastTick = now
-            return elapsed >= 0.15 ? 0.8 : 0.4
+            return pulse.update(target:target,fine:false,snap:false,now:now)
         }
     }
 }
