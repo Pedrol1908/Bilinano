@@ -1073,13 +1073,14 @@ private struct FullPlayerHeader:View {
                 Menu {
                     ForEach(rows) { row in
                         Button {
-                            guard canSelectTrack(visit),!row.current,engine.cdnOptions.contains(row) else { return }
+                            guard canSelectTrack(visit),engine.cdnOptions.contains(row) else { return }
                             reveal()
                             engine.chooseCDN(row)
                         } label: {
                             if row.current { Label(row.title,systemImage:"checkmark") }
+                            else if row == engine.pendingCDN { Label(row.title,systemImage:"clock") }
                             else { Text(verbatim:row.title) }
-                        }.disabled(row.current)
+                        }
                     }
                 } label: { Label(entry.title,systemImage:"network") }
                 .accessibilityIdentifier("pai-fullscreen-cdn")

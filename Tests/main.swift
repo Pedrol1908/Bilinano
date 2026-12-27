@@ -23056,5 +23056,27 @@ private func noteTransfer701() {
 }
 noteTransfer701()
 
+private func cdnSelectionC8() {
+    typealias CDN = PlaybackCDN
+    let identity = CDN.Identity(item:"part-a",session:UUID(),iteration:UUID(),response:UUID(),pair:UUID())
+    let later = CDN.Identity(item:"part-b",session:identity.session,iteration:UUID(),response:UUID(),pair:UUID())
+    let pick = CDN.Option(id:5,identity:identity,title:"备用线路",current:false)
+    let installed = CDN.Option(id:1,identity:identity,title:"基础线路",current:true)
+    let next = CDN.Option(id:5,identity:later,title:"备用线路",current:false)
+    let output = UUID(),detail = UUID()
+    let request = CDN.Selection(option:pick,output:output,detail:detail,seek:2)
+    let repeated = CDN.Selection(option:pick,output:output,detail:detail,seek:2)
+    func current(_ pending:CDN.Selection?,rows:[CDN.Option],route:UUID? = nil,seek:UInt = 2) -> Bool {
+        request.current(pending,output:route ?? output,detail:detail,seek:seek,choices:rows)
+    }
+    check(current(request,rows:[installed,pick]),"a live menu may select a remaining route")
+    check(!current(nil,rows:[pick]) && !current(repeated,rows:[pick]),"only the latest tap may finish reading both items")
+    check(!current(request,rows:[pick],route:UUID()) && !current(request,rows:[pick],seek:3),
+          "an intervening output change or a completed seek invalidates the old choice")
+    check(!current(request,rows:[next]) && !current(request,rows:[installed]),"another CID or a retired mirror cannot inherit the index")
+    check(!request.current(request,output:output,detail:nil,seek:2,choices:[pick]),"a closed detail cannot switch a remounted player")
+}
+cdnSelectionC8()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

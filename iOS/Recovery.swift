@@ -159,6 +159,20 @@ struct PlaybackCDN {
         let title:String
         let current:Bool
     }
+    // switchCdnTo: an action can be replaced while AVKit reads the two
+    // error logs. Even tapping the same line again can be a new request.
+    struct Selection:Equatable,Sendable {
+        let id = UUID()
+        let option:Option
+        let output:UUID
+        let detail:UUID?
+        let seek:UInt
+        func current(_ pending:Self?,output:UUID,detail:UUID?,seek:UInt,
+                     choices:[Option]) -> Bool {
+            pending?.id == id && output == self.output && detail == self.detail &&
+                seek == self.seek && !option.current && choices.contains(option)
+        }
+    }
     struct Change {
         let video:[URL]
         let audio:[URL]

@@ -80,6 +80,7 @@ struct PlaybackCDNMenu:View {
                 ForEach(rows) { row in
                     Button { engine.chooseCDN(row) } label: {
                         if row.current { Label(row.title,systemImage:"checkmark") }
+                        else if row == engine.pendingCDN { Label(row.title,systemImage:"clock") }
                         else { Text(row.title) }
                     }
                 }

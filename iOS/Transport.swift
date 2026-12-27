@@ -1688,13 +1688,14 @@ private final class StereoTap {
     var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
     private var cdnHealth = PlaybackCDNHealth()
     @ObservationIgnored private var chosenMirrors:(video:URL,audio:URL?)?
-    @ObservationIgnored private var choosingCDN:UUID?
+    private var choosingCDN:PlaybackCDN.Selection?
+    var pendingCDN:PlaybackCDN.Option? { choosingCDN?.option }
     private var playbackCDN:PlaybackCDN? {
         guard ready,!busy,!audioOnly,!offline,!live,!compatible,!checkingMP4,!usingProjection,
               !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,!portraitPager,
               !storySwitching,storyPrompt == nil,!changingLanguage,!controlsLocked,!awaitingSound,
-              error == nil,!interruption.active,displacedIntent == nil,
-              let library,library.activeVideo === self,!library.privacy.locked,
+              error == nil,!interruption.active,displacedIntent == nil,!dlna.active,!dlna.busy,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
               let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               owner == library.account?.id,let source,let streams,let currentVideo else { return nil }
         return PlaybackCDN(item:source,scope:historyScope,iteration:iteration,pair:failurePair,streams:streams,
@@ -1833,9 +1834,10 @@ private final class StereoTap {
         return output
     }
 
-    private var canStartTrackChange:Bool {
+    private var canStartTrackChange:Bool { choosingCDN == nil && trackOutputAvailable }
+    private var trackOutputAvailable:Bool {
         partPhase.mayChangeTracks && !interruption.active && displacedIntent == nil &&
-        !requestingPicture && !inPictureInPicture && choosingCDN == nil && pendingSeek == nil && audioSeek == nil &&
+        !requestingPicture && !inPictureInPicture && pendingSeek == nil && audioSeek == nil &&
         qualitySwitch.pending == nil && audioSwitch.pending == nil
     }
     private var trackChangePlayIntent:Bool {
@@ -1845,32 +1847,47 @@ private final class StereoTap {
             PlaybackCDN.resume(paused:player.timeControlStatus == .paused,requested:requestedPlay,
                                running:player.rate > 0,buffering:buffering)
     }
-    private var canReplaceCDN:Bool {
-        canStartTrackChange &&
+    private var canReplaceCDN:Bool { choosingCDN == nil && canSelectMirror }
+    private var canSelectMirror:Bool {
+        trackOutputAvailable && voiceReturn == nil && reportedDenial == nil && !bulletScrubbing &&
+        dragPreview == nil && audioHandoff == nil && !sleepDeadlinePassed &&
         player.status != .failed && player.currentItem?.status == .readyToPlay &&
         (currentAudio == nil ? sound.currentItem == nil : sound.currentItem?.status == .readyToPlay) &&
         sound.status != .failed && UIApplication.shared.applicationState == .active
     }
     func chooseCDN(_ option:PlaybackCDN.Option) {
-        guard !option.current,choosingCDN == nil,playbackCDN?.change(option) != nil,
-              allowPartTrackChange() else { return }
-        guard canReplaceCDN,let main = player.currentItem else {
-            showFeedback(.message("请等当前音画切换完成后再试","clock"))
+        guard let plan = playbackCDN,plan.options.contains(option),allowPartTrackChange() else { return }
+        if option.current {
+            let cancelled = choosingCDN != nil
+            choosingCDN = nil
+            showFeedback(.message(cancelled ? "已保留当前线路" : "已是当前线路","checkmark.circle"))
+            return
+        }
+        guard plan.change(option) != nil,canSelectMirror,let main = player.currentItem else {
+            showFeedback(.message("请等当前定位或音画切换完成后再试","clock"))
             return
         }
         let other = sound.currentItem
-        let token = UUID()
+        let ticket = PlaybackCDN.Selection(option:option,output:outputRevision,detail:seat.detail,seek:seekRevision)
+        cancelTierRequest()
+        cancelUpgrade()
+        automaticVideo?.interrupt()
         selectionChanged()
-        choosingCDN = token
+        choosingCDN = ticket
         Task { @MainActor [weak self] in
             let videoStatus = await Self.mediaStatus(main)
+            guard self?.choosingCDN?.id == ticket.id else { return }
             let audioStatus = await Self.mediaStatus(other)
-            guard let self,self.choosingCDN == token else { return }
+            guard let self,let pending = self.choosingCDN,pending.id == ticket.id else { return }
             self.choosingCDN = nil
             guard self.player.currentItem === main,self.sound.currentItem === other,
-                  let change = self.playbackCDN?.change(option),let video = change.video.first,
+                  self.logPair == option.identity.pair,self.ready,
                   !self.stopForRefusal(videoStatus:videoStatus.code,audioStatus:audioStatus.code),
-                  self.canReplaceCDN else { return }
+                  let latest = self.playbackCDN,
+                  ticket.current(pending,output:self.outputRevision,detail:self.seat.detail,
+                                 seek:self.seekRevision,choices:latest.options),
+                  self.canReplaceCDN,!self.expireSleepTimer(),
+                  let change = latest.change(option),let video = change.video.first else { return }
             // Read the clock and AVKit intent *after* the two asynchronous
             // log checks. A native pause can precede the next transport tick.
             self.samplePosition()
@@ -2431,6 +2448,7 @@ private final class StereoTap {
         bulletScrub?.accepts(token,owner:scrubOwner) == true
     }
     func beginBulletScrub() -> UUID {
+        choosingCDN = nil
         let claim = DanmakuSeekScrub(owner:scrubOwner)
         if bulletScrub != nil { dragPreview = nil }
         bulletScrub = claim
@@ -4186,6 +4204,7 @@ private final class StereoTap {
         refreshStereo()
     }
     private func updateRoute(_ session:AVAudioSession,preservingPause:Bool = false) {
+        choosingCDN = nil
         discardPendingRemote(preservingPause:preservingPause || interruption.active || audioHandoff != nil || portraitPause != nil)
         discardWindowPause()
         removeStereoTap()
@@ -10052,6 +10071,7 @@ private final class StereoTap {
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard !live, value.isFinite else { return }
+        choosingCDN = nil
         if bluetoothResume.waitingForOutput { cancelBluetoothResume() }
         if resumeNotices.origin != nil { resumeNotices = PlaybackResumeNoticePolicy() }
         if preheated == nil || duration-value > 25 { cancelPreheat() }

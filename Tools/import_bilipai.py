@@ -580,6 +580,7 @@ ports["AdaptiveVideoPolicy.swift VideoPartSwitchPolicy.swift Transport.swift"] =
 ports["VideoNoteSheet.swift VideoNoteEditor.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels PiliVideoContentActions"
 ports["VideoNoteEditor.swift FrameNotePolicy.swift VideoNoteSheet.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteEditorStatePolicy"
 ports["VideoNoteSheet.swift VideoNoteEditor.swift Transport.swift VideoPartSwitchPolicy.swift"] = "VideoNoteSection VideoPlaybackViewModel VideoDetailSessionPolicy PiliVideoContentActions"
+ports["Recovery.swift Transport.swift PlayerSurface.swift TrackControls.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies CdnRegionPolicy PiliPlayerMenuSession"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -587,6 +588,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Recovery.swift Transport.swift PlayerSurface.swift TrackControls.swift": ["PlaybackCdnFallbackPolicyTest", "PlaybackStallRecoveryPolicyTest", "CdnRegionPolicyTest"],
     "VideoNoteSheet.swift VideoNoteEditor.swift Transport.swift VideoPartSwitchPolicy.swift": ["PiliVideoContentActionsTest", "VideoLoadRequestPolicyTest", "VideoNoteEditorStatePolicyTest"],
     "VideoNoteEditor.swift FrameNotePolicy.swift VideoNoteSheet.swift": ["VideoNoteContentCodecTest", "VideoNoteTimestampRoundTripTest", "VideoNoteEditorStatePolicyTest"],
     "VideoNoteSheet.swift VideoNoteEditor.swift": ["VideoNoteTimestampRoundTripTest", "VideoNoteContentCodecTest", "VideoNoteEditorStatePolicyTest"],
