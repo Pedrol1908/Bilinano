@@ -3317,5 +3317,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailFullscreenOrientationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailLayoutModePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSensitivityTest.kt"
+  ],
+  "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibility.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxPlayerControlHost.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicyTest.kt"
   ]
 }

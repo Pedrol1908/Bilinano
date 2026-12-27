@@ -12005,7 +12005,7 @@ func checkBpxOfflineManifest() {
           "unsupported, duplicate and malformed grants fail closed")
     check((try? BpxLocalTrack(source().replacingOccurrences(of:"player.track",with:"player.control"))) == nil &&
           (try? BpxLocalTrack(source().replacingOccurrences(of:"bpxVersion: 2",with:"bpxVersion: 3"))) == nil &&
-          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 701"))) == nil,
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 702"))) == nil,
           "only an offline player.track on a compatible protocol and host can be installed")
     check((try? BpxLocalTrack(source().replacingOccurrences(of:"type:\"text\"",with:"type:\"secret\""))) == nil,
           "local tracks cannot collect secrets")
@@ -15975,6 +15975,44 @@ func checkRoutePictureRotation98x() {
     check(intent.update(0,expanded:true,hold:false,sensitivity:.standard,now:6) == nil,"重新聚焦不立即退出手动全屏")
 }
 checkRoutePictureRotation98x()
+
+
+private func checkLocalPlayerDualMount() {
+    let track = #"{slot:"player.track",id:"a"}"#
+    let control = #"{slot:"player.control",id:"b",entry:"onPlayerEvent"}"#
+    func script(_ mounts:[String],level:Int = 2,extra:String = "") -> BpxLocalTrack? {
+        try? BpxLocalTrack("""
+        globalThis.BPX = {
+          manifest: {bpxVersion:\(level), minAppVersionCode:701, id:"local.video.dual",name:"双入口", author:{name:"作者"},
+            permissions:{events:["player.started"],videoContext:["metadata","playbackPosition"],playerControl:true\(extra)},
+            mounts:[\(mounts.joined(separator:","))]},
+          handlers:{loadTracks(ctx){return {};},onPlayerEvent(ctx){return {action:"none"};}}
+        };
+        """)
+    }
+    let input:[String:Any] = ["event":"player.started","bvid":"BV1xx411c7mD","cid":42,"title":"章节",
+                              "positionMs":500,"isPlaying":true,"cookie":"hidden"]
+    for mounts in [[track,control],[control,track]] {
+        guard let dual = script(mounts) else { check(false,"双入口扩展"); return }
+        check(dual.handler(.track) == "loadTracks" && dual.handler(.control) == "onPlayerEvent",
+              "扩展挂载顺序不影响调用")
+        let event = try? dual.context(input,for:.control)
+        let video = try? dual.context(input,for:.track)
+        check(event?["positionMs"] as? Int == 500 && event?["title"] == nil && event?["cookie"] == nil,
+              "控制入口按权限读取进度")
+        check(video?["title"] as? String == "章节" && video?["event"] == nil && video?["positionMs"] == nil &&
+              video?["cookie"] == nil,"轨道入口只获公开视频信息")
+        check((try? dual.context(input)) == nil && (try? dual.context(["event":"player.paused"],for:.control)) == nil,
+              "拦截歧义与未声明事件")
+    }
+    check(script([track,control],level:1) == nil && script([control,control]) == nil &&
+          script([track,track]) == nil && script([track,control,track]) == nil,"拒绝重复挂载和旧协议控制")
+    check(script([control,track],extra:",storage:true") == nil &&
+          script([control,track],extra:#",networkDomains:["example.com"]"#) == nil,"双入口仍在离线范围内")
+    check(script([control])?.handler(.track) == nil && script([track]) == nil,
+          "单个控制挂载没有轨道，单轨道不能申请播放控制权限")
+}
+checkLocalPlayerDualMount()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

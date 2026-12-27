@@ -134,15 +134,23 @@ struct BpxLocalTrack:Identifiable,Sendable {
     static let maxSource = 192 * 1024
     let source,id,title,author,version,summary,license:String
     let entry,digest:String
-    // Only single-mount, local scripts are admitted. A track mount can
-    // never subscribe to events or issue a player control action.
+    // One installation, two independent invocations. Runtime callers select
+    // the mount explicitly so an event field cannot change the handler.
+    enum Mount:String,Sendable {
+        case track = "player.track",control = "player.control"
+    }
+    let trackEntry:String?
+    var controlEntry:String? { subscription != nil ? entry : nil }
+    func handler(_ mount:Mount) -> String? { mount == .track ? trackEntry : controlEntry }
     struct Subscription:Sendable {
         let events:Set<BpxControl.Event>
         let position,canControl:Bool
         func accepts(_ event:BpxControl.Event) -> Bool { events.isEmpty || events.contains(event) }
     }
     let subscription:Subscription?
-    var slot:String { subscription == nil ? "player.track" : "player.control" }
+    var slot:String {
+        [Mount.track,.control].filter { handler($0) != nil }.map(\.rawValue).joined(separator:" + ")
+    }
     let metadata:Bool
     let protocolVersion:Int
     let form:BpxForm
@@ -213,8 +221,8 @@ struct BpxLocalTrack:Identifiable,Sendable {
         var reader = TrackManifestReader(source)
         let manifest = try reader.manifest()
         guard let level = Self.integer(manifest["bpxVersion"],default:2),(1...2).contains(level),
-              let minimum = Self.integer(manifest["minAppVersionCode"],default:1),(1...700).contains(minimum)
-        else { throw Failure("仅支持 BPX 1 和 2，兼容上游构建 700。") }
+              let minimum = Self.integer(manifest["minAppVersionCode"],default:1),(1...701).contains(minimum)
+        else { throw Failure("仅支持 BPX 1 和 2，兼容上游构建 701。") }
         guard let id = manifest["id"] as? String,id.count <= 64,
               id.range(of:#"^[a-z0-9]+(\.[a-z0-9_]+){1,4}\z"#,options:.regularExpression) != nil,
               let title = (manifest["name"] as? String)?.trimmed,!title.isEmpty,
@@ -222,23 +230,30 @@ struct BpxLocalTrack:Identifiable,Sendable {
               let version = (manifest["version"] ?? "1.0.0") as? String,
               version.range(of:#"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"#,options:.regularExpression) != nil
         else { throw Failure("扩展标识、名称、作者或版本无效。") }
-        guard let mounts = manifest["mounts"] as? [[String:Any]],mounts.count == 1,
-              let mount = mounts.first,let slot = mount["slot"] as? String,
-              slot == "player.track" || (slot == "player.control" && level == 2)
-        else { throw Failure("只支持一个播放轨道挂载或 BPX 2 播放控制挂载。") }
-        let entry:String
-        if slot == "player.control" {
-            guard let handler = mount["entry"] as? String,Self.identifier(handler) else {
-                throw Failure("请在 player.control 中明确指定处理函数。")
+        let unsupported = Failure("支持一个播放轨道和一个 BPX 2 播放事件挂载。请移除重复或不支持的挂载。")
+        guard let mounts = manifest["mounts"] as? [[String:Any]],(1...2).contains(mounts.count) else { throw unsupported }
+        var track:String?
+        var controller:String?
+        for mount in mounts {
+            guard let key = mount["slot"] as? String,let kind = Mount(rawValue:key) else { throw unsupported }
+            switch kind {
+            case .track:
+                guard track == nil,let name = (mount["entry"] ?? "loadTracks") as? String,Self.identifier(name)
+                else { throw unsupported }
+                track = name
+            case .control:
+                guard level == 2,controller == nil,let name = mount["entry"] as? String,Self.identifier(name)
+                else { throw Failure("请在 BPX 2 的 player.control 中明确指定唯一处理函数。") }
+                controller = name
             }
-            entry = handler
+        }
+        trackEntry = track
+        guard let entry = controller ?? track else { throw unsupported }
+        if controller != nil {
             let grants = try Self.playerPermissions(manifest["permissions"])
             metadata = grants.0
             subscription = grants.1
         } else {
-            guard let handler = (mount["entry"] ?? "loadTracks") as? String,Self.identifier(handler)
-            else { throw Failure("播放轨道的处理函数名无效。") }
-            entry = handler
             metadata = try Self.permissions(manifest["permissions"])
             subscription = nil
         }
@@ -255,7 +270,15 @@ struct BpxLocalTrack:Identifiable,Sendable {
         digest = SHA256.hash(data:Data(source.utf8)).map { String(format:"%02x",$0) }.joined()
     }
     func context(_ input:[String:Any]) throws -> [String:Any] {
-        if let subscription {
+        // Legacy single-mount previews have no ambiguity. A dual-mount caller
+        // must select an endpoint explicitly.
+        guard trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
+        return try context(input,for:trackEntry != nil ? .track : .control)
+    }
+    func context(_ input:[String:Any],for mount:Mount) throws -> [String:Any] {
+        guard handler(mount) != nil else { throw Failure("此扩展没有订阅该挂载点。") }
+        if mount == .control {
+            guard let subscription else { throw Failure("未声明播放事件。") }
             guard let name = input["event"] as? String,let event = BpxControl.Event(rawValue:name),
                   subscription.accepts(event) else { throw Failure("未订阅该播放事件。") }
             var output:[String:Any] = ["event":name]

@@ -39,7 +39,7 @@ import UniformTypeIdentifiers
         guard !UserDefaults.standard.bool(forKey:"privateMode"),let rows = try? installed() else { return [] }
         return rows.filter(\.enabled).map(\.script)
     }
-    static var hasEnabled:Bool { enabled.contains { $0.subscription == nil } }
+    static var hasEnabled:Bool { enabled.contains { $0.trackEntry != nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
         let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,values:$0.values) }
@@ -84,13 +84,13 @@ import UniformTypeIdentifiers
         let start = ProcessInfo.processInfo.systemUptime
         let token = revision
         var results:[Wire] = []
-        for script in enabled where script.subscription == nil {
+        for script in enabled where script.trackEntry != nil {
             guard token == revision,!Task.isCancelled,!UserDefaults.standard.bool(forKey:"privateMode")
             else { return [] }
             let remaining = 18 - (ProcessInfo.processInfo.systemUptime - start)
             guard remaining > 0 else { break }
             do {
-                let output = try await ScriptRuntime.offlinePlayerTrack(script,input:input,budget:remaining)
+                let output = try await ScriptRuntime.offlinePlayerTrack(script,mount:.track,input:input,budget:remaining)
                 results.append(output)
             } catch is CancellationError { return [] }
             catch { continue }
@@ -235,6 +235,10 @@ struct BpxLocalTrackSettings:View {
             let labels:[BpxControl.Event:String] = [.started:"开始",.paused:"暂停",.position:"进度",.rateChanged:"变速",.ended:"结束"]
             let names = BpxControl.Event.allCases.filter { sub.accepts($0) }.compactMap { labels[$0] }
             var lines = ["订阅播放事件 " + names.joined(separator:"、") + "。"]
+            if script.trackEntry != nil {
+                lines.append("另提供章节、字幕或弹幕。轨道处理函数不能发出播放指令。")
+                if script.metadata { lines.append("轨道可读取标题、简介和公开链接。") }
+            }
             if script.metadata { lines.append("可读取视频编号、分 P 编号和时长。") }
             if sub.position { lines.append("可读取当前进度、倍速与播放状态。") }
             lines.append(sub.canControl ? "启用后可跳转、改倍速、暂停和显示提示。" : "仅可显示提示，不能控制播放。")
@@ -252,7 +256,8 @@ struct BpxLocalTrackSettings:View {
                 LabeledContent("版本",value:script.version)
                 LabeledContent("协议",value:"BPX \(script.protocolVersion)")
                 LabeledContent("挂载点",value:script.slot)
-                LabeledContent("处理函数",value:script.entry)
+                if let entry = script.trackEntry { LabeledContent("轨道函数",value:entry) }
+                if let entry = script.controlEntry { LabeledContent("事件函数",value:entry) }
                 if !script.license.isEmpty { LabeledContent("许可",value:script.license) }
             }
             Section("运行权限") {
@@ -287,7 +292,7 @@ struct BpxLocalTrackSettings:View {
                     .accessibilityIdentifier("bpx-track-import")
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("支持单挂载的播放轨道和 BPX 2 播放事件扩展。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
+                Text("支持播放轨道和 BPX 2 播放事件。一个文件可同时提供这两种功能。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
             }
             ForEach(rows) { row in
                 Section {
@@ -295,6 +300,9 @@ struct BpxLocalTrackSettings:View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(verbatim:row.script.title).font(.headline)
                             Text(verbatim:row.script.id).font(.caption).foregroundStyle(.secondary)
+                            if row.script.trackEntry != nil {
+                                Label("播放轨道",systemImage:"list.bullet.rectangle").font(.caption).foregroundStyle(.secondary)
+                            }
                             if let sub = row.script.subscription {
                                 Label(sub.canControl ? "播放控制" : "播放事件",systemImage:"play.circle")
                                     .font(.caption).foregroundStyle(.tint)

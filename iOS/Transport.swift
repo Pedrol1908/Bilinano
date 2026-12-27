@@ -6032,7 +6032,7 @@ private final class StereoTap {
                     guard current() else { return }
                     guard let grants = script.subscription,grants.accepts(event) else { continue }
                     let remaining = 4 - (ProcessInfo.processInfo.systemUptime-now)
-                    guard let result = try? await ScriptRuntime.offlinePlayerTrack(script,input:input,budget:min(2,remaining)),
+                    guard let result = try? await ScriptRuntime.offlinePlayerTrack(script,mount:.control,input:input,budget:min(2,remaining)),
                           current(),let self,let action = BpxControl.Action(result,canControl:grants.canControl,duration:self.duration)
                     else { continue }
                     // Completion is owned by the player. An asynchronous reply

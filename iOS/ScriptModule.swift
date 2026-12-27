@@ -153,17 +153,16 @@ import WebKit
         """
         return try await runDocument()
     }
-    static func offlinePlayerTrack(_ script:BpxLocalTrack,input:[String:Any]) async throws -> Wire {
-        try await offlinePlayerTrack(script,input:input,budget:12)
-    }
-    static func offlinePlayerTrack(_ script:BpxLocalTrack,input:[String:Any],budget:Double) async throws -> Wire {
+    static func offlinePlayerTrack(_ script:BpxLocalTrack,mount:BpxLocalTrack.Mount,
+                                   input:[String:Any],budget:Double) async throws -> Wire {
+        guard let entry = script.handler(mount) else { throw CancellationError() }
         guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
         let revision = BpxLocalTrackStore.revision
         let runner = ScriptRuntime()
-        runner.offlineLimit = min(12,budget)
-        runner.arguments = ["scriptSource":script.source,"entry":script.entry,
-                            "video":try script.context(input),"defaults":try BpxLocalTrackStore.options(for:script)]
+        runner.offlineLimit = min(mount == .track ? 12 : 2,budget)
+        runner.arguments = ["scriptSource":script.source,"entry":entry,
+                            "video":try script.context(input,for:mount),"defaults":try BpxLocalTrackStore.options(for:script)]
         runner.body = #"""
         const prefix = [
           '"use strict";',
@@ -203,7 +202,7 @@ import WebKit
         try Task.checkCancellation()
         guard revision == BpxLocalTrackStore.revision,!UserDefaults.standard.bool(forKey:"privateMode")
         else { throw CancellationError() }
-        if script.subscription != nil {
+        if mount == .control {
             guard result.valueMap != nil else { throw Failure("播放事件返回格式错误") }
             return result
         }
