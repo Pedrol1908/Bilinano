@@ -113,9 +113,18 @@ import SwiftUI
         guard let store = try? read(scope) else { return nil }
         return store.selected?.url?.host
     }
-    static func answer(scope:HistoryScope,messages:[CompanionModelMessage]) async throws -> String {
+    struct Destination:Equatable {
+        let host,model:String
+        let revision:UUID
+    }
+    static func active(scope:HistoryScope) -> Destination? {
+        guard let store = try? read(scope),let slot = store.selected,let host = slot.url?.host else { return nil }
+        return Destination(host:host,model:slot.model,revision:store.revision)
+    }
+    static func answer(scope:HistoryScope,messages:[CompanionModelMessage],expected:UUID) async throws -> String {
         try Task.checkCancellation()
         let store = try read(scope)
+        guard expected == store.revision else { throw Failure("服务商设置已变更，请重新确认后发送") }
         guard let slot = store.selected,let target = slot.url else { throw Failure("请先设置伴读模型") }
         guard !messages.contains(where:{ $0.content.contains(slot.key) }) else { throw Failure("内容可能含有密钥，已停止发送") }
         var request = URLRequest(url:target,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:90)

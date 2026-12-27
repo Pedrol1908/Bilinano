@@ -3239,5 +3239,16 @@
     "app/src/test/java/com/android/purebilibili/core/ai/AiToolProtocolAndGateTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/settings/AiReasoningAndIntelligentUiTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
+  ],
+  "VideoCompanion.swift PlaybackUI.swift CompanionChatPolicy.swift CompanionModel.swift VideoNoteSheet.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/AiVideoCompanionHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoCompanionSnapshotModels.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt"
   ]
 }

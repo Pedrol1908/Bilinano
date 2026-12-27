@@ -15600,5 +15600,27 @@ func checkCompanionContext97x() {
 checkCompanionContext97x()
 
 
+
+do {
+    let visitItem = Media(Wire(["aid":37,"cid":9,"bvid":"BV1xx411c7mD","title":"伴读示例"]))
+    let seat = UUID(),scope = HistoryScope(primary:35)
+    if let item = visitItem,let visit = VideoSummaryPolicy.Visit(item,scope:scope,seat:seat) {
+        var other = item
+        other.cid += 1
+        check(visit.owns(item,seat:seat,scope:scope,loggedIn:35) &&
+              !visit.owns(other,seat:seat,scope:scope,loggedIn:35) &&
+              !visit.owns(item,seat:seat,scope:HistoryScope(primary:36),loggedIn:36),
+              "companion requires the original part, account and detail seat")
+        let part = VideoSummaryPolicy.Part(item.cid,in:[3,item.cid])
+        let stamp = VideoNoteStamp(seconds:45,cid:item.cid,index:part.index,cidCount:part.count,label:VideoNote.stamp(45))
+        let token = UUID()
+        let draft = VideoNoteDraftInput(id:token,scope:scope,aid:item.aid,cid:item.cid,
+                                        blocks:[.stamp(stamp),.text(.init(text:"问题和回答"))])
+        check(draft?.id == token && stamp.index == 1 && stamp.cidCount == 2,"chat notes keep the source part and deduplication token")
+        check(VideoNoteDraftInput(id:token,scope:scope,aid:item.aid,cid:other.cid,
+                                  blocks:[.stamp(stamp),.text(.init(text:"回答"))]) == nil,"reject stale answer for another part")
+    } else { check(false,"companion visit fixture") }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

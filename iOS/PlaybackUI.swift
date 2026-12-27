@@ -3092,7 +3092,24 @@ struct DetailPlayer: View {
         music.finish(data?["list"].isList == true ? data?["list"].list : nil,for:request)
     }
     @State private var summaryVisit:VideoSummaryPolicy.Visit?
-    private var showingSummary:Bool { summaryVisit != nil }
+    @AppStorage(CompanionChatPolicy.enabledKey) private var companionEnabled = false
+    @State private var companion = VideoCompanionSession()
+    @State private var companionVisit:VideoSummaryPolicy.Visit?
+    private var showingSummary:Bool { summaryVisit != nil || companionVisit != nil }
+    private var companionOwner:String? {
+        guard companionEnabled,canPresentSummary,let source = engine.source else { return nil }
+        return source.key
+    }
+    private func presentCompanion() {
+        guard phase == .active,!showingSummary,companionOwner != nil,let source = engine.source,
+              let visit = VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token) else { return }
+        companion.open(visit,position:max(0,Int(exactly:engine.surfaceClock.rounded(.down)) ?? 0))
+        companionVisit = visit
+    }
+    private func endCompanion() {
+        companion.forget()
+        companionVisit = nil
+    }
     private var canPresentSummary:Bool {
         guard engine.seat.detail == token,library.activeVideo === engine,!library.privacy.locked,
               !engine.offline,!engine.live,engine.detailConfirmed,let current = engine.source else { return false }
@@ -4152,6 +4169,11 @@ struct DetailPlayer: View {
         .sheet(item:$summaryVisit) { visit in
             VideoSummary(visit:visit,engine:engine).id(visit.id)
         }
+        .sheet(item:$companionVisit) { visit in
+            VideoCompanionSheet(visit:visit,engine:engine,chat:companion).id(visit.id)
+        }
+        .onChange(of:companionOwner) { endCompanion() }
+        .onChange(of:library.historyScope) { endCompanion() }
         .sheet(isPresented:$videoNotes) {
             let video = entry
             let page = VideoSummaryPolicy.Part(video.cid,in:engine.parts.map(\.id))
@@ -5169,6 +5191,7 @@ struct DetailPlayer: View {
                         Button("选择缓存分集") { pickingCache = true }
                         Button("视频配乐") { openMusic(nil) }
                         if entry.episode == 0 { Button("AI 视频总结",action:presentVideoSummary).disabled(!canPresentSummary) }
+                        if companionOwner != nil { Button("视频伴读",systemImage:"bubble.left.and.text.bubble.right",action:presentCompanion) }
                     }
                     Button("弹幕样式与屏蔽") { tools = true }
                     Button { showingCaptions = true } label: { Label("字幕与语言",systemImage:"captions.bubble") }.disabled(!engine.ready)
@@ -5271,6 +5294,12 @@ struct DetailPlayer: View {
                         }.buttonStyle(.borderless).accessibilityIdentifier("detail-video-notes")
                     }
                 }
+            }
+            if companionOwner != nil {
+                Button(action:presentCompanion) {
+                    Label("视频伴读",systemImage:"bubble.left.and.text.bubble.right")
+                        .font(.subheadline.weight(.medium)).padding(.vertical,6)
+                }.accessibilityIdentifier("detail-video-companion")
             }
             if !engine.sponsorSegments.isEmpty {
                 Button { sponsorCompose = true } label: {

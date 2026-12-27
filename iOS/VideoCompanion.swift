@@ -1,0 +1,411 @@
+// GPL-3.0 · AiVideoCompanionHost, VideoFreeAiChatController, VideoFreeAiChatSheet.
+import SwiftUI
+
+// Per Detail instance. Closing the sheet cancels generation; reopening the
+// same part retains completed turns in memory only.
+@MainActor @Observable final class VideoCompanionSession {
+    typealias Policy = CompanionChatPolicy
+    typealias Visit = VideoSummaryPolicy.Visit
+    struct Turn:Identifiable {
+        enum Status { case pending,complete,stopped,failed }
+        let id = UUID()
+        let question:String
+        let position:Int
+        var answer = ""
+        var status:Status = .pending
+        var appended = false
+    }
+    private(set) var visit:Visit?
+    private(set) var turns:[Turn] = []
+    private(set) var destination:CompanionModel.Destination?
+    var attachInfo = true
+    var attachSubtitles = true
+    var question = ""
+    var message:String?
+    var position = 0
+    private(set) var currentTurn:UUID?
+    @ObservationIgnored private var runner:Task<Void,Never>?
+
+    func open(_ next:Visit,position:Int) {
+        if let prior = visit,prior.item.key != next.item.key || prior.item.aid != next.item.aid ||
+            prior.scope != next.scope || prior.seat != next.seat { forget() }
+        visit = next
+        self.position = position
+        refreshModel()
+    }
+    func refreshModel() {
+        let next = visit.flatMap { CompanionModel.active(scope:$0.scope) }
+        if next != destination {
+            if !turns.isEmpty {
+                reset()
+                message = "伴读模型已更改，已清空上个模型的对话。"
+            }
+            destination = next
+        }
+    }
+    func stop() {
+        runner?.cancel()
+        runner = nil
+        if let id = currentTurn,let index = turns.firstIndex(where:{ $0.id == id }) {
+            turns[index].status = .stopped
+        }
+        currentTurn = nil
+    }
+    func reset() {
+        stop()
+        turns.removeAll()
+        question = ""
+        message = nil
+    }
+    func forget() {
+        reset()
+        visit = nil
+        destination = nil
+        position = 0
+        attachInfo = true
+        attachSubtitles = true
+    }
+    func markAppended(_ id:UUID) {
+        guard let index = turns.firstIndex(where:{ $0.id == id }) else { return }
+        turns[index].appended = true
+        message = "已加入本次会话的笔记草稿，尚未上传。"
+    }
+    func send(item:Media,part:String,duration:Int,cues:[Policy.Cue],authorized:@escaping @MainActor () -> Bool) {
+        guard let visit,authorized(),currentTurn == nil,let destination else { return }
+        let text = question.trimmed
+        guard !text.isEmpty,text.utf16.count <= Policy.questionLimit else {
+            message = "请输入不超过 2,000 字的问题。"
+            return
+        }
+        let valid = turns.compactMap { turn -> Policy.Turn? in
+            guard turn.status == .complete else { return nil }
+            return .init(question:turn.question,answer:turn.answer)
+        }
+        let messages = Policy.messages(question:text,history:valid,title:item.title,description:item.details,
+            part:part,position:position,duration:duration,cues:cues,attachInfo:attachInfo,attachSubtitles:attachSubtitles)
+        guard !messages.isEmpty else {
+            message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
+            return
+        }
+        let request = messages.map { CompanionModelMessage(role:$0.role,content:$0.content) }
+        let turn = Turn(question:text,position:position)
+        turns.append(turn)
+        currentTurn = turn.id
+        question = ""
+        message = nil
+        runner = Task { @MainActor [weak self] in
+            guard let self,self.currentTurn == turn.id,!Task.isCancelled else { return }
+            defer {
+                if self.currentTurn == turn.id { self.currentTurn = nil; self.runner = nil }
+            }
+            guard authorized(),self.visit?.id == visit.id else { self.forget(); return }
+            do {
+                let value = try await CompanionModel.answer(scope:visit.scope,messages:request,
+                                                           expected:destination.revision)
+                try Task.checkCancellation()
+                guard self.currentTurn == turn.id,self.visit?.id == visit.id,authorized(),
+                      let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
+                self.turns[index].answer = value
+                self.turns[index].status = .complete
+            } catch {
+                guard self.currentTurn == turn.id,self.visit?.id == visit.id,!Task.isCancelled,
+                      let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
+                guard authorized() else { self.forget(); return }
+                self.turns[index].status = .failed
+                self.message = (error as? Failure)?.message ?? "伴读请求未完成，请稍后再试。"
+                self.refreshModel()
+            }
+        }
+    }
+}
+
+struct VideoCompanionSheet:View {
+    typealias Policy = CompanionChatPolicy
+    typealias Visit = VideoSummaryPolicy.Visit
+    let visit:Visit
+    let engine:Transport
+    @Bindable var chat:VideoCompanionSession
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(CompanionChatPolicy.enabledKey) private var enabled = false
+    @State private var sheet:Panel?
+    @State private var askReset = false
+    @State private var trackID:String?
+    @State private var rows:[Policy.Cue] = []
+    @State private var loaded:Selection?
+    @State private var fetching = false
+    @State private var captionIssue:String?
+    @State private var retry = 0
+    @FocusState private var editing:Bool
+    private enum Panel:Identifiable {
+        case settings,summary,note(VideoNoteDraftInput)
+        var id:String {
+            switch self {
+            case .settings:return "settings"
+            case .summary:return "summary"
+            case .note(let input):return input.id.uuidString
+            }
+        }
+    }
+    private struct Selection:Equatable {
+        let visit:UUID
+        let identity:UUID
+        let track:CaptionTrack?
+        let retry:Int
+    }
+    private var current:Bool {
+        enabled && !library.privacy.locked && library.activeVideo === engine && !engine.live && !engine.offline &&
+            chat.visit?.id == visit.id && visit.owns(engine.source,seat:engine.seat.detail,
+                scope:library.historyScope,loggedIn:library.account?.id)
+    }
+    private var duration:Int {
+        max(0,Int(exactly:engine.surfaceDuration.rounded(.up)) ?? visit.item.duration)
+    }
+    private var part:VideoSummaryPolicy.Part {
+        VideoSummaryPolicy.Part(visit.item.cid,in:engine.parts.map(\.id))
+    }
+    private var partTitle:String {
+        guard part.count > 1 else { return "" }
+        let name = engine.parts.first { $0.id == visit.item.cid }?.title ?? ""
+        return "P\(part.index+1) " + name
+    }
+    private var selected:CaptionTrack? {
+        let session = engine.subtitles
+        return session.tracks.first { $0.id == trackID } ?? session.primary ??
+            session.tracks.first { $0.chinese } ?? session.tracks.first
+    }
+    private var selection:Selection? {
+        guard current,chat.attachSubtitles else { return nil }
+        return Selection(visit:visit.id,identity:engine.subtitles.identity,track:selected,retry:retry)
+    }
+    private func load(_ value:Selection?) async {
+        guard !Task.isCancelled else { return }
+        loaded = nil
+        rows = []
+        captionIssue = nil
+        fetching = false
+        guard let value,let track = value.track,current else { return }
+        fetching = true
+        defer { if !Task.isCancelled,selection == value { fetching = false; loaded = value } }
+        do {
+            var lines = engine.subtitles.rows(track)
+            if lines.isEmpty,let url = track.url,CaptionTrack.trusted(url) {
+                lines = try await Service.shared.captionLines(track)
+            }
+            guard !Task.isCancelled,current,selection == value else { return }
+            rows = lines.compactMap { line in
+                guard line.start.isFinite,line.start >= 0,let ms = Int(exactly:(line.start*1000).rounded()),
+                      !line.text.trimmed.isEmpty else { return nil }
+                return Policy.Cue(startMS:ms,text:line.text)
+            }
+            if rows.isEmpty { captionIssue = "当前字幕没有可用的文字。" }
+        } catch {
+            if !Task.isCancelled,current,selection == value { captionIssue = "未能读取这条字幕。" }
+        }
+    }
+    private func seek(_ seconds:Int,session:UUID?) {
+        guard current,phase == .active,engine.surfaceSeekable,session == engine.dlna.sessionID,
+              !engine.storySwitching,!engine.controlsLocked,engine.storyPrompt == nil,
+              let target = VideoSummaryPolicy.target(seconds,duration:engine.surfaceDuration) else {
+            chat.message = "当前无法跳到这个时间点。"
+            return
+        }
+        engine.surfaceSeek(target,session:session)
+        chat.position = seconds
+        editing = false
+    }
+    private func append(_ turn:VideoCompanionSession.Turn) {
+        guard current,phase == .active,turn.status == .complete,!turn.appended else { return }
+        let stamp = VideoNoteStamp(seconds:turn.position,cid:visit.item.cid,index:part.index,
+            cidCount:part.count,label:VideoNote.stamp(turn.position))
+        let text = VideoNoteText(text:"问：" + turn.question + "\n" + turn.answer)
+        guard let input = VideoNoteDraftInput(id:turn.id,scope:visit.scope,aid:visit.item.aid,cid:visit.item.cid,
+                                               blocks:[.stamp(stamp),.text(text)]) else {
+            chat.message = "请登录后再加入视频笔记草稿。"
+            return
+        }
+        editing = false
+        sheet = .note(input)
+    }
+    private var header:some View {
+        Section {
+            VStack(alignment:.leading,spacing:6) {
+                Text(visit.item.title).font(.headline).lineLimit(2)
+                if !partTitle.isEmpty { Text(partTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                HStack {
+                    Text(VideoNote.stamp(chat.position)).monospacedDigit()
+                    Spacer()
+                    Button("更新播放位置",systemImage:"arrow.clockwise") {
+                        guard current,let seconds = Int(exactly:engine.surfaceClock.rounded(.down)) else { return }
+                        chat.position = max(0,seconds)
+                    }.buttonStyle(.borderless)
+                }.font(.subheadline)
+            }
+            Toggle("附上视频信息",isOn:$chat.attachInfo)
+            Toggle("附上字幕片段",isOn:$chat.attachSubtitles)
+            if chat.attachSubtitles {
+                if let chosen = selected {
+                    Picker("字幕",selection:Binding(get:{ chosen.id },set:{ trackID = $0 })) {
+                        ForEach(engine.subtitles.tracks) { Text($0.label).tag($0.id) }
+                    }
+                    if fetching { ProgressView("读取字幕中") }
+                    else if let captionIssue {
+                        HStack { Text(captionIssue); Spacer(); Button("重试") { retry += 1 } }.font(.footnote)
+                    } else { Text("已读取 \(rows.count) 条，将截取播放位置附近的字幕。").font(.footnote) }
+                } else { Text("当前没有可用字幕，仅发送其他已选内容。").font(.footnote).foregroundStyle(.secondary) }
+            }
+            Button { editing = false; sheet = .settings } label: {
+                HStack {
+                    Label("伴读模型",systemImage:"slider.horizontal.3")
+                    Spacer()
+                    Text(chat.destination?.model ?? "设置模型").lineLimit(1)
+                }
+            }.disabled(chat.currentTurn != nil)
+        } footer: {
+            if let target = chat.destination {
+                Text("发送到 \(target.host)。包含本次问题、最近最多 6 轮已完成对话和所选内容，可能产生费用。请勿输入账号凭据。")
+            } else {
+                Text("先设置自己的模型和 API 密钥。也可以直接查看哔哩哔哩提供的 AI 视频总结。")
+            }
+        }
+    }
+    @ViewBuilder private func bubble(_ turn:VideoCompanionSession.Turn) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text(turn.question).fontWeight(.semibold).textSelection(.enabled)
+                Spacer()
+                Text(VideoNote.stamp(turn.position)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            switch turn.status {
+            case .pending: ProgressView("正在生成回答")
+            case .failed,.stopped:
+                HStack {
+                    Text(turn.status == .stopped ? "已停止生成" : "生成失败")
+                    Spacer()
+                    Button("重新编辑") { chat.question = turn.question; editing = true }
+                        .disabled(chat.currentTurn != nil || !chat.question.isEmpty)
+                }.font(.footnote)
+            case .complete:
+                Text(verbatim:turn.answer).textSelection(.enabled).lineSpacing(3)
+                let markers = Policy.timestamps(turn.answer,duration:duration)
+                let session = engine.dlna.sessionID
+                if !markers.isEmpty {
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack {
+                            ForEach(markers,id:\.self) { time in
+                                Button(VideoNote.stamp(time),systemImage:"play.circle") { seek(time,session:session) }
+                                    .disabled(VideoSummaryPolicy.target(time,duration:engine.surfaceDuration) == nil)
+                            }
+                        }.font(.caption.monospacedDigit()).buttonStyle(.bordered)
+                    }
+                }
+                if library.account != nil,visit.item.aid > 0 {
+                    Button(turn.appended ? "已加入笔记草稿" : "加入笔记草稿",systemImage:"note.text.badge.plus") {
+                        append(turn)
+                    }.disabled(turn.appended || chat.currentTurn != nil)
+                }
+            }
+        }.buttonStyle(.borderless)
+    }
+    private var editor:some View {
+        VStack(alignment:.leading,spacing:8) {
+            if let message = chat.message {
+                HStack {
+                    Text(message).font(.footnote).fixedSize(horizontal:false,vertical:true)
+                    Spacer()
+                    Button("关闭提示",systemImage:"xmark.circle.fill") { chat.message = nil }.labelStyle(.iconOnly)
+                }
+            }
+            HStack(alignment:.bottom) {
+                TextField("想了解视频中的哪一段？",text:Binding(get:{ chat.question },set:{
+                    chat.question = Policy.limited($0,to:Policy.questionLimit)
+                }),axis:.vertical).lineLimit(1...5).textFieldStyle(.roundedBorder).focused($editing)
+                if chat.currentTurn != nil {
+                    Button("停止",systemImage:"stop.circle.fill") { chat.stop() }.buttonStyle(.bordered)
+                } else {
+                    Button("发送",systemImage:"arrow.up.circle.fill") {
+                        guard current,phase == .active,readyToSend else { return }
+                        editing = false
+                        chat.send(item:visit.item,part:partTitle,duration:duration,
+                                  cues:chat.attachSubtitles && loaded == selection ? rows : [],
+                                  authorized:{ current })
+                    }.buttonStyle(.borderedProminent).disabled(!readyToSend)
+                }
+            }
+        }.padding(.horizontal).padding(.vertical,8).background(.bar)
+    }
+    private var readyToSend:Bool {
+        chat.destination != nil && !chat.question.trimmed.isEmpty && !fetching &&
+            (!chat.attachSubtitles || selected == nil || loaded == selection)
+    }
+    @ViewBuilder private func panel(_ value:Panel) -> some View {
+        if current {
+            switch value {
+            case .settings:
+                NavigationStack { CompanionModelSettings(scope:visit.scope) }
+            case .summary:
+                VideoSummary(visit:visit,engine:engine)
+            case .note(let input):
+                VideoNoteSheet(item:visit.item,time:chat.position,summaryPart:part,frameValid:{ current },
+                    draftInput:input,onDraftApplied:{ id in
+                        if current { chat.markAppended(id) }
+                    },timestampProvider:{
+                        guard current,let seconds = Int(exactly:engine.surfaceClock.rounded(.down)),seconds >= 0 else { return nil }
+                        return .init(seconds:seconds,cid:visit.item.cid,index:part.index,cidCount:part.count,
+                                     label:VideoNote.stamp(seconds))
+                    })
+            }
+        }
+    }
+    private var conversation:some View {
+        ScrollViewReader { scroll in
+            List {
+                header
+                if !chat.turns.isEmpty {
+                    Section("本次对话") {
+                        ForEach(chat.turns) { turn in bubble(turn).id(turn.id) }
+                    }
+                }
+            }.scrollDismissesKeyboard(.interactively)
+                .onChange(of:chat.currentTurn) {
+                    if let last = chat.turns.last { scroll.scrollTo(last.id,anchor:.top) }
+                }
+        }
+    }
+    var body:some View {
+        NavigationStack {
+            if current {
+                conversation
+                    .navigationTitle("视频伴读")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .safeAreaInset(edge:.bottom,spacing:0) { editor }
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction) { Button("完成") { chat.stop(); dismiss() } }
+                        ToolbarItem(placement:.primaryAction) {
+                            Menu {
+                                Button("官方 AI 视频总结",systemImage:"sparkles") { editing = false; sheet = .summary }
+                                Button("新对话",systemImage:"square.and.pencil") { askReset = true }
+                                    .disabled(chat.turns.isEmpty && chat.question.isEmpty)
+                            } label: { Label("伴读操作",systemImage:"ellipsis.circle") }
+                        }
+                    }
+                    .confirmationDialog("清空本次对话并重新开始？",isPresented:$askReset,titleVisibility:.visible) {
+                        Button("新对话",role:.destructive) { chat.reset() }
+                    }
+            }
+        }
+        .presentationDetents([.medium,.large])
+        .presentationDragIndicator(.visible)
+        .sheet(item:$sheet,onDismiss:{ if current { chat.refreshModel() } }) { panel($0) }
+        .task(id:selection) { [selection] in await load(selection) }
+        .onChange(of:current,initial:true) {
+            if !current {
+                if chat.visit?.id == visit.id { chat.forget() }
+                sheet = nil
+                dismiss()
+            }
+        }
+        .onDisappear { if chat.visit?.id == visit.id { chat.stop() } }
+    }
+}
