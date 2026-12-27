@@ -117,6 +117,26 @@ private struct Shelf: Codable {
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
+    private(set) var sponsorInsightRevision:UInt = 0
+    func recordSponsorSkip(_ item:Media,row:SponsorSegment,automatic:Bool,scope:HistoryScope) {
+        let prefs = UserDefaults.standard
+        guard scope.accepts(historyScope,loggedIn:account?.id),!privacy.locked,
+              !prefs.bool(forKey:"privateMode"),prefs.object(forKey:"remember") as? Bool != false,
+              item.cid > 0,row.action == "skip",row.endMs > row.startMs else { return }
+        let record = SponsorInsight.Record(item:item,row:row,automatic:automatic,
+                                          stamp:Int(Date.now.timeIntervalSince1970*1000))
+        Task { @MainActor [weak self] in
+            guard let self,scope == self.historyScope,!self.privacy.locked,
+                  !prefs.bool(forKey:"privateMode"),prefs.object(forKey:"remember") as? Bool != false else { return }
+            do {
+                try await SponsorInsightStore.shared.append(record,to:scope)
+                if self.historyScope == scope { self.sponsorInsightRevision &+= 1 }
+            } catch {
+                // A damaged file remains untouched. The statistics page
+                // reports read errors without interrupting media playback.
+            }
+        }
+    }
     // Independent from watch later, history and the listening queue. The main
     // actor serializes edits and atomic writes, including the final selection.
     private var savedVideoQueue = VideoUpNext()

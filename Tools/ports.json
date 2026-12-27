@@ -2906,5 +2906,11 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackTransitionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt"
+  ],
+  "SponsorInsightPolicy.swift SponsorInsightView.swift SponsorBlockSettings.swift Library.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightSection.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt"
   ]
 }

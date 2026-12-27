@@ -415,6 +415,7 @@ ports["BpxFormPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift
 ports["DanmakuPackPolicy.swift DanmakuPackView.swift Transport.swift BpxPlayerTrackPolicy.swift"] = "DanmakuManager DanmakuExportCodec VideoPlayerSectionSuccessOverlay BpxPlayerTrackMergePolicy"
 ports["PlaybackSeekPolicy.swift Transport.swift ChapterControls.swift"] = "PlaybackTransitionPolicy PlaybackFirstFrameTracker VideoPlaybackViewModel PlaybackSeekController"
 ports["SponsorLibraryPolicy.swift Transport.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel OfflineSponsorPlayback SponsorBlockPlaybackSession"
+ports["SponsorInsightPolicy.swift SponsorInsightView.swift SponsorBlockSettings.swift Library.swift Transport.swift"] = "SponsorBlockInsightPolicy SponsorBlockInsightSection VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -422,6 +423,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorInsightPolicy.swift SponsorInsightView.swift SponsorBlockSettings.swift Library.swift Transport.swift": ["SponsorBlockPluginPolicyTest"],
     "PlaybackSeekPolicy.swift Transport.swift ChapterControls.swift": ["PlaybackTransitionPolicyTest", "PlaybackFirstFrameTrackerTest", "PlaybackSeekControllerTest"],
     "DanmakuPackPolicy.swift DanmakuPackView.swift Transport.swift BpxPlayerTrackPolicy.swift": ["BpxPlayerTrackMergePolicyTest"],
     "BpxFormPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift": ["BpxV2CorePolicyTest", "BpxCompatibilityTest"],

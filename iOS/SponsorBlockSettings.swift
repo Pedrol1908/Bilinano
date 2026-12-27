@@ -22,6 +22,7 @@ struct SponsorBlockSettings: View {
                     Toggle("允许向社区投稿",isOn:Binding(get:{config.contributionEnabled == true},
                                                          set:{config.contributionEnabled = $0}))
                 }
+                NavigationLink("跳过统计与最近记录") { SponsorInsightView() }
                 NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView() }
                 if config.localEnabled {
                     Toggle("本地自动识别",isOn:Binding(get:{
@@ -306,6 +307,7 @@ struct SponsorBlockCompose: View {
     @ViewBuilder private var editor:some View {
         Section {
             NavigationLink("空降助手设置") { SponsorBlockSettings() }
+            NavigationLink("跳过统计与最近记录") { SponsorInsightView() }
             NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView(current:engine.source) }
             if !engine.sponsorSegments.isEmpty {
                 NavigationLink("本集片段 · \(engine.sponsorSegments.count)") { segmentList }

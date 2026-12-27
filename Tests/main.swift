@@ -14115,5 +14115,29 @@ func checkSponsorSkip949() {
 }
 checkSponsorSkip949()
 
+
+
+func checkSponsorInsight950() {
+    var calendar = Calendar(identifier:.gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT:0)!
+    let day = 86_400_000
+    let now = 100*day + 12*3_600_000
+    func sample(_ index:Int,_ time:Int,_ length:Int) -> SponsorInsight.Record {
+        var item = Media(Wire(["bvid":index == 2 ? "BV1234567892" : "BV1234567891","cid":4,"title":"标题"]))!
+        item.mid = 15; item.name = "作者"
+        let row = SponsorSegment(start:0,end:Double(length),category:"sponsor",action:"skip",uuid:"s\(index)")
+        return .init(item:item,row:row,automatic:index == 2,stamp:time)
+    }
+    let rows = [sample(0,now-day,20),sample(1,now,30),sample(2,now-8*day,40)]
+    let stats = SponsorInsight.Summary(rows + [rows[0]],now:Date(timeIntervalSince1970:Double(now)/1000),calendar:calendar)
+    check(stats.total.count == 3 && stats.total.saved == 90000 && stats.today.saved == 30000,"dedupe and local day")
+    check(stats.periods.map(\.count) == [1,2,3,3] && stats.periods[2].videos == 2,"rolling windows")
+    check(stats.authors == 1 && stats.topVideo?.stat.count == 2 && stats.topAuthor?.stat.videos == 2,"video and author grouping")
+    check(stats.recent.first == rows[1] && stats.share.contains("近一周"),"share and latest")
+    let many = (0...109).map { sample($0,now-$0,5) }
+    check(SponsorInsight.latest(many).count == 100 && SponsorInsight.Summary(many).recent.count == 5,"bounded history")
+}
+checkSponsorInsight950()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

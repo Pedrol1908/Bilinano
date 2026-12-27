@@ -6562,6 +6562,10 @@ private final class StereoTap {
             library?.privacy.locked == false && historyScope == library?.historyScope &&
             (fromPlayback || UIApplication.shared.applicationState == .active)
         movePlayhead(transition.target,automatic:true)
+        if !offline,!live,!audioOnly,let item = source,let scope = historyScope,
+           let library,library.activeVideo === self {
+            library.recordSponsorSkip(item,row:marker,automatic:fromPlayback,scope:scope)
+        }
         if resume,transition.terminal { sponsorCompletion.arm(seekRevision) }
         if resume,!fromPlayback,player.rate == 0 {
             // Do not turn a skip into an explicit replay at the last frame.
