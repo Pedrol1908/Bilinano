@@ -24,7 +24,8 @@ actor CardImages {
             completionHandler(nil)
         }
     }
-    func image(_ url:URL,pixels:Int,near:Bool? = nil,creator:Bool = false,cachedOnly:Bool = false) async -> UIImage? {
+    func image(_ url:URL,pixels:Int,near:Bool? = nil,creator:Bool = false,cachedOnly:Bool = false,
+               spriteNeighbour:Bool = false) async -> UIImage? {
         guard pixels > 0,!Task.isCancelled else { return nil }
         if creator,CreatorAppearance.image(url.absoluteString) != url { return nil }
         let prefix = creator ? "creator-" : ""
@@ -39,9 +40,16 @@ actor CardImages {
             request.allowsConstrainedNetworkAccess = false
             request.allowsExpensiveNetworkAccess = near
         }
-        let delegate = creator ? DirectImage() : nil
+        if spriteNeighbour {
+            guard PlayerShots.spriteURL(url.absoluteString) == url,!Task.isCancelled else { return nil }
+            request.allowsCellularAccess = false
+            request.allowsConstrainedNetworkAccess = false
+            request.allowsExpensiveNetworkAccess = false
+            request.networkServiceType = .background
+        }
+        let delegate = creator || spriteNeighbour ? DirectImage() : nil
         guard let (data,response) = try? await http.data(for:request,delegate:delegate),!Task.isCancelled,
-              !creator || response.url == url,
+              (!creator && !spriteNeighbour) || response.url == url,
               (response as? HTTPURLResponse)?.statusCode == 200,data.count <= 12*1024*1024,
               let source = CGImageSourceCreateWithData(data as CFData,nil) else { return nil }
         let options:[CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,

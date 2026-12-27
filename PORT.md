@@ -483,6 +483,8 @@
 
 - 对照 SeekPreviewBubble、SeekPreviewFilmstrip、VideoProgressBar 和 SeekTickHapticPolicy，缩略图绑定到分 P 和当前播放器，拖动和转屏复用同一份目录。精细拖动显示全片进度、缓冲、起点、章节、循环及有效空降标志，无图用五分刻度。进入精细模式、吸附和跨秒遵循触感设置。
 
+- 按 701 SeekPreviewFilmstrip 的顺序先取中心附近可见缩略图，停稳后才准备相邻图。普通单帧和竖屏预览共用这套策略。当前预览最多留六张，额外预取受网络、隐私、预载偏好、功耗和内存限制。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

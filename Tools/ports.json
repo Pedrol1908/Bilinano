@@ -4382,5 +4382,13 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/player/SeekTickHapticPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/data/model/response/VideoshotDataTest.kt"
+  ],
+  "PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift CardPosters.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubble.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewFilmstrip.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubblePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/model/response/VideoshotDataTest.kt"
   ]
 }

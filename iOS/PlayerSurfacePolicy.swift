@@ -115,6 +115,7 @@ struct PlayerShots: Sendable {
         let url: URL
         let x, y, width, height: Int
         let columns, rows: Int
+        var previous,next:URL?
 
         // SeekPreviewBubble.resolveSeekPreviewSourceCrop. Locate a single
         // decoded cell first. A downsampled sprite can have fractional cell
@@ -143,6 +144,7 @@ struct PlayerShots: Sendable {
     }
     let columns, rows, width, height: Int
     let images: [String]
+    private let sheets:[URL?]
     let timeline: [Double]
     let duration: Double
 
@@ -158,8 +160,11 @@ struct PlayerShots: Sendable {
         guard (1...100).contains(columns), (1...100).contains(rows),
               (1...2048).contains(width), (1...2048).contains(height),
               columns * width <= 8192, rows * height <= 8192,
-              !images.isEmpty, images.count <= 4096,
-              images.contains(where:{ Self.spriteURL($0) != nil }) else { return nil }
+              !images.isEmpty, images.count <= 4096 else { return nil }
+        // Keep missing slots in place. A malformed adjacent URL must not
+        // turn a non-adjacent sheet into the next sheet of a video.
+        sheets = images.map(Self.spriteURL)
+        guard sheets.contains(where:{ $0 != nil }) else { return nil }
         let raw = row["index"].list.map { max(0, $0.real) }
         guard raw.count <= 500_000, raw.allSatisfy(\.isFinite),
               zip(raw, raw.dropFirst()).allSatisfy({ $0.0 <= $0.1 }) else { return nil }
@@ -218,7 +223,7 @@ struct PlayerShots: Sendable {
     }
 
     // Preserve the original sheet indices if only some URLs are invalid.
-    private static func spriteURL(_ value:String) -> URL? {
+    static func spriteURL(_ value:String) -> URL? {
         guard let url = value.secureURL,let host = url.host?.lowercased(),
               ["hdslb.com","biliimg.com","bilivideo.com","bilibili.com"].contains(where:{
                   host == $0 || host.hasSuffix("." + $0)
@@ -240,10 +245,13 @@ struct PlayerShots: Sendable {
             }
             index = min(last, max(0, lo - 1))
         }
-        guard let url = Self.spriteURL(images[index / perImage]) else { return nil }
+        let page = index / perImage
+        guard let url = sheets[page] else { return nil }
         let offset = index % perImage
         return Frame(url:url, x:(offset % columns) * width, y:(offset / columns) * height,
-                     width:width, height:height, columns:columns, rows:rows)
+                     width:width, height:height, columns:columns, rows:rows,
+                     previous:page > 0 ? sheets[page-1] : nil,
+                     next:page+1 < sheets.count ? sheets[page+1] : nil)
     }
 }
 
@@ -281,6 +289,43 @@ extension PlayerShots {
         func originX(width:Double) -> Double? {
             guard let origin,width.isFinite,width >= 2 else { return nil }
             return min(width-1,max(1,origin*width))
+        }
+    }
+
+    // SeekPreviewFilmstrip. The input is ordered nearest to the pointer
+    // first. Reserve the six local slots for visible URLs before neighbours.
+    struct SheetPlan:Equatable,Sendable {
+        static let limit = 6
+        static let warmBudget = 48 * 1024 * 1024
+        let visible,adjacent:[URL]
+        init(_ frames:[Frame]) {
+            var used = Set<URL>()
+            var direct = [URL]()
+            var extra = [URL]()
+            for frame in frames {
+                if used.insert(frame.url).inserted { direct.append(frame.url) }
+                if direct.count == Self.limit { break }
+            }
+            if direct.count < Self.limit {
+                scan: for frame in frames {
+                    for case let url? in [frame.previous,frame.next] where used.insert(url).inserted {
+                        extra.append(url)
+                        if used.count == Self.limit { break scan }
+                    }
+                }
+            }
+            visible = direct
+            adjacent = extra
+        }
+        static func canWarm(shots:Bool,preload:Bool,privateMode:Bool,saver:Int,power:Bool,
+                            pressure:Bool,buffering:Bool) -> Bool {
+            guard let mode = PlaybackQualityMode.Saver(rawValue:saver) else { return false }
+            // Every speculative request also prohibits cellular, expensive
+            // and constrained paths at the URLSession layer.
+            return shots && preload && !privateMode && mode != .always && !power && !pressure && !buffering
+        }
+        static func fits(used:Int,next:Int) -> Bool {
+            used >= 0 && next > 0 && next <= warmBudget && used <= warmBudget-next
         }
     }
 

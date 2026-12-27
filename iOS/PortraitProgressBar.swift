@@ -135,6 +135,7 @@ private struct PortraitTrackPreview:View {
         let position:CGPoint?
         let delta:String
     }
+    let engine:Transport
     let frame:PlayerShots.Frame?
     let aspect:Double?
     let size:PortraitProgressPolicy.Preview?
@@ -145,15 +146,14 @@ private struct PortraitTrackPreview:View {
     let tilt:Double
     var swipe:Swipe? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var loaded:URL?
-    @State private var sheet:UIImage?
+    @State private var sheets:[URL:UIImage] = [:]
     private var picture:CGImage? {
-        guard size != nil,let frame,loaded == frame.url,let image = sheet?.cgImage,
+        guard size != nil,let frame,let image = sheets[frame.url]?.cgImage,
               let crop = frame.sourceRect(sheetWidth:image.width,sheetHeight:image.height,aspect:aspect) else { return nil }
         return image.cropping(to:crop)
     }
     var body:some View {
-        let requestedSheet = size == nil ? nil : frame?.url
+        let plan = PlayerShots.SheetPlan(size == nil ? [] : (frame.map { [$0] } ?? []))
         let image = picture
         let compact = image != nil && size != nil
         let width = min(trackWidth,compact ? (size?.width ?? 0) : layout.font*(swipe == nil ? 9.5 : 13))
@@ -192,13 +192,7 @@ private struct PortraitTrackPreview:View {
         .animation(reduceMotion ? nil : .spring(duration:0.22,bounce:0.15),value:tilt)
         .offset(x:x,y:y)
         .allowsHitTesting(false).accessibilityHidden(true)
-        .task(id:requestedSheet) {
-            guard let url = requestedSheet,loaded != url else { return }
-            do { try await Task.sleep(for:.milliseconds(80)) } catch { return }
-            guard let image = await CardImages.shared.image(url,pixels:2048),!Task.isCancelled else { return }
-            sheet = image
-            loaded = url
-        }
+        .modifier(ShotSpriteLoader(engine:engine,plan:plan,sheets:$sheets))
     }
 }
 
@@ -441,7 +435,7 @@ struct PortraitProgressBar:View {
         let delta = Int((value.target-value.origin).rounded())
         let text = Format.clock(Int(value.target)) + "  " + (delta > 0 ? "+" : "") + String(delta) + " 秒"
         let chapter = Policy.previewChapter(engine.chapters,at:value.target)
-        return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
+        return PortraitTrackPreview(engine:engine,frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
                                     trackWidth:value.width,center:x,top:top,tilt:tilt)
     }
     private func swipePreview(_ gesture:Swipe,target:Double,layout:Policy.Layout) -> some View {
@@ -457,7 +451,7 @@ struct PortraitProgressBar:View {
         let change = (delta < 0 ? "−" : "+") + Format.clock(Int(abs(delta)))
         let text = Format.clock(Int(value)) + " / " + Format.clock(Int(duration))
         let chapter = Policy.previewChapter(engine.chapters,at:value)
-        return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
+        return PortraitTrackPreview(engine:engine,frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
             trackWidth:viewport.width,center:viewport.width/2,top:0,tilt:0,
             swipe:.init(viewport:viewport,position:position,delta:change))
     }

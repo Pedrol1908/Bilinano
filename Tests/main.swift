@@ -22036,5 +22036,62 @@ private func checkPreciseFilmC6() {
 }
 checkPreciseFilmC6()
 
+// SeekPreviewFilmstrip.visibleIndices and MAX_CACHED_FILMSTRIP_SHEETS.
+private func checkShotPrefetch87() {
+    typealias Plan = PlayerShots.SheetPlan
+    let paths = (0..<8).map { "//i0.hdslb.com/\($0).jpg" }
+    let data = Wire(["img_x_len":1,"img_y_len":1,"image":paths,"index":Array(0..<8)])
+    guard let manifest = PlayerShots(data,duration:8) else {
+        check(false,"construct sprite-neighbour fixture")
+        return
+    }
+    let frames = (0..<8).compactMap { manifest.frame(at:Double($0)) }
+    guard frames.count == 8 else {
+        check(false,"every sprite fixture must resolve")
+        return
+    }
+    let middle = Plan([frames[3],frames[3]])
+    check(middle.visible == [frames[3].url] && middle.adjacent == [frames[2].url,frames[4].url],
+          "single-frame and portrait previews prime only the previous and next sheets")
+    check(Plan([frames[0]]).adjacent == [frames[1].url] && Plan([frames[7]]).adjacent == [frames[6].url],
+          "edge sheets never wrap to the opposite end of the video")
+    let seam = Plan([frames[4],frames[3],frames[4]])
+    check(seam.visible == [frames[4].url,frames[3].url] && seam.adjacent == [frames[5].url,frames[2].url],
+          "visible URLs on both sides of a filmstrip seam outrank neighbours")
+    let large = Plan(Array(frames.reversed()))
+    check(large.visible == frames.reversed().prefix(6).map(\.url) && large.adjacent.isEmpty,
+          "the six most central distinct visible sheets fill the cache before speculative work")
+    let compact = Plan([frames[3],frames[6],frames[1],frames[4]])
+    check(compact.visible.count+compact.adjacent.count == Plan.limit && Set(compact.visible).isDisjoint(with:compact.adjacent),
+          "neighbour URLs cannot displace visible work or exceed the bounded set")
+    let sparse = PlayerShots(Wire(["img_x_len":1,"img_y_len":1,"image":[paths[0],"//elsewhere.invalid/1",paths[2]],
+                                  "index":[0,1,2]]),duration:3)
+    check(sparse?.frame(at:0)?.next == nil && sparse?.frame(at:2)?.previous == nil && sparse?.frame(at:1) == nil,
+          "a missing sheet is not substituted with a more distant URL")
+    let duplicate = PlayerShots(Wire(["img_x_len":1,"img_y_len":1,"image":[paths[1],"https:"+paths[1],paths[2]],
+                                     "index":[0,1,2]]),duration:3)
+    let repeated = Plan(duplicate?.frame(at:1).map { [$0] } ?? [])
+    check(repeated.visible == [frames[1].url] && repeated.adjacent == [frames[2].url],
+          "scheme-relative and HTTPS forms of the same sheet are fetched only once")
+    check(Plan([]).visible.isEmpty && Plan([]).adjacent.isEmpty,"no pixels requested for a time-only preview")
+    func allowed(shots:Bool = true,preload:Bool = true,hidden:Bool = false,saver:Int = 0,
+                 power:Bool = false,warning:Bool = false,buffering:Bool = false) -> Bool {
+        Plan.canWarm(shots:shots,preload:preload,privateMode:hidden,saver:saver,
+                     power:power,pressure:warning,buffering:buffering)
+    }
+    check(allowed() && allowed(saver:PlaybackQualityMode.Saver.mobile.rawValue),
+          "mobile-only saving still admits an unmetered non-cellular request")
+    check(!allowed(hidden:true) && !allowed(shots:false) && !allowed(preload:false),
+          "private mode and preview or adjacent image preferences stop speculative requests")
+    check(!allowed(power:true) && !allowed(warning:true) && !allowed(buffering:true),
+          "battery, memory and playback pressure take precedence over prefetch")
+    check(!allowed(saver:PlaybackQualityMode.Saver.always.rawValue) && !allowed(saver:999),
+          "always-on and unknown saver modes disable prefetch")
+    check(Plan.fits(used:Plan.warmBudget-1,next:1) && !Plan.fits(used:Plan.warmBudget,next:1) &&
+          !Plan.fits(used:0,next:Int.max) && !Plan.fits(used:0,next:0),
+          "the speculative bitmap budget is bounded even for malformed image costs")
+}
+checkShotPrefetch87()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

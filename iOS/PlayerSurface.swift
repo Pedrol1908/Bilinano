@@ -2,6 +2,7 @@
 import SwiftUI
 import AVKit
 import UIKit
+import Combine
 import CoreText
 import CoreImage.CIFilterBuiltins
 
@@ -9,6 +10,110 @@ private extension PlayerShots.Frame {
     func crop(_ image:CGImage,aspect:Double?) -> CGImage? {
         guard let rect = sourceRect(sheetWidth:image.width,sheetHeight:image.height,aspect:aspect) else { return nil }
         return image.cropping(to:rect)
+    }
+}
+
+// SeekPreviewFilmstrip.rememberVideoshotSpriteSheetBitmaps. Keep direct
+// and speculative work in separate SwiftUI tasks so switching a preference
+// cannot restart the visible sheet. Both cancel with the preview view.
+struct ShotSpriteLoader:ViewModifier {
+    let engine:Transport
+    let plan:PlayerShots.SheetPlan
+    @Binding var sheets:[URL:UIImage]
+    var delay:Duration = .milliseconds(80)
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("playerShowShots") private var enabled = true
+    @AppStorage("coverPreload") private var preload = true
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(PlaybackQualityMode.saverKey) private var saver = 0
+    @State private var pressure = false
+    @State private var limited = ShotSpriteLoader.resourceLimited
+
+    private struct Request:Equatable {
+        let scope:HistoryScope
+        let key:String
+        let item:ObjectIdentifier
+        let output:UUID
+        let urls:[URL]
+    }
+    private struct Neighbours:Equatable {
+        let direct:Request
+        let urls:[URL]
+    }
+    private static var resourceLimited:Bool {
+        let device = ProcessInfo.processInfo
+        return device.isLowPowerModeEnabled || device.thermalState == .serious || device.thermalState == .critical
+    }
+    private var direct:Request? {
+        guard !plan.visible.isEmpty,enabled,phase == .active,library.activeVideo === engine,
+              !library.showLogin,!library.privacy.locked,engine.ready,!engine.offline,!engine.live,
+              !engine.dlna.active,!engine.controlsLocked,!engine.storySwitching,
+              !engine.inPictureInPicture,!engine.requestingPicture,
+              let source = engine.source,let item = engine.player.currentItem else { return nil }
+        return Request(scope:library.historyScope,key:source.key,item:ObjectIdentifier(item),
+                       output:engine.outputRevision,urls:plan.visible)
+    }
+    private var warmAllowed:Bool {
+        !engine.usingProjection && !engine.player.isExternalPlaybackActive && engine.dlna.sessionID == nil &&
+        PlayerShots.SheetPlan.canWarm(shots:enabled,preload:preload,privateMode:privateMode,
+            saver:saver,power:limited || Self.resourceLimited,pressure:pressure,buffering:engine.buffering || engine.busy)
+    }
+    private func loadVisible(_ job:Request?) async {
+        guard let job,!Task.isCancelled,direct == job else { return }
+        guard job.urls.contains(where:{ sheets[$0] == nil }) else { return }
+        do { try await Task.sleep(for:delay) } catch { return }
+        for url in job.urls where sheets[url] == nil {
+            guard !Task.isCancelled,direct == job else { return }
+            let image = await CardImages.shared.image(url,pixels:2048)
+            guard !Task.isCancelled,direct == job else { return }
+            if let image { sheets[url] = image }
+        }
+    }
+    private func cost(_ image:UIImage) -> Int {
+        guard let cg = image.cgImage else { return 0 }
+        return cg.height * cg.bytesPerRow
+    }
+    private func warm(_ work:Neighbours?) async {
+        guard let work,!Task.isCancelled,warmAllowed else { return }
+        // Only prime neighbours after scrolling has settled on these
+        // visible sheets. A second drag can promote one without reloading.
+        do { try await Task.sleep(for:.milliseconds(120)) } catch { return }
+        for url in work.urls where sheets[url] == nil {
+            guard !Task.isCancelled,direct == work.direct,warmAllowed,
+                  sheets.count < PlayerShots.SheetPlan.limit else { return }
+            let used = sheets.values.reduce(0) { $0 + cost($1) }
+            guard used < PlayerShots.SheetPlan.warmBudget else { return }
+            guard let image = await CardImages.shared.image(url,pixels:2048,spriteNeighbour:true) else { continue }
+            guard !Task.isCancelled,direct == work.direct,warmAllowed else { return }
+            guard PlayerShots.SheetPlan.fits(used:used,next:cost(image)) else { return }
+            sheets[url] = image
+        }
+    }
+    func body(content:Content) -> some View {
+        let job = direct
+        let extras = job != nil && !plan.adjacent.isEmpty && warmAllowed
+        let keep = job == nil ? [] : plan.visible + (extras ? plan.adjacent : [])
+        let ready = extras && plan.visible.allSatisfy({ sheets[$0] != nil })
+        let waiting = ready ? job.map { Neighbours(direct:$0,urls:plan.adjacent) } : nil
+        content
+            .onChange(of:keep,initial:true) { _,urls in
+                if sheets.keys.contains(where:{ !urls.contains($0) }) {
+                    sheets = sheets.filter { urls.contains($0.key) }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                pressure = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in
+                limited = Self.resourceLimited
+            }
+            .onReceive(NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                limited = Self.resourceLimited
+            }
+            .task(id:job) { await loadVisible(job) }
+            .task(id:waiting,priority:.utility) { await warm(waiting) }
+            .onDisappear { sheets.removeAll() }
     }
 }
 
@@ -68,6 +173,7 @@ private struct ShotRuler:View {
 }
 
 private struct ShotFilmstrip: View {
+    let engine:Transport
     let shots: PlayerShots?
     let duration,target,width,maxHeight: Double
     let aspect:Double?
@@ -83,13 +189,11 @@ private struct ShotFilmstrip: View {
             let right = rhs.left + rhs.width / 2 - center
             return abs(left) < abs(right)
         }
-        let needed = Array(ordered.reduce(into:[URL]()) { addresses, tile in
-            if !addresses.contains(tile.frame.url) { addresses.append(tile.frame.url) }
-        }.prefix(6))
+        let plan = PlayerShots.SheetPlan(ordered.map(\.frame))
         let fade = min(24,width*0.16)
         ZStack(alignment:.topLeading) {
             Color(pai:0x0B0B0F).opacity(0.9)
-            if needed.contains(where:{ sheets[$0]?.cgImage != nil }) {
+            if plan.visible.contains(where:{ sheets[$0]?.cgImage != nil }) {
                 ForEach(tiles) { tile in
                     ZStack(alignment:.leading) {
                         Color(pai:0x1C1C23)
@@ -117,15 +221,7 @@ private struct ShotFilmstrip: View {
         }
         .frame(width:width,height:h)
         .clipped()
-        .task(id:needed) {
-            sheets = sheets.filter { needed.contains($0.key) }
-            do { try await Task.sleep(for:.milliseconds(70)) } catch { return }
-            for url in needed where sheets[url] == nil {
-                if Task.isCancelled { return }
-                let image = await CardImages.shared.image(url,pixels:2048)
-                if !Task.isCancelled,let image { sheets[url] = image }
-            }
-        }
+        .modifier(ShotSpriteLoader(engine:engine,plan:plan,sheets:$sheets,delay:.milliseconds(70)))
     }
 }
 
@@ -174,7 +270,7 @@ private struct ShotPrecisionPreview:View {
             pill.padding(.bottom,7)
             VStack(spacing:0) {
                 if let track { ShotGlobalTrack(track:track,colors:engine.sponsorColors) }
-                ShotFilmstrip(shots:shots,duration:duration,target:drag.time,width:layout.width,
+                ShotFilmstrip(engine:engine,shots:shots,duration:duration,target:drag.time,width:layout.width,
                               maxHeight:layout.height,aspect:engine.videoPresentationAspect)
                     .id(request)
             }
@@ -188,13 +284,13 @@ private struct ShotPrecisionPreview:View {
 }
 
 private struct ShotTile: View {
+    let engine:Transport
     let frame: PlayerShots.Frame
     let aspect: Double?
     let layout:PlayerShots.Layout
-    @State private var sprite: UIImage?
-    @State private var loaded: URL?
+    @State private var sheets:[URL:UIImage] = [:]
     private var tile: CGImage? {
-        guard loaded == frame.url, let image = sprite?.cgImage else { return nil }
+        guard let image = sheets[frame.url]?.cgImage else { return nil }
         return frame.crop(image,aspect:aspect)
     }
     var body: some View {
@@ -205,14 +301,7 @@ private struct ShotTile: View {
                     .clipShape(.rect(cornerRadius:8))
             } else { Color.clear.frame(width:0,height:0) }
         }
-        .task(id:frame.url) {
-            // Ignore short-lived sprites crossed during a fast swipe.
-            do { try await Task.sleep(for:.milliseconds(80)) } catch { return }
-            let url = frame.url
-            guard let next = await CardImages.shared.image(url,pixels:2048), !Task.isCancelled else { return }
-            sprite = next
-            loaded = url
-        }
+        .modifier(ShotSpriteLoader(engine:engine,plan:PlayerShots.SheetPlan([frame]),sheets:$sheets))
     }
 }
 
@@ -1469,7 +1558,7 @@ struct PlayerSurface: View {
         let degrees = anchored && drag != nil && !steadyPreview && !reduceMotion ? previewTilt : 0
         return VStack(spacing:4) {
             if let shots,let layout,let request,let image = shots.frame(at:target) {
-                ShotTile(frame:image,aspect:engine.videoPresentationAspect,layout:layout)
+                ShotTile(engine:engine,frame:image,aspect:engine.videoPresentationAspect,layout:layout)
                     .id(request)
             }
             HStack(spacing:8) {
