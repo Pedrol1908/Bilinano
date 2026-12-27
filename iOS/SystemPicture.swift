@@ -12,7 +12,7 @@ import UIKit
 @MainActor final class SystemPicture:NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
     private weak var engine:Transport?
     private weak var host:AVPlayerViewController?
-    private let launch:PictureLaunch
+    private let request:PictureLaunch.Preparation
     private weak var videoItem:AVPlayerItem?
     private let output:PictureOutput
     private let controller:AVPictureInPictureController
@@ -21,8 +21,8 @@ import UIKit
     private var began = false
     private var attached = false
 
-    init?(engine:Transport,host:AVPlayerViewController) {
-        guard let launch = engine.pictureLaunch,let item = engine.player.currentItem,
+    init?(engine:Transport,host:AVPlayerViewController,request:PictureLaunch.Preparation) {
+        guard request.startup == engine.pictureStartup,let item = engine.player.currentItem,
               let container = host.contentOverlayView,host.viewIfLoaded?.window != nil,
               container.bounds.width > 0,container.bounds.height > 0 else { return nil }
         let output = PictureOutput(frame:container.bounds)
@@ -33,7 +33,7 @@ import UIKit
         output.video.player = engine.player
         guard let control = AVPictureInPictureController(playerLayer:output.video) else { return nil }
         self.engine = engine
-        self.launch = launch
+        self.request = request
         self.videoItem = item
         self.host = host
         self.output = output
@@ -56,11 +56,12 @@ import UIKit
                     self.superseded()
                     return
                 }
-                switch engine.pictureStep(self.launch,rendered:self.output.video.isReadyForDisplay,
+                switch engine.pictureStep(self.request,rendered:self.output.video.isReadyForDisplay,
                                           possible:self.controller.isPictureInPicturePossible) {
                 case .discard: self.superseded(); return
                 case .wait: break
                 case .start:
+                    guard engine.submittingPicture(self.request.id) else { self.superseded(); return }
                     self.controller.startPictureInPicture()
                     do { try await Task.sleep(for:.seconds(4)) } catch { return }
                     if !self.began { self.failed() }
@@ -80,7 +81,8 @@ import UIKit
         if controller.isPictureInPictureActive { controller.stopPictureInPicture() }
         output.video.player = nil
         output.removeFromSuperview()
-        if let host,engine?.ownsDisplay(host) == true { host.allowsPictureInPicturePlayback = true }
+        // The original host restores native entry from the next observed
+        // request state, after ownership has actually been released.
     }
     private func superseded() {
         guard attached,!began else { return }
@@ -88,7 +90,7 @@ import UIKit
     }
     private func failed() {
         guard attached,!began else { return }
-        guard engine?.pictureLaunch == launch,videoItem != nil,
+        guard engine?.pictureStartup == request.startup,videoItem != nil,
               engine?.player.currentItem === videoItem else { superseded(); return }
         if let host,let claim { engine?.pictureEvent(.failed,host,claim:claim,driver:self) }
         else { engine?.cancelPictureRequest(self,failed:true) }
@@ -98,14 +100,14 @@ import UIKit
         guard let host,let delegate = host.delegate as? NativePlayer.Coordinator,
               let engine,engine.ownsDisplay(host) else { failed(); return }
         guard videoItem != nil,engine.player.currentItem === videoItem,
-              engine.pictureLaunch == launch else { superseded(); return }
+              engine.pictureStartup == request.startup else { superseded(); return }
         claim = engine.beginPicture(host,delegate:delegate,driver:self)
         if claim == nil { failed() }
     }
     func pictureInPictureControllerDidStartPictureInPicture(_ controller:AVPictureInPictureController) {
         guard controller === self.controller,attached,!began else { return }
         guard let host,let claim,let engine,videoItem != nil,engine.player.currentItem === videoItem,
-              engine.pictureLaunch == launch else { superseded(); return }
+              engine.pictureStartup == request.startup else { superseded(); return }
         engine.pictureEvent(.started,host,claim:claim,driver:self)
         guard attached,engine.inPictureInPicture,!engine.requestingPicture else { superseded(); return }
         began = true

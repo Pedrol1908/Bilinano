@@ -24552,5 +24552,44 @@ private func checkNoteCaretE5() throws {
 }
 try checkNoteCaretE5()
 
+private func checkPicturePreparationE5() {
+    typealias Startup = PictureLaunch.Startup
+    let pair = PictureLaunch(session:UUID(),pair:UUID())
+    let original = Startup(launch:pair,seek:1,output:UUID(),selection:UUID())
+    let position = Startup.stage(seeking:true,tracks:true,rendered:false)
+    let sound = Startup.stage(seeking:false,tracks:true,rendered:true)
+    let frame = Startup.stage(seeking:false,tracks:false,rendered:false)
+    let ready = Startup.stage(seeking:false,tracks:false,rendered:true)
+    check(position == .position && sound == .tracks && frame == .frame && ready == .system,
+          "画中画等定位、双轨和实际画面再准备系统窗口")
+    for stage in [position,sound,frame,Startup.Stage.submitted] {
+        check(original.step(current:original,stage:stage,rendered:true,possible:true) == .wait,
+              "准备未结束或者已交给系统时不重复启动")
+    }
+    check(original.step(current:original,stage:ready,rendered:false,possible:true) == .wait &&
+          original.step(current:original,stage:ready,rendered:true,possible:false) == .wait &&
+          original.step(current:original,stage:ready,rendered:true,possible:true) == .start,
+          "原定位结束后等待 AVKit 图层及系统许可")
+    let other = PictureLaunch(session:pair.session,pair:UUID())
+    let replacements:[Startup?] = [
+        nil,.init(launch:pair,seek:2,output:original.output,selection:original.selection),
+        .init(launch:pair,seek:1,output:UUID(),selection:original.selection),
+        .init(launch:pair,seek:1,output:original.output,selection:UUID()),
+        .init(launch:other,seek:1,output:original.output,selection:original.selection)
+    ]
+    for replacement in replacements {
+        check(original.step(current:replacement,stage:ready,rendered:true,possible:true) == .discard,
+              "来电、重新定位、换设备、重新选线和换轨使旧画中画请求失效")
+    }
+    var request = PictureLaunch.Preparation(startup:original,stage:position)
+    check(request.cancellable(by:request.id) && !request.cancellable(by:UUID()),"只能取消当前画中画请求")
+    request.stage = .submitted
+    check(!request.cancellable(by:request.id),"AVKit 接管后不再显示应用取消按钮")
+    let window = PictureHandoff(launch:pair)
+    check(window.action(.restore,claim:window.id,pending:false,current:other) == .restore,
+          "已经激活的系统窗口在下一组音画仍可还原")
+}
+checkPicturePreparationE5()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -384,7 +384,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
         let view = AVPlayerViewController()
         view.showsPlaybackControls = false
         view.updatesNowPlayingInfoCenter = false
-        view.allowsPictureInPicturePlayback = true
+        view.allowsPictureInPicturePlayback = engine.nativePictureAvailable
         view.canStartPictureInPictureAutomaticallyFromInline = engine.automaticPicture(exitSelection.value)
         view.videoGravity = .resizeAspect
         view.delegate = context.coordinator
@@ -394,6 +394,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
     }
     func updateUIViewController(_ view:AVPlayerViewController,context:Context) {
         guard engine.ownsDisplay(view) else { return }
+        if !engine.inPictureInPicture { view.allowsPictureInPicturePlayback = engine.nativePictureAvailable }
         view.canStartPictureInPictureAutomaticallyFromInline = engine.automaticPicture(exitSelection.value)
         if view.player !== player { view.player = player }
     }
@@ -679,7 +680,12 @@ private struct MiniOverlay:View {
                 Button("返回详情重试") { action { restore(false) } }.font(.caption)
                     .foregroundStyle(.white).buttonStyle(.bordered)
             } else if engine.requestingPicture || engine.buffering || engine.busy { ProgressView().tint(.white).allowsHitTesting(false) }
-            if chrome || moving { controls(box) }
+            if let pending = engine.picturePreparation,pending.stage != .submitted {
+                Button("取消画中画") { engine.cancelPreparingPicture(pending.id) }
+                    .font(.caption.bold()).buttonStyle(.borderedProminent)
+                    .accessibilityHint(Text(pending.stage.label))
+                    .accessibilityIdentifier("mini-pip-cancel")
+            } else if chrome || moving { controls(box) }
         }
         .background(.black)
         .overlay(alignment:.bottom) {

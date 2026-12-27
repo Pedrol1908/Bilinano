@@ -4716,7 +4716,17 @@ struct DetailPlayer: View {
             WindowSwipeOverlay(feedback:windowFeedback)
                 .onChange(of:windowGesture(landscape:landscape,covered:covered)) { windowFeedback.hint = nil }
                 .onDisappear { windowFeedback.hint = nil }
-            if let hint = engine.recoveryHint {
+            if let pending = engine.picturePreparation,pending.stage != .submitted,
+               !covered,engine.seat.detail == token,phase == .active {
+                VStack(spacing:6) {
+                    PlayerLoadingIndicator(engine:engine,label:pending.stage.label)
+                    Button("取消画中画") { engine.cancelPreparingPicture(pending.id) }
+                        .buttonStyle(.bordered).tint(.white).font(.callout)
+                        .accessibilityIdentifier("player-pip-cancel")
+                }
+                .padding(.horizontal,14).padding(.vertical,10)
+                .background(.black.opacity(0.72),in:.rect(cornerRadius:12))
+            } else if let hint = engine.recoveryHint {
                 VStack(spacing:8) {
                     ProgressView().tint(.white)
                     Text(hint).font(.caption).foregroundStyle(.white)

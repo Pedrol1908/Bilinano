@@ -1857,7 +1857,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         native.showsPlaybackControls = !custom
         native.player = activePlayer
         native.updatesNowPlayingInfoCenter = false
-        native.allowsPictureInPicturePlayback = true
+        native.allowsPictureInPicturePlayback = engine.nativePictureAvailable
         native.canStartPictureInPictureAutomaticallyFromInline = automaticPicture
         native.videoGravity = .resizeAspect
         native.delegate = context.coordinator
@@ -1882,6 +1882,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         context.coordinator.setPortraitInput(pager && portraitInput,controls:portraitControls,clean:portraitClean,activity:portraitManipulating)
         context.coordinator.updateInlineSpeed(pager ? portraitInput : inlineSpeed == true)
         guard engine.ownsDisplay(controller) else { return }
+        if !engine.inPictureInPicture { controller.allowsPictureInPicturePlayback = engine.nativePictureAvailable }
         controller.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && automaticPicture
         if controller.player !== activePlayer {
             controller.player = activePlayer

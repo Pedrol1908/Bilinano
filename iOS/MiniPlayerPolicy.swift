@@ -77,6 +77,41 @@ struct MiniWindowRouting {
 struct PictureLaunch:Equatable,Sendable {
     let session,pair:UUID
     enum Step:Equatable { case wait,start,discard }
+
+    // Startup is deliberately shorter lived than a PiP window. After
+    // didStart, seeking or advancing the queue must not close the window.
+    struct Startup:Equatable,Sendable {
+        let launch:PictureLaunch
+        let seek:UInt
+        let output,selection:UUID
+        enum Stage:Equatable,Sendable {
+            case position,tracks,frame,system,submitted
+            var label:String {
+                switch self {
+                case .position:return "正在定位播放位置"
+                case .tracks:return "正在等待音视频同步"
+                case .frame:return "正在等待画面"
+                case .system,.submitted:return "正在开启画中画"
+                }
+            }
+        }
+        static func stage(seeking:Bool,tracks:Bool,rendered:Bool) -> Stage {
+            if seeking { return .position }
+            if tracks { return .tracks }
+            return rendered ? .system : .frame
+        }
+        func step(current:Self?,stage:Stage,rendered:Bool,possible:Bool) -> Step {
+            guard self == current else { return .discard }
+            return launch.step(current:current?.launch,seeking:stage == .position,ready:stage == .system,
+                               rendered:rendered,possible:possible)
+        }
+    }
+    struct Preparation:Identifiable,Equatable,Sendable {
+        let id = UUID()
+        let startup:Startup
+        var stage:Startup.Stage
+        func cancellable(by token:UUID) -> Bool { token == id && stage != .submitted }
+    }
     func step(current:Self?,seeking:Bool,ready:Bool,rendered:Bool,possible:Bool) -> Step {
         guard current == self else { return .discard }
         return !seeking && ready && rendered && possible ? .start : .wait

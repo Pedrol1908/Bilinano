@@ -204,6 +204,8 @@ private final class StereoTap {
     @ObservationIgnored private var pictureRequest:PictureRestoreRequest?
     private var pictureDestination:PictureHandoff.Destination? { pictureRequest?.target }
     private var restoringID:UUID? { pictureDestination?.detail }
+    @ObservationIgnored private var pictureWait:Task<Void,Never>?
+    private(set) var picturePreparation:PictureLaunch.Preparation?
     private(set) var requestingPicture = false
     var pictureFailure:String?
     private var validPictureOwner:Bool {
@@ -219,20 +221,47 @@ private final class StereoTap {
         else { return nil }
         return PictureLaunch(session:iteration,pair:failurePair)
     }
+    // A seek that was already pending at the tap may settle. Another
+    // seek, source selection or audio output supersedes that tap, even
+    // if the user goes back to the same media before AVKit calls us.
+    var pictureStartup:PictureLaunch.Startup? {
+        guard let launch = pictureLaunch,!preparingSelection,!interacting,dragPreview == nil,
+              !bulletScrubbing,!heldRate.pressing,!controlsLocked,!sleepDeadlinePassed,
+              library?.sleepFinished == nil,manualAudio == nil,audioHandoff == nil,
+              !bluetoothResume.pending,reportedDenial == nil,!queuedAudioPause else { return nil }
+        return .init(launch:launch,seek:seekRevision,output:routeAudio.visit,selection:recoverySelection.revision)
+    }
+    private var pictureStage:PictureLaunch.Startup.Stage {
+        let moving = pendingSeek != nil || seekWaiting || audioSeek != nil
+        let switching = awaitingPartOutput || awaitingSound || pendingRateAudio || voiceReturn != nil ||
+            qualitySwitch.pending != nil || audioSwitch.pending != nil
+        return PictureLaunch.Startup.stage(seeking:moving,tracks:switching,
+            rendered:!busy && (firstFrame || live) && handoffItemsReady)
+    }
+    // Only control the native entry before a handoff. Changing this flag
+    // on a running controller may stop its window during a playlist change.
+    var nativePictureAvailable:Bool {
+        if inPictureInPicture { return pictureDriver == nil }
+        return !requestingPicture && pictureStartup != nil && pictureStage == .system
+    }
     func automaticPicture(_ behavior:PlaybackExitBehavior) -> Bool {
         PictureLaunch.automatic(enabled:sessionExit(behavior).automaticPicture,
-            active:pictureLaunch != nil && !requestingPicture && !inPictureInPicture,
+            active:!inPictureInPicture && nativePictureAvailable,
             playing:playing && player.timeControlStatus == .playing,frame:firstFrame,live:live)
     }
     var canRequestPicture:Bool {
-        guard !requestingPicture,!inPictureInPicture,!controlsLocked,pictureLaunch != nil else { return false }
+        guard !requestingPicture,!inPictureInPicture,pictureStartup != nil else { return false }
         return AVPictureInPictureController.isPictureInPictureSupported()
     }
-    func pictureStep(_ launch:PictureLaunch,rendered:Bool,possible:Bool) -> PictureLaunch.Step {
-        let audioReady = sound.currentItem == nil || sound.currentItem?.status == .readyToPlay
-        return launch.step(current:pictureLaunch,seeking:pendingSeek != nil || audioSeek != nil,
-            ready:!busy && player.currentItem?.status == .readyToPlay && audioReady,
-            rendered:rendered,possible:possible)
+    func pictureStep(_ request:PictureLaunch.Preparation,rendered:Bool,possible:Bool) -> PictureLaunch.Step {
+        guard picturePreparation?.id == request.id else { return .discard }
+        return request.startup.step(current:pictureStartup,stage:pictureStage,rendered:rendered,possible:possible)
+    }
+    func submittingPicture(_ token:UUID) -> Bool {
+        guard let request = picturePreparation,request.cancellable(by:token),request.startup == pictureStartup,
+              pictureStage == .system else { return false }
+        picturePreparation?.stage = .submitted
+        return true
     }
     private var backgroundChoices = PlayerBackgroundChoices()
     @ObservationIgnored private var windowPause = PlaybackLifetimePolicy()
@@ -346,17 +375,58 @@ private final class StereoTap {
     }
 
     func requestPicture() {
-        guard canRequestPicture,pictureDriver == nil else { return }
-        guard let display,display.player === player,let driver = SystemPicture(engine:self,host:display) else {
+        guard canRequestPicture,pictureDriver == nil,let startup = pictureStartup else { return }
+        guard let display,display.player === player,display.viewIfLoaded?.window != nil else {
             pictureFailure = "当前窗口暂时不能启动画中画，请返回播放页重试"
             return
         }
         discardWindowPause()
         pictureFailure = nil
+        let request = PictureLaunch.Preparation(startup:startup,stage:pictureStage)
+        picturePreparation = request
         requestingPicture = true
         applyExitBehavior(.read())
-        pictureDriver = driver
-        driver.start()
+        // Keep the existing renderer on screen until the original host
+        // confirms its first frame and any outstanding track change.
+        pictureWait = Task { @MainActor [weak self,weak display] in
+            for attempt in 0...80 {
+                guard !Task.isCancelled,let self,self.picturePreparation?.id == request.id else { return }
+                guard let display,self.ownsDisplay(display),display.player === self.player,
+                      display.viewIfLoaded?.window != nil,self.pictureStartup == request.startup else {
+                    self.retirePreparation(request.id)
+                    return
+                }
+                let stage = self.pictureStage
+                if self.picturePreparation?.stage != stage { self.picturePreparation?.stage = stage }
+                if stage == .system {
+                    guard let driver = SystemPicture(engine:self,host:display,request:request) else {
+                        self.retirePreparation(request.id,error:"当前画面无法开启画中画，请稍后重试")
+                        return
+                    }
+                    self.pictureWait = nil
+                    self.pictureDriver = driver
+                    driver.start()
+                    return
+                }
+                if attempt == 80 {
+                    self.retirePreparation(request.id,error:stage.label + "，暂未开启画中画，请稍后重试")
+                    return
+                }
+                do { try await Task.sleep(for:.milliseconds(50)) } catch { return }
+            }
+        }
+    }
+    func cancelPreparingPicture(_ id:UUID) {
+        guard picturePreparation?.cancellable(by:id) == true else { return }
+        retirePreparation(id)
+    }
+    private func retirePreparation(_ id:UUID,error:String? = nil) {
+        guard requestingPicture,let request = picturePreparation,request.id == id else { return }
+        let current = request.startup == pictureStartup
+        endPictureOwnership()
+        guard validPictureOwner else { return }
+        applyPictureExit(failed:current && error != nil,discarded:!current)
+        if current,let error { pictureFailure = error }
     }
     // The explicit layer can fail before willStart, or lose its video
     // item partway through startup. It never cancels a running window.
@@ -386,6 +456,7 @@ private final class StereoTap {
                       claim:UUID,driver:SystemPicture? = nil) {
         switch pictureAction(event,controller,claim:claim,driver:driver) {
         case .activate:
+            picturePreparation = nil
             requestingPicture = false
             clearScreenMove()
         case .finish:
@@ -594,6 +665,9 @@ private final class StereoTap {
         return handoff.id
     }
     private func endPictureOwnership() {
+        pictureWait?.cancel()
+        pictureWait = nil
+        picturePreparation = nil
         pictureRestore?.cancel()
         finishPictureRestore(success:false)
         pictureDriver?.discard()
@@ -3322,7 +3396,7 @@ private final class StereoTap {
         queueRevision = nil
     }
     var watchLater = false
-    @ObservationIgnored var interacting = false
+    var interacting = false
     // The standalone vertical pager owns its queue. Never dispatch a page
     // completion to the detail player's playlist or related-video drawer.
     @ObservationIgnored var portraitPager = false
@@ -3837,7 +3911,7 @@ private final class StereoTap {
     @ObservationIgnored private var lastSaved = 0
     @ObservationIgnored private var hasPlayed = false
     @ObservationIgnored private var lastCorrection = -Double.infinity
-    @ObservationIgnored private var audioSeek:UUID?
+    private var audioSeek:UUID?
     @ObservationIgnored private var audioRecovery = AudioRecovery()
     @ObservationIgnored private var finishToken: NSObjectProtocol?
     @ObservationIgnored private var failureTokens:[NSObjectProtocol] = []
@@ -4026,7 +4100,7 @@ private final class StereoTap {
         syncToPicture()
     }
     @ObservationIgnored private var bluetoothHistory = BluetoothPlaybackResume.RouteHistory()
-    @ObservationIgnored private var bluetoothResume = BluetoothPlaybackResume()
+    private var bluetoothResume = BluetoothPlaybackResume()
     @ObservationIgnored private var bluetoothOutputTimeout:Task<Void,Never>?
     @ObservationIgnored private var bluetoothFadeTask:Task<Void,Never>?
     @ObservationIgnored private var bluetoothFactor:Float = 1
@@ -4513,8 +4587,8 @@ private final class StereoTap {
     @ObservationIgnored private var seekDeadline = LocalSeekDeadline()
     @ObservationIgnored private var audioSeekDeadline = LocalSeekDeadline()
     private(set) var seekRevision:UInt = 0
-    @ObservationIgnored private var qualitySwitch = TrackSwitchGate<Streams.Track>()
-    @ObservationIgnored private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
+    private var qualitySwitch = TrackSwitchGate<Streams.Track>()
+    private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
     private(set) var recoveryHint:String?
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
     @ObservationIgnored private var remoteSession:PlayerRemoteSession?
@@ -6819,7 +6893,7 @@ private final class StereoTap {
             policy.interrupt()
         }
     }
-    @ObservationIgnored private var upgrade:VideoQualityStandby?
+    private var upgrade:VideoQualityStandby?
     @ObservationIgnored private var upgradeWork:Task<Void,Never>?
     private var preparingQuality:Int?
     private func cancelUpgrade() {
@@ -7583,7 +7657,7 @@ private final class StereoTap {
         else { refreshAudio() }
     }
 
-    @ObservationIgnored private var pendingRateAudio = false
+    private var pendingRateAudio = false
     // Keep the video and its clock running while changing only the separate DASH sound.
     private func refreshAudio() {
         guard ready || awaitingSound,!usingProjection,let streams,let video = videoHosts.first,!offline,!live else { return }
@@ -7674,7 +7748,7 @@ private final class StereoTap {
         let listening:Bool
         let keptPicture:Bool
     }
-    @ObservationIgnored private var voiceReturn:VoiceReturn?
+    private var voiceReturn:VoiceReturn?
 
     private struct VoicePlan {
         let mode:AdaptiveVideoPolicy.Mode
