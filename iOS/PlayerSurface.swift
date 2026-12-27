@@ -618,6 +618,7 @@ struct PlayerHeaderActions {
     let openChapters:() -> Void
     let enhance:() -> Void
     let choose:(FullscreenMenu.Item) -> Void
+    let playerExtension:(BpxPlayerActions,BpxPlayerActions.Choice) -> Void
     let configure:(Bool) -> Void
 }
 
@@ -1202,6 +1203,17 @@ private struct FullPlayerHeader:View {
     private func more(_ layout:PlayerHeaderItem.Layout) -> some View {
         Menu {
             ForEach(ordered.remaining(layout),id:\.self) { moreItem($0,layout) }
+            if !privateMode,let visit = menuVisit,let menu = BpxPlayerActions(engine,library) {
+                Menu("播放器扩展",systemImage:"puzzlepiece.extension") {
+                    ForEach(menu.choices) { choice in
+                        Button(choice.title,systemImage:choice.icon) {
+                            guard phase == .active,!privateMode,visit == menuVisit else { return }
+                            reveal()
+                            actions.playerExtension(menu,choice)
+                        }.accessibilityIdentifier("pai-fullscreen-player-extension-" + choice.id)
+                    }
+                }.accessibilityIdentifier("pai-fullscreen-player-extensions")
+            }
             if let capture = actions.capture {
                 Button("截取当前画面",systemImage:"camera.viewfinder",action:capture)
             }

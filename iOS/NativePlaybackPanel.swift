@@ -8,6 +8,7 @@ import AVFAudio
 struct NativePlaybackPanel:View {
     enum Destination {
         case menu(FullscreenTool)
+        case playerExtension(BpxPlayerActions.Panel)
         case bullet(BulletSelection)
         case button(BasNavigation.Request,FullscreenBulletPool.Page)
         case compose(DanmakuComposerPolicy.Visit)
@@ -89,6 +90,7 @@ struct NativePlaybackPanel:View {
         case .bullet(let selection):
             return danmaku && (selection.hot == nil ? taps : hot) &&
                 selection.native == visit && engine.recognizesBullet(selection)
+        case .playerExtension(let panel):return !privateMode && panel.current(engine,library)
         case .menu(let tool):
             switch tool.action {
             case .notes:return !privateMode && !engine.offline && visit.aid > 0
@@ -151,6 +153,7 @@ struct NativePlaybackPanel:View {
                 switch destination {
                 case .login:LoginPage()
                 case .menu(let tool):menu(tool)
+                case .playerExtension(let panel):panel.content(engine).id(panel.id)
                 case .bullet(let selection):
                     BulletMenu(selection:selection,engine:engine)
                 case .button(let request,_):

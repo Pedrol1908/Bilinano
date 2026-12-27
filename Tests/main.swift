@@ -23261,5 +23261,65 @@ private func checkFloorColumnC8() throws {
 }
 try checkFloorColumnC8()
 
+// VideoPlayerOverlay, BpxActions, BpxLifecycle and video-bookmarks.bpx.js.
+private func checkPlayerBookmarkC8() {
+    let pages = [301,302,303]
+    guard let mark = BpxPlaybackPoint(cid:302,parts:pages,clock:65.875,duration:120.9) else {
+        check(false,"player extension position was not captured")
+        return
+    }
+    check(mark.page == 2 && mark.milliseconds == 65875 && mark.seconds == 65 && mark.durationSec == 120,
+          "the player action gets precise milliseconds, the bookmark gets whole seconds, duration follows the player")
+    let zero = BpxPlaybackPoint(cid:302,parts:[],clock:-0.25,duration:.nan)
+    check(zero?.page == 1 && zero?.milliseconds == 0 && zero?.durationSec == nil,
+          "the player action clamps preroll to zero and omits unknown durations")
+    check(BpxPlaybackPoint(cid:0,parts:[],clock:9,duration:90) == nil &&
+          BpxPlaybackPoint(cid:304,parts:pages,clock:9,duration:90) == nil &&
+          BpxPlaybackPoint(cid:302,parts:pages + [302],clock:9,duration:90) == nil,
+          "ambiguous or stale parts are never stamped P1")
+    for invalid in [Double.nan,Double.infinity,-Double.infinity,Double.greatestFiniteMagnitude,1e14] {
+        check(BpxPlaybackPoint(cid:302,parts:pages,clock:invalid,duration:90) == nil,
+              "nonfinite and non-exact JavaScript times cannot be recorded")
+    }
+    var video = Media()
+    video.bv = "BV1xx411c7mD"
+    video.aid = 99
+    video.cid = 302
+    video.title = "分 P 示例"
+    let exposed = BpxMenuPolicy.context(video,target:.player,metadata:true,playbackPosition:true,
+        positionMS:mark.milliseconds,page:mark.page,durationSec:mark.durationSec)
+    let hidden = BpxMenuPolicy.context(video,target:.player,metadata:true,playbackPosition:false,
+        positionMS:mark.milliseconds,page:mark.page,durationSec:mark.durationSec)
+    let detail = BpxMenuPolicy.context(video,target:.detail,metadata:true,playbackPosition:true,
+        positionMS:mark.milliseconds,page:mark.page,durationSec:mark.durationSec)
+    check(exposed["positionMs"] as? Int == 65875 && exposed["durationSec"] as? Int == 120 &&
+          exposed["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD?p=2" &&
+          hidden["positionMs"] == nil && detail["positionMs"] == nil,
+          "fullscreen action uses the current part link while respecting mount and permission")
+    do {
+        var record = VideoBookmarkPolicy.Record(bvid:video.bv,url:exposed["url"] as? String ?? "",now:1)
+        try record.quick(positionMS:mark.milliseconds,tag:"灵感",now:2)
+        guard let first = record.items.first else { throw Failure("未能读取书签样本") }
+        try record.quick(positionMS:67_750,tag:"重点",now:3)
+        check(first.timeSec == 65 && record.items.count == 1 && record.items.first?.timeSec == 67 &&
+              record.items.first?.id == first.id && record.items.first?.tag == "灵感" &&
+              record.markdown(includeURL:true).contains("?p=2&t=67"),
+              "a nearby second tap follows the cookbook and updates only the saved time")
+        try record.quick(positionMS:70_000,tag:"重点",now:4)
+        check(record.items.map(\.timeSec) == [67,70],"a distinct third timestamp adds a second bookmark")
+    } catch {
+        check(false,"bookmark sample failed: \(error)")
+    }
+    let scope = HistoryScope(primary:4),seat = UUID(),session = UUID()
+    let owner = VideoNotePlayback.Session(scope:scope,playback:session,detail:seat,receiver:nil,
+                                          aid:video.aid,bv:video.bv,cid:video.cid)
+    check(owner != .init(scope:scope,playback:UUID(),detail:seat,receiver:nil,aid:99,bv:video.bv,cid:302) &&
+          owner != .init(scope:scope,playback:session,detail:seat,receiver:UUID(),aid:99,bv:video.bv,cid:302) &&
+          owner != .init(scope:scope,playback:session,detail:seat,receiver:nil,aid:99,bv:video.bv,cid:303) &&
+          owner != .init(scope:scope,playback:session,detail:UUID(),receiver:nil,aid:99,bv:video.bv,cid:302),
+          "fullscreen bookmark work is scoped to the selected visit, route, part and seat")
+}
+checkPlayerBookmarkC8()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

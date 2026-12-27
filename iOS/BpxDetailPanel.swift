@@ -8,8 +8,102 @@ struct BpxPanelVisit:Identifiable {
     let revision:String
     var menu:BpxMenuInvocation?
     var rowOwner:HistoryScope?
+    var playback:VideoNotePlayback.Session?
     var scope:HistoryScope? { video?.scope ?? rowOwner }
     var mount:BpxLocalTrack.Mount { menu == nil ? .detail : .action }
+}
+
+// The custom fullscreen overflow and AVKit menu both use PLAYER mounts.
+// Pin the video, player session and route when the menu is created, but
+// read the clock only when the viewer chooses a specific entry.
+struct BpxPlayerActions {
+    struct Panel:Identifiable {
+        let id = UUID()
+        let visit:VideoSummaryPolicy.Visit
+        let playback:VideoNotePlayback.Session
+        var extensionVisit:BpxPanelVisit?
+
+        @MainActor func current(_ engine:Transport,_ library:Library) -> Bool {
+            guard BookmarkAccess.available(visit,engine:engine,library:library),
+                  engine.videoNoteSession(for:visit.item) == playback,
+                  !UserDefaults.standard.bool(forKey:"privateMode") else { return false }
+            if let extensionVisit { return extensionVisit.revision == BpxLocalTrackStore.revision }
+            return UserDefaults.standard.bool(forKey:"bookmarks.enabled")
+        }
+        @MainActor @ViewBuilder func content(_ engine:Transport) -> some View {
+            if let extensionVisit { BpxDetailPanel(visit:extensionVisit,engine:engine) }
+            else { VideoBookmarkSheet(visit:visit,engine:engine,playback:playback) }
+        }
+    }
+    enum Choice:Identifiable {
+        case quick,bookmarks,handler(BpxLocalTrackStore.Shortcut)
+        var id:String {
+            switch self {
+            case .quick:return "quick_bookmark"
+            case .bookmarks:return "bookmarks"
+            case .handler(let entry):return "handler/" + entry.id
+            }
+        }
+        var title:String {
+            switch self {
+            case .quick:return "记书签（当前进度）"
+            case .bookmarks:return "书签笔记"
+            case .handler(let entry):return entry.title
+            }
+        }
+        var icon:String {
+            switch self {
+            case .quick:return "bookmark.fill"
+            case .bookmarks:return "book"
+            case .handler:return "puzzlepiece.extension"
+            }
+        }
+    }
+    let visit:VideoSummaryPolicy.Visit
+    let playback:VideoNotePlayback.Session
+    let revision:String
+    let choices:[Choice]
+
+    @MainActor init?(_ engine:Transport,_ library:Library) {
+        guard !UserDefaults.standard.bool(forKey:"privateMode"),engine.inFullScreen,engine.ready,
+              !engine.busy,!engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
+              !engine.storySwitching,engine.storyPrompt == nil,let source = engine.source,
+              let token = engine.seat.detail,let visit = VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token),
+              BookmarkAccess.available(visit,engine:engine,library:library),
+              let playback = engine.videoNoteSession(for:source) else { return nil }
+        var choices:[Choice] = UserDefaults.standard.bool(forKey:"bookmarks.enabled") ? [.quick,.bookmarks] : []
+        choices += BpxLocalTrackStore.shortcuts(.player).map(Choice.handler)
+        guard !choices.isEmpty else { return nil }
+        self.visit = visit
+        self.playback = playback
+        self.choices = choices
+        revision = BpxLocalTrackStore.revision
+    }
+
+    @MainActor func select(_ choice:Choice,engine:Transport,library:Library) -> Panel? {
+        guard UIApplication.shared.applicationState == .active,let live = Self(engine,library),
+              live.playback == playback,live.revision == revision,
+              let accepted = live.choices.first(where:{ $0.id == choice.id }) else { return nil }
+        let video = live.visit
+        switch accepted {
+        case .quick:
+            BookmarkAccess.mark(video,engine:engine,library:library,
+                                tag:UserDefaults.standard.string(forKey:"bookmarks.tag") ?? "重点")
+            return nil
+        case .bookmarks:return .init(visit:video,playback:playback)
+        case .handler(let shortcut):
+            guard let action = shortcut.action,action.target == .player else { return nil }
+            let point = BookmarkAccess.point(video,engine:engine,library:library)
+            if point == nil,shortcut.script.playbackPosition {
+                engine.showFeedback(.message("当前无法获取视频位置。","exclamationmark.circle"))
+                return nil
+            }
+            let call = BpxMenuInvocation(action:action,input:.video(video.item,target:.player),
+                positionMS:point?.milliseconds,page:point?.page ?? 1,durationSec:point?.durationSec)
+            let panel = BpxPanelVisit(video:video,script:shortcut.script,revision:revision,menu:call,playback:playback)
+            return .init(visit:video,playback:playback,extensionVisit:panel)
+        }
+    }
 }
 
 struct BpxDetailPanel:View {
@@ -52,6 +146,7 @@ struct BpxDetailPanel:View {
               visit.scope?.accepts(library.historyScope,loggedIn:library.account?.id) == true else { return false }
         if let video = visit.video {
             guard let engine,library.activeVideo === engine,engine.detailConfirmed,!engine.offline,!engine.live else { return false }
+            if let playback = visit.playback,engine.videoNoteSession(for:video.item) != playback { return false }
             return video.owns(engine.source,seat:engine.seat.detail,scope:library.historyScope,loggedIn:library.account?.id)
         }
         guard engine == nil,let menu = visit.menu else { return false }

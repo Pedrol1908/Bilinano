@@ -174,6 +174,27 @@ enum BpxMenuPolicy {
 
 // The host captures a value at the time of the tap. A later callback cannot
 // silently pick a different comment, quality, playback position or video.
+// VideoPlayerOverlay.bpxVideoAction reads the position at selection time.
+// Keep milliseconds for the BPX handler. The bookmark cookbook floors to seconds.
+struct BpxPlaybackPoint:Equatable,Sendable {
+    let milliseconds:Int
+    let page:Int
+    let durationSec:Int?
+    var seconds:Int { milliseconds / 1_000 }
+
+    init?(cid:Int,parts:[Int],clock:Double,duration:Double) {
+        guard cid > 0,clock.isFinite,
+              let ms = Int(exactly:(max(0,clock) * 1_000).rounded(.down)),ms <= 9_007_199_254_740_991 else { return nil }
+        if parts.isEmpty { page = 1 }
+        else {
+            guard let index = parts.firstIndex(of:cid),parts.lastIndex(of:cid) == index else { return nil }
+            page = index + 1
+        }
+        milliseconds = ms
+        durationSec = duration.isFinite && duration > 0 ? Int(exactly:duration.rounded(.down)) : nil
+    }
+}
+
 struct BpxMenuInvocation:Sendable {
     typealias Target = BpxMenuPolicy.Target
     enum Input:Equatable,Sendable {

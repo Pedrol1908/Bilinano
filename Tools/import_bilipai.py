@@ -584,6 +584,7 @@ ports["Recovery.swift Transport.swift PlayerSurface.swift TrackControls.swift"] 
 ports["Transport.swift Recovery.swift SurfaceOutputPolicy.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel PlaybackFirstFrameTracker PlayerErrorRecoveryPolicy"
 ports["Danmaku.swift DanmakuRenderView.swift SpecialDanmakuPolicy.swift Transport.swift"] = "DanmakuManager DanmakuSegmentWindowPolicy DanmakuPlaybackSyncPolicy"
 ports["Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift LocatedDiscussion.swift Social.swift"] = "TabletVideoLayout SubReplyDetailComponents SubReplyThreadRows VideoCommentViewModel SubReplySortPolicy"
+ports["BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift"] = "VideoPlayerOverlay BpxActionMenus BpxActions BpxLifecycle"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -591,6 +592,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift LocatedDiscussion.swift Social.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplyThreadRowsTest", "MainCommentReplyVisibilityTest", "SubReplySortPolicyTest"],
     "Danmaku.swift DanmakuRenderView.swift SpecialDanmakuPolicy.swift Transport.swift": ["DanmakuSegmentWindowPolicyTest", "DanmakuPlaybackSyncPolicyTest"],
     "Transport.swift Recovery.swift SurfaceOutputPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackCdnFallbackPolicyTest", "PlayerErrorRecoveryPolicyTest"],
@@ -955,6 +957,7 @@ mapping["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolic
 mapping["BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift"].append("plugins/bpx-cookbook/comment-formatter.bpx.js")
 mapping["BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift"].append("plugins/bpx-cookbook/menu-notes.bpx.js")
 mapping["VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift"].append("plugins/bpx-cookbook/video-bookmarks.bpx.js")
+mapping["BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift"].extend(["plugins/bpx-cookbook/video-bookmarks.bpx.js","plugins/bpx-cookbook/menu-notes.bpx.js"])
 import import_anime4k
 if import_anime4k.PIN != SHA:
     raise ValueError("Update the Anime4K generator pin for this upstream revision")

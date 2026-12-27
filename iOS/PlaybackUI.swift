@@ -3264,7 +3264,7 @@ struct DetailPlayer: View {
     @State private var localPanel:BpxPanelVisit?
     @AppStorage("bookmarks.enabled") private var bookmarkEnabled = false
     @AppStorage("bookmarks.tag") private var bookmarkTag = "重点"
-    @State private var bookmarkVisit:VideoSummaryPolicy.Visit?
+    @State private var bookmarkVisit:BpxPlayerActions.Panel?
     private var bookmarkTarget:VideoSummaryPolicy.Visit? {
         guard bookmarkEnabled,!privateOwnerMode,!library.showLogin,canPresentSummary,let source = engine.source else { return nil }
         return VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token)
@@ -3272,7 +3272,11 @@ struct DetailPlayer: View {
     private func openBookmarks(_ visit:VideoSummaryPolicy.Visit,quick:Bool) {
         guard !showingSummary,phase == .active,bookmarkEnabled,!privateOwnerMode,
               BookmarkAccess.available(visit,engine:engine,library:library) else { return }
-        guard quick else { bookmarkVisit = visit; return }
+        guard quick else {
+            guard let playback = engine.videoNoteSession(for:visit.item) else { return }
+            bookmarkVisit = .init(visit:visit,playback:playback)
+            return
+        }
         BookmarkAccess.mark(visit,engine:engine,library:library,tag:bookmarkTag)
     }
     @AppStorage(BpxLocalTrackStore.revisionKey) private var panelRevision = ""
@@ -3283,13 +3287,25 @@ struct DetailPlayer: View {
               let source = engine.source,let visit = VideoSummaryPolicy.Visit(source,
                   scope:library.historyScope,seat:token) else { return }
         var menu:BpxMenuInvocation?
+        var playback:VideoNotePlayback.Session?
         if let action = shortcut.action {
             let page = VideoSummaryPolicy.Part(source.cid,in:engine.parts.map(\.id))
-            menu = BpxMenuInvocation(action:action,input:.video(source,target:action.target),
-                positionMS:Int(exactly:(engine.surfaceClock * 1000).rounded(.down)),page:page.index+1,
-                durationSec:Int(exactly:engine.surfaceDuration.rounded(.up)))
+            if action.target == .player {
+                guard let owner = engine.videoNoteSession(for:source) else { return }
+                playback = owner
+                let point = BookmarkAccess.point(visit,engine:engine,library:library)
+                if point == nil,shortcut.script.playbackPosition {
+                    engine.showFeedback(.message("当前无法获取视频位置。","exclamationmark.circle"))
+                    return
+                }
+                menu = BpxMenuInvocation(action:action,input:.video(source,target:.player),
+                    positionMS:point?.milliseconds,page:point?.page ?? page.index+1,durationSec:point?.durationSec)
+            } else {
+                menu = BpxMenuInvocation(action:action,input:.video(source,target:action.target),
+                    page:page.index+1,durationSec:Int(exactly:engine.surfaceDuration.rounded(.up)))
+            }
         }
-        localPanel = BpxPanelVisit(video:visit,script:shortcut.script,revision:panelRevision,menu:menu)
+        localPanel = BpxPanelVisit(video:visit,script:shortcut.script,revision:panelRevision,menu:menu,playback:playback)
     }
     @ViewBuilder private var panelActions:some View {
         if canPresentSummary,!privateOwnerMode,!library.showLogin {
@@ -4251,6 +4267,11 @@ struct DetailPlayer: View {
                 guard tool.current(engine,library) else { return }
                 if action == .info { showInformation = true }
                 else { fullscreenTool = tool }
+            },playerExtension:{ menu,choice in
+                guard key == engine.source?.key,session == library.historyScope.session,
+                      expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
+                      !showingSummary,!privateOwnerMode,phase == .active,engine.seat.detail == token else { return }
+                if let panel = menu.select(choice,engine:engine,library:library) { bookmarkVisit = panel }
             },configure:{ more in
                 guard key == engine.source?.key,session == library.historyScope.session,
                       expanded,custom,acceptsInput,phase == .active,engine.seat.detail == token else { return }
@@ -4459,8 +4480,8 @@ struct DetailPlayer: View {
         .sheet(item:$summaryVisit) { visit in
             VideoSummary(visit:visit,engine:engine).id(visit.id)
         }
-        .sheet(item:$bookmarkVisit) { visit in
-            VideoBookmarkSheet(visit:visit,engine:engine).id(visit.id)
+        .sheet(item:$bookmarkVisit) { panel in
+            panel.content(engine).id(panel.id)
         }
         .sheet(item:$localPanel) { visit in
             BpxDetailPanel(visit:visit,engine:engine).id(visit.id)

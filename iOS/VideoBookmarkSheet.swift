@@ -70,23 +70,31 @@ struct VideoBookmarkSettings:View {
         record.refresh(title:item.title,ownerName:item.name,url:link)
         return record
     }
+    static func point(_ visit:Visit,engine:Transport,library:Library) -> BpxPlaybackPoint? {
+        guard available(visit,engine:engine,library:library),!engine.storySwitching,engine.storyPrompt == nil,
+              engine.ready,!engine.busy,engine.error == nil,engine.pendingPartCID == nil,
+              !engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
+              !engine.dlna.busy,!engine.dlna.active || engine.surfaceSeekable else { return nil }
+        return BpxPlaybackPoint(cid:visit.item.cid,parts:engine.parts.map(\.id),
+                                clock:engine.surfaceClock,duration:engine.surfaceDuration)
+    }
     static func mark(_ visit:Visit,engine:Transport,library:Library,tag:String) {
-        guard available(visit,engine:engine,library:library),!engine.storySwitching,engine.ready,
-              let ms = Int(exactly:(engine.surfaceClock * 1000).rounded(.down)),ms >= 0 else {
+        guard let point = Self.point(visit,engine:engine,library:library),
+              let playback = engine.videoNoteSession(for:visit.item) else {
             engine.showFeedback(.message("当前无法获取视频位置。","exclamationmark.circle"))
             return
         }
         // Freeze the tapped timestamp and part now, not after waiting for a
         // preceding save. The archive merges it with the latest saved notes.
         let context = prepare(visit,engine:engine,from:nil)
-        let route = engine.dlna.sessionID
+        let ms = point.milliseconds
         Task { @MainActor in
             let valid:@MainActor () -> Bool = {
                 UIApplication.shared.applicationState == .active &&
                 UserDefaults.standard.bool(forKey:"bookmarks.enabled") &&
                 !UserDefaults.standard.bool(forKey:"privateMode") &&
                 available(visit,engine:engine,library:library) && engine.ready &&
-                !engine.storySwitching && engine.dlna.sessionID == route
+                !engine.storySwitching && engine.videoNoteSession(for:visit.item) == playback
             }
             do {
                 let saved = try await VideoBookmarkStore.save(.quick(context,positionMS:ms,tag:tag),
@@ -104,6 +112,7 @@ struct VideoBookmarkSheet:View {
     typealias P = VideoBookmarkPolicy
     let visit:VideoSummaryPolicy.Visit
     let engine:Transport
+    var playback:VideoNotePlayback.Session?
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -133,7 +142,8 @@ struct VideoBookmarkSheet:View {
         }
     }
     private var current:Bool {
-        enabled && !privacy && BookmarkAccess.available(visit,engine:engine,library:library)
+        enabled && !privacy && BookmarkAccess.available(visit,engine:engine,library:library) &&
+            (playback == nil || engine.videoNoteSession(for:visit.item) == playback)
     }
     private func read() {
         guard current,phase == .active else { return }
@@ -183,9 +193,9 @@ struct VideoBookmarkSheet:View {
             read()
             return
         }
-        let now = max(0,Int(exactly:engine.surfaceClock.rounded(.down)) ?? 0)
+        let now = BookmarkAccess.point(visit,engine:engine,library:library)?.seconds
         sheet = .edit(BookmarkDraft(edition:snapshot.edition,item:item,route:engine.dlna.sessionID,
-            time:P.format(item?.timeSec ?? now),tag:item?.tag ?? tag,note:item?.note ?? ""))
+            time:(item?.timeSec ?? now).map { P.format($0) } ?? "",tag:item?.tag ?? tag,note:item?.note ?? ""))
     }
     private func submit(_ draft:BookmarkDraft,remove:Bool) async throws {
         guard let snapshot,VideoBookmarkStore.isCurrent(draft.edition,bvid:visit.item.bv,scope:visit.scope),
@@ -320,7 +330,10 @@ struct VideoBookmarkSheet:View {
         if current {
             switch value {
             case .edit(let item):
-                BookmarkEditor(initial:item,current:{ current && phase == .active },submit:submit) { action in
+                BookmarkEditor(initial:item,current:{ current && phase == .active },capture:{
+                    guard current,phase == .active,sheet?.id == item.id.uuidString,item.route == engine.dlna.sessionID else { return nil }
+                    return BookmarkAccess.point(visit,engine:engine,library:library)
+                },submit:submit) { action in
                     guard let saved = item.item else { throw P.Issue.missing }
                     try perform(action,item:saved,edition:item.edition.id,route:item.route,editor:item.id)
                 }
@@ -407,13 +420,16 @@ private struct BookmarkEditor:View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     private let current:@MainActor () -> Bool
+    private let capture:@MainActor () -> BpxPlaybackPoint?
     private let submit:@MainActor (BookmarkDraft,Bool) async throws -> Void
     private let perform:@MainActor (Policy.DetailAction) throws -> Void
     init(initial:BookmarkDraft,current:@escaping @MainActor () -> Bool,
+         capture:@escaping @MainActor () -> BpxPlaybackPoint?,
          submit:@escaping @MainActor (BookmarkDraft,Bool) async throws -> Void,
          perform:@escaping @MainActor (Policy.DetailAction) throws -> Void) {
         _draft = State(initialValue:initial)
         self.current = current
+        self.capture = capture
         self.submit = submit
         self.perform = perform
     }
@@ -462,6 +478,16 @@ private struct BookmarkEditor:View {
                 Section {
                     TextField("时间点",text:$draft.time)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Button("取当前播放进度",systemImage:"clock.arrow.circlepath") {
+                        guard job == nil,current(),phase == .active else { return }
+                        guard let point = capture() else {
+                            failure = "当前进度不可用，已保留原时间点。"
+                            return
+                        }
+                        draft.time = Policy.format(point.seconds)
+                        failure = nil
+                        copied = false
+                    }.accessibilityIdentifier("bookmark-current-position")
                     Picker("分类",selection:$draft.tag) {
                         ForEach(Policy.tags,id:\.self) { Text($0).tag($0) }
                     }

@@ -4607,5 +4607,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/MainCommentReplyVisibilityTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicyTest.kt"
+  ],
+  "BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxActions.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "plugins/bpx-cookbook/video-bookmarks.bpx.js",
+    "plugins/bpx-cookbook/menu-notes.bpx.js"
   ]
 }

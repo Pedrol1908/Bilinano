@@ -496,6 +496,17 @@ import SwiftUI
             }
         }
         var result:[UIMenuElement] = []
+        if !hidden,let menu = BpxPlayerActions(engine,library) {
+            let entries:[UIMenuElement] = menu.choices.map { choice in
+                let option = row(choice.title) { host,owner in
+                    guard let panel = menu.select(choice,engine:host.engine,library:owner) else { return }
+                    host.presentNative(.playerExtension(panel),visit:visit)
+                }
+                option.image = UIImage(systemName:choice.icon)
+                return option
+            }
+            result.append(UIMenu(title:"播放器扩展",image:UIImage(systemName:"puzzlepiece.extension"),children:entries))
+        }
         if !hidden,PlayerNearbyUI.available(engine,key:media.key,library:library),
            defaults.object(forKey:PlayerHeaderItem.handoff.rawValue) as? Bool != false {
             let nearby = row(PlayerNearbyUI.title) { host,owner in
