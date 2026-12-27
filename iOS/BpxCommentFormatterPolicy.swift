@@ -123,9 +123,15 @@ enum BpxCommentFormatterPolicy {
         mutating func apply(_ action:Action,original:Draft,approved:Draft,current:String) -> Bool {
             guard original.matches(current),
                   preview(action,draft:original,undo:undoTarget(current)).replacement == approved else { return false }
-            if action == .undo {
-                guard steps.popLast() != nil else { return false }
+            return applyApproved(original:original,approved:approved,current:current,undo:action == .undo)
+        }
+        mutating func applyApproved(original:Draft,approved:Draft,current:String,undo:Bool) -> Bool {
+            guard original.matches(current) else { return false }
+            if undo {
+                guard undoTarget(current) == approved else { return false }
+                steps.removeLast()
             } else {
+                guard approved != original else { return false }
                 invalidateIfChanged(current)
                 steps.append((original,approved))
                 if steps.count > maxUndo { steps.removeFirst(steps.count-maxUndo) }

@@ -1307,6 +1307,8 @@
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReadAccessPolicyTest.kt": "893fb444ee93109764f606ae11d7e8c89c65004e4fd2563d9fcbafa107c34187",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReadRouteMemoTest.kt": "94976cc8b18a491768e13725ee94909f1f78b76230a940f65d205545d9d4459b",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReplyPreviewTest.kt": "3b800da209e306a34c9b5525f6c6313d03a3cd5f854453c79f429aa7371d1eb7",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentTargetRecoveryTest.kt": "959137a81f983c7ddd9545b9d662cdd327ed5be9615315dbf33f516268a57c59",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentThreadLocationTest.kt": "bd6bde135ee005254e32d2e67d04d96c93d42ba59ee6ed0036f02a73b9652672",
     "core-data/src/test/java/com/android/purebilibili/data/repository/GoodsReplyFilterTest.kt": "5001f134ee053d722be77b892ad82f3abf8eb7cf35e2397f9d984eba989846ab",
     "core-data/src/test/java/com/android/purebilibili/data/repository/LocalCommentBlockTest.kt": "0937c5862fe946f1d6baf2f1c402c2d587c4a886557c6f16252e5aba06265797",
     "core-data/src/test/java/com/android/purebilibili/data/repository/MobileCommentPaginationTest.kt": "8ff198e5ec1082d9525aadc66c8271cd675ca5c0d35d9fda74aa33c8cc81827a",

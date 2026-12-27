@@ -1735,13 +1735,14 @@ actor Service {
     func preferCommentRPC(_ read:MobileCommentPolicy.Read) -> Bool {
         read.root != nil || !commentRoutes.skip(read.version,at:ProcessInfo.processInfo.systemUptime)
     }
-    func readCommentRPC(_ read:MobileCommentPolicy.Read,offset:String?) async throws -> Wire {
+    func readCommentRPC(_ read:MobileCommentPolicy.Read,offset:String?,locating:Bool = false) async throws -> Wire {
         try requireCommentRead(read)
+        guard !locating || (read.root != nil && offset == nil) else { throw Failure("只能在楼层首屏定位回复") }
         do {
             let request = try MessageCardRPC.listRequest(read,offset:offset,cookies:cookies)
             let bytes = try await MessageCardRPC.fetch(request,using:http)
             try requireCommentRead(read)
-            let wire = try MessageCardRPC.listData(bytes,oid:read.oid,root:read.root)
+            let wire = try MessageCardRPC.listData(bytes,oid:read.oid,root:read.root,locating:locating)
             if read.root == nil { commentRoutes.succeeded() }
             return wire
         } catch {

@@ -18220,5 +18220,257 @@ do {
     } else { check(false,"sleep timer and listener handoff fixtures") }
 }
 
+// CommentThreadLocationTest, CommentTargetRecoveryTest, SubReplyThreadRowsTest.
+private func checkRoutedReply701() throws {
+    typealias RPC = MessageCardRPC
+    typealias Writer = MessageCardRPC.Writer
+    typealias Tree = ReplyThreadPolicy
+    let oid = 117556090309934,root = 319212191617,child = 319251319265,parent = 322989678896
+    let scope = HistoryScope(primary:13)
+    guard let link = CommentAnchor(type:1,oid:oid,root:99,target:child),
+          let sole = CommentAnchor(type:1,oid:oid,root:child,target:0) else { throw Failure("回复定位链接样本无效") }
+    let raw:[String:Any] = ["rpid":child,"oid":oid,"type":1,"root":root,"parent":parent]
+    let resolved = try link.verify(Wire(["root":raw]),id:link.requested)
+    check(resolved.root == root && resolved.entry.threadParent == String(parent) &&
+          link.fields(link.requested)["root"] == String(child),
+          "resolve the requested reply itself even if the root hint is wrong and the parent is another child")
+    for field in ["oid","rpid","type","root","invisible"] {
+        var wrong = raw
+        wrong[field] = field == "root" ? 0 : (field == "invisible" ? 1 : 2)
+        check((try? link.verify(Wire(["root":wrong]),id:child)) == nil,
+              "do not accept a reply with a foreign identity, hidden content or orphan parent")
+    }
+    func encoded(_ id:Int,floor:Int,topic:Int) -> Data {
+        var item = Writer(),reply = Writer(),pagination = Writer()
+        item.int(2,id)
+        item.int(3,topic)
+        item.int(4,1)
+        item.int(6,floor)
+        if floor > 0 { item.int(7,parent) }
+        pagination.string(1,"next-ranked-page")
+        reply.bytes(3,item.data)
+        reply.bytes(8,pagination.data)
+        return reply.data
+    }
+    let childResponse = encoded(child,floor:root,topic:oid)
+    let located = try RPC.listData(childResponse,oid:oid,root:child,locating:true)
+    let former = try sole.verify(located,id:sole.requested)
+    check(former.root == root && former.entry.id == String(child) && !located["cursor"].exists &&
+          !located["replies"].exists,"a sole child hint resolves to the real root without carrying over a seek window")
+    check((try? RPC.listData(childResponse,oid:oid,root:child)) == nil &&
+          (try? RPC.listData(childResponse,oid:oid+1,root:child,locating:true)) == nil,
+          "ordinary pagination never relocates and a probe never accepts another video")
+    let floorResponse = encoded(root,floor:0,topic:oid)
+    let redirect = try RPC.listData(floorResponse,oid:oid,root:child,locating:true)
+    check(redirect["resolve_requested_reply"].yes && !redirect["cursor"].exists && !redirect["root"].exists,
+          "an auto-resolved root still requires checking the originally requested child")
+    let first = try RPC.listData(floorResponse,oid:oid,root:root)
+    let read = try MobileCommentPolicy.Read(subject:link.subject,root:String(root),sort:0,
+                                            scope:scope,version:90,privacy:false)
+    let parsed = try MobileCommentPolicy.Page(first,read:read,first:true)
+    let batch = try parsed.batch(first,read:read,route:.grpc,previous:nil)
+    let start = MobileCommentPolicy.ThreadStart(read:read,batch:batch)
+    let next = try read.position(batch.next ?? [:])
+    check(batch.items.isEmpty && next?.offset == "next-ranked-page" && next?.page == 2,
+          "an absent target never gets injected into the first ranked page and the actual continuation survives")
+    check(start.matches(subject:link.subject,root:String(root),scope:scope,sort:0,privacy:false) &&
+          !start.matches(subject:link.subject,root:String(child),scope:scope,sort:0,privacy:false) &&
+          !start.matches(subject:link.subject,root:String(root),scope:scope,sort:1,privacy:false) &&
+          !start.matches(subject:link.subject,root:String(root),scope:scope,sort:0,privacy:true) &&
+          !start.matches(subject:link.subject,root:String(root),scope:HistoryScope(primary:13),sort:0,privacy:false),
+          "the prefetched first page belongs to one floor, account session, privacy mode and sort")
+    check(CommentReplyPolicy.shouldRecover(code:12006,offsetPresent:false,oid:oid,type:1,root:root,target:child) &&
+          !CommentReplyPolicy.shouldRecover(code:12006,offsetPresent:true,oid:oid,type:1,root:root,target:child) &&
+          !CommentReplyPolicy.shouldRecover(code:12009,offsetPresent:false,oid:oid,type:1,root:root,target:child),
+          "only an unavailable first floor can retain the verified child without a root")
+    guard let main = Remark(first["root"]) else { throw Failure("楼层样本创建失败") }
+    var writes = CommentWritePolicy(subject:link.subject,scope:scope)
+    _ = writes.record(.sent(resolved.entry,known:false),under:main)
+    check(writes.sentTarget(String(child),root:String(root))?.id == String(child) &&
+          writes.sentTarget(String(child),root:String(parent)) == nil,
+          "a confirmed local send avoids a premature remote target lookup in exactly its own thread")
+    _ = writes.record(.removed(String(child)),under:main)
+    check(writes.sentTarget(String(child),root:String(root)) == nil,
+          "a deleted confirmation cannot seed a routed thread")
+    let links:[Tree.Link] = [.init(id:"10",parent:"1"),.init(id:"11",parent:"10"),
+        .init(id:"12",parent:"11"),.init(id:"13",parent:"12"),.init(id:"14",parent:"10"),
+        .init(id:"20",parent:"1"),.init(id:"21",parent:"20")]
+    let rows = Tree.build(links,root:"1",threaded:true,collapsed:[])
+    let collapsed:Set<String> = ["10","11","12","20"]
+    let display = Tree.display(rows,collapsed:collapsed,target:"12")
+    check(display.expanded == ["10","11"] && display.rows.map(\.id) == ["10","11","12","14","20"],
+          "only the target's collapsed ancestors open, keeping its children and unrelated siblings collapsed")
+    let repeated = Tree.display(rows,collapsed:collapsed.subtracting(display.expanded),target:nil)
+    check(repeated.rows == display.rows && repeated.expanded.isEmpty,
+          "committing the jump keeps the visible rows stable after consuming its anchor")
+    let missing = Tree.display(rows,collapsed:collapsed,target:"999")
+    check(missing.expanded.isEmpty && missing.rows.map(\.id) == ["10","20"] &&
+          Tree.display(rows,collapsed:collapsed,target:"10").expanded.isEmpty,
+          "a filtered or already visible target cannot expand unrelated branches")
+}
+try checkRoutedReply701()
+
+private func checkBpxComposer701() throws {
+    typealias P = BpxComposerPolicy
+    let source = """
+    globalThis.BPX = {
+        manifest:{bpxVersion:2,id:"demo.composer.local",name:"工具",author:{name:"本机"},
+        mounts:[{slot:"comment.composer",entry:"transform",priority:8}],
+        permissions:{draftRead:true,videoContext:["playbackPosition"]},
+        settings:[{key:"phrases",type:"stringList",default:["谢谢，辛苦了","一,二"]}],
+        composer:{tabs:[
+          {id:"tools",title:"输入",columns:3,keys:[
+            {label:"编辑",action:"script"},
+            {label:"表情",insert:"^_^",span:2,variants:["^o^"]},
+            {label:"撤销",action:"undo"}]},
+          {id:"saved",title:"常用语",layout:"kaomoji",settingsKey:"phrases"}]}},
+        handlers:{transform(context){return {replaceText:"谢谢"};}}
+    };
+    """
+    let script = try BpxLocalTrack(source)
+    guard let spec = script.composer,let tools = spec.tabs.first,let phrases = spec.tabs.last,
+          let key = tools.keys.first,let draft = P.Draft("甲🍊乙",selection:NSRange(location:1,length:2)) else {
+        check(false,"评论输入扩展清单与选区")
+        return
+    }
+    check(spec.priority == 8 && script.slot == "comment.composer" && script.handler(.composer) == nil,
+          "不允许脱离按键单独运行评论处理函数")
+    check(tools.rows([:]).map(\.count) == [2,1] && tools.keys.dropFirst().first?.variants == ["^o^"],
+          "键宽贪心折行并保留长按变体")
+    check(phrases.resolved(script.form.resolved()).map(\.insert) == ["谢谢，辛苦了","一,二"] &&
+          phrases.resolved(["phrases":"  甲，乙  \r\n\n甲，乙\n你好"]).map(\.insert) == ["甲，乙","你好"],
+          "常用语按行去空去重并保留中英文逗号")
+    check(phrases.resolved(["phrases":(0...160).map { String($0) }.joined(separator:"\n")]).count == 160,
+          "每个输入页最多 160 个按键")
+    let context = P.Context(positionMS:83_000,date:"2026-04-21",replyTo:"小明",bvid:"BV1xx411c7mD",
+                            title:"标题",owner:"甲乙",aid:7,cid:9,ownerMID:11,duration:150,details:"简介")
+    let invocation = P.Invocation(tab:tools.id,key:key,context:context,draft:draft)
+    let fields = try invocation.fields(for:script)
+    check(script.handler(.composer,invocation:invocation) == "transform" && fields["keyLabel"] as? String == "编辑" &&
+          fields["draft"] as? String == "甲🍊乙" && fields["selection"] as? String == "🍊" &&
+          fields["replyTo"] as? String == "小明" && fields["positionMs"] as? Int == 83_000 && fields["bvid"] == nil,
+          "授权后只读草稿、选区、回复对象与触发时的播放位置")
+    func variant(_ grant:String) throws -> BpxLocalTrack {
+        try BpxLocalTrack(source.replacingOccurrences(of:#"draftRead:true,videoContext:["playbackPosition"]"#,with:grant))
+    }
+    let empty = try variant("")
+    let minimal = try invocation.fields(for:empty)
+    check(minimal.count == 1 && minimal["keyLabel"] as? String == "编辑","未授权不提供草稿和视频信息")
+    let publicOnly = try invocation.fields(for:variant(#"videoContext:["metadata","comments"]"#))
+    check(publicOnly["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD" &&
+          publicOnly["replyTo"] as? String == "小明" && publicOnly["draft"] == nil &&
+          publicOnly["selection"] == nil && publicOnly["positionMs"] == nil,"公开信息与草稿分开授权")
+    var rogue = key
+    rogue.entry = "undeclared"
+    let invalid = P.Invocation(tab:tools.id,key:rogue,context:context,draft:draft)
+    check(script.handler(.composer,invocation:invalid) == nil && (try? invalid.fields(for:script)) == nil &&
+          (try? script.context(["draft":"拒绝"],for:.composer)) == nil,"拒绝替换处理函数和通用上下文旁路")
+    check((try? variant("storage:true")) == nil && (try? variant("draftRead:1")) == nil &&
+          (try? variant(#"networkDomains:["example.org"]"#)) == nil,"纯评论脚本禁止存储、非布尔草稿权限及联网")
+    for (old,replacement) in [("bpxVersion:2","bpxVersion:1"),("span:2","span:4"),
+                              ("^o^",String(repeating:"x",count:201)),("kaomoji","stickers"),
+                              ("stringList","text"),("transform","constructor")] {
+        check((try? BpxLocalTrack(source.replacingOccurrences(of:old,with:replacement))) == nil,
+              "拒绝无效评论扩展字段 " + old)
+    }
+    let keyTemplate = P.Key(label:"模板",insert:"{{time}} {{selection}}{{cursor}} {{replyTo}} {{date}} {{bvid}} {{title}} {{owner}}{{cursor}}")
+    guard let preview = P.edit(keyTemplate,draft:draft,context:context),let emoji = P.Draft("甲👨‍👩‍👧‍👦"),
+          let full = P.Draft(String(repeating:"字",count:1000)) else {
+        check(false,"输入模板与长度上限")
+        return
+    }
+    check(preview.text == "甲01:23 🍊 小明 2026-04-21 BV1xx411c7mD 标题 甲乙乙" &&
+          preview.selection == NSRange(location:"甲01:23 🍊".utf16.count,length:0),"模板按选区替换且光标停在首个标记")
+    check(P.edit(.init(label:"退格",action:.backspace),draft:emoji,context:context)?.text == "甲" &&
+          P.Draft("甲🍊乙",selection:NSRange(location:2,length:0)) == nil,"不截断组合表情和 UTF-16 代理对")
+    check(P.edit(.init(label:"清除",action:.clear),draft:emoji,context:context) == nil &&
+          P.edit(.init(label:"清除",action:.clear),draft:draft,context:context)?.text == "甲乙" &&
+          P.edit(.init(label:"换行",action:.newline),draft:draft,context:context)?.text == "甲\n乙",
+          "空选区不清除，非空选区可删或改成换行")
+    check(P.edit(.init(label:"换行",action:.newline),draft:full,context:context) == nil &&
+          (try? P.decode(["replaceText":full.text+"1"],invocation:invocation)) == nil,"禁止突破千字上限")
+    let same = try P.decode(["replaceText":draft.text,"toast":"无需修改"],invocation:invocation)
+    check(same.direct == draft && same.message == "无需修改","相同替换保持原选区")
+    let choices = try P.decode(["choices":[["label":"一","insertText":"{{time}}"],["label":"二","replaceText":"好"]],
+                                "replaceText":"不要直接写入"],invocation:invocation)
+    check(choices.direct == nil && choices.choices.map { $0.draft.text } == ["甲01:23乙","好"],
+          "多候选优先于直接替换且仍需用户选择")
+    check((try? P.decode(["choices":[["label":"图","imageUrl":"https://example.org/a.jpg"]]],invocation:invocation)) == nil &&
+          (try? P.decode(["insertText":"文字","openUrl":"https://example.org/"],invocation:invocation)) == nil &&
+          (try? P.decode([:],invocation:invocation)) == nil,"拒绝图片、外部动作及无效返回")
+    var history = BpxCommentFormatterPolicy.History()
+    check(!history.applyApproved(original:draft,approved:preview,current:"手工改动",undo:false) && history.count == 0,
+          "迟到脚本不得覆盖手工编辑")
+    check(history.applyApproved(original:draft,approved:preview,current:draft.text,undo:false) &&
+          history.undoTarget(preview.text) == draft,"确认后保留带原选区的撤销记录")
+    check(!history.applyApproved(original:preview,approved:emoji,current:preview.text,undo:true) &&
+          history.applyApproved(original:preview,approved:draft,current:preview.text,undo:true) && history.count == 0,
+          "只允许撤销到最近一次批准的原稿")
+}
+try checkBpxComposer701()
+
+// VideoCommentLayoutSwitchUiTest and CommentScrollMemoryTest.
+private func checkCommentWidth701() {
+    typealias Positions = PlaybackCommentPositions
+    typealias Host = Positions.Host
+    typealias Sample = CommentLayoutPolicy.Sample
+    let phone = Host(wide:false,hasPane:true)
+    let tablet = Host(wide:true,hasPane:true)
+    let drawer = Host(wide:true,hasPane:false)
+    let sheet = Host(wide:false,hasPane:false)
+    var positions = Positions(aid:700)
+    let page = positions.session(phone)
+    let full = positions.session(drawer)
+    check(tablet == .tablet && drawer == .drawer && positions.session(tablet) === page &&
+          full !== page && positions.session(sheet) === page,
+          "tablet details share the current reading session while fullscreen has a distinct cursor")
+    let old = page.layout.attach()
+    _ = page.layout.measure([.init(owner:old,id:"r12",index:12,top:1150,height:220)],
+                            owner:old,exists:{ _ in true })
+    check(page.layout.save(1215,owner:old) && positions.record(page,host:phone,owner:old,offset:1215) &&
+          page.index == 12 && page.offset == 1215,"phone stores the actual first visible row and inset")
+    let landscape = full.layout.attach()
+    check(positions.record(full,host:drawer,owner:landscape,offset:82) &&
+          !positions.record(page,host:drawer,owner:old,offset:999),
+          "the drawer cannot replace a phone or tablet position")
+    let side = positions.session(tablet).layout.attach()
+    check(!positions.record(page,host:phone,owner:old,offset:0) &&
+          page.layout.measure([.init(owner:side,id:"r12",index:14,top:750,height:45)],
+                              owner:side,exists:{ _ in true }) == .align(794),
+          "column reflow rejects old callbacks and clamps the previous inset to the shortened row")
+    check(positions.record(page,host:tablet,owner:side,offset:794) && page.index == 14 &&
+          page.offset == 794 && full.offset == 82,
+          "the next numeric fallback uses the new column's row and offset, independently from fullscreen")
+    let narrow = positions.session(tablet).layout.attach()
+    check(page.layout.measure([.init(owner:narrow,id:"r12",index:14,top:980,height:145)],
+                              owner:narrow,exists:{ _ in true }) == .align(1024) &&
+          positions.record(page,host:tablet,owner:narrow,offset:1024),
+          "a second column width change can reflow without changing the window size")
+    _ = page.layout.measure([.init(owner:narrow,id:"r24",index:24,top:1810,height:160)],
+                            owner:narrow,exists:{ _ in true })
+    check(page.layout.save(1822,owner:narrow) && positions.record(page,host:tablet,owner:narrow,offset:1822),
+          "continue scrolling on the tablet after reflow")
+    let returned = positions.session(phone).layout.attach()
+    check(page.layout.measure([.init(owner:returned,id:"r24",index:24,top:2180,height:120)],
+                              owner:returned,exists:{ _ in true }) == .align(2192) &&
+          positions.record(page,host:phone,owner:returned,offset:2192) && page.index == 24,
+          "return to phone at the latest tablet reply rather than the previous phone-only offset")
+    check(!positions.record(page,host:phone,owner:returned,offset:.nan) &&
+          !positions.record(page,host:phone,owner:returned,offset:-1) && page.offset == 2192,
+          "invalid reflow results never replace the saved offset")
+    positions.select(0)
+    check(!positions.record(page,host:tablet,owner:returned,offset:46) &&
+          !positions.record(full,host:drawer,owner:landscape,offset:97) &&
+          positions.session(tablet).offset == 0 && positions.session(drawer).offset == 0,
+          "switching sort resets both presentations and rejects both outgoing owners")
+    check(Sample(signed:42,width:0) == nil && Sample(signed:.nan,width:400) == nil &&
+          Sample(signed:5,width:.infinity) == nil && Sample(signed:5,width:.greatestFiniteMagnitude) == nil,
+          "ignore transient zero-sized and nonrepresentable geometry while changing windows")
+    let pull = Sample(signed:-26.2,width:380.1)
+    check(pull?.signed == -26 && pull?.y == 0 && pull?.width == 380,
+          "geometry keeps signed pull-to-refresh distance separately from the nonnegative reading offset")
+}
+checkCommentWidth701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

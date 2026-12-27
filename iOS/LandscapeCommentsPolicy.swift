@@ -22,9 +22,17 @@ enum LandscapeCommentPolicy {
     }
 }
 
-// The two presentations share loaded comments and sort, never scroll offsets.
-// Opening a new sort invalidates late geometry callbacks from both presentations.
+// VideoCommentScrollPositionEffects.rememberDetailCommentListState. Moving
+// between phone and tablet keeps the first visible comment. Only the
+// fullscreen drawer gets an independent cursor on the same video page.
 struct PlaybackCommentPositions {
+    enum Host:Equatable {
+        case phone,tablet,drawer,sheet
+        init(wide:Bool,hasPane:Bool) {
+            if hasPane { self = wide ? .tablet : .phone }
+            else { self = wide ? .drawer : .sheet }
+        }
+    }
     private let inline = CommentScrollMemory()
     private let wide = CommentScrollMemory()
     private(set) var current:CommentScrollMemory.Session
@@ -40,6 +48,16 @@ struct PlaybackCommentPositions {
         fullscreen = wide.open(aid:aid,sort:sort)
     }
     func session(wide:Bool) -> CommentScrollMemory.Session { wide ? fullscreen : current }
+    func session(_ host:Host) -> CommentScrollMemory.Session { session(wide:host == .drawer) }
+    // Reflow can change both the row index and absolute offset without a
+    // user drag. Save that new fallback only for the active mounted host.
+    @discardableResult
+    func record(_ cursor:CommentScrollMemory.Session,host:Host,owner:UUID?,offset:Double) -> Bool {
+        guard offset.isFinite,offset >= 0,cursor === session(host),cursor.layout.owns(owner) else { return false }
+        let memory = host == .drawer ? wide : inline
+        memory.save(cursor,index:cursor.layout.anchor?.index ?? 0,offset:offset)
+        return true
+    }
     func save(_ session:CommentScrollMemory.Session,wide:Bool,offset:Double) {
         (wide ? self.wide : inline).save(session,index:0,offset:offset)
     }

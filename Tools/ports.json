@@ -3726,5 +3726,38 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerSettings.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicyTest.kt"
+  ],
+  "CommentAnchor.swift LocatedDiscussion.swift Discussion.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Social.swift MobileCommentPolicy.swift CommentListRPCPolicy.swift Network.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentThreadLocation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentGrpcRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/SentCommentReplyStore.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentThreadLocationTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentTargetRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt"
+  ],
+  "BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/util/FormatUtils.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxVideoDetailSlots.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt",
+    "plugins/bpx-cookbook/comment-formatter.bpx.js"
+  ],
+  "Discussion.swift LandscapeCommentsPolicy.swift CommentLayoutPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoCommentScrollPositionEffects.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/screen/VideoCommentLayoutSwitchUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemoryTest.kt"
   ]
 }

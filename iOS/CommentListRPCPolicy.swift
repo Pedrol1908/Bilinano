@@ -11,7 +11,8 @@ extension MessageCardRPC {
         message.int(2,1) // video
         if let root {
             message.int(3,root)
-            // A located reply would start in the middle of the floor.
+            // CommentThreadLocation resolves the target separately. A
+            // targeted DetailList would lose all preceding ranked replies.
             message.int(6,0)
             message.int(7,mode)
         } else {
@@ -175,7 +176,7 @@ extension MessageCardRPC {
         return result
     }
 
-    static func listData(_ bytes:Data,oid:Int,root:Int?) throws -> Wire {
+    static func listData(_ bytes:Data,oid:Int,root:Int?,locating:Bool = false) throws -> Wire {
         guard oid > 0,root == nil || (root ?? 0) > 0,
               !bytes.isEmpty,bytes.count <= 2 * 1024 * 1024 else { throw Fault.invalid }
         try Task.checkCancellation()
@@ -192,6 +193,20 @@ extension MessageCardRPC {
         var upper:CommentObject = ["mid":subject.number(1)]
         if let root {
             guard page.all(3).count == 1 else { throw Fault.invalid }
+            let identity = try page.child(3)
+            guard identity.number(2) > 0,[0,oid].contains(identity.number(3)),
+                  [0,1].contains(identity.number(4)) else { throw Fault.invalid }
+            if locating,identity.number(2) != root {
+                // A child-addressed request can return an auto-resolved
+                // floor and a seek window. Discard the rows AND cursor.
+                return Wire(["resolve_requested_reply":true])
+            }
+            if locating,identity.number(6) > 0 {
+                guard identity.number(3) == oid else { throw Fault.invalid }
+                let child = try listRow(page.raw(3),oid:oid,floor:identity.number(6),remaining:&remaining)
+                return Wire(["root":child])
+            }
+            guard identity.number(6) == 0 else { throw Fault.invalid }
             let main = try listRow(page.raw(3),oid:oid,remaining:&remaining)
             guard main["rpid"] as? Int == root else { throw Fault.invalid }
             let count = main["rcount"] as? Int ?? 0

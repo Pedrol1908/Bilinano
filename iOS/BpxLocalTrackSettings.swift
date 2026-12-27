@@ -354,6 +354,14 @@ struct BpxLocalTrackSettings:View {
     }
     private func capabilities(_ script:BpxLocalTrack) -> String {
         var lines:[String] = []
+        if let composer = script.composer {
+            lines.append("评论输入 · " + composer.tabs.map(\.title).joined(separator:"、"))
+            lines.append("只在点按脚本按键时运行。评论按键不能联网、使用扩展存储或直接发布。")
+            if script.draftRead { lines.append("每次确认后可读取当前完整评论草稿、选中文字和回复对象昵称。") }
+            else if script.comments { lines.append("评论按键可读取回复对象昵称。") }
+            if script.metadata { lines.append("评论按键可读取公开视频信息和 UP 主信息。") }
+            if script.playbackPosition { lines.append("评论按键可读取触发时的播放进度。") }
+        }
         if !script.actions.isEmpty {
             lines.append("仅在点按菜单后调用所选处理函数。")
             if script.metadata { lines.append("允许菜单读取所选视频的公开信息和分 P 链接。") }
@@ -497,7 +505,7 @@ struct BpxLocalTrackSettings:View {
                 }
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("支持本机菜单、详情面板、播放轨道和 BPX 2 播放事件。一个文件可同时提供多个入口。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
+                Text("支持本机菜单、详情面板、播放轨道、评论文字扩展和 BPX 2 播放事件。查看和安装不会运行脚本。启用评论扩展后，在视频评论或回复框点按排版按钮使用。暂不支持贴纸和评论按键存储。")
             }
             ForEach(rows) { row in
                 Section {

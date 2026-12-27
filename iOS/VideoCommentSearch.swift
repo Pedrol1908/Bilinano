@@ -205,14 +205,24 @@ struct VideoCommentSearch:View {
     }
     private func detail(_ hit:Search.Match) -> some View {
         NavigationStack {
-            LocatedReplyScroll { viewport in
+            Group {
                 if let snapshot = published,selection?.id == hit.id,
                    !snapshot.filter.blocks(hit.root.content),!snapshot.filter.blocks(hit.row.content) {
-                    Discussion(subject:page.subject,root:hit.root,highlighted:hit.child,replyViewport:viewport,seek:{ seconds in
+                    let jump:(Double) -> Void = { seconds in
                         guard published?.id == snapshot.id,selection?.id == hit.id else { return }
                         selection = nil
                         seek(seconds)
-                    },duration:duration,commentCreator:creator,parentComments:page)
+                    }
+                    if let child = hit.child,let oid = Int(page.subject.id),let root = Int(hit.root.id),
+                       let target = Int(child.id),let anchor = CommentAnchor(type:page.subject.type,oid:oid,root:root,target:target) {
+                        LocatedDiscussion(anchor:anchor,parentComments:page,duration:duration,
+                                          creator:creator,filter:snapshot.filter,seek:jump)
+                    } else {
+                        LocatedReplyScroll { viewport in
+                            Discussion(subject:page.subject,root:hit.root,replyViewport:viewport,seek:jump,
+                                       duration:duration,commentCreator:creator,parentComments:page)
+                        }
+                    }
                 }
             }
             .id(hit.id)

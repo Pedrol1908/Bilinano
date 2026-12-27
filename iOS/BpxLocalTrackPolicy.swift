@@ -143,13 +143,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
     // the mount explicitly so an event field cannot change the handler.
     enum Mount:String,Sendable {
         case track = "player.track",control = "player.control",detail = "detail.companion",action = "action.menu"
-        case lifecycle
+        case composer = "comment.composer",lifecycle
         var timeout:Double {
             switch self {
             case .track:return 12
             case .control,.lifecycle:return 2
             case .detail:return 25
-            case .action:return 10
+            case .action,.composer:return 10
             }
         }
     }
@@ -170,6 +170,8 @@ struct BpxLocalTrack:Identifiable,Sendable {
         let priority:Int
     }
     let actions:[Action]
+    let composer:BpxComposerPolicy.Spec?
+    let draftRead:Bool
     let imageDomains:Set<String>
     let storage:Bool
     static let supportedEvents:Set<String> = ["installed","updated","enabled","settingsChanged","restored","accountChanged","resumed"]
@@ -188,12 +190,15 @@ struct BpxLocalTrack:Identifiable,Sendable {
         return ["type":name,"sequence":sequence,"version":version]
     }
     let clipboardWrite,openExternalLink,comments,playbackPosition:Bool
-    func handler(_ mount:Mount,action:Action? = nil) -> String? {
+    func handler(_ mount:Mount,action:Action? = nil,invocation:BpxComposerPolicy.Invocation? = nil) -> String? {
         switch mount {
         case .track:return trackEntry
         case .control:return controlEntry
         case .detail:return panel?.entry
         case .lifecycle:return lifecycleEvents.isEmpty ? nil : "onEvent"
+        case .composer:
+            guard let invocation else { return nil }
+            return composer?.handler(tab:invocation.tab,key:invocation.key)
         case .action:
             guard let action,actions.contains(action) else { return nil }
             return action.entry
@@ -209,6 +214,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     var slot:String {
         var names = [Mount.track,.control,.detail].filter { handler($0) != nil }.map(\.rawValue)
         if !actions.isEmpty { names.append(Mount.action.rawValue) }
+        if composer != nil { names.append(Mount.composer.rawValue) }
         return names.joined(separator:" + ")
     }
     let metadata:Bool
@@ -290,16 +296,26 @@ struct BpxLocalTrack:Identifiable,Sendable {
               let version = (manifest["version"] ?? "1.0.0") as? String,
               version.range(of:#"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"#,options:.regularExpression) != nil
         else { throw Failure("扩展标识、名称、作者或版本无效。") }
-        let unsupported = Failure("支持播放菜单、播放轨道、详情面板和 BPX 2 播放事件。请移除重复或不支持的挂载。")
+        let unsupported = Failure("支持播放菜单、播放轨道、详情面板、评论输入和 BPX 2 播放事件。请移除重复或不支持的挂载。")
         guard let mounts = manifest["mounts"] as? [[String:Any]],!mounts.isEmpty else { throw unsupported }
         var track:String?
         var controller:String?
         var companion:(name:String,handler:String,priority:Int)?
+        var composerMount:(priority:Int,entry:String?)?
         var entries:[Action] = []
         var menuIDs = Set<String>()
         for mount in mounts {
             guard let key = mount["slot"] as? String,let kind = Mount(rawValue:key) else { throw unsupported }
             switch kind {
+            case .lifecycle:
+                // Host lifecycle notifications are permission events, never a mount.
+                throw unsupported
+            case .composer:
+                guard let priority = Self.integer(mount["priority"],default:0),Int32(exactly:priority) != nil,
+                      mount["entry"] == nil || mount["entry"] is String else { throw unsupported }
+                if let first = composerMount {
+                    composerMount = (max(priority,first.priority),first.entry)
+                } else { composerMount = (priority,mount["entry"] as? String) }
             case .track:
                 guard track == nil,let name = (mount["entry"] ?? "loadTracks") as? String,Self.identifier(name)
                 else { throw unsupported }
@@ -329,8 +345,22 @@ struct BpxLocalTrack:Identifiable,Sendable {
         }
         trackEntry = track
         actions = entries
-        guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry else { throw unsupported }
+        let settingsForm = try BpxForm(manifest["settings"])
+        if let composerMount {
+            composer = try BpxComposerPolicy.Spec(manifest["composer"],priority:composerMount.priority,
+                                                 entry:composerMount.entry,version:level,form:settingsForm)
+        } else {
+            guard manifest["composer"] == nil || manifest["composer"] is NSNull else { throw unsupported }
+            composer = nil
+        }
+        let fallback = composerMount == nil ? nil : "onComposerAction"
+        guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry ?? fallback else { throw unsupported }
         var permissions = manifest["permissions"]
+        if composerMount != nil,var grants = permissions as? [String:Any],let raw = grants.removeValue(forKey:"draftRead") {
+            guard let flag = Self.flag(raw) else { throw unsupported }
+            draftRead = flag
+            permissions = grants
+        } else { draftRead = false }
         var lifecycle = Set<String>()
         var onlyLifecycle = false
         if var grants = permissions as? [String:Any],let events = grants["events"] as? [String] {
@@ -348,9 +378,20 @@ struct BpxLocalTrack:Identifiable,Sendable {
             localStorage = value
             permissions = values
         }
+        if localStorage,composerMount != nil,controller == nil,track == nil,companion == nil,
+           entries.isEmpty,lifecycle.isEmpty {
+            throw Failure("评论输入脚本不支持读写本机存储。")
+        }
         storage = localStorage
         var domains = Set<String>()
         var copy = false,links = false,canReadComments = false,position = false
+        if composerMount != nil,entries.isEmpty,companion == nil,var grants = permissions as? [String:Any],
+           let fields = grants["videoContext"] as? [String] {
+            canReadComments = fields.contains("comments")
+            position = fields.contains("playbackPosition")
+            grants["videoContext"] = fields.filter { $0 != "comments" && ($0 != "playbackPosition" || controller != nil) }
+            permissions = grants
+        }
         if !entries.isEmpty || companion != nil,var grants = permissions as? [String:Any] {
             if let raw = grants.removeValue(forKey:"networkDomains") {
                 guard let names = raw as? [String] else { throw unsupported }
@@ -365,8 +406,8 @@ struct BpxLocalTrack:Identifiable,Sendable {
                 links = flag
             }
             if let fields = grants["videoContext"] as? [String] {
-                canReadComments = fields.contains("comments") && entries.contains { $0.target == .comment }
-                position = fields.contains("playbackPosition") && entries.contains { $0.target == .player }
+                canReadComments = fields.contains("comments") && (composerMount != nil || entries.contains { $0.target == .comment })
+                position = fields.contains("playbackPosition") && (composerMount != nil || entries.contains { $0.target == .player })
                 grants["videoContext"] = fields.filter {
                     if $0 == "comments" && canReadComments { return false }
                     if $0 == "playbackPosition" && position && controller == nil { return false }
@@ -408,13 +449,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
         self.protocolVersion = level
         summary = manifest["description"] as? String ?? ""
         license = manifest["license"] as? String ?? ""
-        form = try BpxForm(manifest["settings"])
+        form = settingsForm
         digest = SHA256.hash(data:Data(source.utf8)).map { String(format:"%02x",$0) }.joined()
     }
     func context(_ input:[String:Any]) throws -> [String:Any] {
         // Legacy single-mount previews have no ambiguity. A dual-mount caller
         // must select an endpoint explicitly.
-        guard actions.isEmpty,panel == nil,trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
+        guard actions.isEmpty,panel == nil,composer == nil,trackEntry == nil || subscription == nil else { throw Failure("请选择扩展挂载点。") }
         return try context(input,for:trackEntry != nil ? .track : .control)
     }
     func context(_ input:[String:Any],for mount:Mount) throws -> [String:Any] {

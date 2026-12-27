@@ -42,9 +42,87 @@ struct CommentAnchor:Hashable {
 struct LocatedReplies {
     let root:Remark?
     let highlighted:Remark?
+    var first:MobileCommentPolicy.ThreadStart? = nil
 }
 
 extension Service {
+    private func replyIdentity(_ anchor:CommentAnchor,read:MobileCommentPolicy.Read) async throws -> (entry:Remark,root:Int) {
+        try requireCommentRead(read)
+        do {
+            let response = try await scopedRequest(.getReplyDetail,anchor.fields(anchor.requested),scope:read.scope)
+            try requireCommentRead(read)
+            return try anchor.verify(response,id:anchor.requested)
+        } catch {
+            try requireCommentRead(read)
+            throw error
+        }
+    }
+    // CommentThreadLocation.readLocatedSubReplyPage. Resolve a routed
+    // reply once. Never pass its rpid to the ranked DetailList as a seek.
+    func locateVideo(_ anchor:CommentAnchor,scope:HistoryScope,privacy:Bool,local:Remark?) async throws -> LocatedReplies {
+        let subject = anchor.subject
+        let requested = anchor.requested
+        let sort = VideoCommentPolicy.defaultSort(thread:true)
+        let start = try MobileCommentPolicy.Read(subject:subject,root:String(requested),sort:sort,scope:scope,
+                                                  version:playbackRevision,privacy:privacy)
+        try requireCommentRead(start)
+        var resolved = requested
+        var child:Remark?
+        var first:Wire?
+        if let local,anchor.target > 0,anchor.root > 0,anchor.root != requested,
+           local.id == String(requested),local.threadRoot == String(anchor.root) {
+            // A confirmed send may not yet be readable by getReplyDetail.
+            resolved = anchor.root
+            child = local
+        } else if anchor.target > 0 {
+            let reply = try await replyIdentity(anchor,read:start)
+            resolved = reply.root
+            if resolved != requested { child = reply.entry }
+        } else {
+            // Some message links supply a child as the sole root hint. A
+            // normal root costs one DetailList call. An ambiguous result
+            // needs the original identity, never the reply's parent id.
+            var probe:Wire?
+            var unavailable:Failure?
+            do { probe = try await readCommentRPC(start,offset:nil,locating:true) }
+            catch let failure as Failure where failure.code == 12006 { unavailable = failure }
+            try requireCommentRead(start)
+            if let probe,!probe["resolve_requested_reply"].yes {
+                let reply = try anchor.verify(probe,id:requested)
+                resolved = reply.root
+                if resolved == requested { first = probe }
+                else { child = reply.entry }
+            } else {
+                let reply = try await replyIdentity(anchor,read:start)
+                resolved = reply.root
+                if resolved == requested {
+                    if let unavailable { throw unavailable }
+                    throw Failure("回复与楼层不匹配")
+                }
+                child = reply.entry
+            }
+        }
+        let read = try MobileCommentPolicy.Read(subject:subject,root:String(resolved),sort:sort,scope:scope,
+                                                 version:start.version,privacy:privacy)
+        try requireCommentRead(read)
+        let data:Wire
+        if let first { data = first }
+        else {
+            do { data = try await readCommentRPC(read,offset:nil) }
+            catch let failure as Failure where local == nil && child != nil &&
+                CommentReplyPolicy.shouldRecover(code:failure.code,offsetPresent:false,oid:read.oid,
+                    type:subject.type,root:resolved,target:requested) {
+                try requireCommentRead(read)
+                return LocatedReplies(root:nil,highlighted:child)
+            }
+        }
+        let floor = try anchor.verify(data,id:resolved)
+        guard floor.root == resolved else { throw Failure("回复与楼层不匹配") }
+        let parsed = try MobileCommentPolicy.Page(data,read:read,first:true)
+        let batch = try await sortedCommentBatch(parsed,data:data,read:read,previous:nil,locations:true)
+        try requireCommentRead(read)
+        return LocatedReplies(root:floor.entry,highlighted:child,first:.init(read:read,batch:batch))
+    }
     func locate(_ anchor:CommentAnchor,user:Int?) async throws -> LocatedReplies {
         func fetch(_ id:Int) async throws -> (entry:Remark,root:Int) {
             try Task.checkCancellation()

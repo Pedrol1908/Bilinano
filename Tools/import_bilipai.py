@@ -492,6 +492,9 @@ ports["CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettin
 ports["PlayerCastContinuationPolicy.swift PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerDLNAController.swift PlayerDLNAPanel.swift Transport.swift"] = "SsdpCastClient DlnaCastPlugin CastPluginApi VideoPlayerOverlay"
 ports["PlayerRouteAudioPolicy.swift Recovery.swift Transport.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager"
 ports["SleepTimerPolicy.swift PlaybackUI.swift Transport.swift"] = "SleepTimerFadePolicy PlayerSleepTimerPolicy PlayerSleepTimerSettings SleepTimerWindDownComponents MiniPlayerManager PlayerBackgroundPlaybackSession"
+ports["CommentAnchor.swift LocatedDiscussion.swift Discussion.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Social.swift MobileCommentPolicy.swift CommentListRPCPolicy.swift Network.swift"] = "CommentThreadLocation CommentRepository CommentGrpcRepository SentCommentReplyStore VideoCommentViewModel SubReplyThreadRows SubReplyDetailComponents"
+ports["BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift"] = "BpxComposerPolicy BpxPolicy BpxModels BpxSandboxRuntime CommentInputDialog BpxComposerPanelContent BpxInstallAuditSheet BpxVideoDetailSlots FormatUtils"
+ports["Discussion.swift LandscapeCommentsPolicy.swift CommentLayoutPolicy.swift"] = "VideoCommentScrollPositionEffects VideoDetailScreenStateHolder VideoCommentSheetHost CommentScrollMemory"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -499,6 +502,9 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift LandscapeCommentsPolicy.swift CommentLayoutPolicy.swift": ["VideoCommentLayoutSwitchUiTest", "CommentScrollMemoryTest"],
+    "BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift": ["BpxComposerPolicyTest"],
+    "CommentAnchor.swift LocatedDiscussion.swift Discussion.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Social.swift MobileCommentPolicy.swift CommentListRPCPolicy.swift Network.swift": ["CommentThreadLocationTest", "CommentTargetRecoveryTest", "SubReplyThreadRowsTest"],
     "SleepTimerPolicy.swift PlaybackUI.swift Transport.swift": ["SleepTimerFadePolicyTest", "PlayerSleepTimerPolicyTest"],
     "PlayerRouteAudioPolicy.swift Recovery.swift Transport.swift": ["BluetoothAudioExperiencePolicyTest"],
     "PlayerCastContinuationPolicy.swift PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerDLNAController.swift PlayerDLNAPanel.swift Transport.swift": ["SsdpCastClientTest", "VideoPlayerOverlayCastPolicyTest", "DlnaCastRoutePolicyTest"],
@@ -768,6 +774,7 @@ mapping["BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentAction
 comment_preferences = "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferences.kt"
 original(comment_preferences)
 mapping["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift"].append(comment_preferences)
+mapping["BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift"].append("plugins/bpx-cookbook/comment-formatter.bpx.js")
 import import_anime4k
 if import_anime4k.PIN != SHA:
     raise ValueError("Update the Anime4K generator pin for this upstream revision")

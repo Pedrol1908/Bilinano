@@ -19,12 +19,14 @@ struct BpxCommentFormatter:View {
     let scope:HistoryScope
     let parent:String
     let reply:Bool
+    let replyToName:String
     let current:()->Bool
 
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @AppStorage(BpxCommentFormatterPolicy.key) private var enabled = false
     @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
     @State private var history = Policy.History()
     @State private var panel:Visit?
     @State private var restore:Policy.Draft?
@@ -36,13 +38,25 @@ struct BpxCommentFormatter:View {
         let reply:Bool
         let draft:Policy.Draft
         let undo:Policy.Draft?
+        let source:BpxComposerPage?
+        let tools:BpxComposerCatalog?
     }
 
+    private var page:BpxComposerPage? {
+        BpxComposerPage(library:library,scope:scope,parent:parent,replyTo:replyToName)
+    }
+    private var installed:Bool {
+        !privateMode && page != nil && revision == BpxLocalTrackStore.revision &&
+            BpxLocalTrackStore.enabled.contains { $0.composer != nil }
+    }
     private var allowed:Bool {
-        enabled && !privateMode && !library.privacy.locked && !library.showLogin &&
+        (enabled || installed) && !privateMode && !library.privacy.locked && !library.showLogin &&
             scope.primary > 0 && scope.accepts(library.historyScope,loggedIn:library.account?.id) && current()
     }
-    private func open() {
+    private func open(extensionPanel:Bool) {
+        guard (extensionPanel ? installed : enabled) else { return }
+        let tools = extensionPanel ? BpxComposerCatalog() : nil
+        guard !extensionPanel || tools != nil else { return }
         guard allowed,phase == .active,panel == nil else { return }
         guard text.utf16.count <= Policy.maxLength else {
             issue = "草稿超过 1000 字，请缩短后再排版。"
@@ -64,7 +78,8 @@ struct BpxCommentFormatter:View {
         }
         history.invalidateIfChanged(text)
         restore = focus.wrappedValue ? draft : nil
-        panel = Visit(scope:scope,parent:parent,reply:reply,draft:draft,undo:history.undoTarget(text))
+        panel = Visit(scope:scope,parent:parent,reply:reply,draft:draft,undo:history.undoTarget(text),
+                      source:page,tools:tools)
         focus.wrappedValue = false
     }
     private func invalidate() {
@@ -74,9 +89,34 @@ struct BpxCommentFormatter:View {
         panel = nil
     }
     private func apply(_ visit:Visit,_ action:Policy.Action,_ approved:Policy.Draft) {
-        guard panel?.id == visit.id,phase == .active,allowed,visit.scope == scope,
+        guard enabled,visit.tools == nil,panel?.id == visit.id,phase == .active,allowed,visit.scope == scope,
               visit.parent == parent,visit.reply == reply,
               history.apply(action,original:visit.draft,approved:approved,current:text) else {
+            if panel?.id == visit.id { invalidate() }
+            return
+        }
+        restore = approved
+        panel = nil
+        selection = nil
+        text = approved.text
+    }
+    private func owns(_ visit:Visit) -> Bool {
+        guard let tools = visit.tools,panel?.id == visit.id,phase == .active,allowed,
+              visit.scope == scope,visit.parent == parent,visit.reply == reply,
+              let source = visit.source,source == page,visit.draft.matches(text),
+              tools.revision == BpxLocalTrackStore.revision else { return false }
+        // The text field can clear its selection on resigning focus. If a
+        // selection remains, it must still point at the reviewed range.
+        if let selection {
+            guard case .selection(let range) = selection.indices,
+                  (range.lowerBound == text.endIndex || text.indices.contains(range.lowerBound)),
+                  (range.upperBound == text.endIndex || text.indices.contains(range.upperBound)),
+                  NSRange(range,in:text) == visit.draft.selection else { return false }
+        }
+        return true
+    }
+    private func applyExtension(_ visit:Visit,_ approved:Policy.Draft,undo:Bool) {
+        guard owns(visit),history.applyApproved(original:visit.draft,approved:approved,current:text,undo:undo) else {
             if panel?.id == visit.id { invalidate() }
             return
         }
@@ -95,24 +135,45 @@ struct BpxCommentFormatter:View {
 
     var body:some View {
         Group {
-            if enabled {
-                Button(action:open) {
+            if enabled && installed {
+                Menu {
+                    Button("内置智能排版") { open(extensionPanel:false) }
+                    Button("评论输入扩展") { open(extensionPanel:true) }
+                } label: {
+                    Image(systemName:"textformat").frame(width:36,height:40)
+                }
+                .accessibilityLabel("评论排版与扩展")
+                .accessibilityIdentifier(reply ? "reply-formatter" : "comment-formatter")
+                .disabled(!allowed || panel != nil)
+            } else if enabled || installed {
+                Button { open(extensionPanel:!enabled) } label: {
                     Image(systemName:"textformat").frame(width:36,height:40)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("评论智能排版")
+                .accessibilityLabel(enabled ? "评论智能排版" : "评论输入扩展")
                 .accessibilityIdentifier(reply ? "reply-formatter" : "comment-formatter")
                 .disabled(!allowed || panel != nil)
             }
         }
         .sheet(item:$panel,onDismiss:refocus) { visit in
-            BpxCommentFormatterPanel(original:visit.draft,undo:visit.undo,
-                commit:{ action,approved in apply(visit,action,approved) }).id(visit.id)
+            if let tools = visit.tools,let source = visit.source {
+                BpxComposerPanel(catalog:tools,page:source,original:visit.draft,undo:visit.undo,
+                    current:{ owns(visit) },commit:{ approved,undo in applyExtension(visit,approved,undo:undo) })
+                    .id(visit.id)
+            } else {
+                BpxCommentFormatterPanel(original:visit.draft,undo:visit.undo,
+                    commit:{ action,approved in apply(visit,action,approved) }).id(visit.id)
+            }
         }
         .problem($issue)
         .onChange(of:scope) { invalidate() }
         .onChange(of:parent) { invalidate() }
         .onChange(of:reply) { invalidate() }
+        .onChange(of:replyToName) { invalidate() }
+        .onChange(of:revision) { invalidate() }
+        .onChange(of:enabled) { invalidate() }
+        .onChange(of:page) { invalidate() }
+        .onChange(of:phase) { if phase == .background { invalidate() } }
         .onChange(of:allowed) { if !allowed { invalidate() } }
         .onChange(of:text) {
             history.invalidateIfChanged(text)

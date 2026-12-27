@@ -60,6 +60,7 @@ struct PictureStrip: View {
     @discardableResult
     func fetch(_ page:CursorPage<Remark>,reset:Bool,subject:Subject,root:String?,sort:Int,
                scope:HistoryScope,expectedCount:Int,knownChildren:Int,current:() -> Bool,
+               threadStart:MobileCommentPolicy.ThreadStart? = nil,
                merge:([Remark],Bool) -> [Remark],
                accept:(VideoCommentBatch,Bool,Bool) -> Void) async -> Bool? {
         guard !Task.isCancelled,current(),!page.busy else { return nil }
@@ -92,9 +93,16 @@ struct PictureStrip: View {
             while valid() {
                 let data:VideoCommentBatch
                 do {
-                    data = try await Service.shared.commentPage(subject,root:root,sort:sort,cursor:cursor,
-                        knownChildren:root == nil ? 0 : max(knownChildren,total ?? 0),loaded:existing.count,
-                        expectedCount:root == nil ? expectedCount : 0,scope:subject.type == 1 ? scope : nil)
+                    if let threadStart,restart,requests == 0,cursor.isEmpty,
+                       threadStart.matches(subject:subject,root:root,scope:scope,sort:sort,
+                                           privacy:UserDefaults.standard.bool(forKey:"privateMode")) {
+                        try await Service.shared.requireCommentRead(threadStart.read)
+                        data = threadStart.batch
+                    } else {
+                        data = try await Service.shared.commentPage(subject,root:root,sort:sort,cursor:cursor,
+                            knownChildren:root == nil ? 0 : max(knownChildren,total ?? 0),loaded:existing.count,
+                            expectedCount:root == nil ? expectedCount : 0,scope:subject.type == 1 ? scope : nil)
+                    }
                 } catch {
                     guard valid() else { throw CancellationError() }
                     if let error = error as? Failure,let reason = VideoCommentPolicy.readBlock(error.code) {
@@ -328,6 +336,7 @@ struct DiscussionPosition:ViewModifier {
     var related:RelatedScrollTarget? = nil
     var pane:InlinePlayerPane? = nil
     var wide = false
+    private var commentHost:PlaybackCommentPositions.Host { .init(wide:wide,hasPane:pane != nil) }
     var reading:DetailReadingHost? = nil
     var holdInline = false
     var allowRefresh = false
@@ -359,7 +368,7 @@ struct DiscussionPosition:ViewModifier {
            pane != nil || (session != nil && section == 1) {
             Button {
                 guard owns(owner),mounted == destination,
-                      memory?.positions.session(wide:wide) === session else { return }
+                      memory?.positions.session(commentHost) === session else { return }
                 // Retire late restoration and drag completions. Keep the
                 // current inline player height, independent of the list.
                 lease.touch(owner)
@@ -385,10 +394,6 @@ struct DiscussionPosition:ViewModifier {
             .accessibilityIdentifier(section == 1 ? "video-comment-back-top" : "video-intro-back-top")
             .padding(.trailing,20).padding(.bottom,12)
         }
-    }
-    private struct ScrollSample:Equatable {
-        let signed,width:Int
-        var y:Int { max(0,signed) }
     }
     private struct RefreshRequest:Identifiable {
         let id = UUID()
@@ -421,7 +426,7 @@ struct DiscussionPosition:ViewModifier {
         guard let request,let memory,let session = previousSession else { return }
         func current() -> Bool {
             refreshEnabled && refreshing?.id == request.id && owns(request.lease) &&
-                mounted == request.destination && memory.positions.session(wide:wide) === session
+                mounted == request.destination && memory.positions.session(commentHost) === session
         }
         guard current(),!Task.isCancelled else { return }
         let outcome = await memory.refreshInline(stillCurrent:current)
@@ -476,6 +481,7 @@ struct DiscussionPosition:ViewModifier {
     }
     private struct Destination:Equatable {
         let session:ObjectIdentifier?
+        let commentHost:PlaybackCommentPositions.Host?
         let section:Int
         let key:String
         let readingScope:DetailReadingScope?
@@ -487,10 +493,9 @@ struct DiscussionPosition:ViewModifier {
     private func store(_ y:Double,session:CommentScrollMemory.Session?) {
         readingMount.remember(y,host:reading,id:attached)
         pane?.motion.remember(y,section:section,owner:attached)
-        if let memory,let session,memory.positions.session(wide:wide) === session,
+        if let memory,let session,memory.positions.session(commentHost) === session,
            session.layout.save(y,owner:commentOwner) {
-            memory.positions.save(session,wide:wide,offset:y)
-            session.index = session.layout.anchor?.index ?? 0
+            memory.positions.record(session,host:commentHost,owner:commentOwner,offset:y)
         }
         updateBack(y,session:session)
     }
@@ -530,7 +535,8 @@ struct DiscussionPosition:ViewModifier {
         let travel = pane?.travel ?? 0
         // Rebind layout and the retained comment cursor before measuring the list.
         await Task.yield()
-        guard !Task.isCancelled,owns(id),memory?.positions.session(wide:wide) === session else { return }
+        guard !Task.isCancelled,owns(id),memory?.positions.session(commentHost) === session,
+              session == nil || destination.panelWidth == panelWidth else { return }
         mounted = destination
         lease.mounted(id)
         updateBack(offset,session:session)
@@ -542,8 +548,9 @@ struct DiscussionPosition:ViewModifier {
         } else { position.scrollTo(edge:.top) }
     }
     func body(content:Content) -> some View {
-        let session = memory?.positions.session(wide:wide)
-        let destination = Destination(session:session.map { ObjectIdentifier($0) },section:section,
+        let session = memory?.positions.session(commentHost)
+        let destination = Destination(session:session.map { ObjectIdentifier($0) },
+            commentHost:session == nil ? nil : commentHost,section:section,
             key:mediaKey,readingScope:reading?.content.scope,textSize:textSize,
             layout:pane?.layout,restore:pane?.motion.restoreRevision,
             panelWidth:panelWidth)
@@ -556,7 +563,8 @@ struct DiscussionPosition:ViewModifier {
                 guard let session,let activeCommentOwner,value.owner == activeCommentOwner else { return }
                 Task { @MainActor in
                     guard let memory,owns(activeLease),activeCommentOwner == commentOwner,
-                          memory.positions.session(wide:wide) === session else { return }
+                          mounted == destination,destination.panelWidth == panelWidth,
+                          memory.positions.session(commentHost) === session else { return }
                     // A reply can be removed before this queued geometry reaches the main actor.
                     // Check the current page once, then evaluate the measured rows in constant time.
                     let selected = Set(memory.selected.items.map(\.id))
@@ -567,7 +575,11 @@ struct DiscussionPosition:ViewModifier {
                     switch target {
                     case .none: break
                     case .reveal(let id): position.scrollTo(id:id,anchor:.top)
-                    case .align(let y): position.scrollTo(y:CGFloat(y + (pane?.travel ?? 0)))
+                    case .align(let y):
+                        guard memory.positions.record(session,host:commentHost,owner:activeCommentOwner,offset:y) else { return }
+                        pane?.motion.remember(y,section:section,owner:activeLease)
+                        updateBack(y,session:session)
+                        position.scrollTo(y:CGFloat(y + (pane?.travel ?? 0)))
                     }
                 }
             }
@@ -620,6 +632,12 @@ struct DiscussionPosition:ViewModifier {
                 guard owns(activeLease),!holdInline else { return }
                 let geo = context.geometry
                 let offset = Double(geo.contentOffset.y+geo.contentInsets.top)
+                guard offset.isFinite else { return }
+                if session != nil {
+                    guard destination.panelWidth == panelWidth,
+                          let sample = CommentLayoutPolicy.Sample(signed:offset,width:Double(geo.containerSize.width)),
+                          panelWidth == 0 || sample.width == panelWidth else { return }
+                }
                 refreshPhase(phase,offset:offset,lease:activeLease,destination:destination)
                 let y = max(0,offset)
                 if phase == .tracking || phase == .interacting {
@@ -648,11 +666,22 @@ struct DiscussionPosition:ViewModifier {
                     }
                 }
             }
-            .onScrollGeometryChange(for:ScrollSample.self) { geometry in
-                ScrollSample(signed:Int((geometry.contentOffset.y + geometry.contentInsets.top).rounded()),
-                             width:Int(geometry.containerSize.width.rounded()))
+            .onScrollGeometryChange(for:CommentLayoutPolicy.Sample?.self) { geometry in
+                CommentLayoutPolicy.Sample(signed:Double(geometry.contentOffset.y + geometry.contentInsets.top),
+                                           width:Double(geometry.containerSize.width))
             } action: { _,sample in
-                if pane == nil,session != nil,panelWidth != sample.width { panelWidth = sample.width }
+                guard let sample else { return }
+                if let session {
+                    guard destination.panelWidth == panelWidth,memory?.positions.session(commentHost) === session,
+                          activeLease == nil || owns(activeLease) else { return }
+                    // A stacked tablet can change column width without a
+                    // window resize. Rebind the owner before accepting any
+                    // offset measured against the replacement column.
+                    if panelWidth != sample.width {
+                        panelWidth = sample.width
+                        return
+                    }
+                }
                 let y = sample.y
                 guard !holdInline,owns(activeLease),mounted == destination else { return }
                 if refreshEnabled,scrolling == destination {
@@ -703,6 +732,8 @@ struct Discussion: View {
     var root: Remark? = nil
     var highlighted: Remark? = nil
     var replyViewport:ReplyThreadViewport? = nil
+    var threadStart:MobileCommentPolicy.ThreadStart? = nil
+    @State private var usedThreadStart = false
     @State private var removedHighlight = false
     @State private var location = VideoCommentPolicy.Entry()
     @State private var flash:VideoCommentPolicy.Entry.Key?
@@ -798,7 +829,9 @@ struct Discussion: View {
     @State private var focusToken:UUID?
     @State private var focusBlur = false
     @State private var styleFeedback:UInt = 0
-    private var canStyleReplies:Bool { floor != nil && highlighted == nil && dialogVisit == nil }
+    private var canStyleReplies:Bool {
+        dialogVisit == nil && root != nil && subject.type == 1 && (floor != nil || replyViewport != nil)
+    }
     private var threading:Bool { canStyleReplies && (departingStyle ?? threadedPreference) }
     private var reduceStyle:Bool { reduceReplies || steadyReplies }
     private func finishStyle() {
@@ -862,13 +895,14 @@ struct Discussion: View {
         .accessibilityIdentifier("subreply_detail_style_toggle")
         .sensoryFeedback(.selection,trigger:styleFeedback)
     }
-    private func nestedReply(_ node:ReplyThreadPolicy.Row,index:Int,shown:[Remark],filter:LocalCommentFilter) -> some View {
+    private func nestedReply(_ node:ReplyThreadPolicy.Row,index:Int,shown:[Remark],filter:LocalCommentFilter,
+                             expanded:Set<String>) -> some View {
         let item = shown[node.source]
         let parent = node.parent.map { shown[$0].name }
         let annotation = parent.flatMap { name in
             node.depth > indentLimit && !ReplyThreadPolicy.alreadyMentions(item.text,name:name) ? name : nil
         }
-        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:foldedBranches.contains(node.id),toggle:{
+        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:foldedBranches.contains(node.id) && !expanded.contains(node.id),toggle:{
             if !foldedBranches.insert(node.id).inserted { foldedBranches.remove(node.id) }
         }) {
             measuredComment(item,index:index,filter:filter,replyTo:annotation,tree:node.depth > 0)
@@ -1129,11 +1163,12 @@ struct Discussion: View {
         let key:VideoCommentPolicy.Entry.Key
         let cursor:ObjectIdentifier
         let visible:Bool
+        let expanded:Set<String>
     }
-    private func arrival(_ shown:[Remark],classified:Bool) -> Arrival? {
-        guard location.state == .ready,classified,let key = entryKey,location.matches(key,sort:sort),
-              !page.busy,page.started,page.error == nil else { return nil }
-        return Arrival(key:key,cursor:ObjectIdentifier(page),visible:shown.contains { $0.id == key.id })
+    private func arrival(_ display:ReplyThreadPolicy.Display,key:VideoCommentPolicy.Entry.Key?) -> Arrival? {
+        guard let key,location.matches(key,sort:sort),!page.busy,page.started,page.error == nil else { return nil }
+        return Arrival(key:key,cursor:ObjectIdentifier(page),visible:display.rows.contains { $0.id == key.id },
+                       expanded:display.expanded)
     }
     private func reveal(_ arrival:Arrival?) async {
         guard let arrival,let replyViewport else { return }
@@ -1144,6 +1179,7 @@ struct Discussion: View {
               canAct,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
               replyViewport.motion.wrappedValue == 0,!page.busy,
               location.consume(arrival.key,sort:sort,visible:arrival.visible) else { return }
+        foldedBranches.subtract(arrival.expanded)
         replyViewport.reader.scrollTo(arrival.key.id,anchor:.center)
         flash = arrival.key
     }
@@ -1360,10 +1396,14 @@ struct Discussion: View {
         let hidden = combined.count - visible.count
         let retained = retainedTarget
         let shown = visible.filter { $0.id != retained?.id && (!rep || enhancedIDs != ids || expanded || !hiddenIDs.contains($0.id)) }
-        let destination = arrival(shown,classified:detection == nil || projected?.input == detection)
-        let branches = canStyleReplies ? ReplyThreadPolicy.build(
+        let classified = detection == nil || projected?.input == detection
+        let pending = location.state == .ready && classified ? entryKey : nil
+        let allBranches = canStyleReplies ? ReplyThreadPolicy.build(
             shown.map { .init(id:$0.id,parent:$0.threadParent) },root:root?.id ?? "",
-            threaded:threading,collapsed:foldedBranches) : []
+            threaded:threading,collapsed:[]) : []
+        let display = ReplyThreadPolicy.display(allBranches,collapsed:threading ? foldedBranches : [],target:pending?.id)
+        let branches = display.rows
+        let destination = arrival(display,key:pending)
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root,dialogVisit == nil {
                 Group {
@@ -1443,7 +1483,7 @@ struct Discussion: View {
             }
             if canStyleReplies {
                 ForEach(Array(branches.enumerated()),id:\.element.id) { index,node in
-                    nestedReply(node,index:index,shown:shown,filter:filter).id(node.id)
+                    nestedReply(node,index:index,shown:shown,filter:filter,expanded:display.expanded).id(node.id)
                 }
             } else {
                 ForEach(Array(shown.enumerated()),id:\.element.id) { index,item in
@@ -1515,7 +1555,9 @@ struct Discussion: View {
             } else {
                 standalone = CursorPage()
                 let cursor = standalone
-                await readPage(true)
+                let first = usedThreadStart ? nil : threadStart
+                usedThreadStart = true
+                await readPage(true,first:first)
                 if let entry { await locate(entry,cursor:cursor) }
             }
         }
@@ -1657,7 +1699,8 @@ struct Discussion: View {
                     if videoActions {
                         CommentMentionField(text:$replyDraft,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
-                            current:{ canAct && target?.id == item.id && !working && !picture },inputHint:childHint)
+                            current:{ canAct && target?.id == item.id && !working && !picture },
+                            replyToName:item.name,inputHint:childHint)
                     } else {
                         TextField("写下回复",text:$replyDraft,axis:.vertical)
                             .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
@@ -1708,6 +1751,7 @@ struct Discussion: View {
                     CommentMentionField(text:Binding(get:{ draft },set:{ draft = $0 }),focus:$editing,
                         reply:false,enabled:!working,scope:library.historyScope,parent:subject.id+"/"+(root?.id ?? "0"),
                         current:{ canAct && target == nil && !working && !picture && openedThread == nil },
+                        replyToName:root?.name ?? "",
                         inputHint:root == nil ? (pageHeader?.mainHint ?? "") : childHint.or("写下回复"))
                 } else {
                     TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
@@ -1898,7 +1942,7 @@ struct Discussion: View {
         stopLocating()
         await readPage(reset)
     }
-    private func readPage(_ reset:Bool) async {
+    private func readPage(_ reset:Bool,first:MobileCommentPolicy.ThreadStart? = nil) async {
         if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }
         let key = listKey
         let cursor = page
@@ -1913,6 +1957,7 @@ struct Discussion: View {
             let started = confirmed.revision
             await localPaging.fetch(cursor,reset:reset,subject:key.subject,root:key.root,sort:key.sort,
                 scope:key.scope,expectedCount:0,knownChildren:children,current:active,
+                threadStart:first,
                 merge:{ rows,restart in
                     if let root = key.root { return confirmed.replies(rows,root:root,includeSends:false) }
                     return confirmed.main(rows,includeSends:restart,started:started)

@@ -51,8 +51,15 @@ struct BpxUpdatePolicy:Sendable {
     private static func permissions(_ script:BpxLocalTrack) -> Set<String> {
         var grants = Set<String>()
         if script.metadata { grants.insert("读取公开视频信息") }
-        if script.comments { grants.insert("读取所选评论") }
-        if script.playbackPosition { grants.insert("菜单读取播放进度") }
+        if script.draftRead { grants.insert("主动操作时读取评论草稿、选区和回复对象") }
+        if script.comments {
+            if script.actions.contains(where:{ $0.target == .comment }) { grants.insert("读取所选评论") }
+            if script.composer != nil && !script.draftRead { grants.insert("读取回复对象昵称") }
+        }
+        if script.playbackPosition {
+            if script.actions.contains(where:{ $0.target == .player }) { grants.insert("菜单读取播放进度") }
+            if script.composer != nil { grants.insert("评论按键读取播放进度") }
+        }
         if script.panel?.subtitles == true { grants.insert("读取公开视频字幕") }
         if script.clipboardWrite { grants.insert("请求复制文本") }
         if script.openExternalLink { grants.insert("请求打开外部链接") }
@@ -73,6 +80,7 @@ struct BpxUpdatePolicy:Sendable {
         if script.trackEntry != nil { names.insert("播放轨道") }
         if script.controlEntry != nil { names.insert("播放控制与事件") }
         if script.panel != nil { names.insert("视频详情面板") }
+        if script.composer != nil { names.insert("评论输入扩展") }
         for action in script.actions { names.insert("菜单 · " + action.target.title) }
         return names
     }

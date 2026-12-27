@@ -157,10 +157,12 @@ import WebKit
     static func offlinePlayerTrack(_ script:BpxLocalTrack,mount:BpxLocalTrack.Mount,
                                    input:[String:Any],budget:Double,
                                    callback:BpxCallbackPolicy.Ticket? = nil,menu:BpxMenuInvocation? = nil,
+                                   composer:BpxComposerPolicy.Invocation? = nil,
                                    event:(name:String,sequence:Int)? = nil,
                                    owner:@MainActor () -> HistoryScope?) async throws -> Wire {
         guard (event != nil) == (mount == .lifecycle),
-              let entry = script.handler(mount,action:menu?.action),(menu != nil) == (mount == .action),
+              (composer != nil) == (mount == .composer),
+              let entry = script.handler(mount,action:menu?.action,invocation:composer),(menu != nil) == (mount == .action),
               callback == nil || mount == .detail || mount == .action else { throw CancellationError() }
         guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
@@ -169,7 +171,9 @@ import WebKit
             $0.enabled && $0.script.id == script.id && $0.script.digest == script.digest
         }) else { throw CancellationError() }
         let session:BpxStorage.Session?
-        if script.storage {
+        // Composer workers never receive a persistent store, even if another
+        // mount on the same package has been granted that permission.
+        if script.storage,composer == nil {
             session = try BpxStorage.open(scope:initial,installation:row.installation,script:script,
                                           revision:revision,permitted:true)
         } else { session = nil }
@@ -177,6 +181,7 @@ import WebKit
         runner.offlineLimit = min(mount.timeout,budget)
         let context:[String:Any]
         if let event { context = try script.event(name:event.name,sequence:event.sequence) }
+        else if let composer { context = try composer.fields(for:script) }
         else if let menu { context = try menu.context(script) }
         else { context = try script.context(input,for:mount) }
         let settings:[String:Any] = event == nil ? (try BpxLocalTrackStore.options(for:script)) : [:]
@@ -217,6 +222,8 @@ import WebKit
         guard let payload = result.valueMap else { throw Failure("扩展未返回有效内容。") }
         switch mount {
         case .lifecycle:break
+        case .composer:
+            guard composer != nil,session == nil else { throw CancellationError() }
         case .track:
             guard ["markers","subtitles","danmaku"].allSatisfy({ payload[$0] == nil || payload[$0] is [Any] })
             else { throw Failure("播放器轨道返回格式错误") }

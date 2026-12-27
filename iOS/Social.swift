@@ -172,6 +172,11 @@ struct CommentWritePolicy {
         self.subject == subject && self.scope == scope
     }
     func deleted(_ id:String) -> Bool { removed.contains(id) }
+    func sentTarget(_ id:String,root:String) -> Remark? {
+        guard !deleted(id),!deleted(root),
+              let row = threads[root]?.sent.first(where:{ $0.id == id && $0.threadRoot == root }) else { return nil }
+        return reaction(row)
+    }
     // nil means a duplicate deletion or a result for an already deleted
     // target. An acknowledged row may still need storing for another sort.
     mutating func record(_ change:Change,under parent:Remark?) -> Int? {
@@ -410,6 +415,15 @@ extension Service {
         try requireCommentRead(read)
         return plan.data
     }
+    func sortedCommentBatch(_ page:MobileCommentPolicy.Page,data:Wire,read:MobileCommentPolicy.Read,previous:MobileCommentPolicy.Position?,
+                            locations:Bool) async throws -> VideoCommentBatch {
+        try requireCommentRead(read)
+        let original = try page.batch(data,read:read,route:.grpc,previous:previous)
+        guard locations,!original.items.isEmpty else { return original }
+        let enriched = try await supplementComments(data,read:read)
+        let updated = try MobileCommentPolicy.Page(enriched,read:read,first:previous == nil)
+        return try updated.batch(enriched,read:read,route:.grpc,previous:previous)
+    }
     private func readVideoPage(_ read:MobileCommentPolicy.Read,previous:MobileCommentPolicy.Position?,
                                locations:Bool) async throws -> VideoCommentBatch {
         try requireCommentRead(read)
@@ -427,11 +441,7 @@ extension Service {
                 let data = try await readCommentRPC(read,offset:previous?.offset)
                 let page = try MobileCommentPolicy.Page(data,read:read,first:previous == nil)
                 if !fallback || !page.needsFallback(sort:read.sort) {
-                    let original = try page.batch(data,read:read,route:.grpc,previous:previous)
-                    guard locations,!original.items.isEmpty else { return original }
-                    let enriched = try await supplementComments(data,read:read)
-                    let updated = try MobileCommentPolicy.Page(enriched,read:read,first:previous == nil)
-                    return try updated.batch(enriched,read:read,route:.grpc,previous:previous)
+                    return try await sortedCommentBatch(page,data:data,read:read,previous:previous,locations:locations)
                 }
             } catch {
                 guard fallback,MobileCommentPolicy.canFallback(error) else { throw error }

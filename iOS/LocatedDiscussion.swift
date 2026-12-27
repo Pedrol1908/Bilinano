@@ -3,7 +3,13 @@ import SwiftUI
 
 struct LocatedDiscussion:View {
     let anchor:CommentAnchor
+    var parentComments:VideoCommentPage? = nil
+    var duration = 0
+    var creator = 0
+    var filter:LocalCommentFilter? = nil
+    var seek:((Double) -> Void)? = nil
     @AppStorage(LocalCommentRules.storage) private var rules = Data()
+    @AppStorage("privateMode") private var privacy = false
     @Environment(Library.self) private var library
     @State private var result:LocatedReplies?
     @State private var error:String?
@@ -12,16 +18,31 @@ struct LocatedDiscussion:View {
         let scope:HistoryScope
         let anchor:CommentAnchor
         let attempt:Int
+        let privacy,active:Bool
     }
     @State private var loaded:Request?
-    private var request:Request { Request(scope:library.historyScope,anchor:anchor,attempt:attempt) }
+    private var request:Request {
+        let allowed = parentComments.map {
+            $0.session == library.historyScope && $0.subject == anchor.subject && !privacy
+        } ?? true
+        return Request(scope:library.historyScope,anchor:anchor,attempt:attempt,privacy:privacy,
+                       active:allowed && !library.privacy.locked && !library.showLogin)
+    }
+    private func hidden(_ row:Remark?) -> Bool {
+        guard let row else { return false }
+        return parentComments?.confirmed.deleted(row.id) == true || filter?.blocks(row.content) == true
+    }
 
     var body:some View {
         Group {
             if let result,loaded == request {
-                if let root = result.root {
+                if hidden(result.root) || hidden(result.highlighted) {
+                    Label("这条评论已删除或被本机规则屏蔽",systemImage:"eye.slash")
+                } else if let root = result.root {
                     LocatedReplyScroll { viewport in
-                        Discussion(subject:anchor.subject,root:root,highlighted:result.highlighted,replyViewport:viewport)
+                        Discussion(subject:anchor.subject,root:root,highlighted:result.highlighted,replyViewport:viewport,
+                                   threadStart:result.first,seek:seek,duration:duration,commentCreator:creator,
+                                   parentComments:parentComments)
                     }.id(request)
                 } else if let single = result.highlighted {
                     ScrollView {
@@ -46,9 +67,19 @@ struct LocatedDiscussion:View {
         .task(id:request) {
             let expected = request
             let me = library.account?.id
+            guard loaded != expected else { return }
             loaded = nil; error = nil; result = nil
+            guard expected.active else { return }
             do {
-                let thread = try await Service.shared.locate(expected.anchor,user:me)
+                let thread:LocatedReplies
+                if expected.anchor.subject.type == 1 {
+                    let local = parentComments?.confirmed.sentTarget(String(expected.anchor.target),
+                                                                    root:String(expected.anchor.root))
+                    thread = try await Service.shared.locateVideo(expected.anchor,scope:expected.scope,
+                                                                 privacy:expected.privacy,local:local)
+                } else {
+                    thread = try await Service.shared.locate(expected.anchor,user:me)
+                }
                 try Task.checkCancellation()
                 if me == library.account?.id,expected == request { result = thread; loaded = expected }
             } catch {

@@ -99,6 +99,17 @@ enum MobileCommentPolicy {
             return ["oid":String(oid),"type":"1","ps":"20","pn":String(previous?.page ?? 1),"sort":String(sort)]
         }
     }
+    // A routed first page is valid for exactly the subject, sort and
+    // account that produced it. Continuations always use the server token.
+    struct ThreadStart {
+        let read:Read
+        let batch:VideoCommentBatch
+        func matches(subject:Subject,root:String?,scope:HistoryScope,sort:Int,privacy:Bool) -> Bool {
+            guard let floor = read.root else { return false }
+            return subject.type == 1 && subject.id == String(read.oid) && root == String(floor) &&
+                read.scope == scope && read.sort == sort && read.privacy == privacy
+        }
+    }
     struct Position:Equatable {
         let route:Route
         let page:Int

@@ -96,15 +96,32 @@ enum ReplyThreadPolicy {
         if rows.count < indices.count {
             for i in indices where !seen.contains(i) { walk(i,next:false) }
         }
-        if collapsed.isEmpty { return rows }
+        return display(rows,collapsed:collapsed,target:nil).rows
+    }
+    struct Display:Equatable {
+        let rows:[Row]
+        let expanded:Set<String>
+    }
+    // SubReplyThreadRows.collapsedBranchesHiding. A flattened tree stores
+    // every descendant in a contiguous span. Reveal only the enclosing
+    // spans, leaving siblings and the target's own children untouched.
+    static func display(_ rows:[Row],collapsed:Set<String>,target:String?) -> Display {
+        guard !collapsed.isEmpty else { return Display(rows:rows,expanded:[]) }
+        var expanded = Set<String>()
+        if let target,let position = rows.firstIndex(where:{ $0.id == target }) {
+            for i in 0..<position where collapsed.contains(rows[i].id) && rows[i].descendants >= position-i {
+                expanded.insert(rows[i].id)
+            }
+        }
+        let hidden = collapsed.subtracting(expanded)
         var visible:[Row] = []
         var i = 0
         while i < rows.count {
             let row = rows[i]
             visible.append(row)
-            i += collapsed.contains(row.id) ? row.descendants+1 : 1
+            i += hidden.contains(row.id) ? row.descendants+1 : 1
         }
-        return visible
+        return Display(rows:visible,expanded:expanded)
     }
 
     struct Phase:Equatable {

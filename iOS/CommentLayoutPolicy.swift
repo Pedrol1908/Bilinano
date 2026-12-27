@@ -4,6 +4,18 @@
 import Foundation
 
 final class CommentLayoutPolicy {
+    // A window resize can briefly report zero width while its scroll view
+    // is being moved. Retain the previous measurement until the pane has
+    // a usable bounds rectangle. Preserve signed overscroll for refresh.
+    struct Sample:Equatable {
+        let signed,width:Int
+        var y:Int { max(0,signed) }
+        init?(signed:Double,width:Double) {
+            guard let y = Int(exactly:signed.rounded()),let w = Int(exactly:width.rounded()),w > 0 else { return nil }
+            self.signed = y
+            self.width = w
+        }
+    }
     struct Row:Equatable {
         let owner:UUID
         let id:String
