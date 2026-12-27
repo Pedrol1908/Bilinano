@@ -321,15 +321,40 @@ struct BpxLocalTrackSettings:View {
             try previewSource(source)
         } catch { issue = error.localizedDescription }
     }
-    private func selectNotes() {
+    private func selectNotes(replacing row:BpxLocalTrackStore.Installed? = nil) {
         guard phase == .active,preview == nil,!importing else { return }
-        updateSelection = nil
+        updateSelection = row
+        defer { updateSelection = nil }
         do {
-            guard let source = Pai.samples["menu-notes.bpx.js"] else {
+            guard let source = BpxMenuNotes.bundled?.source else {
                 throw Failure("未找到内置的随手摘录示例。")
             }
             try previewSource(source)
         } catch { issue = error.localizedDescription }
+    }
+    @ViewBuilder private func notesStatus(_ row:BpxLocalTrackStore.Installed) -> some View {
+        if let edition = BpxMenuNotes.edition(row.script) {
+            switch edition {
+            case .bundled:
+                LabeledContent("随手摘录 · 内置版",value:row.script.version)
+                DisclosureGroup("从哪里摘录") {
+                    ForEach(row.script.actions) { action in
+                        LabeledContent(action.target.title,value:action.title)
+                    }
+                    Text("在播放器更多菜单里选择「播放器扩展」。点开时间点可重新取当前进度，或回到摘录处。复制前请确认预览文字。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            case .available(let version):
+                Button("查看内置新版随手摘录 \(version)",systemImage:"arrow.triangle.2.circlepath") {
+                    selectNotes(replacing:row)
+                }.accessibilityIdentifier("bpx-menu-notes-update")
+                Text("已安装的同 ID 文件和内置版内容不同。替换前可查看权限差异和两份文件的摘要。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            case .local:
+                Text("此文件与内置随手摘录的内容不同。已保留本机版本 \(row.script.version)。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
     private func previewSource(_ source:String) throws {
         let script = try BpxLocalTrack(source)
@@ -499,8 +524,8 @@ struct BpxLocalTrackSettings:View {
             Section {
                 Button("导入本机 .bpx.js 文件") { updateSelection = nil; importing = true }
                     .accessibilityIdentifier("bpx-track-import")
-                if !rows.contains(where:{ $0.id == "demo.bilipai.menu_notes" }) {
-                    Button("查看内置示例「随手摘录」",systemImage:"text.quote",action:selectNotes)
+                if !rows.contains(where:{ $0.id == BpxMenuNotes.id }) {
+                    Button("查看内置示例「随手摘录」",systemImage:"text.quote") { selectNotes() }
                         .accessibilityIdentifier("bpx-menu-notes")
                 }
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
@@ -525,6 +550,7 @@ struct BpxLocalTrackSettings:View {
                             }
                         }
                     }
+                    notesStatus(row)
                     if row.script.form.fields.contains(where:\.editable) {
                         NavigationLink("扩展设置") { BpxPlayerOptions(row:row) }
                     }

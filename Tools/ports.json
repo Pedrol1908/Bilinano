@@ -3961,5 +3961,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt"
+  ],
+  "BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxActions.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
+    "plugins/bpx-cookbook/menu-notes.bpx.js"
   ]
 }

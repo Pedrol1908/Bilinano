@@ -519,6 +519,7 @@ ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift Danma
 ports["Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "VideoCommentViewModel CommentSearchSheet SubReplyDetailComponents"
 ports["Transport.swift Recovery.swift AdaptiveVideoPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies PlayerErrorRecoveryPolicy CdnRegionPolicy"
 ports["ShortVideo.swift PortraitChrome.swift PortraitProgressPolicy.swift"] = "PortraitSubtitleOverlay VideoPlayerOverlay BottomControlBar SubtitleControlModel PortraitVideoPager PortraitPageSupplement BiliSubtitlePolicy"
+ports["BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift"] = "BpxActions BpxActionMenus BpxInstaller BpxLifecycle"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -526,6 +527,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift": ["BpxLifecycleTest"],
     "ShortVideo.swift PortraitChrome.swift PortraitProgressPolicy.swift": ["PortraitVideoPagerPolicyTest", "BiliSubtitlePolicyTest"],
     "Transport.swift Recovery.swift AdaptiveVideoPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackCdnFallbackPolicyTest", "CdnRegionPolicyTest"],
     "Discussion.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["VideoCommentViewModelTest", "SubReplyThreadRowsTest"],
@@ -823,6 +825,7 @@ comment_preferences = "app/src/main/java/com/android/purebilibili/feature/settin
 original(comment_preferences)
 mapping["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift"].append(comment_preferences)
 mapping["BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift"].append("plugins/bpx-cookbook/comment-formatter.bpx.js")
+mapping["BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift"].append("plugins/bpx-cookbook/menu-notes.bpx.js")
 import import_anime4k
 if import_anime4k.PIN != SHA:
     raise ValueError("Update the Anime4K generator pin for this upstream revision")

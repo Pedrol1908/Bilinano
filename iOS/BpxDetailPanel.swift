@@ -36,6 +36,12 @@ struct BpxDetailPanel:View {
     @State private var problem:String?
     @State private var output:BpxMenuPolicy.Output?
     @State private var outputID = UUID()
+    @State private var refreshedMenu:BpxMenuInvocation?
+    @State private var notePreview:BpxMenuNotes.Preview?
+    private var invocation:BpxMenuInvocation? { refreshedMenu ?? visit.menu }
+    private var isTimeNote:Bool {
+        invocation?.action.target == .player && BpxMenuNotes.edition(visit.script) == .bundled
+    }
     @State private var focus:UUID?
     @State private var copied = false
     @State private var opened = false
@@ -58,6 +64,7 @@ struct BpxDetailPanel:View {
     private func load() async {
         guard current,!Task.isCancelled,visit.menu != nil || visit.script.panel != nil else { return }
         output = nil
+        notePreview = nil
         failure = nil
         pending = nil
         problem = nil
@@ -90,6 +97,7 @@ struct BpxDetailPanel:View {
         }
         guard current,!Task.isCancelled else { return }
         do {
+            if let invocation { notePreview = try BpxMenuNotes.preview(invocation,script:visit.script) }
             let result = try await invoke(input)
             guard current,!Task.isCancelled else { return }
             guard let map = result.valueMap else { throw Failure("面板未返回有效内容。") }
@@ -102,7 +110,7 @@ struct BpxDetailPanel:View {
     }
     private func invoke(_ input:[String:Any],ticket:BpxCallbackPolicy.Ticket? = nil) async throws -> Wire {
         try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:visit.mount,input:input,
-            budget:visit.mount.timeout,callback:ticket,menu:visit.menu,owner:{
+            budget:visit.mount.timeout,callback:ticket,menu:invocation,owner:{
                 guard current,ticket.map({ callbacks.isCurrent($0,owner:visit.id) }) ?? true else { return nil }
                 return visit.scope
             })
@@ -123,14 +131,73 @@ struct BpxDetailPanel:View {
         copied = false
         opened = false
     }
+    private func refreshNote() {
+        guard isTimeNote,current,phase == .active,!callbacks.busy,let invocation else { return }
+        guard let engine,engine.ready,!engine.controlsLocked,!engine.storySwitching,engine.storyPrompt == nil,
+              !engine.inPictureInPicture,!engine.requestingPicture,let source = engine.source,
+              let next = BpxMenuNotes.recapture(invocation,script:visit.script,current:source,
+                clock:engine.surfaceClock,parts:engine.parts.map(\.id),duration:engine.surfaceDuration) else {
+            problem = "播放进度暂不可用，请等待播放器就绪后重试。"
+            return
+        }
+        // A new tap supersedes the old proposal. Never copy again, even if
+        // the user had already confirmed the preceding timestamp.
+        refreshedMenu = next
+        output = nil
+        outputID = UUID()
+        notePreview = nil
+        failure = nil
+        problem = nil
+        retry += 1
+    }
+    @ViewBuilder private func timeButtons(_ seconds:Int,route:UUID?,token:UUID) -> some View {
+        Button("取当前进度",systemImage:"arrow.clockwise") {
+            if token == outputID { refreshNote() }
+        }.accessibilityIdentifier("bpx-menu-notes-recapture")
+        Button("回到摘录处",systemImage:"play.circle") {
+            // Seek only to the host's captured time. No returned script
+            // text or link is interpreted as a playback command.
+            guard token == outputID,isTimeNote,let engine,route == engine.dlna.sessionID,
+                  canSeek(Double(seconds)) else { return }
+            engine.surfaceSeek(Double(seconds),session:route)
+            close()
+        }.disabled(!canSeek(Double(seconds))).accessibilityIdentifier("bpx-menu-notes-seek")
+    }
+    @ViewBuilder private func note(_ preview:BpxMenuNotes.Preview,text:String,token:UUID) -> some View {
+        VStack(alignment:.leading,spacing:9) {
+            Group {
+                switch preview {
+                case .card:Label("视频标题与链接",systemImage:"play.rectangle")
+                case .related:Label("推荐视频",systemImage:"rectangle.stack")
+                case .quote:Label("带署名的评论",systemImage:"text.quote")
+                case .time(let seconds,let page):
+                    Label("第 \(page) P · \(VideoNote.stamp(seconds))",systemImage:"clock")
+                }
+            }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(verbatim:text).textSelection(.enabled)
+                .fixedSize(horizontal:false,vertical:true)
+                .accessibilityIdentifier("bpx-menu-notes-preview")
+            if case .time(let seconds,_) = preview,let engine {
+                let route = engine.dlna.sessionID
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:18) { timeButtons(seconds,route:route,token:token) }
+                    VStack(alignment:.leading,spacing:10) { timeButtons(seconds,route:route,token:token) }
+                }.buttonStyle(.borderless).font(.subheadline)
+            }
+        }
+    }
     @ViewBuilder private func proposal(_ value:BpxMenuPolicy.Output) -> some View {
         let token = outputID
         if let text = value.copyText {
-            DisclosureGroup("查看待复制的内容") {
-                Text(verbatim:text).font(.footnote).textSelection(.enabled)
+            if let notePreview {
+                note(notePreview,text:text,token:token)
+            } else {
+                DisclosureGroup("查看待复制的内容") {
+                    Text(verbatim:text).font(.footnote).textSelection(.enabled)
+                }
             }
             Button(copied ? "已复制到本机" : "确认复制到本机",systemImage:"doc.on.doc") {
-                guard current,phase == .active,!callbacks.busy,token == outputID,visit.script.clipboardWrite else { return }
+                guard current,phase == .active,!copied,!callbacks.busy,token == outputID,visit.script.clipboardWrite else { return }
                 UIPasteboard.general.setItems([["public.utf8-plain-text":text]],options:[.localOnly:true])
                 copied = true
             }.disabled(copied || callbacks.busy)
@@ -329,7 +396,9 @@ struct BpxDetailPanel:View {
                     if let problem { Text(problem).foregroundStyle(.secondary) }
                     if let failure {
                         Text(failure).foregroundStyle(.secondary)
-                        Button("重试") { retry += 1 }
+                        if isTimeNote {
+                            Button("重新读取当前时间点",action:refreshNote)
+                        } else { Button("重试") { retry += 1 } }
                     } else if let document {
                         if document.blocks.isEmpty { Text("扩展没有提供可显示的内容。") }
                         ForEach(document.blocks) { block in
@@ -359,6 +428,9 @@ struct BpxDetailPanel:View {
             if let pending { await respond(pending) }
         }
         .onChange(of:current,initial:true) { if !current { close() } }
+        .onChange(of:phase) { _,next in
+            if next == .background,BpxMenuNotes.edition(visit.script) == .bundled { close() }
+        }
         .onDisappear { cancelTurn(); callbacks.cancel(); original = [:] }
     }
 }

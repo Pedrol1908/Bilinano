@@ -225,3 +225,66 @@ extension BpxMenuInvocation.Input {
         }
     }
 }
+
+// plugins/bpx-cookbook/menu-notes.bpx.js, BpxActions and BpxActionMenus.
+// Only the exact bundled script gets the dedicated preview. Loading a
+// different local script with the same declared id grants no special UI.
+enum BpxMenuNotes {
+    static let id = "demo.bilipai.menu_notes"
+    static let filename = "menu-notes.bpx.js"
+    static let bundled:BpxLocalTrack? = {
+        guard let text = Pai.samples[filename],let script = try? BpxLocalTrack(text),script.id == id else { return nil }
+        return script
+    }()
+    enum Edition:Equatable {
+        case bundled
+        case available(String)
+        case local
+    }
+    static func edition(_ installed:BpxLocalTrack) -> Edition? {
+        guard installed.id == id,let bundled else { return nil }
+        if installed.digest == bundled.digest { return .bundled }
+        if BpxUpdatePolicy.isNewer(bundled.version,than:installed.version) { return .available(bundled.version) }
+        return .local
+    }
+    enum Preview:Equatable {
+        case card,related,quote
+        case time(seconds:Int,page:Int)
+    }
+    // Require the fields the selected cookbook handler actually consumes.
+    // Never send undefined metadata or a nonfinite position to the script.
+    static func preview(_ call:BpxMenuInvocation,script:BpxLocalTrack) throws -> Preview? {
+        guard edition(script) == .bundled else { return nil }
+        let input = try call.context(script)
+        if call.action.target == .comment {
+            guard input["comment"] is [String:String] else { throw Failure("无法读取所选评论，请重新打开。") }
+            return .quote
+        }
+        guard let title = input["title"] as? String,!title.trimmed.isEmpty,input["url"] is String else {
+            throw Failure("视频标题或链接暂不可用，请重新打开视频后再摘录。")
+        }
+        switch call.action.target {
+        case .card:return .card
+        case .related:return .related
+        case .player:
+            guard let ms = input["positionMs"] as? Int,(0...9_007_199_254_740_991).contains(ms),call.page > 0 else {
+                throw Failure("当前播放进度暂不可用，请重新读取时间点。")
+            }
+            return .time(seconds:ms / 1000,page:call.page)
+        default:throw Failure("请选择视频、评论或播放时间点。")
+        }
+    }
+    // An explicit tap may create a new immutable invocation. A callback
+    // or a later render always receives the previous frozen invocation.
+    static func recapture(_ previous:BpxMenuInvocation,script:BpxLocalTrack,current:Media,
+                          clock:Double,parts:[Int],duration:Double) -> BpxMenuInvocation? {
+        guard edition(script) == .bundled,script.actions.contains(previous.action),previous.action.target == .player,
+              case .video(let selected,.player) = previous.input,current.kind == .video,current.episode == 0,
+              selected.bv == current.bv,selected.aid == current.aid,current.cid > 0,selected.cid == current.cid,
+              clock.isFinite,let ms = Int(exactly:(max(0,clock) * 1000).rounded(.down)),
+              ms <= 9_007_199_254_740_991 else { return nil }
+        let page = parts.firstIndex(of:current.cid).map { $0 + 1 } ?? previous.page
+        return BpxMenuInvocation(action:previous.action,input:.video(current,target:.player),
+            positionMS:ms,page:page,durationSec:Int(exactly:duration.rounded(.up)) ?? previous.durationSec)
+    }
+}

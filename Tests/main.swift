@@ -19618,5 +19618,66 @@ private func checkPortraitCaptionTransfer701() {
 }
 checkPortraitCaptionTransfer701()
 
+// menu-notes.bpx.js, BpxActions, BpxActionMenus, BpxInstaller and BpxLifecycle.
+private func checkMenuNotesContinuation701() throws {
+    typealias Notes = BpxMenuNotes
+    guard let script = Notes.bundled,
+          let card = script.actions.first(where:{ $0.target == .card }),
+          let related = script.actions.first(where:{ $0.target == .related }),
+          let quote = script.actions.first(where:{ $0.target == .comment }),
+          let time = script.actions.first(where:{ $0.target == .player }) else {
+        throw Failure("随手摘录菜单样本缺失")
+    }
+    var video = Media()
+    video.bv = "BV1xx411c7mD"
+    video.aid = 99
+    video.cid = 302
+    video.title = "分 P 示例"
+    let cardCall = BpxMenuInvocation(action:card,input:.video(video,target:.card))
+    let relatedCall = BpxMenuInvocation(action:related,input:.video(video,target:.related))
+    let quoteCall = BpxMenuInvocation(action:quote,input:.comment(id:"9007199254740993",author:"用户",content:"原文"))
+    let a = try Notes.preview(cardCall,script:script)
+    let b = try Notes.preview(relatedCall,script:script)
+    let c = try Notes.preview(quoteCall,script:script)
+    let quoteFields = try quoteCall.context(script)
+    check(a == .card && b == .related && c == .quote &&
+          (quoteFields["comment"] as? [String:String])?["rpid"] == "9007199254740993",
+          "the three row menus keep their target and a quoted rpid never visits a floating-point number")
+    let old = BpxMenuInvocation(action:time,input:.video(video,target:.player),positionMS:7999,page:2)
+    let original = try Notes.preview(old,script:script)
+    guard let revised = Notes.recapture(old,script:script,current:video,clock:61.75,parts:[301,302],duration:120) else {
+        throw Failure("重新读取播放进度失败")
+    }
+    let changed = try Notes.preview(revised,script:script)
+    let fields = try revised.context(script)
+    check(original == .time(seconds:7,page:2) && old.positionMS == 7999 &&
+          changed == .time(seconds:61,page:2) && revised.positionMS == 61750 &&
+          fields["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD?p=2",
+          "an explicit recapture creates a fresh context and preserves the URL query for the cookbook's &t suffix")
+    var next = video
+    next.cid = 303
+    check(Notes.recapture(old,script:script,current:next,clock:62,parts:[301,302,303],duration:120) == nil &&
+          Notes.recapture(old,script:script,current:video,clock:.nan,parts:[],duration:120) == nil &&
+          Notes.recapture(cardCall,script:script,current:video,clock:62,parts:[],duration:120) == nil,
+          "a switched part, unavailable clock or card cannot be turned into a time menu")
+    var missing = old
+    missing.positionMS = nil
+    var malformed = video
+    malformed.bv = ""
+    let invalid = BpxMenuInvocation(action:related,input:.video(malformed,target:.related))
+    check((try? Notes.preview(missing,script:script)) == nil && (try? Notes.preview(invalid,script:script)) == nil,
+          "undefined URLs and NaN timestamps are rejected before running the handler")
+    let custom = try BpxLocalTrack(script.source + "\n// local edit\n")
+    let previous = try BpxLocalTrack(script.source.replacingOccurrences(of:"version: \"\(script.version)\"",
+                                                                       with:"version: \"0.9.0\""))
+    check(Notes.edition(script) == .bundled && Notes.edition(custom) == .local &&
+          Notes.edition(previous) == .available(script.version) &&
+          Notes.recapture(old,script:custom,current:video,clock:1,parts:[],duration:120) == nil,
+          "same-id local edits do not gain bundled controls and an older version may enter the audited update flow")
+    check(script.activationEvents(.updated) == ["updated","enabled"] &&
+          script.activationEvents(nil) == ["enabled"],"the audited update is delivered on the next explicit activation")
+}
+try checkMenuNotesContinuation701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
