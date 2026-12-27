@@ -618,6 +618,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt": "b41732c86dec0716708175ee60127be1bd00d655acb5c1f30c8a906b6e1e7f97",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlaybackSessionEffects.kt": "4bd1d578299c10d32b9de2b7285c22dc4702bb91118189651dfdf2c62c191afc",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlayerTransitionHost.kt": "0aef3404b5c9762a4ca548d2cabcf2aca014c3b01245278d3715bddd0be6ecc9",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPortraitOverlayAdapter.kt": "69c21ab8babc5bc4905485aa61c5fc4986ea4e05f8eef80e444fe56b8b5a19a6",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailReturnLoadBudgetPolicy.kt": "e938f039c76da11239cc2244f2a82b64ef400203636149aa4f940b1ec67e34b8",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreen.kt": "66cdce9501b1850ea03c6ff49fcccd616d80d674305248daa1fdff223fd26ded",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt": "2da5098386a87e8523adf94e36a4982891d6ee32554b999f6a368d825b59cd0d",

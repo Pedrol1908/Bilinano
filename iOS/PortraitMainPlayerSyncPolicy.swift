@@ -124,6 +124,38 @@ enum PortraitMainPlayerSyncPolicy {
             return rows[index]
         }
     }
+    // PortraitVideoPager.initialStartPositionMs and onExitSnapshot. The
+    // route may hold a CID-less feed row, but a cursor always has a real
+    // part. Only the specific load receiving it can use its fractional time.
+    struct Cursor:Hashable,Sendable {
+        let scope:HistoryScope
+        let bv:String
+        let aid,cid:Int
+        let seconds:Double
+        var jump:Int { Int(seconds) }
+        init?(_ row:Media,part:Int?,seconds:Double?,scope:HistoryScope) {
+            guard row.kind == .video,row.episode == 0,!row.bv.trimmed.isEmpty,
+                  row.interactive != true,row.episodeRestriction == nil,
+                  let part,part > 0,row.cid == 0 || row.cid == part,
+                  let seconds,seconds.isFinite,seconds >= 0,seconds < Double(Int.max) else { return nil }
+            bv = row.bv
+            cid = part
+            aid = row.aid
+            self.scope = scope
+            self.seconds = seconds
+        }
+        func matches(_ item:Media,part:Int?,scope:HistoryScope) -> Bool {
+            self.scope == scope && item.bv == bv && item.kind == .video && item.episode == 0 &&
+                item.interactive != true && item.episodeRestriction == nil &&
+                (aid <= 0 || item.aid <= 0 || aid == item.aid) &&
+                part == cid && (item.cid == 0 || item.cid == cid)
+        }
+        func position(_ resolved:Media,scope:HistoryScope,duration:Double) -> Double? {
+            guard matches(resolved,part:resolved.cid,scope:scope) else { return nil }
+            return duration.isFinite && duration > 0 ? min(seconds,duration) : seconds
+        }
+    }
+
     struct Snapshot:Equatable,Sendable {
         let item:Media
         let seconds:Double?
@@ -251,14 +283,14 @@ enum PortraitMainPlayerSyncPolicy {
         }
         // Only settled pages and explicit playback commands own activation.
         // A warmed neighbour never supplies its CID to the detail snapshot.
-        func select(_ item:Media,part:Int?,position:Int?,play:Bool,previous:Bool = false) {
+        func select(_ item:Media,part:Int?,position:Double?,play:Bool,previous:Bool = false) {
             guard !finished else { return }
             var selected = item
             if let part,part > 0 {
                 guard item.cid <= 0 || item.cid == part else { return }
                 selected.cid = part
             }
-            guard let next = Snapshot(selected,position:position.map { Double($0) },play:play) else { return }
+            guard let next = Snapshot(selected,position:position,play:play) else { return }
             if let external {
                 // A queued load can fail, or the sheet can close before its
                 // initial frame. Keep the last real playback until confirmed.

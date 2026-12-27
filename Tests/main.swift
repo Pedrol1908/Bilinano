@@ -7475,9 +7475,9 @@ do {
     pager.remember(key:pages[2],position:6,play:true)
     check(pager.restore(key:pages[1]) == nil,"portrait snapshots distinguish parts of same BV")
     check(pager.settle(candidate:pages[0],keys:pages,scrolling:false,offset:5,height:800) == pages[0],"portrait settled center returns to first part")
-    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:27,play:false),"manual portrait return keeps time and user pause")
+    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:27.75,play:false),"manual portrait return keeps time and user pause")
     pager.remember(key:pages[0],position:.nan,play:true)
-    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:27,play:false),"invalid portrait time cannot replace a good snapshot")
+    check(pager.restore(key:pages[0]) == PortraitSwitchPolicy.Snapshot(position:27.75,play:false),"invalid portrait time cannot replace a good snapshot")
     pager.suspend(key:pages[0],play:true)
     pager.suspend(key:pages[0],play:false)
     check(pager.finish(key:pages[0],keys:pages,scrolling:false,active:true,mode:.ordered,automatic:true) == .stop,"suspended portrait player cannot advance")
@@ -10741,7 +10741,7 @@ do {
     check(swipe.cross(1,keys:keys) == keys[1] && swipe.cross(1,keys:keys) == nil,
           "crossing a portrait midpoint transfers ownership only once")
     swipe.remember(key:keys[0],position:28.8,play:false)
-    check(swipe.cross(0,keys:keys) == keys[0] && swipe.restore(key:keys[0]) == .init(position:28,play:false),
+    check(swipe.cross(0,keys:keys) == keys[0] && swipe.restore(key:keys[0]) == .init(position:28.8,play:false),
           "reversing the same drag restores position and pause intent")
     check(swipe.handoff(from:keys[0],to:keys[2],keys:keys,completed:true) &&
           swipe.cross(1,keys:keys) == nil && swipe.committed == keys[0],
@@ -14869,7 +14869,7 @@ func checkPortraitRemoteNavigation() {
     check(pager.pendingPresentation == generic.key,"foreground follows the last requested row")
     _ = pager.settle(candidate:generic.key,keys:keys,scrolling:false,offset:0,height:640)
     _ = pager.cross(1,keys:keys)
-    check(pager.restore(key:one.key) == PortraitSwitchPolicy.Snapshot(position:17,play:false),
+    check(pager.restore(key:one.key) == PortraitSwitchPolicy.Snapshot(position:17.9,play:false),
           "manual return preserves the interrupted page's prior pause and position")
 }
 checkPortraitRemoteNavigation()
@@ -22311,6 +22311,51 @@ private func checkAdaptiveTimeline701() {
           "entering fine mode once stays distinct from velocity ticks")
 }
 checkAdaptiveTimeline701()
+
+// PortraitMainPlayerSyncPolicy / PortraitProgressSyncPolicy. Neither a
+// confirmed part nor an explicit sub-second position is a history suggestion.
+private func checkPortraitCursor7b() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let scope = HistoryScope(primary:51)
+    var item = Media()
+    item.bv = "BV17x411w7KC"
+    item.cid = 38
+    item.aid = 9
+    var row = item,second = item,other = item,differentID = item
+    row.cid = 0
+    second.cid = 39
+    other.bv = "BV1different"
+    differentID.aid = 10
+    guard let cursor = Sync.Cursor(row,part:38,seconds:0.721,scope:scope),
+          let visit = Sync.Visit(item,position:27.85,play:true,scope:scope,seat:UUID())
+    else { check(false,"portrait cursor fixture"); return }
+    check(cursor.jump == 0 && cursor.position(item,scope:scope,duration:100) == 0.721,
+          "an explicit subsecond seek suppresses history without truncating the actual target")
+    check(cursor.position(row,scope:scope,duration:100) == nil &&
+          cursor.position(second,scope:scope,duration:100) == nil &&
+          cursor.position(other,scope:scope,duration:100) == nil &&
+          cursor.position(differentID,scope:scope,duration:100) == nil,
+          "a supplied row needs the same resolved BV, CID and consistent aid")
+    check(cursor.position(item,scope:HistoryScope(primary:51),duration:100) == nil,
+          "signing back in on the same account cannot revive a previous local seek")
+    check(cursor.position(item,scope:scope,duration:0.5) == 0.5 &&
+          cursor.position(item,scope:scope,duration:.nan) == 0.721,
+          "apply the real part duration once available")
+    check(Sync.Cursor(row,part:nil,seconds:1,scope:scope) == nil &&
+          Sync.Cursor(item,part:39,seconds:1,scope:scope) == nil &&
+          Sync.Cursor(item,part:38,seconds:.infinity,scope:scope) == nil &&
+          Sync.Cursor(item,part:38,seconds:-1,scope:scope) == nil,
+          "invalid cursors are never forwarded into the next load")
+    visit.select(row,part:38,position:15.673,play:false)
+    check(visit.snapshot.seconds == 15.673 && !visit.snapshot.play,
+          "a paused selection keeps its fraction even before the first frame")
+    visit.observe(item,position:15.811,play:false,final:true)
+    check(visit.snapshot.seconds == 15.811,"the exit snapshot bypasses the normal one-second update threshold")
+    visit.finish()
+    visit.observe(item,position:17.57,play:true,final:true)
+    check(!visit.snapshot.play && visit.snapshot.seconds == 15.811,"a dismissed renderer cannot move the handback")
+}
+checkPortraitCursor7b()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -2630,12 +2630,15 @@ struct DetailPlayer: View {
         else { leaveVideo(mini:true) }
     }
     private let exactEntry:Bool
+    private let portraitCursor:PortraitMainPlayerSyncPolicy.Cursor?
     private let finishRestore:(() -> Void)?
     var portraitReturn:((Media,Double,Bool) -> Void)?
     init(item:Media,jump:Int? = nil,playlist:[Media] = [],watchLater:Bool = false,
-         exactEntry:Bool = false,firstPlay:Bool? = nil,resume:MiniResume? = nil,portraitReturn:((Media,Double,Bool) -> Void)? = nil,
+         exactEntry:Bool = false,firstPlay:Bool? = nil,resume:MiniResume? = nil,
+         portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil,portraitReturn:((Media,Double,Bool) -> Void)? = nil,
          finishRestore:(() -> Void)? = nil) {
         self.exactEntry = exactEntry
+        self.portraitCursor = portraitCursor
         self.portraitReturn = portraitReturn
         self.item = item
         self.jump = jump
@@ -3938,7 +3941,7 @@ struct DetailPlayer: View {
             return
         }
         guard descriptionRoute == nil,engine.ready,let portraitReturn else { return }
-        portraitReturn(video,engine.clock,engine.relatedPlaybackIntent)
+        portraitReturn(video,engine.portraitTransferTime,engine.relatedPlaybackIntent)
     }
 
     private func leavePlaybackSession() {
@@ -4521,7 +4524,7 @@ struct DetailPlayer: View {
     }
     @discardableResult private func enterPortraitFeed() -> Bool {
         guard canEnterPortraitFeed,let current = engine.source,
-              let visit = PortraitMainPlayerSyncPolicy.Visit(current,position:engine.clock,
+              let visit = PortraitMainPlayerSyncPolicy.Visit(current,position:engine.portraitTransferTime,
                   play:engine.relatedPlaybackIntent,scope:library.historyScope,seat:token,
                   playlist:engine.playlist,watchLater:engine.watchLater,
                   shuffle:portraitShuffle) else { return false }
@@ -5281,8 +5284,10 @@ struct DetailPlayer: View {
             portraitSubject = selected.item
             miniRequest = nil
             engine.seat.enter(token)
-            engine.start(selected.item,library:library,jump:selected.jump,part:selected.part,
-                         forcedPlay:selected.play,selectedEpisode:selected.part != nil)
+            let cursor = PortraitMainPlayerSyncPolicy.Cursor(selected.item,part:selected.part,
+                seconds:selected.seconds,scope:visit.scope)
+            engine.start(selected.item,library:library,part:selected.part,forcedPlay:selected.play,
+                         selectedEpisode:selected.part != nil,portraitCursor:cursor)
             return
         }
         miniRequest = nil
@@ -5308,7 +5313,8 @@ struct DetailPlayer: View {
             // BAS confirmed an exact CID. A later metadata refresh must never
             // repair a deleted part by silently playing the main one.
             let part = exactEntry && item.episode == 0 && item.cid > 0 ? item.cid : nil
-            engine.start(item,library:library,jump:jump,part:part,forcedPlay:firstPlay,selectedEpisode:part != nil)
+            engine.start(item,library:library,jump:jump,part:part,forcedPlay:firstPlay,
+                         selectedEpisode:part != nil,portraitCursor:portraitCursor)
         }
     }
     private func pageTab(_ title:String,_ id:Int,selected:Int,reserve:Bool = false) -> some View {

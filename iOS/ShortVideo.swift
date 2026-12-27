@@ -414,6 +414,7 @@ struct StoryFeed: View {
         let play:Bool
         let scope:HistoryScope
         var fromBas = false
+        var cursor:PortraitMainPlayerSyncPolicy.Cursor? = nil
         var origin:PortraitSwitchPolicy.DetailOrigin? = nil
     }
     private var currentStory:Bool {
@@ -1385,7 +1386,7 @@ struct StoryFeed: View {
               mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
               let source = progressSource else { return }
         let intent = pager.suspendedIntent(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
-        mainVisit.observe(source,position:player.clock,play:intent,final:true)
+        mainVisit.observe(source,position:player.portraitTransferTime,play:intent,final:true)
     }
     private func prepare() {
         if let mainVisit {
@@ -1470,8 +1471,11 @@ struct StoryFeed: View {
             let saved = pager.restore(key:key)
             let part = deck.cid(row)
             let shouldPlay:Bool? = explicit ? true : (saved?.play ?? (externalList != nil ? true : nil))
-            player.start(row,library:library,jump:saved?.position,part:part,
-                         continuing:externalList != nil && player.original != nil,forcedPlay:shouldPlay)
+            let cursor = PortraitMainPlayerSyncPolicy.Cursor(row,part:part,seconds:saved?.position,
+                                                             scope:library.historyScope)
+            player.start(row,library:library,jump:cursor == nil && saved?.position == 0 ? 0 : nil,part:part,
+                         continuing:externalList != nil && player.original != nil,forcedPlay:shouldPlay,
+                         portraitCursor:cursor)
             if let mainVisit,mainVisit.scope == library.historyScope {
                 mainVisit.select(row,part:part,position:saved?.position,play:player.relatedPlaybackIntent,previous:previous)
             }
@@ -1518,7 +1522,7 @@ struct StoryFeed: View {
               let slot = deck.rows.first(where:{ $0.key == key }),deck.accepts(current,slot:slot) else { return }
         deck.confirm(current,slot:slot)
         let play = pager.resume(key:key,pause:player.portraitRemotePause) ?? player.relatedPlaybackIntent
-        pager.remember(key:key,position:player.clock,play:play)
+        pager.remember(key:key,position:player.portraitTransferTime,play:play)
     }
     private func suspend() {
         guard ownsPlayer,!borrowed || mainVisit?.finished == false else { return }
@@ -1534,7 +1538,7 @@ struct StoryFeed: View {
             let previous = mainVisit.snapshot
             let prior = pager.suspendedIntent(key:key,pause:player.portraitRemotePause)
             let play = prior ?? (previous.accepts(source) && !keepsPortraitAudio ? previous.play : player.relatedPlaybackIntent)
-            mainVisit.observe(source,position:player.clock,play:play,final:true)
+            mainVisit.observe(source,position:player.portraitTransferTime,play:play,final:true)
         }
         player.stopPortraitWindow()
         window = nil
@@ -1811,12 +1815,12 @@ struct StoryFeed: View {
         guard let row = pages.rows.first(where:{ $0.key == key }),
               row.bv != source.bv || (pages.cid(row) != nil && pages.cid(row) != source.cid) else { return }
         var next = pager
-        guard next.remote(from:slot.key,to:key,keys:pages.rows.map(\.key),position:player.clock,
+        guard next.remote(from:slot.key,to:key,keys:pages.rows.map(\.key),position:player.portraitTransferTime,
                           play:player.relatedPlaybackIntent) else { return }
         // MiniPlayerManager direct skip starts at zero with play intent. An
         // intervening Pause, expired timer or obsolete visit invalidates the
         // command before this point. A later Pause owns the new loading item.
-        mainVisit.observe(source,position:player.clock,play:player.relatedPlaybackIntent,final:true)
+        mainVisit.observe(source,position:player.portraitTransferTime,play:player.relatedPlaybackIntent,final:true)
         let part = pages.cid(row)
         deck = pages
         pager = next
@@ -1884,10 +1888,10 @@ struct StoryFeed: View {
         detailSeries = series
         var video = progressSource ?? row
         if let part = deck.cid(row) { video.cid = part }
-        let clock = player.clock
-        let canResume = player.ready && progressSource != nil && clock.isFinite && clock < Double(Int.max)
-        let route = Destination(item:video,position:canResume ? Int(max(0,clock)) : nil,
-                                play:player.relatedPlaybackIntent,scope:scope,
+        let cursor = PortraitMainPlayerSyncPolicy.Cursor(video,part:video.cid,
+            seconds:player.ready && progressSource != nil ? player.portraitTransferTime : nil,scope:scope)
+        let route = Destination(item:video,position:nil,
+                                play:player.relatedPlaybackIntent,scope:scope,cursor:cursor,
                                 origin:.init(key:row.key,generation:pageGeneration))
         remember(row.key)
         pendingDetail = route.id
@@ -1901,7 +1905,7 @@ struct StoryFeed: View {
                     CatalogPage(parent:route.item)
                 } else {
                 DetailPlayer(item:route.item,jump:route.position,exactEntry:route.item.cid > 0,
-                             firstPlay:route.play,portraitReturn:{ item,time,play in
+                             firstPlay:route.play,portraitCursor:route.cursor,portraitReturn:{ item,time,play in
                     guard !route.fromBas,pendingDetail == route.id,scope == route.scope,library.historyScope == route.scope,
                           let origin = route.origin,let slot = currentSlot,
                           origin.matches(slot:slot.key,generation:pageGeneration),

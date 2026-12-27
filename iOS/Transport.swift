@@ -3737,7 +3737,7 @@ private final class StereoTap {
         audioSeek = ticket
         lastCorrection = ProcessInfo.processInfo.systemUptime
         soundDeadline.repositioned()
-        sound.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self,weak item] _ in
+        sound.seek(to:CMTime(seconds:target,preferredTimescale:3000),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self,weak item] _ in
             Task { @MainActor in
                 guard let self,let item,self.audioSeek == ticket,self.sound.currentItem === item else { return }
                 self.audioSeek = nil
@@ -5012,7 +5012,25 @@ private final class StereoTap {
         return true
     }
 
-    func start(_ input: Media, library: Library, audioOnly: Bool = false, jump: Int? = nil, part: Int? = nil, continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false,cacheOnly:Bool = false,selectedEpisode:Bool = false) {
+    // Snapshot the real player on a committed navigation, not the last
+    // periodic UI refresh. While a seek is pending its requested clock wins.
+    var portraitTransferTime:Double {
+        guard ready,!live,error == nil,player.status != .failed else { return clock }
+        return PlayerRestart.sample(player.currentTime().seconds,
+            playable:player.currentItem?.status == .readyToPlay,seeking:pendingSeek != nil) ?? clock
+    }
+    func start(_ input:Media,library:Library,audioOnly:Bool = false,jump:Int? = nil,part:Int? = nil,
+               continuing:Bool = false,forcedPlay:Bool? = nil,online:Bool = false,cacheOnly:Bool = false,
+               selectedEpisode:Bool = false,portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil) {
+        if let cursor = portraitCursor,!audioOnly,jump == nil,
+           cursor.matches(input,part:part,scope:library.historyScope) {
+            // Keep a non-nil jump (including zero) to suppress history and
+            // pass the precise value only through this load's resolve task.
+            beginPlayback(input,library:library,jump:cursor.jump,part:part,continuing:continuing,
+                          forcedPlay:forcedPlay,online:online,cacheOnly:cacheOnly,selectedEpisode:selectedEpisode,
+                          portraitCursor:cursor)
+            return
+        }
         if continuing,selectedEpisode,!audioOnly,!cacheOnly,let part,
            jump == nil || source?.cid != part,preparePart(input,library:library,cid:part,jump:jump,forced:forcedPlay,online:online) { return }
         beginPlayback(input,library:library,audioOnly:audioOnly,jump:jump,part:part,continuing:continuing,
@@ -5021,7 +5039,8 @@ private final class StereoTap {
     private func beginPlayback(_ input:Media,library:Library,audioOnly:Bool = false,jump:Int? = nil,
                                part:Int? = nil,continuing:Bool = false,forcedPlay:Bool? = nil,
                                online:Bool = false,cacheOnly:Bool = false,selectedEpisode:Bool = false,
-                               preparedPart:PreparedPart? = nil) {
+                               preparedPart:PreparedPart? = nil,
+                               portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil) {
         // Read the currently audible owner's state before closing a mini
         // player or handing off between video and the listening queue.
         let outgoing = library.activeVideo ?? library.listener
@@ -5123,7 +5142,7 @@ private final class StereoTap {
             do {
                 try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,
                                        selectedEpisode:selectedEpisode,warmNext:warmNext,inherited:inherited,
-                                       preparedPart:preparedPart)
+                                       preparedPart:preparedPart,portraitCursor:portraitCursor)
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -5145,7 +5164,8 @@ private final class StereoTap {
 
     private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,selectedEpisode:Bool,
                          warmNext:WarmContinuation? = nil,inherited:AdaptiveVideoPolicy.Part? = nil,
-                         preparedPart:PreparedPart? = nil) async throws {
+                         preparedPart:PreparedPart? = nil,
+                         portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil) async throws {
         // Keep the same network probe across the old and new detail. A
         // second monitor can initially report no path and miss a handover.
         let partProbe = preparedPart?.items?.path
@@ -5160,7 +5180,8 @@ private final class StereoTap {
             stage = "offline"
             duration = 30
             install(video:SampleTransfer.file("player_portrait.mp4"),audio:SampleTransfer.file(SampleTransfer.audio),
-                    jump:Double(jump ?? 0),autoplay:requestedPlay,prepared:main)
+                    jump:portraitCursor?.position(input,scope:library.historyScope,duration:duration) ?? Double(jump ?? 0),
+                    autoplay:requestedPlay,prepared:main)
             return
         }
         #endif
@@ -5195,6 +5216,12 @@ private final class StereoTap {
         audioRequest = TrackPreference.saved(defaults).audio
         routeAudio.start(audioRequest)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
+        func installTime(_ resolved:Media,normal:Int) -> Double {
+            guard let portraitCursor else { return Double(normal) }
+            // Do not reuse even the rounded jump if metadata resolved a
+            // different subject or this account changed while we awaited it.
+            return portraitCursor.position(resolved,scope:library.historyScope,duration:duration) ?? 0
+        }
         func startPosition(_ resolved:Media) -> Int {
             if let jump {
                 if input.cid > 0 { return RelatedReturn.seek(jump,from:input,to:resolved) }
@@ -5228,7 +5255,7 @@ private final class StereoTap {
             duration = Double(copy.item.duration)
             loadSponsorSegments(copy.item)
             let position = startPosition(copy.item)
-            install(video: copy.video, audio: copy.audio, jump: Double(position), autoplay: requestedPlay)
+            install(video:copy.video,audio:copy.audio,jump:installTime(copy.item,normal:position),autoplay:requestedPlay)
             return
         }
         guard !cacheOnly else { throw Failure("缓存不可用，请重新选择播放方式") }
@@ -5522,7 +5549,7 @@ private final class StereoTap {
         }
         beginAutomaticVideo(finalMode,track:selected,streams:result,item:item,
             inherited:finalMode.continuingPart ? inherited?.mode : nil)
-        install(track:selected,streams:result,jump:Double(at),autoplay:requestedPlay,selection:finalChoice,
+        install(track:selected,streams:result,jump:installTime(item,normal:at),autoplay:requestedPlay,selection:finalChoice,
                 prepared:preparedVideo,preparedAudio:preparedSound,partRoutes:partRoutes)
         if let pair = logPair,result.isDash,item.kind == .video,item.episode == 0,item.interactive != true,
            item.episodeRestriction == nil,!audioOnly,!premiumCandidates(result).isEmpty,
@@ -9798,7 +9825,9 @@ private final class StereoTap {
         if storyPresentation.ended,clock < duration { storyPresentation.replay() }
         requestedTime = clock
         if let ms = Int(exactly:(clock*1000).rounded(.down)) { vibration.seek(to:ms) }
-        let position = CMTime(seconds: clock, preferredTimescale: 600)
+        // 3000 represents both the original 1/600 timestamps and exact
+        // millisecond cursors supplied by the portrait pager.
+        let position = CMTime(seconds:clock,preferredTimescale:3000)
         let ticket = UUID()
         let explicitScrub = bulletScrubbing && !automatic && !resumingSource && !replay
         releaseBulletScrub()

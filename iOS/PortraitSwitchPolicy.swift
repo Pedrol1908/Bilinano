@@ -318,7 +318,7 @@ struct PortraitSwitchPolicy {
     }
 
     struct Snapshot:Equatable {
-        let position:Int
+        let position:Double
         let play:Bool
     }
 
@@ -457,7 +457,7 @@ struct PortraitSwitchPolicy {
     mutating func remember(key:String,position:Double,play:Bool) {
         guard !key.isEmpty,key != advancedFrom,position.isFinite,position < Double(Int.max) else { return }
         if snapshots[key] == nil { order.append(key) }
-        snapshots[key] = Snapshot(position:Int(max(0,position)),play:play)
+        snapshots[key] = Snapshot(position:max(0,position),play:play)
         if order.count > 128 { snapshots[order.removeFirst()] = nil }
     }
 
