@@ -5,6 +5,7 @@ struct SponsorInference {
     enum Source:String,Sendable {
         case summary = "AI 总结"
         case subtitles = "字幕识别"
+        case comments = "评论指路"
     }
     private struct Point:Hashable {
         let seconds:Int
@@ -12,6 +13,7 @@ struct SponsorInference {
     }
     var outline:[VideoNoteOutline]?
     var captionHits:[SponsorSegment] = []
+    var socialHits:[SponsorSegment] = []
 
     static func summary(_ outline:[VideoNoteOutline],duration:Double) -> [SponsorSegment] {
         guard duration.isFinite,duration > 0 else { return [] }
@@ -48,6 +50,7 @@ struct SponsorInference {
             hits += Self.summary(outline,duration:duration)
         }
         if config.localDetectSubtitlesEnabled != false { hits += captionHits }
+        hits += socialHits
         return Self.corroborated(hits)
     }
     static func preferredTrack(_ tracks:[CaptionTrack]) -> CaptionTrack? {

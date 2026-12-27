@@ -2764,5 +2764,13 @@
     "core-data/src/main/java/com/android/purebilibili/data/repository/SubtitleCueMemoryCache.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
+  ],
+  "SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorDetector.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
   ]
 }

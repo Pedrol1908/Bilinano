@@ -13753,5 +13753,27 @@ func checkSponsorCaptions932() {
 }
 checkSponsorCaptions932()
 
+
+
+func checkSponsorComments933() {
+    func reply(_ id:Int,_ text:String,_ likes:Int = 0) -> [String:Any] {
+        ["rpid":id,"content":["message":text],"like":likes]
+    }
+    let typed = reply(101,"02:10-03:05 恰饭广告，可跳过",120)
+    let response = Wire(["replies":[typed,reply(102,"空降 06:40",80),reply(103,"正片开始 00:48",60)],
+                         "hots":[typed]])
+    let output = SponsorSocial.comments(response,duration:600)
+    check(output.segments.count == 3,"deduplicate hot and ordinary replies")
+    check(output.segments.contains { $0.category == "intro" && $0.start == 0 && $0.end == 48 },"early intro")
+    check(output.segments.contains { $0.category == "sponsor" && $0.start == 130 && $0.end == 185 },"explicit range")
+    check(output.segments.contains { $0.action == "poi" && $0.start == 400 && !$0.coversRange },"midpoint is never a skip")
+    let pin = reply(11,"广告 00：01：00 至 00：01：50")
+    let pinned = SponsorSocial.comments(Wire(["top":["upper":pin],"replies":[pin,reply(12,"跳过 05:90")]]),duration:500)
+    check(pinned.segments.count == 1 && pinned.segments.first?.localConfidence == 0.92,"pinned reply and full width punctuation")
+    let merged = SponsorSocial.comments(Wire(["replies":[reply(1,"空降 00:35"),reply(2,"正片开始 00:39")]]),duration:300)
+    check(merged.segments.count == 1 && merged.segments.first?.end == 37,"cluster hints within four seconds")
+}
+checkSponsorComments933()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

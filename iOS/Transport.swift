@@ -5774,7 +5774,10 @@ private final class StereoTap {
     @ObservationIgnored private var requestedSponsorAI = false
     @ObservationIgnored private var sponsorCaptionJob:Task<Void,Never>?
     @ObservationIgnored private var sponsorCaptionTrack:CaptionTrack?
+    @ObservationIgnored private var sponsorSocialJob:Task<Void,Never>?
     private func resetSponsorInference() {
+        sponsorSocialJob?.cancel()
+        sponsorSocialJob = nil
         sponsorCaptionJob?.cancel()
         sponsorCaptionJob = nil
         sponsorCaptionTrack = nil
@@ -5808,9 +5811,41 @@ private final class StereoTap {
             local += library.visible(inferred,for:item,config:config)
             requestSponsorOutline(item,target:input.target)
             requestSponsorCaptions(input.target)
+            requestSponsorSocial(item,target:input.target)
         }
         let next = SponsorResolution.segments(remote:visible,local:local,config:config,duration:duration)
         if next != sponsorSegments || next.isEmpty { publishSponsorRows(next) }
+    }
+
+    private func requestSponsorSocial(_ item:Media,target:SponsorDraftTarget) {
+        guard sponsorSocialJob == nil,item.kind == .video,item.episode == 0,
+              !audioOnly,!offline,!live,!UserDefaults.standard.bool(forKey:"privateMode"),
+              let scope = historyScope,let library,!library.privacy.locked else { return }
+        let comments = sponsorConfig.localDetectCommentsEnabled != false && item.aid > 0
+        guard comments else { return }
+        let token = iteration,config = sponsorConfig,length = duration
+        sponsorSocialJob = Task { @MainActor [weak self,weak library] in
+            func current() -> Bool {
+                guard let self,let library,!Task.isCancelled,!library.privacy.locked,
+                      self.iteration == token,self.draftTarget == target,self.historyScope == scope,
+                      self.sponsorConfig == config,!self.offline,!self.live,!self.audioOnly,
+                      !UserDefaults.standard.bool(forKey:"privateMode"),
+                      scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return false }
+                return true
+            }
+            do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
+            guard current() else { return }
+            let params = ["oid":String(item.aid),"type":"1","pn":"1","ps":"20","sort":"1"]
+            let data = try? await Service.shared.scopedRequest(.getReplyListLegacy,params,scope:scope)
+            guard current() else { return }
+            let worker = Task.detached(priority:.utility) {
+                SponsorSocial.comments(data ?? Wire(),duration:length)
+            }
+            let response = await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{ worker.cancel() })
+            guard current() else { return }
+            self?.sponsorInference.socialHits = response.segments
+            self?.resolveOnlineSponsor()
+        }
     }
 
     private func requestSponsorCaptions(_ target:SponsorDraftTarget) {
