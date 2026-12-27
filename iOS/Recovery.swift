@@ -8,9 +8,11 @@ struct StallWatch {
     private var started = false
     mutating func interrupt() { since = nil }
     mutating func check(now:TimeInterval,waiting:Bool,wantsPlay:Bool,advanced:Bool,
-                        forward:Double,hasAlternative:Bool) -> Bool {
-        if advanced { started = true }
-        guard waiting,wantsPlay,hasAlternative,now.isFinite,forward.isFinite,forward >= 0 else {
+                        forward:Double,hasAlternative:Bool,rendered:Bool? = nil,adaptive:Bool = false) -> Bool {
+        // A running video clock alone does not prove that AVKit displayed
+        // the first frame. The audio and listener paths use their own clock.
+        if rendered ?? advanced { started = true }
+        guard waiting,wantsPlay,hasAlternative,!adaptive,now.isFinite,forward.isFinite,forward >= 0 else {
             since = nil
             return false
         }
@@ -31,9 +33,17 @@ struct MissingMediaFiles {
     private var part:String?
     private var session:UUID?
     private var missing = Set<String>()
+    // VideoPlaybackViewModel tracks attempted CDN indices for the media.
+    // AVFoundation has two independent candidate lists and a refresh may
+    // change their order. Keep only host + file path, never signed queries.
+    private var stalledVideo = Set<String>()
+    private var stalledAudio = Set<String>()
 
     mutating func begin(part:String,session:UUID) {
-        if self.part != part || self.session != session { missing.removeAll() }
+        if self.part != part || self.session != session {
+            missing.removeAll()
+            resetStalls()
+        }
         self.part = part
         self.session = session
     }
@@ -46,6 +56,27 @@ struct MissingMediaFiles {
         return host + parts.percentEncodedPath
     }
 
+    mutating func resetStalls() {
+        stalledVideo.removeAll()
+        stalledAudio.removeAll()
+    }
+    mutating func stalled(_ url:URL?,audio:Bool) {
+        guard let url,let file = Self.key(url) else { return }
+        if audio { stalledAudio.insert(file) } else { stalledVideo.insert(file) }
+    }
+    mutating func userSelected(_ url:URL?,audio:Bool) {
+        guard let url,let file = Self.key(url) else { return }
+        if audio { stalledAudio.remove(file) } else { stalledVideo.remove(file) }
+    }
+    func remaining(_ urls:[URL],audio:Bool) -> [URL] {
+        let failed = audio ? stalledAudio : stalledVideo
+        let valid = alternatives(urls)
+        guard !failed.isEmpty else { return valid }
+        return valid.filter { url in
+            guard let id = Self.key(url) else { return true }
+            return !failed.contains(id)
+        }
+    }
     struct Report:Sendable {
         let code:Int
         fileprivate let file:String?
@@ -77,9 +108,15 @@ struct MissingMediaFiles {
 
     // A fresh playurl may have no other mirror. Preserve the original order
     // in that case and let SourceRecovery enforce its normal attempt limit.
-    func preferred(_ urls:[URL]) -> [URL] {
-        let candidates = alternatives(urls)
-        return candidates.isEmpty ? urls : candidates
+    func preferred(_ urls:[URL],audio:Bool = false) -> [URL] {
+        let candidates = remaining(urls,audio:audio)
+        if !candidates.isEmpty { return candidates }
+        // A fresh response may still offer the same nodes. Try only its
+        // primary once under the SourceRecovery budget, never cycle them.
+        let valid = alternatives(urls)
+        let fallback = valid.isEmpty ? urls : valid
+        if (audio ? stalledAudio : stalledVideo).isEmpty { return fallback }
+        return Array(fallback.prefix(1))
     }
 }
 

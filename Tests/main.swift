@@ -19737,5 +19737,49 @@ do {
     } else { check(false,"cast continuation video fixture must be recognized") }
 }
 
+private func checkStallRoutes701() {
+    guard let first = URL(string:"https://a.bilivideo.com/80.m4s?deadline=1200"),
+          let renewed = URL(string:"https://a.bilivideo.com/80.m4s?deadline=2500"),
+          let second = URL(string:"https://b.bilivideo.com/80.m4s?deadline=2200"),
+          let third = URL(string:"https://c.bilivideo.com/80.m4s?deadline=2200"),
+          let lower = URL(string:"https://a.bilivideo.com/32.m4s?deadline=2200") else {
+        check(false,"弱网换线样本"); return
+    }
+    var files = MissingMediaFiles()
+    let session = UUID()
+    files.begin(part:"BV1#1",session:session)
+    files.stalled(first,audio:false)
+    check(files.remaining([renewed,third,second],audio:false) == [third,second] &&
+          files.remaining([renewed],audio:true) == [renewed],"同文件重签不重试，声音列表独立")
+    check(files.remaining([lower,renewed],audio:false) == [lower],"同主机的另一画质仍可用")
+    files.stalled(second,audio:false)
+    files.stalled(third,audio:false)
+    check(files.remaining([third,second,renewed],audio:false).isEmpty &&
+          files.preferred([second,renewed,third]) == [second],
+          "没有未试过的节点时，新清单仅允许一次主地址，不能再次轮询所有镜像")
+    files.userSelected(third,audio:false)
+    check(files.preferred([second,renewed,third]) == [third],"手动重新指定的线路可恢复")
+    files.begin(part:"BV1#2",session:session)
+    check(files.remaining([first,second],audio:false) == [first,second],"分 P 的失败记录独立")
+    files.stalled(first,audio:true)
+    files.begin(part:"BV1#2",session:UUID())
+    check(files.remaining([first],audio:true) == [first],"切换账号不保留另一会话的声音超时")
+    var watch = StallWatch()
+    func waiting(_ now:Double,_ rendered:Bool,_ adaptive:Bool) -> Bool {
+        watch.check(now:now,waiting:true,wantsPlay:true,advanced:false,forward:0,
+                    hasAlternative:true,rendered:rendered,adaptive:adaptive)
+    }
+    check(!waiting(10,true,true) && !waiting(21,true,true) && !waiting(22,true,false),
+          "自适应优先，交还普通换线时重新计时")
+    check(!waiting(31.99,true,false) && waiting(32,true,false),
+          "首帧已显示的播放器采用播放中超时窗口")
+    var clockOnly = StallWatch()
+    _ = clockOnly.check(now:1,waiting:false,wantsPlay:true,advanced:true,forward:0,hasAlternative:true,rendered:false)
+    _ = clockOnly.check(now:2,waiting:true,wantsPlay:true,advanced:false,forward:0,hasAlternative:true,rendered:false)
+    check(clockOnly.check(now:7,waiting:true,wantsPlay:true,advanced:false,forward:0.4,hasAlternative:true,rendered:false),
+          "只有时钟前进但未出首帧时仍遵守启动缓冲阈值")
+}
+checkStallRoutes701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

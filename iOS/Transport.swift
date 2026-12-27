@@ -1658,6 +1658,8 @@ private final class StereoTap {
             // An explicit route wins over a later automatic representation
             // change, which would rebuild both lists from the response.
             let keepSound = !change.soundOnly && self.canKeepMirrorAudio(change.audio)
+            self.missingMedia.userSelected(video,audio:false)
+            self.missingMedia.userSelected(change.audio.first,audio:true)
             self.chosenMirrors = (video,change.audio.first)
             if self.effectiveVideoMode.locked == nil { self.setVideoMode(.preset) }
             self.videoHosts = change.video
@@ -4518,6 +4520,7 @@ private final class StereoTap {
             dlna.active && !dlna.busy && castState != nil && castState?.context == castContext &&
             library.privacy.locked == false
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
+        missingMedia.resetStalls()
         if let preparedPart { codecs = preparedPart.codecs }
         interruption = .replacement(interrupted:suppressed)
         displacedIntent = nil
@@ -4835,7 +4838,7 @@ private final class StereoTap {
         let warm = loadRemote && preparedPart == nil && !result.needsSound(choice,listen:audioOnly)
         missingMedia.begin(part:item.key,session:scope.session)
         let warmVideo = missingMedia.preferred(track.urls).first ?? track.url
-        let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? []).first
+        let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? [],audio:true).first
         let confirmedNext = preparedNext?.part == item.key && network.canReusePreheat &&
             preparedNext?.streams.response == result.response ? preparedNext : nil
         func preparedItem(_ asset:AVURLAsset?,_ url:URL?,_ buffered:AVPlayerItem?) -> AVPlayerItem? {
@@ -4982,8 +4985,8 @@ private final class StereoTap {
 
     // Reuse a manual mirror only through a URL supplied for the new track.
     // Never splice in a host or bring back an expired or retired URL.
-    private func routeOrder(_ urls:[URL],preferred:URL?) -> [URL] {
-        let candidates = missingMedia.preferred(urls)
+    private func routeOrder(_ urls:[URL],preferred:URL?,audio:Bool = false) -> [URL] {
+        let candidates = missingMedia.preferred(urls,audio:audio)
         guard let preferred,let host = preferred.host?.lowercased(),let source,let historyScope else { return candidates }
         let now = Date.now.timeIntervalSince1970,uptime = ProcessInfo.processInfo.systemUptime
         let eligible = candidates.filter {
@@ -5017,7 +5020,7 @@ private final class StereoTap {
         if let source,let historyScope { missingMedia.begin(part:source.key,session:historyScope.session) }
         videoHosts = routeOrder(track.urls,preferred:chosenMirrors?.video)
         let choice = selection ?? streams.selection(audioRequest,rate:rate)
-        let routes = routeOrder(choice.sound?.track.urls ?? [],preferred:chosenMirrors?.audio)
+        let routes = routeOrder(choice.sound?.track.urls ?? [],preferred:chosenMirrors?.audio,audio:true)
         let retained = preparedAudio == nil ?
             continuingAudio(for:track,streams:streams,choice:choice,eligible:routes) : nil
         if retained == nil { audioRecovery = AudioRecovery() }
@@ -5395,7 +5398,7 @@ private final class StereoTap {
                 manualSound = nil
                 audioRequest = rolled.previous.request
                 currentAudio = rolled.previous.sound
-                audioHosts = routeOrder(rolled.previous.sound?.track.urls ?? [],preferred:chosenMirrors?.audio)
+                audioHosts = routeOrder(rolled.previous.sound?.track.urls ?? [],preferred:chosenMirrors?.audio,audio:true)
                 recoveryHint = nil
                 self.error = nil
                 if !video,!audioOnly,let url = audioHosts.first,let main = player.currentItem,
@@ -6167,10 +6170,15 @@ private final class StereoTap {
             return scheduleSwitch(main,video:true)
         }
         let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || main.status == .unknown || main.isPlaybackBufferEmpty
+        // Give a functioning adaptive ladder the first chance to step
+        // down. The longer hard deadline above still protects a hung item.
+        let adaptive = waiting && active && hasAdaptiveChoices && canAdaptVideo(main) &&
+            (automaticVideo?.network.currentPath.status == .satisfied)
         let videoRetry = videoWatch.check(now:now,waiting:waiting,wantsPlay:active,
                                           advanced:!waiting && player.timeControlStatus == .playing,
                                           forward:waiting && active ? Self.forward(main) : 0,
-                                          hasAlternative:mainCandidates > 1)
+                                          hasAlternative:mainCandidates > 1,rendered:mainSound ? nil : firstFrame,
+                                          adaptive:adaptive)
         if videoRetry { return scheduleSwitch(main,video:true) }
         if let audio = sound.currentItem {
             let stalled = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate || audio.status == .unknown || audio.isPlaybackBufferEmpty
@@ -6229,6 +6237,15 @@ private final class StereoTap {
                 if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
                 if self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
                 if self.restoreVoiceIfNeeded(video:video,soundFailed:!video) { return }
+                if !outputMissing,status != 403,let key = self.source?.key,let scope = self.historyScope,
+                   scope == self.library?.historyScope {
+                    let audio = !video || (self.audioOnly && !self.audioHosts.isEmpty)
+                    let url = audio ? self.audioHosts.first : self.videoHosts.first
+                    if (item.asset as? AVURLAsset)?.url == url {
+                        self.missingMedia.begin(part:key,session:scope.session)
+                        self.missingMedia.stalled(url,audio:audio)
+                    }
+                }
                 guard !self.retryMedia(video:video,sound:!video) else { return }
                 // Losing output on a running timeline is not a URL timeout.
                 let fallback:NSError = outputMissing
@@ -6284,19 +6301,19 @@ private final class StereoTap {
         let nextAudio = sound || (mainIsAudio && video)
         let nextVideo = video && !mainIsAudio
         // Never consume a video URL when the second failed track cannot be recovered.
-        let mirrors = missingMedia.alternatives(Array(videoHosts.dropFirst()))
+        let mirrors = missingMedia.remaining(Array(videoHosts.dropFirst()),audio:false)
         let variant = nextVideo && mirrors.isEmpty ? backupVariants.firstIndex {
-            !missingMedia.alternatives($0.urls).isEmpty
+            !missingMedia.remaining($0.urls,audio:false).isEmpty
         } : nil
         if nextVideo,mirrors.isEmpty,variant == nil { return false }
         if nextAudio {
-            let remaining = missingMedia.alternatives(Array(audioHosts.dropFirst()))
+            let remaining = missingMedia.remaining(Array(audioHosts.dropFirst()),audio:true)
             if !skipAudioMirrors,!remaining.isEmpty { audioHosts = remaining }
             else {
-                let options = audioOptions.filter { !missingMedia.alternatives($0.track.urls).isEmpty }
+                let options = audioOptions.filter { !missingMedia.remaining($0.track.urls,audio:true).isEmpty }
                 guard let currentAudio,let ordinary = audioRecovery.next(after:currentAudio,options:options) else { return false }
                 self.currentAudio = ordinary
-                audioHosts = missingMedia.alternatives(ordinary.track.urls)
+                audioHosts = missingMedia.remaining(ordinary.track.urls,audio:true)
                 audioHint = "音轨加载失败，已切换到 " + ordinary.label
             }
         }
@@ -6305,7 +6322,7 @@ private final class StereoTap {
                 let candidate = backupVariants[variant]
                 backupVariants.removeFirst(variant + 1)
                 currentVideo = candidate
-                videoHosts = missingMedia.alternatives(candidate.urls)
+                videoHosts = missingMedia.remaining(candidate.urls,audio:false)
             } else { videoHosts = mirrors }
         }
         if nextAudio,!nextVideo,!audioOnly,let url = audioHosts.first,
@@ -6355,7 +6372,7 @@ private final class StereoTap {
         guard let next = choice.sound, currentAudio != next else { return }
         let resume = player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         currentAudio = next
-        audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio)
+        audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio,audio:true)
         if audioOnly || !ready {
             install(video:video,audio:audioHosts.first,jump:clock,autoplay:resume)
         } else if let main = player.currentItem,let url = audioHosts.first {
@@ -6481,7 +6498,7 @@ private final class StereoTap {
                         self.samplePosition()
                         let position = listening ? self.clock : self.audioTarget(self.clock)
                         let selection = updated.selection(self.audioRequest,rate:self.rate)
-                        guard let next = selection.sound,let url = self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio).first,
+                        guard let next = selection.sound,let url = self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio,audio:true).first,
                               PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970) else {
                             throw Failure("当前音质或倍速没有可用配音，已保留原音轨")
                         }
@@ -6509,7 +6526,7 @@ private final class StereoTap {
                             if self.canStartTrackChange,AdaptiveVideoPolicy.VoicePreparation.withinBudget(start:began,now:instant),
                                anchor?.stale(at:instant,position:target,speed:self.rate,seek:self.seekRevision,offset:self.syncOffset) == false,
                                updated.selection(self.audioRequest,rate:self.rate).sound == next,
-                               self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio).first == url,
+                               self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio,audio:true).first == url,
                                PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970),
                                pending.prepared(near:target,rate:self.rate),let prepared = pending.take() {
                                 let mode = self.effectiveVideoMode
@@ -6561,7 +6578,7 @@ private final class StereoTap {
             backupVariants = codecs.alternatives(updated,after:track)
             currentAudio = next
             audioRecovery = AudioRecovery()
-            audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio)
+            audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio,audio:true)
             audioHint = audioMessage(choice)
             replaceAudio(url,main:main,prepared:prepared)
         } else {
