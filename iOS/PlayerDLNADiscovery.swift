@@ -382,13 +382,12 @@ private final class PlayerDLNACatalog {
     }
 
     func rows(finished: Bool = false) -> [PlayerDLNACandidate] {
-        var endpoints = Set<URL>()
         var result: [PlayerDLNACandidate] = []
         for location in order {
             guard !excluded.contains(location), let ad = advertisements[location] else { continue }
             let device = profiles[location]
             if let device {
-                guard endpoints.insert(device.controlURL).inserted else { continue }
+                guard !result.contains(where: { $0.device?.sameRenderer(as: device) == true }) else { continue }
             } else if !ad.renderer { continue }
             let loading = device == nil && !failed.contains(location) && !finished
             result.append(PlayerDLNACandidate(advertisement: ad, link: link, device: device, loading: loading))
@@ -408,6 +407,22 @@ enum PlayerDLNADiscovery {
         try Task.checkCancellation()
         guard !data.isEmpty else { throw PlayerDLNADiscoveryError.description }
         return PlayerDLNAProtocol.device(data, from: ad)
+    }
+
+    // SsdpCastClient.cast loads the description again at submission time.
+    // Never follow a new endpoint or rename after the user picked a device.
+    static func confirms(_ selected: PlayerDLNADevice) async throws -> Bool {
+        guard selected.googleRoute == nil, let host = selected.location.host,
+              PlayerDLNAProtocol.isLocal(selected.location),
+              PlayerDLNAProtocol.isLocal(selected.controlURL, matching: host) else {
+            throw PlayerDLNADiscoveryError.invalidAddress
+        }
+        let ad = PlayerDLNAProtocol.Advertisement(location: selected.location,
+                                                   server: selected.name, renderer: true)
+        guard let current = try await profile(ad, timeout: 8) else {
+            throw PlayerDLNADiscoveryError.description
+        }
+        return current.confirms(selected)
     }
 
     // Retry only the original description address. No service call, media

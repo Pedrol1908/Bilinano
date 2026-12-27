@@ -12,7 +12,20 @@ struct PlayerDLNADevice:Identifiable,Hashable,Sendable {
     let controlURL:URL
     let serviceType:String
     var googleRoute:String? = nil
+    // A renderer may advertise several description and service URLs.
+    // Keep the UPnP identifier in memory only, never in the route label.
+    var rendererID:UUID? = nil
     var id:String { googleRoute.map { "cast:" + $0 } ?? ("ssdp:" + location.absoluteString) }
+    func sameRenderer(as other:Self) -> Bool {
+        if googleRoute != nil || other.googleRoute != nil { return googleRoute == other.googleRoute }
+        return location == other.location || controlURL == other.controlURL ||
+            (rendererID != nil && rendererID == other.rendererID)
+    }
+    // An alias is useful for hiding the same TV in the picker. It is not
+    // permission to send a signed media address to a different endpoint.
+    func confirms(_ selected:Self) -> Bool {
+        googleRoute == nil && self == selected
+    }
 }
 
 enum PlayerDLNAProtocol {
@@ -148,6 +161,13 @@ enum PlayerDLNAProtocol {
         let digits = raw.dropFirst(prefix.count)
         return (1...4).contains(digits.count) && digits.allSatisfy { $0.isASCII && $0.isNumber } && (Int(digits) ?? 0) > 0
     }
+    private static func rendererID(_ node:Node) -> UUID? {
+        guard let raw = node.value("udn"),raw.prefix(5).lowercased() == "uuid:",
+              let id = UUID(uuidString:String(raw.dropFirst(5))),
+              id.uuidString != "00000000-0000-0000-0000-000000000000",
+              id.uuidString != "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF" else { return nil }
+        return id
+    }
     static func device(_ data:Data,from ad:Advertisement) -> PlayerDLNADevice? {
         guard isLocal(ad.location),let host = ad.location.host,let doc = Tree().read(data),
               let root = doc.child("device") else { return nil }
@@ -158,6 +178,7 @@ enum PlayerDLNAProtocol {
         } else { base = ad.location }
         var fallback:PlayerDLNADevice?
         for node in root.devices {
+            guard node.children.filter({ $0.tag == "udn" }).count <= 1 else { continue }
             for service in node.child("servicelist")?.children ?? [] where service.tag == "service" {
                 guard let type = service.value("servicetype"),validService(type),
                       var raw = service.value("controlurl"),!raw.contains("\\") else { continue }
@@ -166,7 +187,7 @@ enum PlayerDLNAProtocol {
                 guard let url = URL(string:raw,relativeTo:base)?.absoluteURL,isLocal(url,matching:host) else { continue }
                 let title = node.value("friendlyname") ?? (ad.server.isEmpty ? "DLNA · \(host)" : ad.server)
                 let found = PlayerDLNADevice(name:String(title.prefix(128)),model:node.value("modelname").map { String($0.prefix(128)) },
-                    location:ad.location,controlURL:url,serviceType:type)
+                    location:ad.location,controlURL:url,serviceType:type,rendererID:rendererID(node))
                 if node.value("devicetype")?.lowercased().contains("mediarenderer") == true { return found }
                 if fallback == nil { fallback = found }
             }
@@ -295,6 +316,10 @@ enum PlayerDLNAProtocol {
         var reply = Reply()
         switch action {
         case .transport:
+            guard message.children.filter({ $0.tag == "currenttransportstate" }).count <= 1,
+                  message.children.filter({ $0.tag == "currenttransportstatus" }).count <= 1 else {
+                throw URLError(.cannotParseResponse)
+            }
             reply.state = message.value("CurrentTransportState")?.uppercased()
             reply.failed = message.value("CurrentTransportStatus")?.uppercased() == "ERROR_OCCURRED"
         case .position:

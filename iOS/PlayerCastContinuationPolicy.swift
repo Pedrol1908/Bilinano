@@ -104,6 +104,17 @@ enum PlayerCastContinuationPolicy {
         static func canReturn(state:String?,failed:Bool) -> Bool {
             !failed && (state == "PLAYING" || state == "PAUSED_PLAYBACK")
         }
+        struct Transfer:Equatable,Sendable {
+            let position:Double
+            let autoplay:Bool
+        }
+        // The outgoing TV can be paused or scrubbed with its own remote
+        // while we resolve the new URL. Never move from a cached snapshot.
+        static func transfer(transport:PlayerDLNAProtocol.Reply?,confirmed:Double?,duration:Double) -> Transfer? {
+            guard let transport,canReturn(state:transport.state,failed:transport.failed),
+                  let position = returnPosition(confirmed,duration:duration) else { return nil }
+            return Transfer(position:position,autoplay:transport.state == "PLAYING")
+        }
         static func returnPosition(_ value:Double?,duration:Double) -> Double? {
             guard let value,value.isFinite,value >= 0,duration.isFinite,duration > 0,
                   duration <= 31_536_000,value < duration else { return nil }
@@ -185,7 +196,7 @@ enum PlayerCastContinuationPolicy {
             case .reload:return previous?.device == next
             case .move:
                 guard let old = previous?.device,old.googleRoute == nil,next.googleRoute == nil else { return false }
-                return old.controlURL != next.controlURL && old.location != next.location
+                return !old.sameRenderer(as:next)
             }
         }
         func start(local:Double,total:Double,remote:Double?,sameVideo:Bool) -> Double {

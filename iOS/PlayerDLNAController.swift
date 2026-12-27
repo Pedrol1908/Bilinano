@@ -46,6 +46,7 @@ private enum PlayerDLNAExchange {
     private var preparingRelay:PlayerCastRelay?
     var hasLocalRelay:Bool { relaying || preparingRelay != nil }
     private(set) var busy = false
+    private(set) var checkingReceiver = false
     private(set) var isPlaying = false
     private(set) var isBuffering = false
     private(set) var position:Double = 0
@@ -93,6 +94,27 @@ private enum PlayerDLNAExchange {
             if active { beginPolling(delayFirst:background) }
         }
     }
+    // The picker is a snapshot. DHCP reuse, a reboot or a second renderer
+    // at the old address must never silently receive a new media URL.
+    private func confirmReceiver(_ target:PlayerDLNADevice,ticket:UUID) async -> Bool {
+        guard current(ticket) else { return false }
+        checkingReceiver = true
+        defer { if commandID == ticket { checkingReceiver = false } }
+        do {
+            let matches = try await PlayerDLNADiscovery.confirms(target)
+            guard current(ticket) else { return false }
+            if matches { return true }
+            if device == target {
+                reset()
+                issue = "原电视的设备信息已变化，已断开控制，请重新搜索并选择电视"
+            } else {
+                issue = "所选电视的设备信息已变化，未投送视频，请重新搜索并选择电视"
+            }
+        } catch {
+            if current(ticket) { issue = "无法读取电视的设备信息，请确认电视已联网，再重试或重新搜索" }
+        }
+        return false
+    }
     // A previous renderer might be playing something started by somebody
     // else. Do not pause it without a fresh, matching TrackURI.
     private func pausePrevious(_ device:PlayerDLNADevice,track:ReceiverTrack?,ticket:UUID,
@@ -127,7 +149,7 @@ private enum PlayerDLNAExchange {
             guard active,sessionID == previous,let old else { return false }
             if moving {
                 guard device.googleRoute == nil,old.googleRoute == nil,
-                      old.controlURL != device.controlURL,old.location != device.location else { return false }
+                      !old.sameRenderer(as:device) else { return false }
             } else if old != device { return false }
         } else if active || moving { issue = "请先停止当前投屏或断开控制"; return false }
         guard relay?.allows(url,for:device) ?? PlayerDLNAProtocol.validMedia(url),
@@ -136,7 +158,8 @@ private enum PlayerDLNAExchange {
             return false
         }
         let label = title.trimmed.or("BiliPai Video")
-        let initial = start.isFinite && start > 0 && start <= 31_536_000 ? start : 0
+        let requestedStart = start.isFinite && start > 0 && start <= 31_536_000 ? start : 0
+        let requestedPlay = autoplay
         if let relay {
             let watching = relay.observeLoss { [weak self,weak relay] in
                 if let relay { self?.relayLost(relay) }
@@ -146,6 +169,8 @@ private enum PlayerDLNAExchange {
         }
         return await run { [self] ticket in
             guard permitted() else { return false }
+            var initial = requestedStart
+            var autoplay = requestedPlay
             let setURL = PlayerDLNAProtocol.Action.setURL(url,label,creator)
             do {
                 if device.googleRoute != nil {
@@ -167,6 +192,24 @@ private enum PlayerDLNAExchange {
                     failedAtReceiver = false
                     missed = 0
                     return refreshGoogle(session)
+                }
+                guard await confirmReceiver(device,ticket:ticket),current(ticket),permitted() else { return false }
+                if moving,let previous,let old {
+                    guard sessionID == previous,self.device == old else { return false }
+                    let status = try? await PlayerDLNAExchange.send(.transport,to:old)
+                    guard current(ticket),permitted(),sessionID == previous,self.device == old,
+                          await inspectReceiver(old,id:previous,ticket:ticket,requireIdentity:true),
+                          current(ticket),sessionID == previous,permitted() else { return false }
+                    guard let transfer = ReceiverTrack.transfer(transport:status,confirmed:confirmedPosition,
+                                                               duration:duration) else {
+                        confirmedPosition = nil
+                        issue = "无法确认原电视的播放状态和进度，未切换电视，请稍后重试"
+                        return false
+                    }
+                    initial = transfer.position
+                    autoplay = transfer.autoplay
+                    isPlaying = transfer.autoplay
+                    isBuffering = false
                 }
                 // The same LAN endpoint may now be playing someone else's
                 // video. Check the old session before overwriting its URI.
@@ -323,6 +366,7 @@ private enum PlayerDLNAExchange {
     // the user chooses to leave the TV playing and detach local controls.
     private func cancelCommand() {
         commandID = UUID()
+        checkingReceiver = false
         command?.cancel()
         command = nil
         preparingRelay?.stop()
@@ -511,7 +555,10 @@ private enum PlayerDLNAExchange {
         guard current(ticket),sessionID == id,self.device == device else { return false }
         switch acceptPosition(info) {
         case .same:return true
-        case .legacy where !requireIdentity:return true
+        case .legacy where !requireIdentity:
+            // Old TVs without TrackURI can still accept manual controls.
+            // Confirm the device itself before sending such a command.
+            return await confirmReceiver(device,ticket:ticket)
         case .replaced:return false
         default:issue = Self.unconfirmedTrack; return false
         }

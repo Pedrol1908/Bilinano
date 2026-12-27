@@ -20178,5 +20178,66 @@ do {
           "等待新轨道期间不延长原期限，也不向另一播放会话转让")
 }
 
+private func checkCastReceiverControl701() {
+    typealias P = PlayerDLNAProtocol
+    typealias Track = PlayerCastContinuationPolicy.ReceiverTrack
+    let renderer = "7B2D1DA7-1AB7-47AF-A23E-85BDA07F0D70"
+    let alternate = "90958C87-1B3A-433E-B41A-B6DC99A3246C"
+    func profile(_ uuid:String?,description:String = "root",endpoint:String = "/control",
+                 name:String = "Living room",extra:String = "") -> PlayerDLNADevice? {
+        let location = URL(string:"http://192.168.10.8/" + description)!
+        let ad = P.Advertisement(location:location,server:"server",renderer:true)
+        let identity = uuid.map { "<UDN>uuid:\($0)</UDN>" } ?? ""
+        let xml = """
+        <root><device><UDN>uuid:\(alternate)</UDN><deviceList><device>
+        <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+        <friendlyName>\(name)</friendlyName>\(identity)\(extra)
+        <serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>\(endpoint)</controlURL></service></serviceList>
+        </device></deviceList></device></root>
+        """
+        return P.device(Data(xml.utf8),from:ad)
+    }
+    guard let original = profile(renderer),let reread = profile(renderer.lowercased()),
+          let alias = profile(renderer,description:"other",endpoint:"/other"),
+          let moved = profile(alternate),let renamed = profile(renderer,name:"Kitchen"),
+          let redirected = profile(renderer,endpoint:"/new"),let legacy = profile(nil),
+          let second = profile(alternate,description:"second",endpoint:"/second") else {
+        check(false,"local renderer descriptions must parse")
+        return
+    }
+    check(original.rendererID == UUID(uuidString:renderer) && reread.confirms(original),
+          "a fresh description matches the selected embedded renderer, independent of UUID case")
+    check(original.sameRenderer(as:alias) && !alias.confirms(original) && !original.sameRenderer(as:second),
+          "an alternate advertisement of the same renderer is neither a transfer nor consent to change endpoints")
+    check(!moved.confirms(original) && !renamed.confirms(original) && !redirected.confirms(original),
+          "DHCP reuse, a renamed target or a new service requires a fresh device choice")
+    check(legacy.confirms(legacy) && !legacy.confirms(original) &&
+          profile(renderer,extra:"<UDN>uuid:\(alternate)</UDN>") == nil,
+          "an absent UDN cannot erase a known identity, duplicate renderer identifiers are rejected")
+    func transfer(_ state:String?,time:Double? = 32.5,failed:Bool = false) -> Track.Transfer? {
+        let status = P.Reply(state:state,failed:failed)
+        return Track.transfer(transport:status,confirmed:time,duration:90)
+    }
+    check(transfer("PLAYING") == .init(position:32.5,autoplay:true) &&
+          transfer("PAUSED_PLAYBACK",time:0) == .init(position:0,autoplay:false),
+          "a late remote pause and seek update the outgoing TV transfer until submission")
+    check(transfer(nil) == nil && transfer("TRANSITIONING") == nil && transfer("STOPPED") == nil &&
+          transfer("PLAYING",failed:true) == nil &&
+          Track.transfer(transport:nil,confirmed:8,duration:90) == nil,
+          "a missing or failed transport sample cannot inherit an old Play intent")
+    check(transfer("PLAYING",time:nil) == nil && transfer("PLAYING",time:.nan) == nil &&
+          transfer("PLAYING",time:90) == nil && transfer("PLAYING",time:-1) == nil,
+          "never transfer from a missing, invalid or completed playhead")
+    let ambiguous = """
+    <Envelope><Body><GetTransportInfoResponse>
+    <CurrentTransportState>PLAYING</CurrentTransportState><CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState>
+    </GetTransportInfoResponse></Body></Envelope>
+    """
+    check((try? P.response(Data(ambiguous.utf8),action:.transport,device:original)) == nil,
+          "a duplicate transport state cannot authorize a transfer")
+}
+checkCastReceiverControl701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

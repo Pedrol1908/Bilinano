@@ -30,7 +30,7 @@ struct PlayerDLNAPanel:View {
             var text = "将《\(label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。"
             switch selection.purpose {
             case .connect:text += "在本页切换清晰度或分集时，电视会跟随切换。"
-            case .move:text += "沿用电视进度和播放状态。新电视确认后，会尝试暂停原电视并关闭原中转。"
+            case .move:text += "切换前会读取原电视的最新进度和播放状态。新电视确认后，会尝试暂停原电视并关闭原中转。"
             case .reload:text += "将用本页视频替换电视上的内容。暂停时保留暂停状态，电视报错时会重试播放。"
             }
             return text + "如需手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。"
@@ -42,6 +42,12 @@ struct PlayerDLNAPanel:View {
     @State private var submission:Task<Void,Never>?
     @State private var requestID:UUID?
     private var cast:PlayerDLNAController { engine.dlna }
+    private var visibleDevices:[PlayerDLNACandidate] {
+        guard let switching else { return devices }
+        return devices.filter { row in
+            row.id != switching.previous?.device.location && row.device.map { switching.accepts($0) } != false
+        }
+    }
     private var available:Bool {
         guard phase == .active,!library.privacy.locked,!pending,!otherBusy else { return false }
         if let switching { return engine.televisionSelection(.move) == switching }
@@ -89,6 +95,7 @@ struct PlayerDLNAPanel:View {
             guard !Task.isCancelled,available,search == ticket else { return }
             devices = results
             if results.isEmpty { issue = "未找到可用的电视。请检查同一局域网、电视上的 DLNA 功能及本地网络和多播权限。" }
+            else if switching != nil,visibleDevices.isEmpty { issue = "仅找到正在使用的电视，请开启另一台电视的 DLNA 后重新搜索。" }
         } catch {
             guard !Task.isCancelled,available,search == ticket else { return }
             devices = []
@@ -170,7 +177,12 @@ struct PlayerDLNAPanel:View {
                     issue = "局域网连接已变化，请重新搜索电视。"
                     return
                 }
-                if devices.contains(where:{ $0.device?.controlURL == device.controlURL }) {
+                if let switching,!switching.accepts(device) {
+                    devices.remove(at:index)
+                    issue = "此设备就是当前电视，请选择其他电视。"
+                    return
+                }
+                if devices.contains(where:{ $0.device?.sameRenderer(as:device) == true }) {
                     devices.remove(at:index)
                     issue = "该电视已在设备列表中，请选择已显示名称的电视。"
                     return
@@ -223,7 +235,7 @@ struct PlayerDLNAPanel:View {
         if engine.offline {
             Text("离线视频请使用 AirPlay。局域网投屏不会上传本机缓存。")
         } else if pending {
-            ProgressView("正在取得线路并等待电视确认…")
+            ProgressView(cast.checkingReceiver ? "正在读取目标电视的设备信息…" : "正在取得线路并等待电视确认…")
             cancelSubmission
         } else {
             if search != nil {
@@ -255,12 +267,7 @@ struct PlayerDLNAPanel:View {
                 Text("请在普通视频或番剧播放就绪后使用。请先关闭 AirPlay、画中画或其他专用线路。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(devices) { row in
-                if let switching {
-                    if row.id != switching.previous?.device.location,
-                       row.device.map({ switching.accepts($0) }) != false { candidate(row) }
-                } else { candidate(row) }
-            }
+            ForEach(visibleDevices) { row in candidate(row) }
             ForEach(receivers) { row in
                 Button {
                     guard available,selected == nil,receivers.contains(row) else { return }
@@ -412,7 +419,8 @@ private struct PlayerDLNAControls:View {
         VStack(alignment:.leading,spacing:8) {
             Text(verbatim:device.name).font(.headline)
             Text(verbatim:cast.title).lineLimit(2)
-            if cast.busy { ProgressView("等待电视响应") }
+            if cast.checkingReceiver { ProgressView("正在确认电视的设备信息…") }
+            else if cast.busy { ProgressView("等待电视响应") }
             else if cast.failedAtReceiver { Label("电视报告播放错误",systemImage:"exclamationmark.triangle") }
             else if cast.isBuffering { Text("电视正在缓冲") }
             else { Text(cast.isPlaying ? "电视正在播放" : "电视未在播放") }
