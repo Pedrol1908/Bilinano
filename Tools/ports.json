@@ -2987,5 +2987,25 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/QualitySwitchFailureDialogStructureTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/settings/PlaybackSettingsSelectionPolicyTest.kt"
+  ],
+  "ChapterPolicy.swift ChapterControls.swift Transport.swift Preferences.swift Account.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/player/PlayerSettingsStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/ContentDisplayPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferencesUi.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/TwoFingerSpeedFeedbackOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/LongPressSpeedHintSettingsPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoGestureFeedbackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/TwoFingerSpeedGesturePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/PlayerSettingsStoreParityTest.kt",
+    "settings-core/src/test/java/com/android/purebilibili/core/store/PlaybackSpeedPreferencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/ContentDisplayPreferencesTest.kt"
   ]
 }

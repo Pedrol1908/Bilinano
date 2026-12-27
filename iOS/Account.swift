@@ -292,8 +292,8 @@ struct SettingsPage: View {
                     Toggle("提示上次看到的分 P",isOn:$showPreviousPart)
                         .disabled(!remember || privateMode || !cloudResume)
                     Toggle(isOn:$rememberListenOrder) {
-                        Text("记住听视频的播放顺序")
-                        Text("关闭后，新的随机和循环选择仅用于当前队列。下次打开时沿用之前保存的模式。")
+                        Text("保存倍速和听视频顺序")
+                        Text("关闭后，新的倍速、随机和循环选择仅本次生效。之前保存的选择保持不变。")
                     }
                     Toggle(isOn:$listenVideoAutoResume) {
                         Text("进入听视频时自动续播")

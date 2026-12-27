@@ -302,7 +302,7 @@ struct ViewportGesture {
     private let speedAxis:Int
     private let slop = 8.0
     private var applied:Sample
-    private var speedLocked = false
+    private(set) var speedLocked = false
     private var moving = false
     private var maxTravel = 0.0
     private(set) var pinching = false
@@ -745,6 +745,25 @@ struct PlayerGestureLevel:Sendable {
     }
 }
 
+// SettingsModels and PlayerLongPressSpeedHint. Only the background takes
+// the alpha preference. Keep the digits and VoiceOver value readable.
+enum SpeedHint {
+    static let hiddenKey = "longPressSpeedHintHidden"
+    static let scaleKey = "longPressSpeedHintScale"
+    static let alphaKey = "longPressSpeedHintAlpha"
+    static let sizes = 0.8...1.5
+    static let alphas = 0.3...1.0
+    static func scale(_ value:Double) -> Double {
+        value.isFinite ? min(sizes.upperBound,max(sizes.lowerBound,value)) : 1
+    }
+    static func alpha(_ value:Double) -> Double {
+        value.isFinite ? min(alphas.upperBound,max(alphas.lowerBound,value)) : 0.5
+    }
+    static func tint(_ value:Double) -> Double {
+        min(0.90,max(0.32,alpha(value)*1.12))
+    }
+}
+
 enum PlayerFeedback: Equatable, Sendable {
     case volume(Int,muted:Bool,raw:Double? = nil)
     case brightness(Int,raw:Double? = nil)
@@ -753,7 +772,20 @@ enum PlayerFeedback: Equatable, Sendable {
         return false
     }
     case speed(Float,temporary:Bool,lockable:Bool)
+    case fingerSpeed(Float,axis:Int)
     case message(String,String)
+
+    var usesSpeedHint:Bool {
+        if case .speed = self { return true }
+        return false
+    }
+    func visible(hidden:Bool,picture:Bool) -> Bool {
+        switch self {
+        case .speed: return !hidden && !picture
+        case .fingerSpeed: return !picture
+        default: return true
+        }
+    }
 
     static func percentage(_ level:Double) -> Int {
         guard level.isFinite else { return 0 }
@@ -781,6 +813,7 @@ enum PlayerFeedback: Equatable, Sendable {
         case .volume(let n,let muted,_): return Self.speaker(muted ? 0 : n)
         case .brightness(let n,_): return n > 50 ? "sun.max.fill" : "sun.min.fill"
         case .speed(let rate,let temporary,_): return temporary ? (rate < 0.99 ? "backward.fill" : "forward.fill") : "speedometer"
+        case .fingerSpeed(_,let axis): return axis == 1 ? "arrow.up.arrow.down" : "arrow.left.arrow.right"
         case .message(_,let symbol): return symbol
         }
     }
@@ -789,20 +822,21 @@ enum PlayerFeedback: Equatable, Sendable {
         case .volume(_,let muted,_): return muted ? "静音" : "音量"
         case .brightness: return "画面亮度"
         case .speed(_,let temporary,let lockable): return temporary ? (lockable ? "滑至边缘锁速" : "临时倍速") : "播放倍速"
+        case .fingerSpeed(_,let axis): return axis == 1 ? "双指上下调速" : "双指左右调速"
         case .message(let text,_): return text
         }
     }
     var number:Double? {
         switch self {
         case .brightness(let n,_),.volume(let n,_,_): return Double(n)
-        case .speed(let value,_,_): return Double(value)
+        case .speed(let value,_,_),.fingerSpeed(let value,_): return Double(value)
         case .message: return nil
         }
     }
     var text:String {
         switch self {
         case .brightness(let n,_),.volume(let n,_,_): return "\(n)%"
-        case .speed(let value,_,_): return String(format:"%g×",value)
+        case .speed(let value,_,_),.fingerSpeed(let value,_): return String(format:"%g×",value)
         case .message: return ""
         }
     }
@@ -1011,6 +1045,17 @@ enum RateChoices {
     static func hold(_ value:Float) -> Float {
         guard value.isFinite else { return 2 }
         return (min(8,max(1,value))*100).rounded()/100
+    }
+    // SettingsManager.setLastPlaybackSpeed gates writes separately from
+    // resolvePreferredPlaybackSpeed. Never change the existing saved value
+    // during a session-only adjustment, a long press or an audio fallback.
+    static func record(_ value:Float,explicit:Bool,_ defaults:UserDefaults = .standard) {
+        guard defaults.object(forKey:ListenOrderPolicy.rememberKey) as? Bool != false,
+              value.isFinite,(0.1...8).contains(value) else { return }
+        let choices = menu(defaults)
+        guard explicit || (defaults.bool(forKey:"rememberRate") && choices.contains(value)) else { return }
+        let resolved = nearest(value,in:choices)
+        defaults.set(Double((resolved*100).rounded())/100,forKey:"recentRate")
     }
     static func preferred(_ defaults:UserDefaults = .standard) -> Float {
         let key = defaults.bool(forKey:"rememberRate") ? "recentRate" : "initialRate"

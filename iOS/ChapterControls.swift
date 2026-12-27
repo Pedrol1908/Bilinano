@@ -554,6 +554,7 @@ struct PlaybackGestures: View {
             }
             Section {
                 NavigationLink("播放倍速与默认速度") { RateSettings() }
+                NavigationLink("倍速提示") { SpeedHintSettings() }
                 Toggle("长按临时倍速",isOn:$holdToSpeed)
                 if holdToSpeed {
                     Stepper(String(format:"长按速度  %g×",holdRate),value:$holdRate,in:1...8,step:0.05)
@@ -623,7 +624,35 @@ private struct HoldRateEntry:View {
     }
 }
 
+private struct SpeedHintSettings:View {
+    @AppStorage(SpeedHint.hiddenKey) private var hidden = false
+    @AppStorage(SpeedHint.scaleKey) private var scale = 1.0
+    @AppStorage(SpeedHint.alphaKey) private var alpha = 0.5
+    var body:some View {
+        Form {
+            Section {
+                Toggle("隐藏倍速提示",isOn:$hidden)
+            } footer: {
+                Text("影响长按临时倍速和手动选择倍速的提示。双指调速和锁速提示单独显示。")
+            }
+            if !hidden {
+                Section("提示外观") {
+                    PlayerFeedbackPill(value:.speed(2,temporary:true,lockable:false))
+                        .frame(maxWidth:.infinity,minHeight:90)
+                        .background(Color.indigo.gradient,in:RoundedRectangle(cornerRadius:14))
+                    LabeledContent("大小",value:"\(Int((SpeedHint.scale(scale)*100).rounded()))%")
+                    Slider(value:$scale,in:SpeedHint.sizes,step:0.05).accessibilityLabel("提示大小")
+                    LabeledContent("背景不透明度",value:"\(Int((SpeedHint.alpha(alpha)*100).rounded()))%")
+                    Slider(value:$alpha,in:SpeedHint.alphas,step:0.05).accessibilityLabel("背景不透明度")
+                    Button("恢复默认外观") { scale = 1; alpha = 0.5 }
+                }
+            }
+        }.navigationTitle("倍速提示")
+    }
+}
+
 private struct RateSettings:View {
+    @AppStorage(ListenOrderPolicy.rememberKey) private var saveAdjustments = true
     @AppStorage("rateOptions") private var saved = ""
     @AppStorage("initialRate") private var initial = 1.0
     @AppStorage("rememberRate") private var remember = false
@@ -639,9 +668,12 @@ private struct RateSettings:View {
                 Picker("默认速度",selection:$initial) {
                     ForEach(options,id:\.self) { n in Text(String(format:"%g×",n)).tag(Double((n*100).rounded())/100) }
                 }.disabled(remember)
-                Toggle("记住上次选择的倍速",isOn:$remember)
+                Toggle("新视频使用上次保存的倍速",isOn:$remember)
+                Toggle("保存倍速和听视频顺序",isOn:$saveAdjustments)
             } footer: {
-                Text("新打开的视频使用所选速度。临时长按不会改变默认速度。高倍速下的声音和流畅度取决于设备及片源。")
+                Text(saveAdjustments
+                     ? "手动选择的倍速会保存在本机。关闭第一项后，新视频仍使用默认速度。长按临时倍速不会写入记录。"
+                     : "当前倍速和听视频顺序仅本次生效。新视频沿用之前保存的倍速或默认速度。")
             }
             Section("倍速菜单") {
                 ForEach(options,id:\.self) { n in
@@ -678,28 +710,31 @@ private struct RateSettings:View {
 // Render native material without copying video frames or installing interactive overlays.
 private struct PlayerMaterial<S:Shape>: ViewModifier {
     let shape:S
+    let tint:Double?
     @AppStorage("glass") private var glass = true
     @AppStorage("playerGlass") private var playerGlass = true
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder func body(content:Content) -> some View {
         if glass && playerGlass && !opaque && contrast != .increased {
-            content.glassEffect(.regular.tint(.black.opacity(0.56)),in:shape)
+            content.glassEffect(.regular.tint(.black.opacity(tint ?? 0.56)),in:shape)
                 .overlay { shape.stroke(.white.opacity(0.16),lineWidth:0.65) }
         } else {
-            content.background(.black.opacity(opaque || contrast == .increased ? 1 : 0.8),in:shape)
+            content.background(.black.opacity(opaque || contrast == .increased ? 1 : (tint ?? 0.8)),in:shape)
         }
     }
 }
 
 extension View {
-    func playerMaterial(_ shape:some Shape) -> some View {
-        modifier(PlayerMaterial(shape:shape))
+    func playerMaterial(_ shape:some Shape,tint:Double? = nil) -> some View {
+        modifier(PlayerMaterial(shape:shape,tint:tint))
     }
 }
 
 struct PlayerFeedbackPill:View {
     let value:PlayerFeedback
+    @AppStorage(SpeedHint.scaleKey) private var speedScale = 1.0
+    @AppStorage(SpeedHint.alphaKey) private var speedAlpha = 0.5
     @AppStorage("glass") private var glass = true
     @AppStorage("playerGlass") private var playerGlass = true
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -783,7 +818,8 @@ struct PlayerFeedbackPill:View {
         }
         .padding(.horizontal,18).padding(.vertical,6).frame(minHeight:46)
         .foregroundStyle(.white)
-        .playerMaterial(Capsule())
+        .playerMaterial(Capsule(),tint:value.usesSpeedHint ? SpeedHint.tint(speedAlpha) : nil)
+        .scaleEffect(value.usesSpeedHint ? CGFloat(SpeedHint.scale(speedScale)) : 1)
         .accessibilityElement(children:.ignore)
         .accessibilityLabel(value.label).accessibilityValue(value.text)
         .accessibilityIdentifier("player-gesture-feedback")
@@ -794,10 +830,12 @@ struct PlayerFeedbackPill:View {
 
 struct PlayerFeedbackLayer:View {
     let engine:Transport
+    @AppStorage(SpeedHint.hiddenKey) private var hidden = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("reduceMotion") private var steady = false
     var body:some View {
-        if let hint = engine.feedback, !engine.controlsLocked, engine.storyPrompt == nil, engine.error == nil {
+        if let hint = engine.feedback, !engine.controlsLocked, engine.storyPrompt == nil, engine.error == nil,
+           hint.visible(hidden:hidden,picture:engine.inPictureInPicture) {
             PlayerFeedbackPill(value:hint)
                 .padding(.horizontal,12)
                 .transition(reduce || steady ? .identity : .opacity)
@@ -1596,9 +1634,10 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.pinchZoom(anchor:anchor,dx:dx,dy:dy,factor:factor,width:w,height:h)
             case let .speed(axis,dx,dy):
                 if let speed = TwoFingerRate.target(pairRate,axis:axis,x:dx,y:dy,width:w,height:h,
-                                                    locked:true,rates:RateChoices.menu()),engine.rate != speed {
-                    engine.speed(speed)
-                    tools?.showTools()
+                                                    locked:true,rates:RateChoices.menu()) {
+                    let changed = engine.rate != speed
+                    engine.moveFingerRate(speed,axis:axis)
+                    if changed { tools?.showTools() }
                 }
             }
         }
@@ -1606,6 +1645,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             defer { pair = nil; pairKey = nil; pairVisit = nil; portraitActivity() }
             guard let pair,let visit = pairVisit,visit.current(engine) else { chapterTaps = ChapterTap(); return }
             let valid = !cancelled && pairValid
+            if pair.speedLocked { engine.finishFingerRate(cancelled:!valid) }
             let size = viewport?.viewIfLoaded?.bounds.size ?? pairSize
             if visit.session == nil,pair.pinching || engine.zoomScale < 1 || engine.zoomScale > PlayerZoom.ceiling {
                 let snap = UserDefaults.standard.object(forKey:"pinchZoomSnapAndBadgeEnabled") as? Bool != false
@@ -2165,8 +2205,11 @@ struct NativePlayer: UIViewControllerRepresentable {
                       gesture.state == .changed || gesture.state == .began,
                       let speed = TwoFingerRate.target(base,axis:axis,x:delta.x,y:delta.y,width:view.bounds.width,height:view.bounds.height,locked:locked,rates:RateChoices.menu()) {
                 locked = true
-                if engine.rate != speed { engine.speed(speed) }
-                engine.showFeedback(.speed(speed,temporary:false,lockable:false))
+                engine.moveFingerRate(speed,axis:axis)
+            } else if gesture === pan,locked,let visit = panVisit,visit.current(engine),
+                      gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
+                engine.finishFingerRate(cancelled:gesture.state != .ended)
+                locked = false
             }
         }
     }

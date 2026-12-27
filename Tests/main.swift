@@ -14458,5 +14458,55 @@ func checkQualityFailure955() {
 }
 checkQualityFailure955()
 
+
+private func checkSpeedHintsAndMemory956() throws {
+    let hold = PlayerFeedback.speed(2,temporary:true,lockable:true)
+    let menu = PlayerFeedback.speed(1.5,temporary:false,lockable:false)
+    let vertical = PlayerFeedback.fingerSpeed(1.25,axis:1)
+    let horizontal = PlayerFeedback.fingerSpeed(1.5,axis:2)
+    for hint in [hold,menu] {
+        check(hint.usesSpeedHint && hint.visible(hidden:false,picture:false) &&
+              !hint.visible(hidden:true,picture:false) && !hint.visible(hidden:false,picture:true),
+              "hide long press and manual cues without changing playback")
+    }
+    check(vertical.label != horizontal.label && vertical.icon != horizontal.icon &&
+          vertical.visible(hidden:true,picture:false) && !horizontal.visible(hidden:false,picture:true) &&
+          !vertical.usesSpeedHint && vertical.text == "1.25×","two-finger cue is directional and independent")
+    check(PlayerFeedback.volume(12,muted:false).visible(hidden:true,picture:false) &&
+          PlayerFeedback.message("locked","lock.fill").visible(hidden:true,picture:false),"do not hide unrelated messages")
+    check(SpeedHint.scale(.nan) == 1 && SpeedHint.scale(2) == 1.5 && SpeedHint.scale(0.5) == 0.8 &&
+          SpeedHint.scale(1.2) == 1.2,"speed hint scale follows SettingsModels")
+    check(SpeedHint.alpha(.infinity) == 0.5 && SpeedHint.alpha(0) == 0.3 && SpeedHint.alpha(2) == 1 &&
+          abs(SpeedHint.tint(0.5)-0.56) < 0.0001 && SpeedHint.tint(1) == 0.9,"alpha affects only the capped tint")
+    let name = "speed-selection-" + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:name) else { throw Failure("倍速偏好测试无法创建") }
+    defer { prefs.removePersistentDomain(forName:name) }
+    RateChoices.saveMenu([1,1.5,2],prefs)
+    prefs.set(1.5,forKey:"initialRate")
+    RateChoices.record(1.86,explicit:true,prefs)
+    check(prefs.double(forKey:"recentRate") == 2 && RateChoices.preferred(prefs) == 1.5,
+          "record nearest explicit menu speed separately from the preferred start mode")
+    prefs.set(true,forKey:"rememberRate")
+    prefs.set(false,forKey:ListenOrderPolicy.rememberKey)
+    RateChoices.record(1.5,explicit:true,prefs)
+    RateChoices.record(1,explicit:false,prefs)
+    check(RateChoices.preferred(prefs) == 2,"session-only adjustments retain previous saved speed")
+    prefs.set(true,forKey:ListenOrderPolicy.rememberKey)
+    RateChoices.record(1.27,explicit:false,prefs)
+    check(RateChoices.preferred(prefs) == 2,"unrecognized native rates cannot replace the selection")
+    RateChoices.record(1,explicit:true,prefs)
+    check(RateChoices.preferred(prefs) == 1,"resume persistence after leaving session-only mode")
+    prefs.set(1.35,forKey:SpeedHint.scaleKey)
+    prefs.set(0.65,forKey:SpeedHint.alphaKey)
+    prefs.set(true,forKey:SpeedHint.hiddenKey)
+    let profile = try ConfigProfile.inspect(ConfigProfile.make(prefs))
+    check(profile[SpeedHint.hiddenKey] as? Bool == true && profile[SpeedHint.scaleKey] as? Double == 1.35 &&
+          profile[SpeedHint.alphaKey] as? Double == 0.65 && profile["recentRate"] == nil,
+          "speed hint profile preserves decimal values but never exports the last selection")
+    let bad = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"longPressSpeedHintScale":4,"longPressSpeedHintAlpha":-0.5}}}"#.utf8))
+    check(bad[SpeedHint.scaleKey] == nil && bad[SpeedHint.alphaKey] == nil,"reject out-of-range appearance values")
+}
+try checkSpeedHintsAndMemory956()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1061,7 +1061,7 @@ private final class StereoTap {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,
               !storySwitching,!changingLanguage,storyPrompt == nil,
               let option = audioOptions.first(where:{ $0.id == id }) else { return }
-        if !ordinaryAudio,option.kind != .standard,rate > Pai.premiumAudioSpeed { speed(1) }
+        if !ordinaryAudio,option.kind != .standard,rate > Pai.premiumAudioSpeed { selectRate(1,store:false) }
         changeAudio(id)
     }
     var codecName:String? { currentVideo.flatMap { VideoCodec.family($0.codec)?.title } ?? localCopy?.resources?.codecLabel }
@@ -2412,6 +2412,12 @@ private final class StereoTap {
     private(set) var feedback:PlayerFeedback?
     @ObservationIgnored private var hideFeedback:Task<Void,Never>?
     func showFeedback(_ value:PlayerFeedback?,seconds:Double? = 1.1) {
+        if let value,!value.visible(hidden:UserDefaults.standard.bool(forKey:SpeedHint.hiddenKey),picture:inPictureInPicture) {
+            // Hidden rate feedback must not suppress loading or cancel an
+            // unrelated volume/brightness message on the same surface.
+            if feedback?.usesSpeedHint == true { showFeedback(nil) }
+            return
+        }
         hideFeedback?.cancel()
         hideFeedback = nil
         feedback = value
@@ -5044,7 +5050,7 @@ private final class StereoTap {
                 heldRate = HeldRate()
                 rate = observed
                 sound.defaultRate = rate
-                rememberRate()
+                RateChoices.record(rate,explicit:false)
                 refreshAudio()
             }
         }
@@ -5988,20 +5994,31 @@ private final class StereoTap {
         quality = track.id
         install(track:track,streams:streams,jump:clock,autoplay:resume)
     }
-    func speed(_ value:Float) {
+    func speed(_ value:Float) { selectRate(value,store:true) }
+    private func selectRate(_ value:Float,store:Bool,axis:Int? = nil) {
         guard value.isFinite,(0.1...8).contains(value),!live else { return }
         let manual = heldRate.previous == nil && abs(rate-value) > 0.01
-        heldRate = HeldRate()
-        applyRate(value)
-        rememberRate()
-        if manual && ready { showFeedback(.speed(value,temporary:false,lockable:false)) }
-        else if case .speed = feedback { showFeedback(nil) }
-    }
-    private func rememberRate() {
-        let prefs = UserDefaults.standard
-        if prefs.bool(forKey:"rememberRate"),RateChoices.menu(prefs).contains(rate) {
-            prefs.set(rate,forKey:"recentRate")
+        let changed = rate != value
+        if axis == nil || changed {
+            heldRate = HeldRate()
+            applyRate(value)
+            if store { RateChoices.record(value,explicit:true) }
         }
+        if let axis,ready {
+            let cue = PlayerFeedback.fingerSpeed(value,axis:axis)
+            if feedback != cue || hideFeedback != nil { showFeedback(cue,seconds:nil) }
+        } else if manual && ready {
+            showFeedback(.speed(value,temporary:false,lockable:false),seconds:0.95)
+        } else if case .speed = feedback { showFeedback(nil) }
+    }
+    func moveFingerRate(_ value:Float,axis:Int) {
+        guard ready,!controlsLocked,!inPictureInPicture,!usingProjection,
+              !storySwitching,storyPrompt == nil,axis == 1 || axis == 2 else { return }
+        selectRate(value,store:true,axis:axis)
+    }
+    func finishFingerRate(cancelled:Bool) {
+        guard let cue = feedback,case .fingerSpeed = cue else { return }
+        showFeedback(cancelled || inPictureInPicture ? nil : cue,seconds:0.9)
     }
     func pressSpeed(_ value:Float) {
         guard value.isFinite,(0.5...8).contains(value),!heldRate.locked,ready,!live else { return }
@@ -7167,7 +7184,6 @@ private final class StereoTap {
             showFeedback(.volume(PlayerFeedback.percentage(Double(volume)),muted:userMuted))
         case .rate(let multiple):
             speed(Float(multiple))
-            showFeedback(.speed(rate,temporary:false,lockable:false))
         case .exit: break
         case .slot(let slot):
             switch slot {
