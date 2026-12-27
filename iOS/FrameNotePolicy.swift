@@ -113,13 +113,40 @@ enum FrameNotePolicy {
                 guard let origin = indices[index] else { continue }
                 guard origin > last,original.indices.contains(origin) else { throw Failure("原笔记段落次序已变化") }
                 last = origin
-                if saved.blocks[origin] == editor.blocks[index] { result[index] = original[origin] }
-                else {
-                    guard original[origin]["insert"] is String,let text = result[index]["insert"] as? String else {
-                        throw Failure("原笔记结构已变化，请重新打开")
-                    }
-                    result[index] = original[origin]
+                let before = saved.blocks[origin],after = editor.blocks[index]
+                let encodedRow = result[index]
+                result[index] = original[origin]
+                guard before != after else { continue }
+                guard original[origin]["insert"] is String,let text = encodedRow["insert"] as? String else {
+                    throw Failure("原笔记结构已变化，请重新打开")
+                }
+                switch (before,after) {
+                case (.quote,.quote):
                     result[index]["insert"] = text
+                case (.text(let old),.text(let new)):
+                    // VideoNoteContentCodec owns the list newline and style
+                    // values. Do not normalize a cloud row on an unrelated edit.
+                    if old.text != new.text || old.list != new.list { result[index]["insert"] = text }
+                    let styles = [
+                        ("bold",old.bold != new.bold),("italic",old.italic != new.italic),
+                        ("underline",old.underline != new.underline),("strike",old.strike != new.strike),
+                        ("list",old.list != new.list),("background",old.highlight != new.highlight)
+                    ]
+                    guard styles.contains(where:{ $0.1 }) else { continue }
+                    let rawStyles = original[origin]["attributes"]
+                    guard rawStyles == nil || rawStyles is NSNull || rawStyles is [String:Any] else {
+                        throw Failure("原笔记格式无法识别，未覆盖原有样式")
+                    }
+                    var merged = rawStyles as? [String:Any] ?? [:]
+                    let encodedStyles = encodedRow["attributes"] as? [String:Any] ?? [:]
+                    for (key,changed) in styles where changed {
+                        // A disabled style is absent from the generated delta.
+                        merged[key] = encodedStyles[key]
+                    }
+                    if merged.isEmpty { result[index].removeValue(forKey:"attributes") }
+                    else { result[index]["attributes"] = merged }
+                default:
+                    throw Failure("原笔记结构已变化，请重新打开")
                 }
             }
             let encoded = try JSONSerialization.data(withJSONObject:result,options:[.sortedKeys])

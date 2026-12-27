@@ -22941,5 +22941,104 @@ private func videoNoteSides701() {
 }
 videoNoteSides701()
 
+// VideoNoteContentCodecTest and VideoNoteTimestampRoundTripTest.
+private func checkNoteStyle701() {
+    let raw = #"""
+    [
+      {"insert":{"tag":{"seconds":30,"cid":101,"index":0,"cidCount":2}}},
+      {"insert":"原文","attributes":{"bold":"true","italic":false,"list":"ordered","background":"#123abc","font":"custom","custom":{"v":7}},"serverRow":"keep"},
+      {"insert":"引用\n","attributes":{"blockquote":true,"indent":2}},
+      {"insert":{"tag":{"seconds":30,"cid":202,"index":1,"cidCount":2,"extra":"preserve"}}},
+      {"insert":"普通段落"}
+    ]
+    """#
+    func rows(_ content:String) throws -> [[String:Any]] {
+        guard let value = try JSONSerialization.jsonObject(with:Data(content.utf8)) as? [[String:Any]] else {
+            throw Failure("笔记格式样本无法解析")
+        }
+        return value
+    }
+    func attributes(_ row:[String:Any]) -> [String:Any] { row["attributes"] as? [String:Any] ?? [:] }
+    do {
+        let base = try FrameNotePolicy.Baseline.read(Wire(["title":"格式","content":raw]),id:"701",aid:7)
+        guard var edit = base.saved,edit.blocks.count == 5,case .text(var text) = edit.blocks[1] else {
+            throw Failure("笔记样本缺少原文")
+        }
+        let source = try rows(raw)
+        text.text = "新正文"
+        edit.blocks[1] = .text(text)
+        let plain = try rows(base.encode(edit).content)
+        check(plain[1]["insert"] as? String == "新正文" &&
+              NSDictionary(dictionary:attributes(plain[1])).isEqual(NSDictionary(dictionary:attributes(source[1]))),
+              "editing text alone preserves noncanonical cloud styles and nested attributes")
+        text.bold = false
+        text.underline = true
+        edit.blocks[1] = .text(text)
+        let partial = try rows(base.encode(edit).content)
+        let changed = attributes(partial[1])
+        check(changed["bold"] == nil && changed["underline"] as? Bool == true &&
+              changed["italic"] as? Bool == false && changed["background"] as? String == "#123abc" &&
+              changed["list"] as? String == "ordered" && partial[1]["serverRow"] as? String == "keep",
+              "changing underline and bold leaves other known and unknown values intact")
+        edit.blocks.removeFirst()
+        text.italic = true
+        text.list = true
+        text.highlight = true
+        text.strike = true
+        edit.blocks[0] = .text(text)
+        edit.blocks[1] = .quote(.init(text:"摘录"))
+        edit.blocks[3] = .text(.init(text:"普通段落",bold:true))
+        let encoded = try base.encode(edit,origins:[1,2,3,4])
+        let styled = try rows(encoded.content)
+        let merged = attributes(styled[0])
+        check(styled[0]["insert"] as? String == "新正文\n" && merged["list"] as? String == "bullet" &&
+              merged["background"] as? String == VideoNote.highlight && merged["italic"] as? Bool == true &&
+              merged["underline"] as? Bool == true && merged["strike"] as? Bool == true && merged["bold"] == nil &&
+              merged["font"] as? String == "custom" && (merged["custom"] as? [String:Any])?["v"] as? Int == 7,
+              "all six style switches update only their own fields after an earlier row is removed")
+        check(styled[1]["insert"] as? String == "摘录\n" && attributes(styled[1])["blockquote"] as? Bool == true &&
+              attributes(styled[1])["indent"] as? Int == 2 &&
+              NSDictionary(dictionary:styled[2]).isEqual(NSDictionary(dictionary:source[3])) &&
+              attributes(styled[3])["bold"] as? Bool == true,
+              "quote metadata, equal-time second CID and adding the first style survive a mixed edit")
+        let again = try FrameNotePolicy.Baseline.read(Wire(["title":"格式","content":encoded.content]),id:"701",aid:7)
+        guard var clear = again.saved else { throw Failure("笔记样式无法重新读取") }
+        clear.blocks[0] = .text(.init(text:"新正文\n"))
+        clear.blocks[3] = .text(.init(text:"普通段落"))
+        let reverted = try rows(again.encode(clear).content)
+        let remaining = attributes(reverted[0])
+        check(remaining.count == 2 && remaining["font"] as? String == "custom" && remaining["custom"] != nil &&
+              reverted[0]["serverRow"] as? String == "keep" && reverted[3]["attributes"] == nil,
+              "disabling styles removes their keys and only drops an empty attributes object")
+    } catch {
+        check(false,"note style fixtures failed to encode: \(error)")
+    }
+}
+checkNoteStyle701()
+
+private func noteStyleCommands701() {
+    let original = VideoNoteText(text:"正文")
+    var document = VideoNoteDocument(title:"标题",blocks:[.text(original),.quote(.init(text:"引用"))])
+    var styles = VideoNoteStyles()
+    for format in VideoNoteStyles.Format.allCases {
+        guard case .text(let row) = document.blocks[0] else { return }
+        styles.apply(.toggle(format),at:0,shown:row,to:&document)
+    }
+    guard case .text(var updated) = document.blocks[0] else { return }
+    check(updated.bold && updated.italic && updated.highlight && updated.underline && updated.strike && updated.list,
+          "the six toolbar controls can coexist on a paragraph")
+    updated.text = "用户继续输入"
+    document.blocks[0] = .text(updated)
+    styles.apply(.undo,at:0,shown:updated,to:&document)
+    var prior = updated
+    prior.list = false
+    check(document.blocks[0] == .text(prior) && styles.canRedo(0),"style undo preserves later text")
+    styles.apply(.redo,at:0,shown:prior,to:&document)
+    styles.apply(.toggle(.bold),at:1,shown:updated,to:&document)
+    styles.apply(.undo,at:0,shown:original,to:&document)
+    check(document.blocks == [.text(updated),.quote(.init(text:"引用"))],"stale commands and quotations cannot change a style")
+}
+noteStyleCommands701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

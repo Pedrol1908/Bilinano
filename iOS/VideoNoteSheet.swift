@@ -17,6 +17,7 @@ struct VideoNoteSheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var preview = false
     @State private var sidePreview = false
+    @State private var styles = VideoNoteStyles()
     private struct Jump:Identifiable {
         let id = UUID()
         let index:Int
@@ -126,6 +127,7 @@ struct VideoNoteSheet: View {
         .presentationSizing(.page)
         .interactiveDismissDisabled(saving || removing)
         .onDisappear { finishEdit() }
+        .onChange(of:edits.origins) { styles = VideoNoteStyles() }
         .onChange(of:library.historyScope) { old,_ in
             registry.edits.invalidate(old)
             close()
@@ -321,12 +323,44 @@ struct VideoNoteSheet: View {
                 }
                 .accessibilityIdentifier("note-jump-\(index)")
                 .accessibilityHint("跳到对应时间点。切换分 P 前会请求确认。")
-            case .text(_):
-                TextField("正文", text: textBinding(index), axis: .vertical).lineLimit(1...6)
+            case .text(let row):
+                HStack(alignment:.firstTextBaseline,spacing:6) {
+                    if row.list { Text("•").accessibilityHidden(true) }
+                    TextField("正文",text:textBinding(index),axis:.vertical)
+                        .lineLimit(1...6).bold(row.bold).italic(row.italic)
+                        .underline(row.underline).strikethrough(row.strike)
+                        .background(row.highlight ? Color.yellow.opacity(0.25) : Color.clear)
+                    styleMenu(row,at:index)
+                }
             case .quote(_):
                 TextField("引用", text: textBinding(index), axis: .vertical).lineLimit(1...6)
             }
         }
+    }
+
+    private func styleMenu(_ row:VideoNoteText,at index:Int) -> some View {
+        let document = editor
+        func perform(_ action:VideoNoteStyles.Action) {
+            guard current,phase == .active,!saving,!removing,!refreshing,document == editor else { return }
+            styles.apply(action,at:index,shown:row,to:&editor)
+        }
+        return Menu {
+            ForEach(VideoNoteStyles.Format.allCases,id:\.self) { format in
+                Button { perform(.toggle(format)) } label: {
+                    Label(format.rawValue,systemImage:row[keyPath:format.field] ? "checkmark" : format.icon)
+                }
+            }
+            Divider()
+            Button("撤销格式",systemImage:"arrow.uturn.backward") { perform(.undo) }
+                .disabled(!styles.canUndo(index))
+            Button("重做格式",systemImage:"arrow.uturn.forward") { perform(.redo) }
+                .disabled(!styles.canRedo(index))
+        } label: {
+            Image(systemName:"textformat").frame(minWidth:40,minHeight:40).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("第 \(index+1) 段正文格式")
+        .accessibilityIdentifier("note-style-\(index)")
     }
 
     private func stampTitle(_ stamp:VideoNoteStamp) -> String {
@@ -479,6 +513,7 @@ struct VideoNoteSheet: View {
         }
     }
     private func adopt(_ remote:FrameNotePolicy.Baseline) {
+        styles = VideoNoteStyles()
         baseline = remote
         saved = remote.saved
         noteID = remote.id

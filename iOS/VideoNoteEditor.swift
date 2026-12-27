@@ -216,6 +216,66 @@ struct VideoNoteReading {
     }
 }
 
+// VideoNoteEditorToolbar. Store only style flags in the local undo log.
+// Native text editing keeps its own undo history and owns the typed text.
+struct VideoNoteStyles {
+    enum Format:String,CaseIterable,Hashable {
+        case bold = "加粗",italic = "斜体",underline = "下划线",strike = "删除线",highlight = "高亮",list = "项目符号"
+        var field:WritableKeyPath<VideoNoteText,Bool> {
+            switch self {
+            case .bold:return \.bold
+            case .italic:return \.italic
+            case .underline:return \.underline
+            case .strike:return \.strike
+            case .highlight:return \.highlight
+            case .list:return \.list
+            }
+        }
+        var icon:String {
+            switch self {
+            case .bold:return "bold"
+            case .italic:return "italic"
+            case .underline:return "underline"
+            case .strike:return "strikethrough"
+            case .highlight:return "highlighter"
+            case .list:return "list.bullet"
+            }
+        }
+    }
+    enum Action { case toggle(Format),undo,redo }
+    private struct Change {
+        let index:Int
+        let format:Format
+        let enabled:Bool
+    }
+    private var past:[Change] = []
+    private var future:[Change] = []
+    func canUndo(_ index:Int) -> Bool { past.last?.index == index }
+    func canRedo(_ index:Int) -> Bool { future.last?.index == index }
+    mutating func apply(_ action:Action,at index:Int,shown:VideoNoteText,to document:inout VideoNoteDocument) {
+        guard document.blocks.indices.contains(index),case .text(var row) = document.blocks[index],
+              row == shown else { return }
+        let change:Change
+        switch action {
+        case .toggle(let format):
+            change = Change(index:index,format:format,enabled:!row[keyPath:format.field])
+            past.append(change)
+            if past.count > 40 { past.removeFirst() }
+            future.removeAll()
+        case .undo:
+            guard let last = past.last,last.index == index,row[keyPath:last.format.field] == last.enabled else { return }
+            change = past.removeLast()
+            future.append(change)
+        case .redo:
+            guard let last = future.last,last.index == index,row[keyPath:last.format.field] != last.enabled else { return }
+            change = future.removeLast()
+            past.append(change)
+        }
+        row[keyPath:change.format.field].toggle()
+        document.blocks[index] = .text(row)
+    }
+}
+
 enum VideoNoteEditor {
     // hasVideoNoteBodyContent: a timestamp alone already counts as content.
     static func hasBody(_ document: VideoNoteDocument) -> Bool {
