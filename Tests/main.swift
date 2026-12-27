@@ -13520,5 +13520,36 @@ func checkReleaseBudget923() {
 }
 checkReleaseBudget923()
 
+
+
+func checkPlaybackIssues924() {
+    typealias Watch = PlaybackIssuePolicy
+    let stopped = Watch.Sample(ready:true,running:false,waiting:false,wants:false,frame:true,position:10)
+    let buffering = Watch.Sample(ready:true,running:false,waiting:true,wants:true,frame:true,position:10)
+    let blank = Watch.Sample(ready:true,running:true,waiting:false,wants:true,frame:false,position:10)
+    var watch = Watch()
+    watch.record(.play,sample:stopped,now:0)
+    watch.sample(stopped,now:1)
+    check(watch.signal == nil,"wait for user play response")
+    watch.sample(stopped,now:2)
+    check(watch.signal == .noResponse(.play),"two seconds before unresponsive notice")
+    watch.sample(buffering,now:3)
+    check(watch.signal == nil && buffering.reached(.play),"buffering acknowledges play")
+    for time in 4...13 { watch.sample(buffering,now:Double(time)) }
+    check(watch.signal == .stutter,"continuous ten second wait")
+    watch.dismiss()
+    watch.sample(buffering,now:14)
+    check(watch.signal == nil,"dismiss a stutter for this video")
+    for time in 15...20 { watch.sample(blank,now:Double(time)) }
+    check(watch.signal == .black,"ready without a frame for five seconds")
+    watch.cancelMonitoring()
+    watch.sample(blank,now:400)
+    check(watch.signal == nil,"background time is excluded")
+    for time in 401...470 { watch.sample(time.isMultiple(of:2) ? stopped : blank,now:Double(time)) }
+    check(watch.events.count == 40,"diagnostic log remains bounded")
+    check(stopped.responded(.pause,from:blank),"stopped ACKs pause")
+}
+checkPlaybackIssues924()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

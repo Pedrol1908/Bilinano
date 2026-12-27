@@ -1087,6 +1087,30 @@ private final class StereoTap {
         else { return nil }
         return failurePair
     }
+    let playbackIssues = PlaybackIssues()
+    private var issueSample:PlaybackIssuePolicy.Sample? {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey:PlaybackIssuePolicy.key) as? Bool ?? PlaybackIssuePolicy.defaultEnabled,
+              !defaults.bool(forKey:"privateMode"),!audioOnly,!live,logPair != nil,
+              UIApplication.shared.applicationState == .active,displacedIntent == nil,!inPictureInPicture,
+              !requestingPicture,!interruption.active,!player.isExternalPlaybackActive,
+              error == nil,let item = player.currentItem,item.status != .failed,
+              display?.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return nil }
+        let state = player.timeControlStatus
+        return .init(ready:item.status == .readyToPlay,running:state == .playing,
+                     waiting:state == .waitingToPlayAtSpecifiedRate,wants:player.rate > 0 || state == .waitingToPlayAtSpecifiedRate,
+                     frame:firstFrame,position:Int(exactly:(item.currentTime().seconds*1000).rounded()) ?? -1)
+    }
+    private func sampleIssues() {
+        let defaults = UserDefaults.standard
+        guard (defaults.object(forKey:PlaybackIssuePolicy.key) as? Bool ?? PlaybackIssuePolicy.defaultEnabled),
+              !defaults.bool(forKey:"privateMode"),library?.privacy.locked == false else {
+            playbackIssues.clear()
+            return
+        }
+        guard let issueSample else { playbackIssues.hide(); return }
+        playbackIssues.sample(issueSample)
+    }
     private static func diagnosticEvent(_ item:AVPlayerItem) async -> PlaybackLogEvent? {
         await withCheckedContinuation { reply in
             item.fetchAccessLog { log in
@@ -4428,6 +4452,7 @@ private final class StereoTap {
         awaitingSound = false
         suspendWeakPlayback()
         stage = offline ? "offline" : "media"
+        playbackIssues.hide()
         clearFailureObservers()
         videoWatch = StallWatch()
         audioWatch = StallWatch()
@@ -4511,6 +4536,7 @@ private final class StereoTap {
 
     private func tick() -> Bool {
         guard let main = player.currentItem else { return false }
+        sampleIssues()
         followTelevision(main)
         refreshTelevisionRemote()
         if displacedIntent != nil {
@@ -5624,6 +5650,7 @@ private final class StereoTap {
         PlayerTap.shouldPause(intended:tapPlaybackIntent,playing:playing,buffering:buffering)
     }
     func toggle() {
+        if let state = issueSample { playbackIssues.record(toggleWillPause ? .pause : .play,sample:state) }
         if toggleWillPause {
             pause()
             #if DEBUG && targetEnvironment(simulator)
@@ -6120,6 +6147,7 @@ private final class StereoTap {
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false,
                                retiringWith release:PlaybackRelease? = nil) {
         discardWindowPause()
+        playbackIssues.clear()
         // A new committed page uses the ordinary firstFrame gate. Its loan
         // survives start(), and is retired only by reclaim, discard or stop.
         awaitingPortraitOutput = false

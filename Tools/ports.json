@@ -2673,5 +2673,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackReleaseScheduler.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackReleaseSchedulerPolicyTest.kt"
+  ],
+  "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.swift ChapterControls.swift Preferences.swift Transport.swift PlaybackUI.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackUserActionTracker.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerOverlayModels.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackUserActionTrackerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayPolicyTest.kt"
   ]
 }

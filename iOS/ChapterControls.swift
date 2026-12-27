@@ -408,6 +408,7 @@ struct PlaybackGestures: View {
     @AppStorage("continueList") private var list = false
     @AppStorage("continueRelated") private var related = false
     @AppStorage("weakPlaybackPrompt") private var weakPrompt = true
+    @AppStorage(PlaybackIssuePolicy.key) private var recordIssues = PlaybackIssuePolicy.defaultEnabled
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("doubleTapSeek") private var doubleTap = false
     @AppStorage("doubleTapBackwardSeconds") private var backwardSeconds = 0
@@ -477,6 +478,8 @@ struct PlaybackGestures: View {
                 Text("关闭 BiliPai 控件后使用系统播放器。竖屏、方形和 4:3 等较高画面在播放时可上滑收成 16:9 预览。手动暂停后浏览简介或评论，可继续上滑收成播放栏。只有折叠引起的暂停才会在展开时恢复。切换标签和旋转屏幕不会自动暂停。预览图仅在联网播放时按需获取。")
             }
             Section {
+                Toggle("记录播放问题",isOn:$recordIssues)
+                    .accessibilityIdentifier("player-issue-log-toggle")
                 Toggle("弱网降画质提示",isOn:$weakPrompt)
                     .accessibilityIdentifier("pai-weak-network-toggle")
             } footer: {

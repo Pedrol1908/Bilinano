@@ -4135,7 +4135,10 @@ struct DetailPlayer: View {
                 PlayerLoadingIndicator(engine:engine,label:engine.requestingPicture ? "正在开启画中画" : (engine.seekWaiting ? "正在定位播放位置" : (engine.buffering ? "缓冲中" : "加载中")))
             }
             if !covered,phase == .active,acceptsInput,!returningVideo,engine.seat.detail == token {
-                WeakPlaybackBanner(engine:engine)
+                if engine.playbackIssues.signal != nil {
+                    PlaybackIssueNotice(engine:engine)
+                        .frame(maxHeight:.infinity,alignment:.top).padding(.top,42)
+                } else { WeakPlaybackBanner(engine:engine) }
             }
             if let prompt = engine.storyPrompt, engine.ready, !engine.inFullScreen {
                 BranchOverlay(engine:engine,question:prompt).id(prompt.id)

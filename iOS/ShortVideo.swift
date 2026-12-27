@@ -899,7 +899,13 @@ struct StoryFeed: View {
                     WeakPlaybackBanner(engine:player)
                 }
                 portraitButtons(row)
-                if comments == nil,authorPreview == nil { portraitStatus(row) }
+                if comments == nil,authorPreview == nil {
+                    portraitStatus(row)
+                    if !chromeModal,!engagementModal,!scrubbing,ownsSlot(row) {
+                        PlaybackIssueNotice(engine:player)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).padding(.top,68)
+                    }
+                }
                 PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .allowsHitTesting(false)
             } else {

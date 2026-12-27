@@ -389,6 +389,7 @@ ports["PlayerSurfacePolicy.swift PlayerSurface.swift"] = "VideoPlayerOverlayVisu
 ports["PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift"] = "PortraitDetailSheet PortraitDetailVideoListPolicy PortraitVideoPager PortraitCollectionPolicy VideoOwnerLiveBadge"
 ports["PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift"] = "PlaybackSeekController VideoPlayerSection PortraitVideoPager"
 ports["PlaybackReleasePolicy.swift PlaybackRelease.swift App.swift Library.swift Transport.swift CardPosters.swift PlaybackUI.swift"] = "PlaybackReleaseScheduler VideoPlayerState HomeFeedCoverPreload"
+ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.swift ChapterControls.swift Preferences.swift Transport.swift PlaybackUI.swift ShortVideo.swift"] = "PlaybackUserActionTracker VideoPlayerState PlayerOverlayModels VideoPlayerOverlay PlaybackSettingsScreen SettingsModels"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -396,6 +397,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.swift ChapterControls.swift Preferences.swift Transport.swift PlaybackUI.swift ShortVideo.swift": ["PlaybackUserActionTrackerTest", "VideoPlayerOverlayPolicyTest"],
     "PlaybackReleasePolicy.swift PlaybackRelease.swift App.swift Library.swift Transport.swift CardPosters.swift PlaybackUI.swift": ["PlaybackReleaseSchedulerPolicyTest"],
     "PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift": ["PlaybackSeekControllerTest"],
     "PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift": ["PortraitDetailVideoListPolicyTest", "PortraitCollectionPolicyTest", "PortraitCollectionContextPolicyTest"],

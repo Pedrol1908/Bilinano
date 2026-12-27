@@ -108,10 +108,16 @@ struct PlaybackInformationPanel:View {
         guard logPhase == .active,let loggedPair,loggedPair == engine.logPair else { return [] }
         return networkEvents.rows
     }
+    @AppStorage(PlaybackIssuePolicy.key) private var recordIssues = PlaybackIssuePolicy.defaultEnabled
+    @AppStorage("privateMode") private var privateLogs = false
+    private var includesEvents:Bool {
+        recordIssues && !privateLogs && logPhase == .active && engine.logPair != nil
+    }
     private var report:String {
         let rows = logRows
-        guard !rows.isEmpty else { return snapshot.summary }
-        return snapshot.summary + "\nAVPlayer 最近访问记录\n" +
+        let summary = snapshot.summary + (includesEvents ? engine.playbackIssues.text : "")
+        guard !rows.isEmpty else { return summary }
+        return summary + "\nAVPlayer 最近访问记录\n" +
             rows.map { $0.id + "  " + $0.value }.joined(separator:"\n")
     }
     @AppStorage(BluetoothPlaybackResume.key) private var rewind = true
@@ -186,6 +192,20 @@ struct PlaybackInformationPanel:View {
                     } header: { Text("AVPlayer 最近访问记录") } footer: {
                         Text("按当前轨道的最近一条访问记录统计。观测速率来自媒体传输，切换线路或音轨后数据可能重置。")
                     }
+                }
+                Section {
+                    Toggle("记录播放问题",isOn:$recordIssues)
+                        .onChange(of:recordIssues) { if !recordIssues { engine.playbackIssues.clear() } }
+                    if includesEvents,!engine.playbackIssues.events.isEmpty {
+                        DisclosureGroup("最近播放事件") {
+                            ForEach(Array(engine.playbackIssues.events.enumerated()),id:\.offset) { _,line in
+                                Text(verbatim:line).font(.caption.monospacedDigit())
+                            }
+                        }
+                        Button("清除本次记录") { engine.playbackIssues.clear() }
+                    }
+                } header: { Text("播放问题") } footer: {
+                    Text("只在本机内存保留最近 40 条播放事件，换片时清除。无痕模式下不记录。复制播放信息会附上这些事件。")
                 }
                 Button(copied ? "已复制播放信息" : "复制播放信息") {
                     UIPasteboard.general.string = report
