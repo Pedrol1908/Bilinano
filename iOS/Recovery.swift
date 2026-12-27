@@ -682,7 +682,18 @@ struct PlaybackAudioHandoff {
     }
     static let routeWindow:TimeInterval = 2
     let id = UUID()
-    let owner:Owner
+    private(set) var owner:Owner
+    // During initial resolution an interruption can precede both item
+    // installation and the OS recommendation. Pin the first pair as soon
+    // as it exists. Waiting for the route must not transfer to a retry.
+    mutating func bindFirst(_ installed:Owner?) {
+        guard owner.pair == nil,owner.matches(installed),let installed,
+              installed.media != nil,installed.pair != nil else { return }
+        owner = installed
+    }
+    static func prepared(installed:Bool,main:Bool,separate:Bool?,seeking:Bool) -> Bool {
+        installed && main && separate != false && !seeking
+    }
     let output:PlayerRouteAudioPolicy
     private(set) var authorizedAt:TimeInterval?
     private(set) var waitingOutput:PlayerRouteAudioPolicy?

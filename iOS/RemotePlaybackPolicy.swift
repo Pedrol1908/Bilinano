@@ -455,6 +455,19 @@ final class PlayerRemoteInbox:@unchecked Sendable {
         pending.append(.init(action:action,timestamp:time,arrived:arrived,mode:mode))
         return schedule
     }
+    // AVAudioSession can offer a resume before the handler's actor hop.
+    // Consult a copy so neither ordering nor delivery is consumed here.
+    func hasPendingPause(in session:PlayerRemoteSession) -> Bool {
+        lock.lock()
+        let batch = pending
+        lock.unlock()
+        var receiver = session
+        for press in batch where press.action == .pause || press.action == .toggle {
+            if receiver.receive(session:session.id,time:press.timestamp,active:true,
+                                command:press.action,arrived:press.arrived) { return true }
+        }
+        return false
+    }
     func drain() -> [Press] {
         lock.lock()
         defer { lock.unlock() }

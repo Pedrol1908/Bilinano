@@ -3614,6 +3614,7 @@ private final class StereoTap {
     private var interruption = PlaybackInterruption()
     private var audioHandoff:PlaybackAudioHandoff?
     @ObservationIgnored private var audioReturnTimeout:Task<Void,Never>?
+    @ObservationIgnored private var audioPauseRevision:UInt = 0
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
     @ObservationIgnored private var routeAudio = PlayerRouteAudioPolicy.Session()
@@ -3994,7 +3995,7 @@ private final class StereoTap {
         refreshStereo()
     }
     private func updateRoute(_ session:AVAudioSession,preservingPause:Bool = false) {
-        discardPendingRemote(preservingPause:preservingPause)
+        discardPendingRemote(preservingPause:preservingPause || interruption.active || audioHandoff != nil)
         discardWindowPause()
         removeStereoTap()
         outputRevision = UUID()
@@ -4150,7 +4151,10 @@ private final class StereoTap {
     }
     private func interruptionEnded(allowed:Bool) {
         defer { if televisionRemoteID == nil { updateNowPlaying() } }
-        if interruption.active { discardPendingRemote(preservingPause:true) }
+        if interruption.active {
+            if audioHandoff != nil,queuedAudioPause { pause() }
+            discardPendingRemote(preservingPause:true)
+        }
         guard interruption.active else {
             if !allowed,audioHandoff?.authorizedAt != nil { cancelAudioHandoff() }
             return
@@ -4164,8 +4168,17 @@ private final class StereoTap {
         audioHandoff = grant
         resumeAudioHandoff(grant)
     }
+    private var handoffItemsReady:Bool {
+        // "ready" means installed. AVFoundation can still be preparing the
+        // picture or just the sound. A paused player need not have a frame.
+        PlaybackAudioHandoff.prepared(installed:ready,
+            main:player.status == .readyToPlay && player.currentItem?.status == .readyToPlay,
+            separate:sound.currentItem.map { sound.status == .readyToPlay && $0.status == .readyToPlay },
+            seeking:pendingSeek != nil || audioSeek != nil)
+    }
     private func resumeAudioHandoff(_ grant:PlaybackAudioHandoff) {
         guard audioHandoff?.id == grant.id,!interruption.active else { return }
+        if queuedAudioPause { pause(); return }
         // A phone call can outlive the page, login, background allowance
         // or listener queue. Consume the system hint once even on rejection.
         let finished = ready && !live && pendingSeek == nil && duration.isFinite &&
@@ -4173,6 +4186,9 @@ private final class StereoTap {
         let keep = sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
         let valid = source != nil && error == nil && storyPrompt == nil && !storySwitching &&
             library?.showLogin == false && !player.isExternalPlaybackActive && !bluetoothResume.pending &&
+            !usingProjection && outgoingFailure == nil && reportedDenial == nil &&
+            player.status != .failed && player.currentItem?.status != .failed &&
+            (sound.currentItem == nil || (sound.status != .failed && sound.currentItem?.status != .failed)) &&
             !sleepDeadlinePassed &&
             PlaybackAudioFocus.canRestore(owned:library.map { ownsMute($0) } == true,
                 unlocked:library?.privacy.locked == false,receiver:dlna.active || dlna.busy,
@@ -4181,9 +4197,9 @@ private final class StereoTap {
         let recovery = grant.decision(owner:audioHandoffOwner,output:route,valid:valid,
                                       now:ProcessInfo.processInfo.systemUptime)
         let decision = PlaybackStart.resume(allowed:recovery != .cancel,valid:valid,
-                                            ready:ready,waiting:busy || awaitingSound)
+                                            ready:handoffItemsReady,waiting:ready || busy || awaitingSound)
         if recovery == .wait || decision == .pending {
-            // A route update or first installation can finish this grant.
+            // Route, installation and readiness callbacks can finish this grant.
             // Neither event restarts its two-second deadline. Keep the
             // ordinary autoplay path disarmed until the final ownership check.
             requestedPlay = false
@@ -4204,7 +4220,7 @@ private final class StereoTap {
             return
         }
         // An allowed continuation is not an explicit replay command.
-        startPlaying(restartAtEnd:false,restoringAudio:route)
+        startPlaying(restartAtEnd:false,restoringAudio:(route,grant))
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
     @ObservationIgnored private var recovery = SourceRecovery()
@@ -4218,6 +4234,12 @@ private final class StereoTap {
     private(set) var recoveryHint:String?
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
     @ObservationIgnored private var remoteSession:PlayerRemoteSession?
+    @ObservationIgnored private var remoteInbox:PlayerRemoteInbox?
+    private var queuedAudioPause:Bool {
+        guard controlsThisSession,permitsSystemRemote,televisionRemoteID == nil,
+              let remoteSession,let remoteInbox else { return false }
+        return remoteInbox.hasPendingPause(in:remoteSession)
+    }
     @ObservationIgnored private var remoteUpdateTime = 0.0
     @ObservationIgnored private var remoteBinding = UUID()
     @ObservationIgnored private var televisionRemoteID:UUID?
@@ -5812,7 +5834,7 @@ private final class StereoTap {
         if !retainingSound || stereoTask != nil || stereoItem !== sound.currentItem { removeStereoTap() }
         for token in failureTokens { NotificationCenter.default.removeObserver(token) }
         failureTokens.removeAll()
-        discardPendingRemote()
+        discardPendingRemote(preservingPause:interruption.active || audioHandoff != nil)
         releaseBulletScrub()
         bulletJump = nil
         failurePair = UUID()
@@ -7550,6 +7572,10 @@ private final class StereoTap {
         monitorFailure(main,audio:false)
         if let audio = sound.currentItem { monitorFailure(audio,audio:true) }
         ready = true
+        if audioHandoff != nil {
+            if let installedOwner = audioHandoffOwner { audioHandoff?.bindFirst(installedOwner) }
+            else { cancelAudioHandoff() }
+        }
         clock = 0
         if jump > 0 {
             movePlayhead(jump,automatic:false,resumingSource:true,retainingSound:retainingSound)
@@ -7629,6 +7655,13 @@ private final class StereoTap {
             playing = false
             buffering = false
             if countdown != nil { _ = expireSleepTimer() }
+            if !interruption.active,let grant = audioHandoff,grant.authorizedAt != nil {
+                // An exact online seek can finish between route callbacks.
+                // Advance its presentation ticket without requesting play.
+                if onlineSeek != nil { observeOnlineSeek(main) }
+                resumeAudioHandoff(grant)
+                if audioHandoff == nil,televisionRemoteID == nil { updateNowPlaying() }
+            }
             return true
         }
         restoreScreenMove(main)
@@ -9010,7 +9043,8 @@ private final class StereoTap {
         adjustVolume(0)
     }
     func play() { startPlaying(restartAtEnd:true) }
-    private func startPlaying(restartAtEnd:Bool,restoringAudio:PlayerRouteAudioPolicy? = nil) {
+    private func startPlaying(restartAtEnd:Bool,
+                              restoringAudio:(route:PlayerRouteAudioPolicy,grant:PlaybackAudioHandoff)? = nil) {
         // A manual Play may beat the callback for a route already selected.
         resolveBluetoothLoss(AVAudioSession.sharedInstance().currentRoute)
         if bluetoothResume.waitingForOutput { cancelBluetoothResume() }
@@ -9044,6 +9078,7 @@ private final class StereoTap {
             return
         }
         invalidateFoldPause()
+        let pauseAtActivation = audioPauseRevision
         let reactivating = restoringAudio != nil || interruption.active
         let session = AVAudioSession.sharedInstance()
         do {
@@ -9056,14 +9091,23 @@ private final class StereoTap {
             notice = reactivating ? "音频中断结束后未能恢复，请点播放重试" : "暂时无法启用音频，请稍后重试"
             return
         }
+        guard pauseAtActivation == audioPauseRevision else { return }
         if reactivating {
-            interruption = PlaybackInterruption()
+            // A synchronous activation can itself deliver route and focus
+            // changes. Only a manual start can clear a previous suppression.
+            if restoringAudio == nil { interruption = PlaybackInterruption() }
             updateRoute(session,preservingPause:true)
-            // Activation itself may have changed the output. Never revive
-            // a headset grant on a newly selected speaker.
-            if let restoringAudio,restoringAudio != Self.policyForOutput(session) || audioHandoffOwner == nil {
-                pause()
-                return
+            if let (route,grant) = restoringAudio {
+                let output = Self.policyForOutput(session)
+                let valid = !interruption.active && audioHandoff == nil && !queuedAudioPause &&
+                    pauseAtActivation == audioPauseRevision && handoffItemsReady &&
+                    !sleepDeadlinePassed && error == nil && !usingProjection
+                let advice = grant.decision(owner:audioHandoffOwner,output:output,valid:valid,
+                                            now:ProcessInfo.processInfo.systemUptime)
+                guard output == route,advice == .resume || advice == .fade else {
+                    pause()
+                    return
+                }
             }
             syncToPicture()
         }
@@ -9074,7 +9118,7 @@ private final class StereoTap {
         if bluetoothResume.pending,library?.privacy.locked != false { pause(); return }
         requestedPlay = true
         resumeBluetoothIfNeeded()
-        if restoringAudio?.output == .bluetooth,let target = bluetoothTarget {
+        if restoringAudio?.route.output == .bluetooth,let target = bluetoothTarget {
             beginBluetoothFade(target:target,source:.call)
         }
         if restartAtEnd,!live,duration > 0,clock >= duration - min(0.2,duration * 0.2) {
@@ -9091,6 +9135,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        audioPauseRevision &+= 1
         cancelTierRequest()
         cancelUpgrade()
         castReturnIntent &+= 1
@@ -10791,6 +10836,7 @@ private final class StereoTap {
         }
         commands.removeAll()
         remoteSession = nil
+        remoteInbox = nil
         if owns {
             library?.remoteOwner = nil
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -10814,6 +10860,7 @@ private final class StereoTap {
         let binding = remoteBinding
         let projectionRevision = projectionRemote.revision
         let inbox = PlayerRemoteInbox()
+        remoteInbox = inbox
         let bindings:[(MPRemoteCommand,PlayerRemoteCommand)] = [
             (remote.playCommand,.play),(remote.pauseCommand,.pause),(remote.stopCommand,.pause),
             (remote.togglePlayPauseCommand,.toggle),(remote.nextTrackCommand,.next),(remote.previousTrackCommand,.previous),

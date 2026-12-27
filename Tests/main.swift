@@ -22231,5 +22231,60 @@ private func checkSponsorFeedback87() {
 }
 checkSponsorFeedback87()
 
+// PlayerLifecyclePlaybackPolicy and VideoPlayerState.onEvents. Interruption
+// advice cannot cross an installed pair or outrun a queued system Pause.
+private func checkAudioInstallation701() {
+    typealias Grant = PlaybackAudioHandoff
+    let scope = HistoryScope(primary:17),session = UUID()
+    func pair(_ key:String?,_ id:UUID?,_ listening:Bool = false) -> Grant.Owner {
+        .init(scope:scope,session:session,listening:listening,media:key,pair:id)
+    }
+    let empty = pair(nil,nil),one = pair("BV#2",UUID()),retry = pair("BV#2",UUID())
+    let route = PlayerRouteAudioPolicy(.bluetooth,uid:"earbuds")
+    var grant = Grant(owner:empty,output:route)
+    grant.bindFirst(pair("BV#2",nil))
+    grant.bindFirst(pair("BV#2",UUID(),true))
+    check(grant.owner == empty,"不能把首轨许可转交给半成品或纯听队列")
+    grant.bindFirst(one)
+    grant.bindFirst(retry)
+    check(grant.owner == one,"通话中先装载的音画对不会被后来的线路替代")
+    grant.authorize(now:2)
+    check(grant.decision(owner:retry,output:route,valid:true,now:2.1) == .cancel &&
+          grant.decision(owner:one,output:route,valid:true,now:2.1) == .fade,
+          "系统建议晚到时仍按通话期间装载的第一对轨道判断")
+    var early = Grant(owner:empty,output:route)
+    early.authorize(now:2)
+    early.holdForItem(on:route)
+    early.bindFirst(one)
+    check(early.decision(owner:one,output:route,valid:true,now:4.1) == .cancel,
+          "开始缓冲或收到音轨不会延长两秒恢复期限")
+    check(!Grant.prepared(installed:false,main:true,separate:nil,seeking:false) &&
+          !Grant.prepared(installed:true,main:false,separate:true,seeking:false) &&
+          !Grant.prepared(installed:true,main:true,separate:false,seeking:false),
+          "已替换播放器项目仍需等到主副轨均已就绪")
+    check(!Grant.prepared(installed:true,main:true,separate:true,seeking:true) &&
+          Grant.prepared(installed:true,main:true,separate:nil,seeking:false) &&
+          Grant.prepared(installed:true,main:true,separate:true,seeking:false),
+          "等待精确定位回调，单文件和纯听无需额外音轨")
+    let box = PlayerRemoteInbox(),start = ContinuousClock().now
+    var receiver = PlayerRemoteSession(session)
+    receiver.discardPending(at:start)
+    _ = box.enqueue(.pause,time:1,arrived:start)
+    _ = box.enqueue(.play,time:2,arrived:start.advanced(by:.milliseconds(1)))
+    check(!box.hasPendingPause(in:receiver),"旧设备的暂停和新的播放指令都不算本次暂停")
+    _ = box.enqueue(.pause,time:3,arrived:start.advanced(by:.milliseconds(2)))
+    receiver.discardPending(preservingPause:true,at:start.advanced(by:.milliseconds(3)))
+    check(box.hasPendingPause(in:receiver) && box.hasPendingPause(in:receiver),
+          "路由通知与换轨不能抢先丢掉排队的锁屏暂停")
+    check(box.drain().count == 3 && !box.hasPendingPause(in:receiver),
+          "判断暂停优先级不消耗遥控队列")
+    _ = box.enqueue(.toggle,time:4,arrived:start.advanced(by:.milliseconds(4)))
+    check(box.hasPendingPause(in:receiver),"恢复等待中耳机切换键等同暂停")
+    _ = receiver.receive(session:session,time:4,active:true,command:.pause,
+                         arrived:start.advanced(by:.milliseconds(5)))
+    check(!box.hasPendingPause(in:receiver),"较旧或同一条耳机命令不会撤销后一次授权")
+}
+checkAudioInstallation701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
