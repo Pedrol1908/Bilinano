@@ -18472,5 +18472,43 @@ private func checkCommentWidth701() {
 }
 checkCommentWidth701()
 
+private func checkSavedBookmarkDetail701() throws {
+    typealias P = VideoBookmarkPolicy
+    let bv = "BV1xx411c7mD"
+    let url = "https://www.bilibili.com/video/" + bv
+    var record = P.Record(bvid:bv,title:"原视频",ownerName:"作者",url:url,now:1)
+    let saved = try record.add(time:"01:23",tag:"重点",note:"保存的句子",now:2)
+    let edition = UUID()
+    let original = record
+    record.refresh(title:"当前分 P",ownerName:"作者",url:url+"?p=2")
+    let seek = try P.detail(.jump,item:saved,record:record,bvid:bv,presented:edition,current:edition,links:false)
+    let copy = try P.detail(.copy,item:saved,record:record,bvid:bv,presented:edition,current:edition,links:true)
+    let plain = try P.detail(.copy,item:saved,record:record,bvid:bv,presented:edition,current:edition,links:false)
+    check(seek == .seek(83),"书签详情使用已保存的时间点，关闭导出链接不影响跳转")
+    check(copy == .markdown("- [01:23](" + url + "?p=2&t=83) 【重点】保存的句子"),
+          "从另一分 P 打开详情，单条 Markdown 使用当前分 P 和保存的秒数")
+    check(plain == .markdown("- \u{60}01:23\u{60} 【重点】保存的句子") &&
+          record.items == original.items && record.updatedAt == original.updatedAt,
+          "无链接复制保留分类和文字，不改变书签或最近记录时间")
+    check(!saved.hasChanges(time:"01:23",tag:"重点",note:"保存的句子") &&
+          saved.hasChanges(time:"",tag:"重点",note:"保存的句子") &&
+          saved.hasChanges(time:"01:23",tag:"灵感",note:"保存的句子") &&
+          saved.hasChanges(time:"01:23",tag:"重点",note:"新草稿"),
+          "跳转前识别时间、分类或笔记的未保存修改")
+    check((try? P.detail(.copy,item:saved,record:record,bvid:bv,presented:edition,current:UUID(),links:true)) == nil &&
+          (try? P.detail(.jump,item:saved,record:record,bvid:"BV1234567890",presented:edition,current:edition,links:true)) == nil,
+          "更换书签版本或视频后拒绝旧详情动作")
+    let row = P.updatedIndex([],saving:record).first
+    let noOwner = P.IndexEntry(bvid:bv,title:"标题",ownerName:"",count:1,updatedAt:2)
+    check(row?.subtitle == "作者 · " + bv && noOwner.subtitle == bv,"跨视频书签索引始终显示 BV 号")
+    let changed = try record.edit(id:saved.id,time:"3",tag:"踩坑",note:"已更改的笔记",now:3)
+    check((try? P.detail(.jump,item:saved,record:record,bvid:bv,presented:edition,current:edition,links:true)) == nil,
+          "书签 ID 相同但内容已变化时拒绝旧时间跳转")
+    record.remove(id:changed.id,now:4)
+    check((try? P.detail(.copy,item:changed,record:record,bvid:bv,presented:edition,current:edition,links:true)) == nil,
+          "删除书签后不能从旧详情复制")
+}
+try checkSavedBookmarkDetail701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

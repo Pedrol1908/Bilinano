@@ -31,6 +31,20 @@ enum VideoBookmarkPolicy {
         return record?.items.contains(item) == true
     }
 
+    // buildItemDetailSheet captures the original item when it constructs
+    // seekSec and copyText. Unsubmitted form fields are never an action payload.
+    enum DetailAction { case jump,copy }
+    enum DetailResult:Equatable { case seek(Int),markdown(String) }
+    static func detail(_ action:DetailAction,item:Item,record:Record,bvid:String,
+                       presented:UUID,current:UUID,links:Bool) throws -> DetailResult {
+        guard !bvid.isEmpty,record.bvid == bvid,
+              canOpen(item,in:record,presented:presented,current:current) else { throw Issue.stale }
+        switch action {
+        case .jump:return .seek(item.timeSec)
+        case .copy:return .markdown(record.markdown(item,includeURL:links))
+        }
+    }
+
     // The cookbook writes "v:" + bvid independently of "index_v1". Only
     // open editors need a per-video generation. Keep it out of both the
     // archive and the webhook, including after the last note is deleted.
@@ -160,11 +174,15 @@ enum VideoBookmarkPolicy {
         var label:String {
             (tag.isEmpty ? "" : "[" + tag + "] ") + VideoBookmarkPolicy.limited(note,to:22)
         }
+        func hasChanges(time:String,tag:String,note:String) -> Bool {
+            time != VideoBookmarkPolicy.format(timeSec) || tag != self.tag || !note.utf8.elementsEqual(self.note.utf8)
+        }
     }
     struct IndexEntry:Identifiable,Codable,Equatable,Sendable {
         let bvid,title,ownerName:String
         let count,updatedAt:Int
         var id:String { bvid }
+        var subtitle:String { ownerName.isEmpty ? bvid : ownerName + " · " + bvid }
     }
     struct Record:Identifiable,Codable,Equatable,Sendable {
         private typealias Policy = VideoBookmarkPolicy

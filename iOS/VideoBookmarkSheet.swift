@@ -89,6 +89,7 @@ struct VideoBookmarkSheet:View {
     @State private var loadTask:Task<Void,Never>?
     @State private var clearTask:Task<Void,Never>?
     @State private var sheet:Panel?
+    @State private var closeAfterJump = false
     private enum Panel:Identifiable {
         case edit(BookmarkDraft)
         case index
@@ -151,7 +152,7 @@ struct VideoBookmarkSheet:View {
             return
         }
         let now = max(0,Int(exactly:engine.surfaceClock.rounded(.down)) ?? 0)
-        sheet = .edit(BookmarkDraft(edition:snapshot.edition,item:item,
+        sheet = .edit(BookmarkDraft(edition:snapshot.edition,item:item,route:engine.dlna.sessionID,
             time:P.format(item?.timeSec ?? now),tag:item?.tag ?? tag,note:item?.note ?? ""))
     }
     private func submit(_ draft:BookmarkDraft,remove:Bool) async throws {
@@ -192,24 +193,39 @@ struct VideoBookmarkSheet:View {
         UIPasteboard.general.setItems([["public.utf8-plain-text":content]],options:[.localOnly:true])
         status = "已复制 Markdown。"
     }
-    private func jump(_ time:Int,route:UUID?) {
-        guard current,phase == .active,!engine.controlsLocked,!engine.storySwitching,
-              engine.storyPrompt == nil,engine.surfaceSeekable,route == engine.dlna.sessionID,
-              let target = VideoSummaryPolicy.target(time,duration:engine.surfaceDuration) else {
-            status = "此时间点无法在当前分 P 播放。"
-            return
+    private func perform(_ action:P.DetailAction,item:P.Item,edition:UUID,route:UUID?,editor:UUID? = nil) throws {
+        guard current,phase == .active,clearTask == nil,sheet?.id == editor?.uuidString,
+              let snapshot,let stored = snapshot.record,
+              VideoBookmarkStore.isCurrent(snapshot.edition,bvid:visit.item.bv,scope:visit.scope)
+        else { throw P.Issue.stale }
+        // loadVideoRecord uses the current part's public URL even if the
+        // most recent save for this BV happened on a different part.
+        let record = BookmarkAccess.prepare(visit,engine:engine,from:stored)
+        switch try P.detail(action,item:item,record:record,bvid:visit.item.bv,
+                            presented:edition,current:snapshot.edition.id,links:links) {
+        case .markdown(let text):
+            copy(text)
+        case .seek(let time):
+            guard !engine.controlsLocked,!engine.storySwitching,engine.storyPrompt == nil,
+                  engine.surfaceSeekable,route == engine.dlna.sessionID,
+                  let target = VideoSummaryPolicy.target(time,duration:engine.surfaceDuration)
+            else { throw Failure("此时间点无法在当前分 P 播放。") }
+            engine.surfaceSeek(target,session:route)
+            if editor == nil { dismiss() }
+            else {
+                closeAfterJump = true
+                sheet = nil
+            }
         }
-        engine.surfaceSeek(target,session:route)
-        dismiss()
     }
-    private func row(_ item:P.Item,record:P.Record,revision:UUID) -> some View {
+    private func row(_ item:P.Item,revision:UUID) -> some View {
         let route = engine.dlna.sessionID
+        func act(_ action:P.DetailAction) {
+            do { try perform(action,item:item,edition:revision,route:route) }
+            catch { status = error.localizedDescription }
+        }
         return HStack(alignment:.top,spacing:12) {
-            Button {
-                guard let snapshot,snapshot.edition.id == revision,
-                      VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
-                jump(item.timeSec,route:route)
-            } label: {
+            Button { act(.jump) } label: {
                 Label(P.format(item.timeSec),systemImage:"play.circle.fill").font(.subheadline.monospacedDigit())
             }.buttonStyle(.borderless)
             Button { draft(item,revision:revision) } label: {
@@ -220,11 +236,7 @@ struct VideoBookmarkSheet:View {
             }.buttonStyle(.plain)
             Menu {
                 Button("编辑",systemImage:"pencil") { draft(item,revision:revision) }
-                Button("复制此条",systemImage:"doc.on.doc") {
-                    guard let snapshot,snapshot.edition.id == revision,
-                          VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
-                    copy(record.markdown(item,includeURL:links))
-                }
+                Button("复制此条",systemImage:"doc.on.doc") { act(.copy) }
             } label: { Image(systemName:"ellipsis.circle").padding(.vertical,4) }.accessibilityLabel("书签操作")
         }
     }
@@ -241,12 +253,12 @@ struct VideoBookmarkSheet:View {
         } else if let snapshot {
             if let record = snapshot.record,!record.items.isEmpty {
                 Section("本视频 · \(record.items.count) / \(P.maxItems)") {
-                    ForEach(record.items) { row($0,record:record,revision:snapshot.edition.id) }
+                    ForEach(record.items) { row($0,revision:snapshot.edition.id) }
                 }
                 Section {
                     Button("复制 Markdown",systemImage:"doc.on.doc") {
                         guard VideoBookmarkStore.isCurrent(snapshot.edition,bvid:record.bvid,scope:visit.scope) else { return }
-                        copy(record.markdown(includeURL:links))
+                        copy(BookmarkAccess.prepare(visit,engine:engine,from:record).markdown(includeURL:links))
                     }
                     Button("同步到 Webhook",systemImage:"square.and.arrow.up") {
                         guard current,phase == .active,let revision = snapshot.revision,
@@ -272,9 +284,12 @@ struct VideoBookmarkSheet:View {
         if current {
             switch value {
             case .edit(let item):
-                BookmarkEditor(initial:item,current:{ current && phase == .active },submit:submit)
+                BookmarkEditor(initial:item,current:{ current && phase == .active },submit:submit) { action in
+                    guard let saved = item.item else { throw P.Issue.missing }
+                    try perform(action,item:saved,edition:item.edition.id,route:item.route,editor:item.id)
+                }
             case .index:
-                BookmarkIndex(scope:visit.scope,rows:snapshot?.index ?? [],revision:snapshot?.revision,
+                BookmarkIndex(scope:visit.scope,bvid:visit.item.bv,rows:snapshot?.index ?? [],revision:snapshot?.revision,
                               links:links,current:{ current })
             case .sync(let payload,let revision):
                 VideoBookmarkSync(scope:visit.scope,payload:payload,current:{
@@ -294,7 +309,11 @@ struct VideoBookmarkSheet:View {
         }
         .presentationDetents([.medium,.large])
         .presentationDragIndicator(.visible)
-        .sheet(item:$sheet) { panel($0) }
+        .sheet(item:$sheet,onDismiss:{
+            guard closeAfterJump else { return }
+            closeAfterJump = false
+            dismiss()
+        }) { panel($0) }
         .interactiveDismissDisabled(clearTask != nil)
         .confirmationDialog("清空该视频所有分 P 的书签？",isPresented:$confirmClear,
                             titleVisibility:.visible,presenting:clearRequest) { request in
@@ -334,6 +353,7 @@ private struct BookmarkDraft:Identifiable {
     let id = UUID()
     let edition:VideoBookmarkPolicy.Edition
     let item:VideoBookmarkPolicy.Item?
+    let route:UUID?
     var time,tag,note:String
 }
 
@@ -342,16 +362,48 @@ private struct BookmarkEditor:View {
     @State private var draft:BookmarkDraft
     @State private var failure:String?
     @State private var removing = false
+    @State private var confirmJump = false
+    @State private var copied = false
     @State private var job:Task<Void,Never>?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     private let current:@MainActor () -> Bool
     private let submit:@MainActor (BookmarkDraft,Bool) async throws -> Void
+    private let perform:@MainActor (Policy.DetailAction) throws -> Void
     init(initial:BookmarkDraft,current:@escaping @MainActor () -> Bool,
-         submit:@escaping @MainActor (BookmarkDraft,Bool) async throws -> Void) {
+         submit:@escaping @MainActor (BookmarkDraft,Bool) async throws -> Void,
+         perform:@escaping @MainActor (Policy.DetailAction) throws -> Void) {
         _draft = State(initialValue:initial)
         self.current = current
         self.submit = submit
+        self.perform = perform
+    }
+    private func savedAction(_ action:Policy.DetailAction) {
+        guard current(),phase == .active,job == nil,draft.item != nil else { return }
+        copied = false
+        do {
+            try perform(action)
+            if case .copy = action { copied = true }
+        } catch { failure = error.localizedDescription }
+    }
+    private func savedDetails(_ item:Policy.Item) -> some View {
+        let label = Policy.format(item.timeSec)
+        let modified = item.hasChanges(time:draft.time,tag:draft.tag,note:draft.note)
+        return Section {
+            LabeledContent("时间点",value:label)
+            LabeledContent("分类",value:item.tag.isEmpty ? "笔记" : item.tag)
+            Button("跳到 \(label)",systemImage:"play.circle") {
+                if modified { confirmJump = true }
+                else { savedAction(.jump) }
+            }
+            .confirmationDialog("放弃未保存的修改并跳到 \(label)？",isPresented:$confirmJump,titleVisibility:.visible) {
+                Button("放弃修改并跳转",role:.destructive) { savedAction(.jump) }
+                Button("继续编辑",role:.cancel) {}
+            }
+            Button(copied ? "已复制此条" : "复制此条",systemImage:"doc.on.doc") { savedAction(.copy) }
+        } header: { Text("已保存的书签") } footer: {
+            if modified { Text("跳转和复制使用已保存的时间点和笔记。") }
+        }
     }
     private func commit(_ remove:Bool) {
         guard job == nil,current(),phase == .active else { return }
@@ -380,6 +432,7 @@ private struct BookmarkEditor:View {
                         draft.note = Policy.limited($0)
                     }),axis:.vertical).lineLimit(4...12)
                 } footer: { Text("\(draft.note.utf16.count) / \(Policy.maxNote)") }
+                if let item = draft.item { savedDetails(item) }
                 if let failure {
                     Text(failure).foregroundStyle(.red)
                     Button("复制草稿") {
@@ -407,7 +460,9 @@ private struct BookmarkEditor:View {
         }
         .presentationDetents([.large])
         .interactiveDismissDisabled(job != nil)
-        .onChange(of:phase) { if phase != .active { job?.cancel(); removing = false } }
+        .onChange(of:phase) {
+            if phase != .active { job?.cancel(); removing = false; confirmJump = false; copied = false }
+        }
         .onDisappear { job?.cancel() }
     }
 }
@@ -415,6 +470,7 @@ private struct BookmarkEditor:View {
 private struct BookmarkIndex:View {
     typealias P = VideoBookmarkPolicy
     let scope:HistoryScope
+    let bvid:String
     let rows:[P.IndexEntry]
     let revision:UUID?
     let links:Bool
@@ -457,7 +513,8 @@ private struct BookmarkIndex:View {
                         }
                         Text(verbatim:record.markdown(includeURL:links)).textSelection(.enabled)
                         Button(copied ? "已复制" : "复制 Markdown") {
-                            guard current(),phase == .active,selected == record else { return }
+                            guard current(),phase == .active,selected == record,let revision,
+                                  VideoBookmarkStore.isCurrent(revision,scope:scope) else { return }
                             UIPasteboard.general.setItems([["public.utf8-plain-text":record.markdown(includeURL:links)]],
                                                           options:[.localOnly:true])
                             copied = true
@@ -471,10 +528,15 @@ private struct BookmarkIndex:View {
                                     HStack {
                                         VStack(alignment:.leading) {
                                             Text(verbatim:row.title).lineLimit(2)
-                                            Text(verbatim:row.ownerName).font(.caption).foregroundStyle(.secondary)
+                                            Text(verbatim:row.subtitle).font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer()
-                                        Text("\(row.count) 条").font(.caption)
+                                        VStack(alignment:.trailing) {
+                                            if row.bvid == bvid {
+                                                Text("当前视频").font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                                            }
+                                            Text("\(row.count) 条").font(.caption)
+                                        }
                                     }
                                 }
                             }
@@ -492,7 +554,7 @@ private struct BookmarkIndex:View {
                         Button("返回列表",systemImage:"chevron.left") { selected = nil }
                     }
                 }
-                ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) { Button("返回当前视频") { dismiss() } }
             }
             .onChange(of:revision) { job?.cancel(); selected = nil; copied = false }
             .onChange(of:phase) { if phase != .active { job?.cancel() } }
