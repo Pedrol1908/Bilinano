@@ -3830,5 +3830,13 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/data/repository/VideoLoadPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/cooldown/PlaybackCooldownManagerTest.kt"
+  ],
+  "Transport.swift MiniPlayer.swift MiniPlayerPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/MainActivity.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryAction.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt"
   ]
 }

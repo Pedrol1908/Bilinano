@@ -385,23 +385,53 @@ private final class StereoTap {
         case .ignore,.restore:break
         }
     }
-    private func pictureTarget(_ controller:AVPlayerViewController,detail:UUID) -> PictureHandoff.Destination? {
-        guard validPictureOwner,let library,!library.showLogin,library.mini == nil,
+    private var retainedPictureMini:UUID? {
+        guard inPictureInPicture,validPictureOwner,let library,let mini = library.mini,
+              mini.engine === self,mini.current(library),let session = library.pictureOwner,
+              session.delegate.engine === self,
+              session.handoff.ownsMini(current:mini.id,floating:seat.floating,
+                  presentingDetail:seat.detail != nil || library.resumedVideo != nil) else { return nil }
+        return mini.id
+    }
+    private func pictureTarget(_ controller:AVPlayerViewController,
+                               host:PictureHandoff.Destination.Host) -> PictureHandoff.Destination? {
+        guard validPictureOwner,let library,!library.showLogin,
               let session = library.pictureOwner,session.controller === controller,
               session.delegate.engine === self,controller.delegate === session.delegate,
               controller.player === player,player.currentItem != nil,!requestingPicture,inPictureInPicture,
               let scope = historyScope,let source else { return nil }
-        return .init(claim:session.handoff.id,detail:detail,output:.init(session:iteration,pair:failurePair),
-                     media:source.key,scope:scope)
+        let output = PictureLaunch(session:iteration,pair:failurePair)
+        switch host {
+        case .mini(let id):
+            guard retainedPictureMini == id else { return nil }
+            return .init(claim:session.handoff.id,host:host,output:output,media:source.key,scope:scope)
+        case .detail(let id):
+            guard library.mini == nil,session.handoff.mini == nil else { return nil }
+            return .init(claim:session.handoff.id,detail:id,output:output,media:source.key,scope:scope)
+        }
+    }
+    private func pictureHostAttached(_ original:AVPlayerViewController,allowOriginal:Bool) -> Bool {
+        guard let host = display,host.player === player,
+              (host.delegate as? NativePlayer.Coordinator)?.engine === self,
+              host.viewIfLoaded?.window != nil else { return false }
+        return host !== original || (allowOriginal && !detachedPicture)
     }
     func restorePicture(_ controller:AVPlayerViewController,claim:UUID,driver:SystemPicture? = nil,
                         completion:@escaping (Bool) -> Void) {
         guard pictureAction(.restore,controller,claim:claim,driver:driver) == .restore,
-              let library,let scope = historyScope,let source else { completion(false); return }
+              pictureDestination == nil,let library,let scope = historyScope,let source else { completion(false); return }
+        if let mini = library.pictureOwner?.handoff.mini {
+            guard let target = pictureTarget(controller,host:.mini(mini)) else { completion(false); return }
+            if pictureHostAttached(controller,allowOriginal:true) { completion(true); return }
+            // The card can be remounting during a scene transition. It still
+            // owns the player. Never open a new detail or replay its asset.
+            pictureDestination = target
+            waitForPictureHost(controller,target:target,completion:completion)
+            return
+        }
         let visible = !detachedPicture && display === controller && controller.viewIfLoaded?.window != nil
         let sameDetail = library.resumedVideo == nil || library.resumedVideo?.id == seat.detail
-        let sameMini = library.mini == nil || library.mini?.current(library) == true
-        let authorized = validPictureOwner && !library.showLogin && sameMini && sameDetail
+        let authorized = validPictureOwner && !library.showLogin && library.mini == nil && sameDetail
         let current = display === controller && controller.player === player &&
             controller.delegate === library.pictureOwner?.delegate
         let result = PictureReturn.target(current:current,authorized:authorized,attached:visible,
@@ -413,40 +443,44 @@ private final class StereoTap {
             let session = MiniSession(engine:self,scope:scope)
             let destination = MiniResume(session:session,media:source,expanded:false)
             let token = destination.id
-            guard let target = pictureTarget(controller,detail:token) else { completion(false); return }
+            guard let target = pictureTarget(controller,host:.detail(token)) else { completion(false); return }
             seat.enter(token)
             pictureDestination = target
             library.resumedVideo = destination
-            // AVKit expects exactly one reply. A successful reply requires a
-            // new visible host with the same active media and history scope.
-            pictureRestore = Task { @MainActor [weak self,weak library] in
-                var success = false
-                defer {
-                    if let self,self.pictureDestination == target {
-                        self.finishPictureRestore(success:success)
-                    }
-                    completion(success)
+            waitForPictureHost(controller,target:target,completion:completion)
+        }
+    }
+    // AVKit expects exactly one reply. A successful reply requires the
+    // requested host to be attached with the same output and account.
+    private func waitForPictureHost(_ controller:AVPlayerViewController,target:PictureHandoff.Destination,
+                                    completion:@escaping (Bool) -> Void) {
+        pictureRestore = Task { @MainActor [weak self] in
+            var success = false
+            defer {
+                if let self,self.pictureDestination == target {
+                    self.finishPictureRestore(success:success)
                 }
-                for _ in 0..<60 {
-                    guard let self,let library,!Task.isCancelled,self.pictureDestination == target,
-                          self.seat.detail == token,library.resumedVideo?.id == token,
-                          self.pictureTarget(controller,detail:token) == target else { return }
-                    if let next = self.display,next !== controller,next.player === self.player,
-                       (next.delegate as? NativePlayer.Coordinator)?.engine === self,
-                       next.viewIfLoaded?.window != nil {
-                        success = true
-                        return
-                    }
-                    do { try await Task.sleep(for:.milliseconds(50)) } catch { return }
+                completion(success)
+            }
+            for _ in 0..<60 {
+                guard let self,!Task.isCancelled,self.pictureDestination == target,
+                      self.pictureTarget(controller,host:target.host) == target else { return }
+                if let token = target.detail {
+                    guard self.seat.detail == token,self.library?.resumedVideo?.id == token else { return }
                 }
+                if self.pictureHostAttached(controller,allowOriginal:target.detail == nil) {
+                    success = true
+                    return
+                }
+                do { try await Task.sleep(for:.milliseconds(50)) } catch { return }
             }
         }
     }
     private func finishPictureRestore(success:Bool) {
-        guard let token = restoringID else { return }
+        guard let target = pictureDestination else { return }
         pictureDestination = nil
         pictureRestore = nil
-        guard !success,let library,library.resumedVideo?.id == token else { return }
+        guard !success,let token = target.detail,let library,library.resumedVideo?.id == token else { return }
         // A stop can race the new detail's first frame. Once the view has
         // bound this player it owns its own lifetime, even after a track swap.
         if seat.detail == token,let display,display !== library.pictureOwner?.controller,
@@ -483,7 +517,11 @@ private final class StereoTap {
         miniDisplay = mini
         #endif
         guard display !== controller else { detachedPicture = false; return }
-        if restoringID == nil { endPictureOwnership() }
+        if mini,retainedPictureMini != nil {
+            // SwiftUI may attach the replacement card before dismantling the
+            // old one. AVKit still sends stop and restore to the original.
+            detachedPicture = true
+        } else if restoringID == nil { endPictureOwnership() }
         display = controller
         surfaceWatch = SurfaceWatch()
         // A new AVKit host must not inherit the previous host's transform cache.
@@ -495,12 +533,16 @@ private final class StereoTap {
         guard controller === display,controller.player === player,controller.delegate === delegate,
               delegate.engine === self,driver === pictureDriver,requestingPicture == (driver != nil),
               let launch = pictureLaunch,!inPictureInPicture,let library else { return nil }
+        if let floating = seat.floating {
+            guard let mini = library.mini,mini.id == floating,mini.engine === self,
+                  mini.current(library),library.resumedVideo == nil else { return nil }
+        }
         discardWindowPause()
         if let previous = library.pictureOwner,previous.delegate.engine !== self {
             previous.delegate.engine.stop()
         }
         clearScreenMove()
-        let handoff = PictureHandoff(launch:launch)
+        let handoff = PictureHandoff(launch:launch,mini:seat.floating)
         library.pictureOwner = PictureSession(controller:controller,delegate:delegate,handoff:handoff)
         requestingPicture = true
         inPictureInPicture = true
@@ -531,10 +573,12 @@ private final class StereoTap {
     private func finishPicture(_ controller:AVPlayerViewController,failed:Bool) {
         let ownerGone = detachedPicture && (display == nil || controller === display)
         let current = validPictureOwner && controller.player === player
+        let keepMini = retainedPictureMini != nil
+        if ownerGone && keepMini { display = nil }
         endPictureOwnership()
         guard current else { return }
         surfaceWatch = SurfaceWatch()
-        if ownerGone {
+        if ownerGone && !keepMini {
             display = nil
             stop()
         } else {

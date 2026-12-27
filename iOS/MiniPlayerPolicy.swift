@@ -21,6 +21,17 @@ struct PictureLaunch:Equatable,Sendable {
 struct PictureHandoff:Equatable,Sendable {
     let id = UUID()
     let launch:PictureLaunch
+    let mini:UUID?
+    init(launch:PictureLaunch,mini:UUID? = nil) {
+        self.launch = launch
+        self.mini = mini
+    }
+    // MainActivity.resolveMainActivityPlaybackOverlayState keeps the same
+    // mini player through PiP, even if its view has to be created again.
+    func ownsMini(current:UUID?,floating:UUID?,presentingDetail:Bool) -> Bool {
+        guard let mini,!presentingDetail else { return false }
+        return current == mini && floating == mini
+    }
     enum Event { case started, failed, stopped, restore }
     enum Action:Equatable { case ignore, discard, activate, finish, restore }
     func action(_ event:Event,claim:UUID,pending:Bool,current:PictureLaunch?) -> Action {
@@ -37,13 +48,25 @@ struct PictureHandoff:Equatable,Sendable {
         }
     }
 
-    // A restore is narrower than the active window. It opens the detail
-    // requested now, never a later track or another account's presentation.
+    // A restore is narrower than the active window. It targets the original
+    // mini or one detail, never a later track or another account.
     struct Destination:Equatable,Sendable {
-        let claim,detail:UUID
+        enum Host:Equatable,Sendable { case detail(UUID), mini(UUID) }
+        let claim:UUID
+        let host:Host
         let output:PictureLaunch
         let media:String
         let scope:HistoryScope
+        var detail:UUID? {
+            if case .detail(let id) = host { return id }
+            return nil
+        }
+    }
+}
+
+extension PictureHandoff.Destination {
+    init(claim:UUID,detail:UUID,output:PictureLaunch,media:String,scope:HistoryScope) {
+        self.init(claim:claim,host:.detail(detail),output:output,media:media,scope:scope)
     }
 }
 

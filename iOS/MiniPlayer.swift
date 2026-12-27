@@ -294,6 +294,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
         view.showsPlaybackControls = false
         view.updatesNowPlayingInfoCenter = false
         view.allowsPictureInPicturePlayback = true
+        view.canStartPictureInPictureAutomaticallyFromInline = engine.automaticPicture(exitSelection.value)
         view.videoGravity = .resizeAspect
         view.delegate = context.coordinator
         view.player = player
@@ -302,7 +303,7 @@ private struct MiniOutput:UIViewControllerRepresentable {
     }
     func updateUIViewController(_ view:AVPlayerViewController,context:Context) {
         guard engine.ownsDisplay(view) else { return }
-        view.canStartPictureInPictureAutomaticallyFromInline = !engine.requestingPicture && engine.sessionExit(exitSelection.value).automaticPicture
+        view.canStartPictureInPictureAutomaticallyFromInline = engine.automaticPicture(exitSelection.value)
         if view.player !== player { view.player = player }
     }
     static func dismantleUIViewController(_ view:AVPlayerViewController,coordinator:NativePlayer.Coordinator) {

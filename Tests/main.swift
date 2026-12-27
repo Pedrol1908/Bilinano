@@ -18901,5 +18901,35 @@ private func checkRequestedQuality701() throws {
 }
 try checkRequestedQuality701()
 
+do {
+    let output = PictureLaunch(session:UUID(),pair:UUID())
+    let card = UUID(),replacement = UUID()
+    let route = PictureHandoff(launch:output,mini:card)
+    check(route.ownsMini(current:card,floating:card,presentingDetail:false),
+          "PiP keeps its original floating seat while the mini surface remounts")
+    check(!route.ownsMini(current:nil,floating:card,presentingDetail:false) &&
+          !route.ownsMini(current:card,floating:nil,presentingDetail:false),
+          "closing or releasing the mini cancels a delayed PiP return")
+    check(!route.ownsMini(current:replacement,floating:replacement,presentingDetail:false) &&
+          !route.ownsMini(current:card,floating:replacement,presentingDetail:false),
+          "a replacement mini never inherits the previous return even for the same asset")
+    check(!route.ownsMini(current:card,floating:card,presentingDetail:true),
+          "PiP cannot take the mini seat once a detail is being presented")
+    check(!PictureHandoff(launch:output).ownsMini(current:card,floating:card,presentingDetail:false),
+          "detail PiP cannot return to an unrelated floating card")
+    let scope = HistoryScope(primary:9)
+    typealias Destination = PictureHandoff.Destination
+    let target = Destination(claim:route.id,host:.mini(card),output:output,media:"video#1",scope:scope)
+    check(target.detail == nil && target != Destination(claim:route.id,detail:card,output:output,media:"video#1",scope:scope),
+          "a mini return never reserves or clears a detail presentation")
+    check(target != Destination(claim:route.id,host:.mini(replacement),output:output,media:"video#1",scope:scope) &&
+          target != Destination(claim:route.id,host:.mini(card),output:output,media:"video#2",scope:scope) &&
+          target != Destination(claim:route.id,host:.mini(card),output:output,media:"video#1",scope:HistoryScope(primary:9)),
+          "a waiting mini return is bound to one card, CID and login")
+    check(!PictureLaunch.automatic(enabled:true,active:true,playing:false,frame:true,live:false) &&
+          !PictureLaunch.automatic(enabled:true,active:true,playing:true,frame:false,live:false),
+          "the mini must be playing with a frame before automatic video PiP")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
