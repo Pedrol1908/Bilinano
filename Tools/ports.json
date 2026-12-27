@@ -4396,5 +4396,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoContentTabDoubleTapPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemoryTest.kt"
+  ],
+  "SponsorBlockPolicy.swift SponsorFeedPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/SponsorBlockRepository.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModelSponsorBlockPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/SponsorBlockClientPolicyTest.kt"
   ]
 }

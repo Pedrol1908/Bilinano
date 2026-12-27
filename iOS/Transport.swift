@@ -2109,6 +2109,7 @@ private final class StereoTap {
         dismissSponsorSkip()
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
+    @ObservationIgnored private var sponsorFeedback = SponsorFeedbackSession()
     private var fadeSeconds: Int {
         SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
     }
@@ -9317,6 +9318,7 @@ private final class StereoTap {
         sponsorConfig = config
         sponsorInput = nil
         if changed { resetSponsorInference() }
+        if changed || reloadRemote { sponsorFeedback = SponsorFeedbackSession() }
         sponsorBehaviors = Dictionary(uniqueKeysWithValues:SponsorBlock.categories.map { ($0.key,config.behavior($0.key)) })
         sponsorMarker = nil
         sponsorTracks = []
@@ -9456,29 +9458,26 @@ private final class StereoTap {
               settings.enabled,settings == sponsorConfig,settings == SponsorBlock.config(),
               SponsorSegmentInfo(row:row,behavior:settings.behavior(row)).categories(offline:offline)
                 .contains(where:{ $0.key == category }) else { return }
-        let length = duration
+        if !row.local {
+            submitSponsorFeedback(.category(category),row:row,target:expected,config:settings)
+            return
+        }
+        guard settings.localEnabled else { return }
+        let length = duration,token = iteration
         Task { [weak self] in
-            guard let self,self.draftTarget == expected,self.sponsorConfig == settings,
+            guard let self,self.iteration == token,self.draftTarget == expected,self.sponsorConfig == settings,
                   settings == SponsorBlock.config(),self.sponsorSegments.contains(row) else { return }
-            if row.local {
-                guard settings.localEnabled else { return }
-                do {
-                    try await SponsorStore.shared.edit { store,now in
-                        try store.correct(row,category:category,item:item,duration:length,now:now)
-                    }
-                    guard self.draftTarget == expected,self.sponsorConfig == settings else { return }
-                    self.refreshSponsor()
-                    self.notice = "已更新本地片段类别"
-                } catch { if self.draftTarget == expected { self.notice = error.localizedDescription } }
-            } else {
-                guard settings.canReadServer(offline:self.offline),
-                      let body = SponsorBlockClient.voteBody(userID:settings.userID,segmentID:row.uuid,
-                                                            voteType:nil,category:category) else { return }
-                let base = row.server ?? settings.activeServer
-                self.notice = "正在提交类别建议"
-                let ok = await SponsorBlockClient.vote(base:base,body:body)
-                guard self.draftTarget == expected,self.sponsorConfig == settings else { return }
-                self.notice = ok ? "已提交类别建议" : "类别建议提交失败"
+            do {
+                try await SponsorStore.shared.edit { store,now in
+                    try store.correct(row,category:category,item:item,duration:length,now:now)
+                }
+                guard self.iteration == token,self.draftTarget == expected,self.sponsorConfig == settings else { return }
+                self.refreshSponsor()
+                self.notice = "已更新本地片段类别"
+            } catch {
+                if self.iteration == token,self.draftTarget == expected,self.sponsorConfig == settings {
+                    self.notice = error.localizedDescription
+                }
             }
         }
     }
@@ -9493,20 +9492,47 @@ private final class StereoTap {
             saveSponsorDecision(up,marker:marker,item:item,target:target)
             return
         }
-        guard config.canReadServer(offline:offline),config == sponsorConfig else { return }
-        let voteType = up ? SponsorBlockVote.up.rawValue : SponsorBlockVote.down.rawValue
-        guard let body = SponsorBlockClient.voteBody(userID:config.userID,segmentID:marker.uuid,
-                                                     voteType:voteType,category:nil) else { return }
-        let base = marker.server ?? config.activeServer
+        submitSponsorFeedback(.vote(up),row:marker,target:target,config:config)
+    }
+
+    private func allowsSponsorFeedback(_ ticket:SponsorFeedbackSession.Ticket,row:SponsorSegment,
+                                       config:SponsorBlockConfig) -> Bool {
+        guard sponsorFeedback.accepts(ticket,target:draftTarget,playback:iteration),
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              owner == library.account?.id,!offline,sponsorConfig == config,config == SponsorBlock.config(),
+              sponsorSegments.contains(row) else { return false }
+        return true
+    }
+
+    private func submitSponsorFeedback(_ action:SponsorFeedbackAction,row:SponsorSegment,
+                                       target:SponsorDraftTarget,config:SponsorBlockConfig) {
+        guard draftTarget == target,config == sponsorConfig,config == SponsorBlock.config(),
+              config.canReadServer(offline:offline) else { return }
+        guard let request = SponsorBlockClient.feedbackRequest(action,row:row,config:config,offline:offline) else {
+            notice = "无法确认片段来源，请刷新社区片段后再试"
+            return
+        }
+        guard let ticket = sponsorFeedback.begin(target:target,playback:iteration) else {
+            notice = "上一条片段反馈正在提交，请稍候"
+            return
+        }
         let reviewed = sponsorPlaybackPrompt
-        notice = up ? "正在提交好评" : "正在提交差评"
-        Task { [weak self] in
-            let ok = await SponsorBlockClient.vote(base:base,body:body)
-            guard let self,self.draftTarget == target,config == self.sponsorConfig else { return }
-            if ok,!up,let reviewed,reviewed.kind == .offer,reviewed.row == marker {
-                self.performSponsor(.watch,prompt:reviewed)
+        Task { @MainActor [weak self] in
+            defer { self?.sponsorFeedback.end(ticket) }
+            guard !Task.isCancelled,self?.allowsSponsorFeedback(ticket,row:row,config:config) == true else { return }
+            self?.notice = "正在提交" + action.title
+            do {
+                _ = try await SponsorSegmentLoader.shared.write(request,kind:.feedback)
+                guard let self,!Task.isCancelled,self.allowsSponsorFeedback(ticket,row:row,config:config) else { return }
+                if action == .vote(false),let reviewed,reviewed.kind == .offer,reviewed.row == row {
+                    self.performSponsor(.watch,prompt:reviewed)
+                }
+                self.notice = "已提交" + action.title
+            } catch {
+                guard let self,!Task.isCancelled,!(error is CancellationError),
+                      self.allowsSponsorFeedback(ticket,row:row,config:config) else { return }
+                self.notice = action.failure(error)
             }
-            self.notice = ok ? (up ? "已提交好评" : "已提交差评") : "投票失败，稍后再试"
         }
     }
     // Live quality switch reloads the same room with the requested qn.
@@ -9683,7 +9709,7 @@ private final class StereoTap {
                           self.remoteSegments.contains(marker),
                           let request = SponsorBlockClient.viewRequest(marker,config:config,offline:self.offline,
                               privateMode:UserDefaults.standard.bool(forKey:"privateMode")) else { return }
-                    _ = try? await SponsorSegmentLoader.shared.write(request)
+                    _ = try? await SponsorSegmentLoader.shared.write(request,kind:.viewed)
                 }
             }
         }
@@ -10158,6 +10184,7 @@ private final class StereoTap {
         resetSponsorInference()
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
+        sponsorFeedback = SponsorFeedbackSession()
         applySponsorMute()
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(storingIn:library)
         clock = 0; duration = 0; quality = 0; lastSaved = 0

@@ -68,6 +68,13 @@ struct SponsorCache<Key:Hashable, Value> {
     }
 }
 
+// SponsorBlockRepository.submitSegments invalidates cached segments. A view
+// ping or vote can finish after a part switch and must not cancel other reads.
+enum SponsorWriteKind: Equatable, Sendable {
+    case submission, feedback, viewed
+    var invalidatesSegments:Bool { self == .submission }
+}
+
 enum SponsorLoadError: Error {
     case invalid, status(Int)
     var canFailOver:Bool {
@@ -276,10 +283,10 @@ actor SponsorSegmentLoader {
         return (data,http)
     }
 
-    func write(_ request:URLRequest) async throws -> Data {
+    func write(_ request:URLRequest,kind:SponsorWriteKind) async throws -> Data {
         let (data,http) = try await send(request)
         guard (200..<300).contains(http.statusCode) else { throw SponsorLoadError.status(http.statusCode) }
-        clear()
+        if kind.invalidatesSegments { clear() }
         return data
     }
 

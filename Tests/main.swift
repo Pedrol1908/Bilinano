@@ -22153,5 +22153,83 @@ private func checkDetailTabTaps701() {
 }
 checkDetailTabTaps701()
 
+// SponsorBlockRepository, voteCurrentSponsorSegment and the community session snapshot.
+private func checkSponsorFeedback87() {
+    check(SponsorWriteKind.submission.invalidatesSegments && !SponsorWriteKind.feedback.invalidatesSegments &&
+          !SponsorWriteKind.viewed.invalidatesSegments,"only a new submission may clear segment loads in another part")
+    let session = UUID(), first = UUID(), second = UUID()
+    let p1 = SponsorDraftTarget(session:session,bv:"BV-feedback",cid:1)
+    let p2 = SponsorDraftTarget(session:session,bv:"BV-feedback",cid:2)
+    let other = SponsorDraftTarget(session:UUID(),bv:p1.bv,cid:p1.cid)
+    var gate = SponsorFeedbackSession()
+    guard let old = gate.begin(target:p1,playback:first) else {
+        check(false,"first feedback request is accepted")
+        return
+    }
+    check(gate.accepts(old,target:p1,playback:first) && !gate.accepts(old,target:p2,playback:first) &&
+          !gate.accepts(old,target:other,playback:first) && !gate.accepts(old,target:nil,playback:first) &&
+          !gate.accepts(old,target:p1,playback:second),"feedback cannot outlive part, account or playback")
+    check(gate.begin(target:p1,playback:first) == nil,"no duplicate community writes in the same playback")
+    guard let next = gate.begin(target:p2,playback:second),let replay = gate.begin(target:p1,playback:first) else {
+        check(false,"new parts do not wait for old feedback")
+        return
+    }
+    gate.end(old)
+    gate.end(next)
+    check(!gate.accepts(old,target:p1,playback:first) && gate.accepts(replay,target:p1,playback:first),
+          "late P1 and P2 results cannot dismiss the new P1 ticket")
+    guard let replacement = gate.begin(target:p1,playback:second) else {
+        check(false,"a new player at the same CID starts a new session")
+        return
+    }
+    gate.end(replay)
+    check(gate.accepts(replacement,target:p1,playback:second),"stale cleanup cannot cancel an active replacement")
+    gate.end(replacement)
+    check(!gate.accepts(replacement,target:p1,playback:second) && gate.begin(target:p1,playback:second) != nil,
+          "completed feedback releases the next action")
+
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.userID = String(repeating:"x",count:32)
+    var segment = SponsorSegment(start:1,end:4,category:"sponsor",action:"skip",uuid:"vote-uuid")
+    segment.server = SponsorBlock.backupBase
+    let down = SponsorFeedbackAction.vote(false)
+    let change = SponsorFeedbackAction.category("intro")
+    func payload(_ request:URLRequest?) -> [String:Any] {
+        guard let data = request?.httpBody,let value = try? JSONSerialization.jsonObject(with:data) else { return [:] }
+        return value as? [String:Any] ?? [:]
+    }
+    let vote = SponsorBlockClient.feedbackRequest(down,row:segment,config:config,offline:false)
+    let data = payload(vote)
+    check(vote?.url == SponsorBlockClient.voteURL(base:SponsorBlock.backupBase) && vote?.httpMethod == "POST" &&
+          vote?.httpShouldHandleCookies == false && data["type"] as? Int == 0 && data["category"] == nil &&
+          data["UUID"] as? String == segment.uuid && data["userID"] as? String == config.userID,
+          "negative vote stays on the actual source and excludes account cookies")
+    let positive = payload(SponsorBlockClient.feedbackRequest(.vote(true),row:segment,config:config,offline:false))
+    let correction = payload(SponsorBlockClient.feedbackRequest(change,row:segment,config:config,offline:false))
+    check(positive["type"] as? Int == 1 && correction["type"] == nil && correction["category"] as? String == "intro",
+          "votes and category corrections have separate JSON shapes")
+    check(SponsorBlockClient.feedbackRequest(change,row:segment,config:config,offline:true) == nil &&
+          SponsorBlockClient.feedbackRequest(.category("sponsor"),row:segment,config:config,offline:false) == nil,
+          "offline and unchanged category suggestions stay local")
+    segment.local = true
+    check(SponsorBlockClient.feedbackRequest(down,row:segment,config:config,offline:false) == nil,
+          "local feedback never posts a UUID")
+    segment.local = false
+    segment.server = "https://old.invalid/api"
+    check(SponsorBlockClient.feedbackRequest(change,row:segment,config:config,offline:false) == nil,
+          "changing servers cannot redirect an old suggestion")
+    segment.server = nil
+    check(SponsorBlockClient.feedbackRequest(down,row:segment,config:config,offline:false) == nil,
+          "unknown origin never falls through to the primary server")
+    check(change.failure(SponsorLoadError.status(429)).contains("频繁") &&
+          down.failure(SponsorLoadError.status(404)).contains("刷新") &&
+          down.failure(SponsorLoadError.status(503)).contains("暂不可用") &&
+          change.failure(URLError(.timedOut)).contains("超时"),"feedback distinguishes cooldown, removal, server outage and timeout")
+    let error = NSError(domain:"feedback",code:1,userInfo:[NSLocalizedDescriptionKey:config.userID])
+    check(!down.failure(error).contains(config.userID),"unknown response details must not expose community IDs")
+}
+checkSponsorFeedback87()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

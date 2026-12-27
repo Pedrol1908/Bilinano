@@ -26,6 +26,75 @@ enum SponsorBlockVote: Int, Sendable {
     case undo = 20
 }
 
+enum SponsorFeedbackAction:Equatable,Sendable {
+    case vote(Bool)
+    case category(String)
+
+    var title:String {
+        switch self {
+        case .vote(let up):return up ? "好评" : "差评"
+        case .category:return "类别建议"
+        }
+    }
+    func body(row:SponsorSegment,userID:String) -> Data? {
+        switch self {
+        case .vote(let up):
+            return SponsorBlockClient.voteBody(userID:userID,segmentID:row.uuid,
+                voteType:(up ? SponsorBlockVote.up : SponsorBlockVote.down).rawValue,category:nil)
+        case .category(let value):
+            guard value != row.category,SponsorBlock.category(value) != nil else { return nil }
+            return SponsorBlockClient.voteBody(userID:userID,segmentID:row.uuid,voteType:nil,category:value)
+        }
+    }
+
+    // Avoid exposing the server's response body, URL or the community user ID.
+    func failure(_ error:Error) -> String {
+        let prefix = title + "提交失败，"
+        if let issue = error as? SponsorLoadError {
+            switch issue {
+            case .invalid:return prefix + "社区服务器响应异常"
+            case .status(401),.status(403):return prefix + "社区服务器拒绝了请求，请检查用户 ID"
+            case .status(404),.status(410):return prefix + "未找到片段，请刷新后再试"
+            case .status(429):return prefix + "请求过于频繁，请稍后再试"
+            case .status(500...599):return prefix + "社区服务器暂不可用"
+            case .status(let status):return prefix + "社区服务器返回 HTTP \(status)"
+            }
+        }
+        if let issue = error as? URLError {
+            switch issue.code {
+            case .timedOut:return title + "提交超时，请稍后确认"
+            case .notConnectedToInternet,.networkConnectionLost,.dataNotAllowed:
+                return prefix + "请检查网络连接"
+            default:break
+            }
+        }
+        return prefix + "请稍后再试"
+    }
+}
+
+// As in voteCurrentSponsorSegment, only the active playback session can
+// publish a result. Returning to the same BV/CID creates a new playback.
+struct SponsorFeedbackSession {
+    struct Ticket:Equatable {
+        let target:SponsorDraftTarget
+        let playback:UUID
+        let id = UUID()
+    }
+    private var pending:Ticket?
+    mutating func begin(target:SponsorDraftTarget,playback:UUID) -> Ticket? {
+        guard pending?.target != target || pending?.playback != playback else { return nil }
+        let ticket = Ticket(target:target,playback:playback)
+        pending = ticket
+        return ticket
+    }
+    func accepts(_ ticket:Ticket,target:SponsorDraftTarget?,playback:UUID) -> Bool {
+        pending == ticket && ticket.target == target && ticket.playback == playback
+    }
+    mutating func end(_ ticket:Ticket) {
+        if pending == ticket { pending = nil }
+    }
+}
+
 struct SponsorCategoryInfo: Equatable, Sendable {
     var key: String
     var title: String
@@ -339,19 +408,24 @@ enum SponsorBlockClient {
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         headers(&request)
-        guard let data = try? await SponsorSegmentLoader.shared.write(request) else { return nil }
+        guard let data = try? await SponsorSegmentLoader.shared.write(request,kind:.submission) else { return nil }
         return SponsorBlockSegments.parse(data, cid:cid, server:value)
     }
 
-    static func vote(base: String, body: Data) async -> Bool {
-        guard let url = voteURL(base: base) else { return false }
+    static func feedbackRequest(_ action:SponsorFeedbackAction,row:SponsorSegment,
+                                config:SponsorBlockConfig,offline:Bool) -> URLRequest? {
+        guard config.canReadServer(offline:offline),!row.local,!row.rule,!row.chapter,row.inferred == nil,
+              !row.uuid.trimmed.isEmpty,let origin = row.server,let base = SponsorBlock.normalizeServerURL(origin),
+              config.readServers.contains(base),let url = voteURL(base:base),
+              let body = action.body(row:row,userID:config.userID) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = body
+        request.httpShouldHandleCookies = false
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         headers(&request)
-        return (try? await SponsorSegmentLoader.shared.write(request)) != nil
+        return request
     }
 
     static func fetch(bases:[String],bvid:String,cid:Int,categories:[String]) async -> [SponsorSegment] {

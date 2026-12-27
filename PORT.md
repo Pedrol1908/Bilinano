@@ -487,6 +487,8 @@
 
 - 根据 VideoContentSection 的双击判定，把简介与评论页签的回顶请求绑定至当前页、账号、布局和评论位置。复用列表回顶动作，保留播放器折叠高度。
 
+- 对照 SponsorBlockRepository 与 voteCurrentSponsorSegment，反馈和浏览各自处理。发送前匹配片段来源及当前配置，只在成功提交新片段后清理查询缓存。未完成的重复反馈会提示等待，换分 P 或重播后忽略旧返回。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
