@@ -298,6 +298,12 @@ enum PlayerDLNAProtocol {
             reply.state = message.value("CurrentTransportState")?.uppercased()
             reply.failed = message.value("CurrentTransportStatus")?.uppercased() == "ERROR_OCCURRED"
         case .position:
+            // A position and its track must come from one unambiguous reply.
+            for field in ["trackuri","trackduration","reltime","abstime"] {
+                guard message.children.filter({ $0.tag == field }).count <= 1 else {
+                    throw URLError(.cannotParseResponse)
+                }
+            }
             reply.duration = seconds(message.value("TrackDuration"))
             reply.position = seconds(message.value("RelTime")) ?? seconds(message.value("AbsTime"))
             reply.trackURI = message.value("TrackURI")

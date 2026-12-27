@@ -3969,5 +3969,13 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt",
     "plugins/bpx-cookbook/menu-notes.bpx.js"
+  ],
+  "PlayerDLNAController.swift PlayerDLNAProtocolPolicy.swift PlayerCastContinuationPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/VideoCastPolicyTest.kt"
   ]
 }

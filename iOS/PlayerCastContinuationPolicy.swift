@@ -40,6 +40,67 @@ enum PlayerCastContinuationPolicy {
         let device:PlayerDLNADevice
     }
 
+    // SsdpCastClient uses a receiver session, but a TV can also change media
+    // without replacing its AVTransport endpoint. Never retain its raw URI.
+    struct ReceiverTrack:Sendable {
+        enum Proof:Equatable,Sendable { case same,legacy,unavailable,replaced }
+        private let identity:Data
+        private var requiresURI = false
+        private var lastReply:ContinuousClock.Instant?
+        private static func fingerprint(_ url:URL) -> Data? {
+            guard url.absoluteString.utf8.count <= 16_384,
+                  let components = URLComponents(url:url,resolvingAgainstBaseURL:false),
+                  let scheme = components.scheme?.lowercased(),scheme == "https" || scheme == "http",
+                  let host = components.host?.lowercased(),!host.isEmpty,
+                  components.user == nil,components.password == nil,components.fragment == nil,
+                  !components.percentEncodedPath.isEmpty else { return nil }
+            let port = components.port ?? (scheme == "https" ? 443 : 80)
+            guard (1...65535).contains(port) else { return nil }
+            // Preserve content and part selectors on a shared endpoint.
+            // Short-lived delivery signatures can change on the same media.
+            let names:Set<String> = ["aid","avid","bvid","cid","ep_id","episode_id","p"]
+            let selectors = (components.queryItems ?? []).compactMap { item -> String? in
+                let name = item.name.lowercased()
+                guard names.contains(name) else { return nil }
+                return name + "=" + (item.value ?? "")
+            }.sorted()
+            return PlayerCastContinuationPolicy.digest(
+                [scheme,host,String(port),components.percentEncodedPath] + selectors)
+        }
+        init?(_ url:URL) {
+            guard let identity = Self.fingerprint(url) else { return nil }
+            self.identity = identity
+        }
+        func matches(_ raw:String?) -> Bool {
+            guard let raw,let url = URL(string:raw) else { return false }
+            return Self.fingerprint(url) == identity
+        }
+        mutating func observe(uri:String?,received:Bool,now:ContinuousClock.Instant = ContinuousClock().now) -> Proof {
+            guard received else { requiresURI = true; return .unavailable }
+            // ContinuousClock includes device sleep. Even if no poll ran
+            // during suspension, a 30 s gap breaks legacy continuity.
+            if let lastReply,now >= lastReply.advanced(by:.seconds(30)) { requiresURI = true }
+            lastReply = now
+            let raw = uri?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+            if raw.isEmpty || raw.uppercased() == "NOT_IMPLEMENTED" {
+                // Legacy renderers may still accept manual controls during
+                // an uninterrupted session. They never supply a return time.
+                return requiresURI ? .unavailable : .legacy
+            }
+            requiresURI = true
+            guard let url = URL(string:raw),let current = Self.fingerprint(url) else { return .unavailable }
+            return current == identity ? .same : .replaced
+        }
+        static func canReturn(state:String?,failed:Bool) -> Bool {
+            !failed && (state == "PLAYING" || state == "PAUSED_PLAYBACK")
+        }
+        static func returnPosition(_ value:Double?,duration:Double) -> Double? {
+            guard let value,value.isFinite,value >= 0,duration.isFinite,duration > 0,
+                  duration <= 31_536_000,value < duration else { return nil }
+            return value
+        }
+    }
+
     struct Destination:Hashable,Sendable {
         private let identity:Data
 
@@ -165,7 +226,13 @@ enum PlayerCastContinuationPolicy {
         func plan(context next:Context?,signature incoming:Signature?,active:Bool,
                   destination resolved:Destination,position:Double,playing:Bool) -> Action {
             guard shouldReload(context:next,signature:incoming,active:active) else { return .ignore }
-            if destination == resolved { return .update }
+            if destination == resolved {
+                // Changing only the signed tracks or quality may keep the
+                // destination. A shared URL cannot prove a different CID.
+                guard let incoming,signature.aid == incoming.aid,signature.cid == incoming.cid,
+                      signature.episode == incoming.episode else { return .ignore }
+                return .update
+            }
             // Match the TV's current clock and pause intent, including when
             // switching parts. The local AVPlayer was paused on connection.
             let start = position.isFinite && position > 0 && position <= 31_536_000 ? position : 0

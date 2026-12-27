@@ -1262,7 +1262,7 @@ private final class StereoTap {
         let handoff = castMatchesPage ? localCastOwner.map {
             CastLink.Return(session:context.session,owner:$0,intent:castReturnIntent)
         } : nil
-        guard await dlna.stop(id),!Task.isCancelled,dlna.sessionID == nil,dlna.lastStop?.session == id else {
+        guard await dlna.stop(id,resume:resume),!Task.isCancelled,dlna.sessionID == nil,dlna.lastStop?.session == id else {
             return false
         }
         if castState?.context == context { clearCastUpdate(keep:true); castState = nil }

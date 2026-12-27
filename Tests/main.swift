@@ -19679,5 +19679,63 @@ private func checkMenuNotesContinuation701() throws {
 }
 try checkMenuNotesContinuation701()
 
+do {
+    typealias Cast = PlayerCastContinuationPolicy
+    typealias Track = Cast.ReceiverTrack
+    typealias SOAP = PlayerDLNAProtocol
+    let start = ContinuousClock().now
+    let address = URL(string:"https://x.bilivideo.com/file.mp4?cid=11&aid=8&deadline=100")!
+    let refreshed = "https://X.bilivideo.com:443/file.mp4?deadline=200&aid=8&cid=11"
+    if var track = Track(address),var legacy = Track(address) {
+        check(track.observe(uri:refreshed,received:true,now:start) == .same,
+              "refreshing a signed URL does not change the receiver identity")
+        check(track.observe(uri:nil,received:true,now:start) == .unavailable &&
+              track.observe(uri:"NOT_IMPLEMENTED",received:true,now:start) == .unavailable,
+              "an identified track cannot silently downgrade to legacy commands")
+        check(track.observe(uri:nil,received:false,now:start) == .unavailable &&
+              track.observe(uri:refreshed,received:true,now:start.advanced(by:.seconds(31))) == .same,
+              "a network gap needs a fresh matching TrackURI")
+        check(track.observe(uri:"https://x.bilivideo.com/file.mp4?aid=8&cid=12",received:true) == .replaced &&
+              track.observe(uri:"https://x.bilivideo.com/other.mp4?aid=8&cid=11",received:true) == .replaced,
+              "the same television switching part or path cannot give its time to the phone")
+        check(!track.matches("https://x.bilivideo.com:8080/file.mp4?aid=8&cid=11") &&
+              !track.matches("https://user@x.bilivideo.com/file.mp4?aid=8&cid=11"),
+              "a different relay port or ambiguous authority cannot match the previous renderer track")
+        check(legacy.observe(uri:nil,received:true,now:start) == .legacy &&
+              legacy.observe(uri:nil,received:true,now:start.advanced(by:.seconds(30))) == .unavailable,
+              "a suspended legacy receiver loses manual command authority after a polling gap")
+        check(legacy.observe(uri:refreshed,received:true,now:start.advanced(by:.seconds(32))) == .same,
+              "a legacy renderer can recover by returning the actual media URI")
+    } else { check(false,"receiver track fixture must be recognized") }
+    check(Track.returnPosition(0,duration:72) == 0 && Track.returnPosition(51,duration:72) == 51 &&
+          Track.returnPosition(72,duration:72) == nil && Track.returnPosition(.nan,duration:72) == nil &&
+          Track.returnPosition(-1,duration:72) == nil && Track.returnPosition(2,duration:0) == nil,
+          "a return uses only a confirmed in-range receiver clock")
+    check(Track.canReturn(state:"PLAYING",failed:false) && Track.canReturn(state:"PAUSED_PLAYBACK",failed:false) &&
+          !Track.canReturn(state:"PLAYING",failed:true) && !Track.canReturn(state:"STOPPED",failed:false) &&
+          !Track.canReturn(state:"TRANSITIONING",failed:false) && !Track.canReturn(state:nil,failed:false),
+          "a missing, failed, stopped or transitioning receiver cannot start local playback")
+    let device = PlayerDLNADevice(name:"TV",model:nil,location:URL(string:"http://192.168.1.10/root")!,
+        controlURL:URL(string:"http://192.168.1.10/control")!,serviceType:"urn:schemas-upnp-org:service:AVTransport:1")
+    for key in ["TrackURI","TrackDuration","RelTime","AbsTime"] {
+        let value = "<\(key)>00:00:05</\(key)>"
+        let xml = "<Envelope><Body><GetPositionInfoResponse>" + value + value + "</GetPositionInfoResponse></Body></Envelope>"
+        check((try? SOAP.response(Data(xml.utf8),action:.position,device:device)) == nil,
+              "an ambiguous position or TrackURI cannot become an acknowledged clock")
+    }
+    if var movie = Media(Wire(["bvid":"BV1234567890","aid":8,"cid":11,"title":"投屏测试","duration":72])) {
+        let scope = HistoryScope(primary:8)
+        let context = Cast.Context(scope:scope,detail:UUID(),session:UUID(),device:device)
+        let destination = Cast.Destination(url:address)
+        let state = Cast.State(context:context,signature:Cast.Signature(media:movie,quality:80,video:address,audio:nil),
+                               destination:destination)
+        movie.cid = 12
+        let next = Cast.Signature(media:movie,quality:80,video:address,audio:nil)
+        check(state.plan(context:context,signature:next,active:true,destination:destination,
+                         position:42,playing:true) == .ignore,
+              "an unchanged cast address cannot silently relabel the old playhead as a different CID")
+    } else { check(false,"cast continuation video fixture must be recognized") }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
