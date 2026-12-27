@@ -28,6 +28,55 @@ enum CaptionPlacementPolicy {
         if comments { return 36 }
         return controls && !locked ? 88 : 40
     }
+    // VideoSubtitleOverlayHost uses the margin defaults independently from
+    // PiliDualSubtitleLines' stricter check for the default glass text style.
+    struct Appearance:Equatable {
+        var scale = 1.0
+        var full = 1.5
+        var weight = 6
+        var stroke = 2.0
+        var padding = 24
+        var bottom = 24
+        var opacity = 0.67
+        var palette = CaptionPalette(text:"#FFFFFF",stroke:"#000000",yellow:false)
+        var font = ""
+        var top = false
+
+        func glassText(_ enabled:Bool) -> Bool { enabled && self == Self() }
+        func insets(width:CGFloat,glass:Bool,portrait:Bool) -> (horizontal:CGFloat,margin:Int) {
+            let w = width.isFinite ? max(0,width) : 0
+            let limit = w / 3
+            if portrait && glassText(glass) {
+                return (min(limit,w * 0.04 + 12),6)
+            }
+            if !portrait && !top && glass && padding == Self().padding && bottom == Self().bottom {
+                return (min(limit,w * 0.05 + 10 + 12),8)
+            }
+            return (min(limit,CGFloat(max(0,padding))),bottom)
+        }
+        func pointSize(width:CGFloat,large:Bool,prominent:Bool,glass:Bool,fullscreen:Bool) -> CGFloat {
+            let base:CGFloat
+            if width >= 840 { base = large ? 26 : 22 }
+            else if width >= 600 { base = large ? 24 : 20 }
+            else { base = large ? 18 : 16 }
+            let points = prominent ? base : base - (large && width >= 600 ? 3 : 2)
+            if glassText(glass) { return points }
+            let multiplier = fullscreen ? full : scale
+            return points * CGFloat(multiplier.isFinite ? min(2.5,max(0.5,multiplier)) : 1)
+        }
+    }
+    struct Lines {
+        let primary,secondary:Subtitle?
+        init(primary:Subtitle?,secondary:Subtitle?) {
+            func visible(_ cue:Subtitle?) -> Subtitle? {
+                guard let cue,cue.text.contains(where:{ !$0.isWhitespace }) else { return nil }
+                return cue
+            }
+            self.primary = visible(primary)
+            self.secondary = visible(secondary)
+        }
+        var secondaryAsPrimary:Bool { secondary != nil && primary == nil }
+    }
     static func edge(top:Bool,margin:Int,base:CGFloat,offset:Double,height:CGFloat,lines:CGFloat) -> CGFloat {
         guard height.isFinite,height > 0,base.isFinite,lines.isFinite else { return 0 }
         let shift = height * CGFloat(normalized(offset)) * (top ? 1 : -1)

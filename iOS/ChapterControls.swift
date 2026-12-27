@@ -1002,7 +1002,6 @@ private struct PlaybackLayers:View {
     let placement:CaptionPlacementTouch
     let captionControls,captionComments:Bool
     let nativeFeedback:Bool
-    let landscape:Bool
     let host:BulletHostState
     let liveSource:LiveBulletSource?
     let hdr:PlayerHDRHost
@@ -1079,7 +1078,6 @@ private struct PlaybackLayers:View {
                !engine.audioOnly,!engine.inPictureInPicture,!engine.dlna.active {
                 CaptionPlaybackClock(engine:engine) { seconds in
                     CaptionOverlay(session:engine.subtitles,clock:seconds,seek:engine.seekRevision,
-                        landscape:landscape || engine.inFullScreen,
                         placement:placement,fullScreen:engine.inFullScreen,portrait:engine.portraitPager,
                         portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome,
                         reservedTop:engine.reservedChapterHeight(.top),reservedBottom:engine.reservedChapterHeight(.bottom))
@@ -1664,7 +1662,6 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var layers:(UIView & UIContentView)?
         private func layerConfiguration() -> some UIContentConfiguration {
             let playback = engine
-            let wide = landscape
             let native = tap.view == nil
             let state = bulletHost
             let source = liveSource
@@ -1672,7 +1669,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             let placement = self.placement,controls = captionControls,comments = captionComments
             return UIHostingConfiguration {
                 PlaybackLayers(engine:playback,placement:placement,captionControls:controls,captionComments:comments,
-                    nativeFeedback:native,landscape:wide,host:state,liveSource:source,hdr:presentation)
+                    nativeFeedback:native,host:state,liveSource:source,hdr:presentation)
             }
                 .margins(.all,0)
         }

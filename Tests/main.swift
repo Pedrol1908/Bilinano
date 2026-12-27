@@ -20891,5 +20891,86 @@ private func checkReplySheetReturn701() throws {
 }
 try checkReplySheetReturn701()
 
+private func checkCommandDanmakuControlReserve701() {
+    typealias Layout = CommandDanmaku.Controls
+    let source = BulletWindow.Source(session:UUID(),key:"A",cid:1,offline:false,aid:9)
+    let size = CGSize(width:390,height:220)
+    func layout(_ full:Bool,_ wide:Bool,_ chapters:Bool) -> Layout {
+        .init(source:source,surface:size,full:full,landscapeWindow:wide,chapters:chapters)
+    }
+    let inline = layout(false,false,false)
+    check(inline.initialHeight == 74 && layout(false,false,true).initialHeight == 102,
+          "portrait window retains compact controls even for a wide inline video")
+    check(layout(false,true,false).initialHeight == 79 && layout(true,false,true).initialHeight == 107,
+          "wide window and fullscreen use the normal progress gap")
+    let measured = Layout.Sample(layout:inline,height:96)
+    let hidden = Layout.Sample(layout:inline,height:0)
+    check(hidden.retaining(nil) == nil && hidden.retaining(measured) == measured &&
+          Layout.Sample(layout:inline,height:80).retaining(measured)?.height == 80,
+          "a measured bottom bar survives auto hide and is replaced on remeasurement")
+    let other = BulletWindow.Source(session:source.session,key:"A",cid:2,offline:false,aid:9)
+    let next = Layout(source:other,surface:size,full:false,landscapeWindow:false,chapters:false)
+    let resized = Layout(source:source,surface:CGSize(width:300,height:160),full:false,landscapeWindow:false,chapters:false)
+    check([layout(true,false,false),layout(false,false,true),layout(false,true,false),next,resized].allSatisfy {
+        Layout.Sample(layout:$0,height:0).retaining(measured) == nil
+    }, "changed layout, episode or chapter bar invalidates the old command reserve")
+    let grade = CommandDanmaku(id:"g",kind:.grade,title:"",start:0,duration:1000)
+    let vote = CommandDanmaku(id:"v",kind:.vote,title:"",start:0,duration:1000)
+    let surface = CGSize(width:400,height:1000)
+    let rect = CGRect(x:0,y:50,width:400,height:900)
+    check(grade.viewport(video:rect,surface:surface,bottom:120).height == 830 &&
+          grade.viewport(video:rect,surface:surface,bottom:50) == rect &&
+          vote.viewport(video:rect,surface:surface,bottom:120) == rect,
+          "command cards reserve only overlapping controls and preserve poll height")
+    check(grade.viewport(video:rect,surface:surface,bottom:1000).isEmpty &&
+          vote.viewport(video:rect,surface:surface,bottom:1000).isEmpty,
+          "no interactive card appears when the entire video lies behind the controls")
+}
+checkCommandDanmakuControlReserve701()
+
+private func checkCaptionLayout701() {
+    typealias Style = CaptionPlacementPolicy.Appearance
+    let standard = Style()
+    let regular = standard.insets(width:400,glass:true,portrait:false)
+    let portrait = standard.insets(width:400,glass:true,portrait:true)
+    check(regular.horizontal == 42 && regular.margin == 8 && portrait.horizontal == 28 && portrait.margin == 6,
+          "default glass caption gutters are relative to the player width")
+    let plain = standard.insets(width:400,glass:false,portrait:false)
+    check(plain.horizontal == 24 && plain.margin == 24 && !standard.glassText(false) && standard.glassText(true),
+          "non-glass player uses saved margins and custom renderer")
+    var custom = standard
+    custom.weight = 7
+    check(!custom.glassText(true) && custom.insets(width:400,glass:true,portrait:false).horizontal == 42 &&
+          custom.insets(width:400,glass:true,portrait:true).horizontal == 24,
+          "ordinary video keeps default glass margins independently from its font style")
+    custom.padding = 30
+    let changed = custom.insets(width:400,glass:true,portrait:false)
+    check(changed.horizontal == 30 && changed.margin == 24,
+          "customizing one margin restores both saved insets")
+    custom = standard
+    custom.bottom = 70
+    let raised = custom.insets(width:400,glass:true,portrait:false)
+    check(raised.horizontal == 24 && raised.margin == 70 && custom.insets(width:30,glass:true,portrait:false).horizontal == 10,
+          "bottom margin and narrow player preserve text space")
+    check(standard.pointSize(width:599,large:false,prominent:false,glass:true,fullscreen:true) == 14 &&
+          standard.pointSize(width:599,large:false,prominent:true,glass:true,fullscreen:true) == 16 &&
+          standard.pointSize(width:600,large:true,prominent:false,glass:true,fullscreen:true) == 21 &&
+          standard.pointSize(width:840,large:true,prominent:false,glass:true,fullscreen:true) == 23,
+          "default glass labels follow the base phone and tablet typography")
+    check(custom.pointSize(width:840,large:true,prominent:true,glass:true,fullscreen:true) == 39 &&
+          custom.pointSize(width:840,large:true,prominent:true,glass:true,fullscreen:false) == 26,
+          "custom fullscreen scaling never follows the window orientation alone")
+    let main = Subtitle(start:0,end:2,text:"主字幕")
+    let translation = Subtitle(start:0,end:4,text:"副字幕")
+    let blank = Subtitle(start:2,end:4,text:"  \n\t")
+    typealias Lines = CaptionPlacementPolicy.Lines
+    check(!Lines(primary:main,secondary:translation).secondaryAsPrimary &&
+          Lines(primary:blank,secondary:translation).secondaryAsPrimary &&
+          Lines(primary:nil,secondary:translation).secondaryAsPrimary &&
+          !Lines(primary:nil,secondary:blank).secondaryAsPrimary,
+          "a translation takes primary size only when it is the sole visible cue")
+}
+checkCaptionLayout701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

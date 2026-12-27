@@ -197,13 +197,39 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
         let v = kind == .attention ? max(0,min(0.78,(y-82)/211)) : (kind == .vote ? 0.12 : (kind == .link ? 0.18 : 0.10))
         return CGPoint(x:box.minX+min(dx,CGFloat(u)*box.width),y:box.minY+min(dy,CGFloat(v)*box.height))
     }
+    // PlayerControlRows.piliPlayerBottomControlsHeightDp and VideoPlayerSectionHosts (701).
+    // The inline video can be wide inside a portrait window. The window
+    // orientation, not the video's aspect ratio, determines the progress gap.
+    struct Controls:Equatable {
+        let source:BulletWindow.Source
+        let surface:CGSize
+        let full,landscapeWindow,chapters:Bool
+
+        var initialHeight:Double {
+            let gap:Double = !full && !landscapeWindow ? 2 : 7
+            return 2 * 12 + 34 + gap + (chapters ? 42 : 14)
+        }
+        struct Sample:Equatable {
+            let layout:Controls
+            let height:Double
+
+            // SwiftUI removes chrome when it auto-hides. Keep its measured
+            // height only for this exact video, window and chapter layout.
+            func retaining(_ previous:Self?) -> Self? {
+                if height.isFinite && height > 0 { return self }
+                return previous?.layout == layout ? previous : nil
+            }
+        }
+    }
     func viewport(video:CGRect,surface:CGSize,bottom:Double) -> CGRect {
         let surfaceRect = CGRect(origin:.zero,size:surface)
         let valid = !video.isEmpty && !video.isInfinite && video.intersects(surfaceRect)
         let rect = valid ? video.intersection(surfaceRect) : surfaceRect
-        guard kind != .vote,bottom.isFinite else { return rect }
+        guard bottom.isFinite else { return rect }
         let overlap = max(0,CGFloat(bottom)-max(0,surface.height-rect.maxY))
-        return CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:max(0,rect.height-overlap))
+        guard overlap < rect.height else { return .zero }
+        if kind == .vote { return rect }
+        return CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:rect.height-overlap)
     }
 }
 

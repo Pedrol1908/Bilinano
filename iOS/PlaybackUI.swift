@@ -2963,7 +2963,7 @@ struct DetailPlayer: View {
         if let source = commandVisit {
             let canFollow = showOwnerFollow && !privateOwnerMode && entry.mid > 0 && entry.mid != library.account?.id
             CommandDanmakuOverlay(engine:engine,current:source,reactions:reactions,busy:actionBusy,
-                                   allowFollow:canFollow,confirmed:confirmCommand)
+                                   allowFollow:canFollow,landscapeWindow:landscapeBounds,confirmed:confirmCommand)
         }
     }
     private func currentCommand(_ prompt:CommandDanmakuOverlay.Prompt) -> Bool {

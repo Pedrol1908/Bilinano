@@ -543,6 +543,8 @@ ports["NearbyFailurePolicy.swift NearbyLink.swift NearbySession.swift"] = "Nearb
 ports["NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift"] = "NearbyReceiveStageOverlay NearbyRemotePlaybackBanner NearbyFlightMotion NearbyHandoffHost NearbyHandoffRuntime NearbySendStageOverlay NearbySession NearbyProtocol NearbyPlaybackProgress NearbyDevicesPanel"
 ports["AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift"] = "VideoPlaybackViewModel VideoPlayerOverlay WeakNetworkQualityDegradeBanner WeakNetworkPromptLearningPolicy NearbyPlaybackBridge"
 ports["VideoCommentSearchPolicy.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Discussion.swift"] = "CommentSearchSheet VideoCommentViewModel SubReplyDetailComponents"
+ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift PlaybackUI.swift"] = "PlayerControlRows VideoPlayerSection VideoPlayerSectionHosts CommandDanmakuOverlay"
+ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift"] = "VideoPlayerSection PiliSubtitleSession PlayerSubtitleSettingsPanel PortraitSubtitleOverlay BiliSubtitlePolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -550,6 +552,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift": ["PiliSubtitleSessionTest", "PortraitSubtitleOverlayPolicyTest"],
+    "CommandDanmakuPolicy.swift CommandDanmakuView.swift PlaybackUI.swift": ["CommandDanmakuOverlayPolicyTest", "CommandDanmakuOverlayStateTest"],
     "VideoCommentSearchPolicy.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Discussion.swift": ["CommentSearchLoaderTest", "CommentSearchWorkGateTest", "SubReplyDetailPresentationPolicyTest"],
     "AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift": ["SoftwareDecodeOverloadBannerPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift": ["NearbyProtocolTest", "NearbyPlaybackProgressTest"],

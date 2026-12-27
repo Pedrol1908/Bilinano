@@ -451,6 +451,8 @@
 
 - 按 CommentSearchSheet、VideoCommentViewModel 和 SubReplyDetailComponents 处理播放页评论。搜索排除折叠主楼及其子回复，也排除单独折叠的回复。规则变化时保留详情和编辑上下文，正文和时间跳转按最新可见性处理。普通楼中楼和搜索详情使用独立滚动容器，返回时定位原回复或仍可见的父楼及相邻旧回复。按会话、排序和主楼归属丢弃迟到定位，像素偏移由 SwiftUI 管理。未编译或运行。
 
+- 对照 701 的 PlayerControlRows、VideoPlayerSection、CommandDanmakuOverlay 和 PiliSubtitleSession。互动弹幕初次布局按窗口和控制栏估计可用高度，控件淡出保留之前的高度，切集、切换窗口方向和章节时更新。同步双语顺序、主轨空档的副轨提升、玻璃默认样式与自定义字幕的边距、字号、透明度和行数。仅处理互动弹幕和控件的重叠，未实现所有普通弹幕按字幕轮廓自动避让。系统材质、字体、阴影、窄窗和真实回放效果未测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

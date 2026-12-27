@@ -1,4 +1,4 @@
-// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 697).
+// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 701).
 import SwiftUI
 
 struct CommandDanmakuOverlay:View {
@@ -41,11 +41,13 @@ struct CommandDanmakuOverlay:View {
     let reactions:VideoResponseState?
     let busy:Bool
     let allowFollow:Bool
+    let landscapeWindow:Bool
     let confirmed:(Prompt) -> Void
     @Environment(Library.self) private var library
     @AppStorage("dmScale") private var scale = 1.0
     @AppStorage("privateMode") private var privateMode = false
     @State private var prompt:Prompt?
+    @State private var lastControls:CommandDanmaku.Controls.Sample?
     private func request(_ card:CommandDanmaku,_ action:Action) {
         guard prompt == nil,engine.commandSource == current,
               let ms = CommandDanmaku.time(engine.bulletMediaTime),card.active(ms),
@@ -60,6 +62,10 @@ struct CommandDanmakuOverlay:View {
     }
     var body:some View {
         GeometryReader { geometry in
+            let layout = CommandDanmaku.Controls(source:current,surface:geometry.size,full:engine.inFullScreen,
+                                                landscapeWindow:landscapeWindow,chapters:!engine.chapters.isEmpty)
+            let controls = CommandDanmaku.Controls.Sample(layout:layout,height:engine.bulletChrome.bottom)
+            let reserve = controls.retaining(lastControls)?.height ?? layout.initialHeight
             // Render the same window on pause; the player clock is never
             // shifted by the user's ordinary danmaku time correction.
             TimelineView(.animation(minimumInterval:0.08,paused:!engine.playing || engine.buffering)) { _ in
@@ -69,7 +75,7 @@ struct CommandDanmakuOverlay:View {
                 let cards = engine.commandCards.active(at:media)
                 ZStack(alignment:.topLeading) {
                     ForEach(cards) { row in
-                        let box = row.viewport(video:engine.bulletBounds,surface:geometry.size,bottom:engine.bulletChrome.bottom)
+                        let box = row.viewport(video:engine.bulletBounds,surface:geometry.size,bottom:reserve)
                         if box.width >= 96 && box.height >= 44 {
                             CommandDanmakuCard(item:row,box:box,scale:scale.isFinite ? min(2,max(0.3,scale)) : 1,
                                 selected:engine.commandCards.selected(row),stats:engine.commandCards.summary(row),
@@ -79,6 +85,10 @@ struct CommandDanmakuOverlay:View {
                         }
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            }
+            .onChange(of:controls,initial:true) { _,sample in
+                let next = sample.retaining(lastControls)
+                if next != lastControls { lastControls = next }
             }
         }
         .clipped()

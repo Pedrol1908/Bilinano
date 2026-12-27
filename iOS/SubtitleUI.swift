@@ -290,16 +290,18 @@ private struct OutlinedCaption:UIViewRepresentable,Equatable {
     let family:String
     let weight:Int
     var active:NSRange? = nil
+    var secondary = false
+    var glassText = false
     func makeUIView(context:Context) -> UILabel {
         let label = UILabel()
         label.textAlignment = .center
-        label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.backgroundColor = .clear
         label.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         return label
     }
     func updateUIView(_ label:UILabel,context:Context) {
+        label.numberOfLines = glassText ? 2 : 4
         let weights:[UIFont.Weight] = [.ultraLight,.thin,.light,.regular,.medium,.semibold,.bold,.heavy,.black]
         let strength = weights[max(1,min(weight,weights.count))-1]
         let face: UIFont
@@ -307,13 +309,14 @@ private struct OutlinedCaption:UIViewRepresentable,Equatable {
             let descriptor = custom.fontDescriptor.addingAttributes([.traits:[UIFontDescriptor.TraitKey.weight:strength.rawValue]])
             face = UIFont(descriptor:descriptor,size:size)
         } else { face = UIFont.systemFont(ofSize:size,weight:strength) }
+        let alpha:CGFloat = secondary ? 0.88 : 1
         let rendered = NSMutableAttributedString(string:text,attributes:[
-            .font:face, .foregroundColor:UIColor(Color(pai:palette.foreground)),
+            .font:face, .foregroundColor:UIColor(Color(pai:palette.foreground)).withAlphaComponent(alpha),
             .strokeColor:UIColor(Color(pai:palette.outline)),
             .strokeWidth:CaptionPalette.strokePercent(stroke,size:Double(size))
         ])
         if let active,active.location != NSNotFound,NSMaxRange(active) <= rendered.length {
-            rendered.addAttribute(.foregroundColor,value:UIColor(Color(pai:palette.highlight)),range:active)
+            rendered.addAttribute(.foregroundColor,value:UIColor(Color(pai:palette.highlight)).withAlphaComponent(alpha),range:active)
         }
         label.attributedText = rendered
         label.textAlignment = .center
@@ -463,13 +466,16 @@ struct CaptionOverlay: View {
     let session:CaptionSession
     let clock:Double
     let seek:UInt
-    let landscape:Bool
     let placement:CaptionPlacementTouch
     let fullScreen,portrait,portraitControls,portraitComments:Bool
     let chrome:BulletChrome
     let reservedTop,reservedBottom:CGFloat
     @State private var mounted = UUID()
     @State private var textHeight:CGFloat = 0
+    @AppStorage("glass") private var glass = true
+    @AppStorage("playerGlass") private var playerGlass = true
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage(CaptionPlacementPolicy.lockKey) private var locked = true
     @AppStorage(CaptionPlacementPolicy.normalKey) private var ordinaryOffset = 0.0
     @AppStorage(CaptionPlacementPolicy.portraitKey) private var portraitOffset = 0.0
@@ -488,9 +494,24 @@ struct CaptionOverlay: View {
     @AppStorage(CaptionPalette.textKey) private var textColor = ""
     @AppStorage(CaptionPalette.strokeKey) private var strokeColor = ""
     private var palette:CaptionPalette { CaptionPalette(text:textColor,stroke:strokeColor,yellow:yellow) }
+    private var glassEnabled:Bool { glass && playerGlass && !opaque && contrast != .increased }
+    private var appearance:CaptionPlacementPolicy.Appearance {
+        .init(scale:scale,full:full,weight:weight,stroke:stroke,padding:padding,bottom:bottom,
+              opacity:opacity,palette:palette,font:font,top:top)
+    }
+    private var currentLines:CaptionPlacementPolicy.Lines {
+        func cue(_ track:CaptionTrack?) -> Subtitle? {
+            CaptionDocument.row(session.rows(track),at:clock,delay:session.offset)
+        }
+        return .init(primary:session.mode.first ? cue(session.primary) : nil,
+                     secondary:session.mode.second ? cue(session.secondary) : nil)
+    }
     var body:some View {
         GeometryReader { geo in
             let viewport = geo.size
+            let style = appearance
+            let lines = currentLines
+            let insets = style.insets(width:viewport.width,glass:glassEnabled,portrait:portrait)
             let owner = CaptionPlacementPolicy.Owner(mount:mounted,session:session.identity,size:viewport,
                 portrait:portrait,full:fullScreen,top:top,locked:locked,mode:session.mode.rawValue,
                 primary:session.primary?.id,secondary:session.secondary?.id,timing:session.placementTiming(seek:seek))
@@ -499,12 +520,16 @@ struct CaptionOverlay: View {
                 : CaptionPlacementPolicy.bottom(full:fullScreen,controls:chrome.top > 0 || chrome.bottom > 0,
                       locked:locked,safe:geo.safeAreaInsets.bottom,bar:CGFloat(chrome.bottom),persistent:reservedBottom)
             let offset = placement.offset(owner:owner,saved:portrait ? portraitOffset : ordinaryOffset)
-            let edge = CaptionPlacementPolicy.edge(top:top,margin:bottom,
+            let edge = CaptionPlacementPolicy.edge(top:top,margin:insets.margin,
                 base:top ? geo.safeAreaInsets.top + (reservedTop > 0 ? reservedTop + 8 : 0) : bottomBase,
                 offset:offset,height:viewport.height,lines:textHeight)
-            VStack(spacing:3) {
-                if session.mode.first { line(session.primary,first:true,owner:owner) }
-                if session.mode.second { line(session.secondary,first:false,owner:owner) }
+            VStack(spacing:0) {
+                if let cue = lines.secondary {
+                    line(cue,secondary:true,prominent:lines.secondaryAsPrimary,style:style,owner:owner)
+                }
+                if let cue = lines.primary {
+                    line(cue,secondary:false,prominent:true,style:style,owner:owner)
+                }
             }
             .fixedSize(horizontal:false,vertical:true)
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { textHeight = $0 }
@@ -513,7 +538,7 @@ struct CaptionOverlay: View {
                     placement.measure(samples,owner:owner)
                 }
             }
-            .padding(.horizontal,min(CGFloat(max(0,padding)),viewport.width/3))
+            .padding(.horizontal,insets.horizontal)
             .padding(top ? .top : .bottom,edge)
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:top ? .top : .bottom)
             .coordinateSpace(name:"caption-viewport")
@@ -522,23 +547,24 @@ struct CaptionOverlay: View {
         .allowsHitTesting(false)
         .onDisappear { placement.detach(mounted) }
     }
-    @ViewBuilder private func line(_ track:CaptionTrack?,first:Bool,owner:CaptionPlacementPolicy.Owner) -> some View {
-        if let cue = CaptionDocument.row(session.rows(track),at:clock,delay:session.offset) {
-            let width = owner.size.width
-            let base:CGFloat = width >= 840 ? (big ? 26:22) : width >= 600 ? (big ? 24:20) : (big ? 18:16)
-            let size = (base - (first ? 0 : (big && width >= 600 ? 3:2))) * CGFloat(min(2.5,max(0.5,landscape ? full:scale)))
-            OutlinedCaption(text:cue.text,palette:palette,stroke:stroke,size:size,
-                            family:font,weight:weight,active:activeWord(cue))
-                .equatable()
-                .padding(.vertical,max(2,stroke/2)).padding(.horizontal,6)
-                .background(.black.opacity(min(1,max(0,opacity))),in:.rect(cornerRadius:4))
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key:CaptionLineBounds.self,
-                            value:[.init(owner:owner,box:proxy.frame(in:.named("caption-viewport")))])
-                    }
+    private func line(_ cue:Subtitle,secondary:Bool,prominent:Bool,
+                      style:CaptionPlacementPolicy.Appearance,owner:CaptionPlacementPolicy.Owner) -> some View {
+        let shadow = style.glassText(glassEnabled)
+        let size = style.pointSize(width:owner.size.width,large:big,prominent:prominent,
+                                   glass:glassEnabled,fullscreen:fullScreen && !portrait)
+        return OutlinedCaption(text:cue.text,palette:style.palette,stroke:shadow ? 0 : style.stroke,size:size,
+                               family:style.font,weight:shadow ? (prominent ? 6 : 4) : style.weight,
+                               active:activeWord(cue),secondary:secondary,glassText:shadow)
+            .equatable()
+            .shadow(color:.black.opacity(shadow ? 0.85 : 0),radius:shadow ? 6 : 0,y:shadow ? 1.5 : 0)
+            .padding(.vertical,shadow ? 0 : 2).padding(.horizontal,shadow ? 0 : 4)
+            .background(.black.opacity(shadow ? 0 : min(1,max(0,style.opacity))))
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key:CaptionLineBounds.self,
+                        value:[.init(owner:owner,box:proxy.frame(in:.named("caption-viewport")))])
                 }
-        }
+            }
     }
     private func activeWord(_ cue:Subtitle) -> NSRange? {
         guard words else { return nil }
