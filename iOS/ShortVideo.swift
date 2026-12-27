@@ -184,6 +184,38 @@ struct PortraitPageOwner:Equatable,Sendable {
     let pair:UUID?
 }
 
+private struct PortraitKeyboard:View {
+    let page:PortraitPageOwner?
+    let action:(PortraitSwitchPolicy.Key,PortraitPageOwner) -> Void
+    @AppStorage("keyboardControls") private var enabled = true
+    @State private var editing = false
+    private func key(_ title:String,_ input:KeyEquivalent,_ command:PortraitSwitchPolicy.Key,
+                     owner:PortraitPageOwner) -> some View {
+        Button(title) {
+            guard enabled,!editing,page == owner else { return }
+            action(command,owner)
+        }.keyboardShortcut(input,modifiers:[])
+    }
+    var body:some View {
+        ZStack {
+            Color.clear
+            if enabled,!editing,let page {
+                key("上一条",.upArrow,.previous,owner:page)
+                key("上一页",.pageUp,.previous,owner:page)
+                key("下一条",.downArrow,.next,owner:page)
+                key("下一页",.pageDown,.next,owner:page)
+                key("播放或暂停",.space,.toggle,owner:page)
+                key("切换播放", "k",.toggle,owner:page)
+            }
+        }
+        .frame(width:1,height:1).clipped().opacity(0.001).allowsHitTesting(false).accessibilityHidden(true)
+        .onReceive(NotificationCenter.default.publisher(for:UITextField.textDidBeginEditingNotification)) { _ in editing = true }
+        .onReceive(NotificationCenter.default.publisher(for:UITextField.textDidEndEditingNotification)) { _ in editing = false }
+        .onReceive(NotificationCenter.default.publisher(for:UITextView.textDidBeginEditingNotification)) { _ in editing = true }
+        .onReceive(NotificationCenter.default.publisher(for:UITextView.textDidEndEditingNotification)) { _ in editing = false }
+    }
+}
+
 private struct PortraitChapterVisit:Identifiable {
     let id = UUID()
     let page:PortraitPageOwner
@@ -343,6 +375,8 @@ struct StoryFeed: View {
     @State private var request:UUID?
     @State private var settled:PagePosition?
     @State private var swipeStart:PagePosition?
+    @State private var trackingPage = false
+    @State private var lastRecenter:PortraitSwitchPolicy.Recenter?
     @State private var pageGeneration:UInt = 0
     @State private var shownDetail:UUID?
     @State private var deck = PortraitDeck()
@@ -473,12 +507,12 @@ struct StoryFeed: View {
                          offset:Double($0.contentOffset.y + $0.contentInsets.top),keys:layoutKeys,
                          width:Double($0.containerSize.width))
         } action: { _,position in
-            guard position.matches(keys,generation:pageGeneration) else { return }
+            guard position.canObserve(keys,generation:pageGeneration) else { return }
             if scrolling { slideWindow(position) }
             // A programmatic page change may complete without a phase transition.
             guard !scrolling else { return }
             settled = position
-            if position.centered != nil { settle(position) }
+            if position.centered != nil,!trackingPage { settle(position) }
         }
         .scrollIndicators(.hidden)
         .background(.black)
@@ -490,10 +524,12 @@ struct StoryFeed: View {
             #if DEBUG && targetEnvironment(simulator)
             if now == .interacting && old != .interacting { drags += 1 }
             #endif
+            trackingPage = now == .tracking
             if now == .interacting {
                 focus = nil
                 pager.userBeganScrolling()
-                swipeStart = position
+                lastRecenter = nil
+                swipeStart = position.swipeOrigin(previous:swipeStart,scrolling:scrolling)
             } else if now == .animating,!scrolling,focus == nil,pager.pendingPresentation == nil {
                 // An accessibility page action can animate without a touch.
                 // Keep the last viewport so a resize cannot act as that action.
@@ -507,7 +543,7 @@ struct StoryFeed: View {
                 slideWindow(position)
             }
             else if now == .idle { window = nil }
-            if now == .idle,!manipulating,!scrubbing,position.matches(keys,generation:pageGeneration) {
+            if now == .idle,!manipulating,!scrubbing,position.canObserve(keys,generation:pageGeneration) {
                 settled = position
                 settle(position)
             }
@@ -1286,11 +1322,50 @@ struct StoryFeed: View {
               request.matches(engine:player,library:library) else { return }
         library.showLogin = true
     }
+    private var keyboardOwner:PortraitPageOwner? {
+        guard acceptsPortrait,!trackingPage,!voiceOver,!scrubbing,!manipulating,
+              !player.controlsLocked,!player.heldRate.pressing,!player.storySwitching,
+              player.storyPrompt == nil,!player.captionSeekPending,player.dragPreview == nil else { return nil }
+        return supplementOwner
+    }
+    private func portraitKey(_ command:PortraitSwitchPolicy.Key,page:PortraitPageOwner) {
+        guard page == keyboardOwner else { return }
+        if command == .toggle { player.toggle(); return }
+        let list = keys
+        guard let key = command.destination(from:page.slot,keys:list,layout:settled,generation:pageGeneration),
+              pager.handoff(from:page.slot,to:key,keys:list,completed:false) else { return }
+        // Like a manual swipe, reload only on landing. A paused page keeps
+        // its exact cursor and intent when the user returns with Page Up.
+        focus = Focus(key:key,previous:command == .previous)
+    }
+    private var recenter:PortraitSwitchPolicy.Recenter? {
+        guard active,pendingDetail == nil,!player.inFullScreen,!player.requestingPicture,!player.inPictureInPicture,
+              !portraitBlocked,!manipulating,!scrubbing,focus == nil else { return nil }
+        return .init(layout:settled,keys:keys,generation:pageGeneration,owner:pager.committed,
+                     pending:pager.pendingPresentation,busy:scrolling || trackingPage)
+    }
+    private func recoverPage(_ ticket:PortraitSwitchPolicy.Recenter?) async {
+        guard let ticket,lastRecenter != ticket else { return }
+        // UIKit may deliver idle with a fractional offset during rotation.
+        // Give the final geometry a chance to arrive before restoring the
+        // owner. A subsequent touch, navigation or resize revokes this job.
+        do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
+        guard !Task.isCancelled,let current = recenter,current == ticket,lastRecenter != ticket else { return }
+        lastRecenter = ticket
+        swipeStart = nil
+        window = nil
+        focus = Focus(key:ticket.key)
+    }
     private var portraitPages:some View {
         let request = portraitHeatRequest
+        let repair = recenter
         return ScrollViewReader { reader in
             scrollingPages.task(id:focus?.id) { await align(reader) }
         }
+        .background {
+            PortraitKeyboard(page:keyboardOwner) { key,owner in portraitKey(key,page:owner) }
+        }
+        .task(id:repair) { await recoverPage(repair) }
         .task(id:request) { await updatePortraitHeat(request) }
         .onChange(of:playerHeat) { hiddenHeatPart = nil }
         .accessibilityHidden(portraitLocked)
@@ -1424,6 +1499,8 @@ struct StoryFeed: View {
         pageGeneration &+= 1
         settled = nil
         swipeStart = nil
+        trackingPage = false
+        lastRecenter = nil
         deck = PortraitDeck()
         focus = nil
         choosing = false
@@ -1471,7 +1548,7 @@ struct StoryFeed: View {
         } else { request = UUID() }
     }
     private func activate(explicit:Bool = false,previous:Bool = false) {
-        guard active,pager.pendingPresentation == nil,!scrolling,focus == nil,let key = pager.committed,
+        guard active,pendingDetail == nil,pager.pendingPresentation == nil,!scrolling,focus == nil,let key = pager.committed,
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if ownsSlot(row) {
@@ -1510,7 +1587,7 @@ struct StoryFeed: View {
            feed.message == nil,request == nil { request = UUID() }
     }
     private func settle(_ geometry:PagePosition,recenter:Bool = true) {
-        guard active,!scrolling,geometry.matches(keys,generation:pageGeneration),
+        guard active,pendingDetail == nil,!scrolling,!trackingPage,geometry.matches(keys,generation:pageGeneration),
               !player.inPictureInPicture,!player.requestingPicture else { return }
         let old = pager.committed
         let target = focus
@@ -1523,7 +1600,14 @@ struct StoryFeed: View {
             return
         case .commit:
             swipeStart = nil
+            lastRecenter = nil
             if target != nil { focus = nil }
+        }
+        if externalList != nil,geometry.centered != old {
+            // Commit the outgoing queue entry while it still owns the
+            // player. If the user leaves before the next first frame, the
+            // detail needs this final fractional position and pause intent.
+            captureForDetail()
         }
         if let key = pager.settle(candidate:target?.key ?? selected,keys:keys,scrolling:scrolling,
                                   offset:geometry.offset,height:geometry.pageHeight) {
@@ -1553,8 +1637,10 @@ struct StoryFeed: View {
     }
     private func suspend() {
         guard ownsPlayer,!borrowed || mainVisit?.finished == false else { return }
-        let interrupted = scrolling || swipeStart != nil
+        let interrupted = scrolling || swipeStart != nil || trackingPage
         swipeStart = nil
+        trackingPage = false
+        lastRecenter = nil
         if let mainVisit,mainVisit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
            scope == mainVisit.scope,
            library.activeVideo === player,let key = pager.committed,owns(key),player.ready,
@@ -1602,6 +1688,8 @@ struct StoryFeed: View {
         visible = false
         scrolling = false
         swipeStart = nil
+        trackingPage = false
+        lastRecenter = nil
         request = nil
         cancelFocus()
         if let key = pager.committed,owns(key),player.ready {
@@ -1707,7 +1795,7 @@ struct StoryFeed: View {
         for _ in 0..<3 {
             await Task.yield()
             guard !Task.isCancelled,active,focus?.id == ticket.id else { return }
-            if scrolling {
+            if scrolling || trackingPage {
                 // A layout-driven animation can start before this task runs.
                 // An actual touch revokes the ticket in onScrollPhaseChange.
                 do { try await Task.sleep(for:.milliseconds(140)) } catch { return }

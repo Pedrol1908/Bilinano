@@ -303,6 +303,21 @@ struct PortraitSwitchPolicy {
             return slot
         }
 
+        // A second finger-down can interrupt deceleration. Keep the first
+        // measurement until idle so a resize mid-fling cannot impersonate
+        // a second, valid swipe in a different window.
+        func swipeOrigin(previous:Layout?,scrolling:Bool) -> Layout {
+            guard scrolling,let previous,previous.generation == generation else { return self }
+            return previous
+        }
+        func canObserve(_ keys:[String],generation:UInt) -> Bool {
+            guard self.generation == generation,count == keys.count,count > 0,
+                  offset.isFinite,pageHeight.isFinite,pageHeight > 1,width.isFinite,width > 1 else { return false }
+            // Rubber-banding or a resize can leave the offset beyond both
+            // ends. It can initiate a repair, never commit a different CID.
+            return index == nil || matches(keys,generation:generation)
+        }
+
         // PortraitVideoPager commits settledPage only. Rotation can place
         // another page exactly at the old offset without any swipe. Compare
         // page dimensions, not total height, so appending rows is harmless.
@@ -314,6 +329,30 @@ struct PortraitSwitchPolicy {
             guard let start,start.generation == generation,start.pageHeight > 1,
                   abs(start.pageHeight - pageHeight) <= 1,abs(start.width - width) <= 1 else { return .restore }
             return .commit
+        }
+    }
+
+    struct Recenter:Equatable,Sendable {
+        let layout:Layout
+        let key:String
+        init?(layout:Layout?,keys:[String],generation:UInt,owner:String?,pending:String?,busy:Bool) {
+            guard !busy,let layout,layout.centered == nil,layout.canObserve(keys,generation:generation),
+                  let owner,!owner.isEmpty,keys.contains(owner),pending == nil || pending == owner else { return nil }
+            self.layout = layout
+            self.key = owner
+        }
+    }
+
+    // PortraitVideoPager.onPreviewKeyEvent traverses the page order. The
+    // system's next/previous command may instead follow shuffle history.
+    enum Key:Sendable {
+        case previous,next,toggle
+        func destination(from owner:String,keys:[String],layout:Layout?,generation:UInt) -> String? {
+            guard self != .toggle,let layout,layout.matches(keys,generation:generation),
+                  layout.centered == owner,let index = keys.firstIndex(of:owner) else { return nil }
+            let target = index + (self == .previous ? -1 : 1)
+            guard keys.indices.contains(target),!keys[target].isEmpty,keys[target] != owner else { return nil }
+            return keys[target]
         }
     }
 

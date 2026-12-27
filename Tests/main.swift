@@ -24123,5 +24123,66 @@ private func checkRouteReturn667() {
 }
 checkRouteReturn667()
 
+// PortraitVideoPager.onPreviewKeyEvent / settledPage, PortraitProgressSyncPolicy.
+private func checkPortraitChainedPaging701() {
+    typealias Policy = PortraitSwitchPolicy
+    typealias Layout = Policy.Layout
+    typealias Command = Policy.Key
+    typealias Repair = Policy.Recenter
+    let keys = ["BV1#11","BV1#22","BV2#33"]
+    let first = Layout(generation:42,height:2400,offset:0,keys:keys,width:390)
+    let second = Layout(generation:42,height:2400,offset:800,keys:keys,width:390)
+    let third = Layout(generation:42,height:2400,offset:1600,keys:keys,width:390)
+    let rotated = Layout(generation:42,height:1170,offset:390,keys:keys,width:800)
+    let restarted = rotated.swipeOrigin(previous:first,scrolling:true)
+    check(restarted == first && rotated.landing(from:restarted,owner:keys[0],target:nil,scrolling:false) == .restore,
+          "701 惯性滑动中旋转再按下，保留首个窗口的手势归属")
+    let fresh = rotated.swipeOrigin(previous:first,scrolling:false)
+    check(fresh == rotated && rotated.landing(from:fresh,owner:keys[0],target:nil,scrolling:false) == .commit,
+          "701 停稳后独立滑动接受新横屏窗口")
+    check(second.swipeOrigin(previous:first,scrolling:true) == first &&
+          third.landing(from:first,owner:keys[0],target:nil,scrolling:false) == .commit &&
+          first.landing(from:second,owner:keys[0],target:nil,scrolling:false) == .commit,
+          "701 相同尺寸连续翻页可跨过多页，回拖由原页继续播放")
+    let half = Layout(generation:42,height:1170,offset:207,keys:keys,width:800)
+    let beyond = Layout(generation:42,height:1170,offset:1350,keys:keys,width:800)
+    func repair(_ layout:Layout,owner:String = "BV1#22",pending:String? = nil,busy:Bool = false) -> Repair? {
+        Repair(layout:layout,keys:keys,generation:42,owner:owner,pending:pending,busy:busy)
+    }
+    check(repair(half)?.key == keys[1] && repair(beyond)?.key == keys[1] &&
+          !beyond.matches(keys,generation:42) && beyond.canObserve(keys,generation:42),
+          "701 空闲时停在半页或越界只能回到实际持有播放器的分集")
+    check(repair(half,busy:true) == nil && repair(half,owner:"gone") == nil &&
+          repair(half,pending:keys[0]) == nil && repair(second) == nil && repair(half,pending:keys[1])?.key == keys[1],
+          "701 不打断手指、跳转或居中页面，不接管其他分集")
+    let old = Layout(generation:41,height:1170,offset:207,keys:keys,width:800)
+    check(repair(old) == nil && half.swipeOrigin(previous:old,scrolling:true) == half &&
+          !half.canObserve([keys[0],keys[2],keys[1]],generation:42),
+          "701 旧推荐轮次和重排前的半页不能纠正新窗口")
+    check(Command.next.destination(from:keys[0],keys:keys,layout:first,generation:42) == keys[1] &&
+          Command.previous.destination(from:keys[1],keys:keys,layout:second,generation:42) == keys[0],
+          "701 外接键盘上下键按实际页面次序浏览同一 BV 的不同分集")
+    check(Command.next.destination(from:keys[2],keys:keys,layout:third,generation:42) == nil &&
+          Command.previous.destination(from:keys[0],keys:keys,layout:first,generation:42) == nil &&
+          Command.toggle.destination(from:keys[1],keys:keys,layout:second,generation:42) == nil &&
+          Command.next.destination(from:keys[1],keys:keys,layout:half,generation:42) == nil &&
+          Command.next.destination(from:keys[1],keys:keys,layout:second,generation:43) == nil,
+          "701 首尾不循环，播放暂停键、未停稳和过期按键不翻页")
+    guard let row = Media(Wire(["bvid":"BV1xx411c7mD","cid":11,"aid":43] as [String:Any]))
+    else { check(false,"701 竖屏播放列表数据"); return }
+    var next = row
+    next.cid = 22
+    guard let visit = PortraitMainPlayerSyncPolicy.Visit(row,position:19.0,play:false,
+        scope:HistoryScope(primary:42),seat:UUID(),playlist:[row,next],watchLater:true)
+    else { check(false,"701 竖屏播放列表归属"); return }
+    visit.observe(row,position:19.125,play:false,final:true)
+    visit.select(next,part:next.cid,position:nil,play:true)
+    visit.finish()
+    visit.observe(next,position:0.13,play:true,final:true)
+    check(visit.snapshot.item.cid == row.cid && visit.snapshot.seconds == 19.125 && !visit.snapshot.play,
+          "701 新页首帧前返回详情保留上一分集最后的精确暂停进度")
+}
+checkPortraitChainedPaging701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
