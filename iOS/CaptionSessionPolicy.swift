@@ -14,6 +14,31 @@ struct CaptionCDNFailure:LocalizedError,Sendable {
 // resolveSubtitleTrackBindingMismatchReason. A renewed URL may change
 // during one load, but its key, language and slot must remain identical.
 enum CaptionLoadPolicy {
+    // shouldApplyPlayerInfoResult: a visit can return to the same part or
+    // original voice while the first response is still in flight.
+    struct InfoRequest:Equatable,Sendable {
+        let session,voice:UUID
+        let scope:HistoryScope
+        let key,bv:String
+        let cid,retry:Int
+    }
+
+    static func belongs(_ info:Wire,bv:String,cid:Int) -> Bool {
+        // Older responses omit the owner. Never read last_play_cid as
+        // the owner: it describes the previously watched part.
+        guard info.valueMap != nil,!bv.isEmpty,cid > 0 else { return false }
+        let video = info["bvid"].text.trimmed
+        guard video.isEmpty || video == bv else { return false }
+        let part = info["cid"]
+        guard part.exists else { return true }
+        guard let value = part.actionCount.intValue else { return false }
+        return value == 0 || value == cid
+    }
+
+    static func lacksDirectory(_ tracks:[CaptionTrack]) -> Bool {
+        !tracks.contains { $0.file != nil || ($0.url != nil && !BpxPlayerTrackPolicy.isExternal($0)) }
+    }
+
     struct Binding:Equatable,Sendable {
         struct Track:Equatable,Sendable {
             let key,language:String
@@ -66,6 +91,23 @@ struct CaptionRequest {
     }
     mutating func failed(primary:Bool,secondary:Bool) {
         visible = wanted.available(primary:wanted.first && primary,secondary:wanted.second && secondary)
+    }
+    // selectSubtitleTrack / resolveSecondarySubtitleTrack. A failed side
+    // can hide one language temporarily, without changing the user's mode.
+    func choosing(_ track:CaptionTrack,asPrimary:Bool,first:CaptionTrack?,second:CaptionTrack?,
+                  options:[CaptionTrack]) -> (primary:CaptionTrack?,secondary:CaptionTrack?,mode:CaptionMode)? {
+        guard options.contains(track) else { return nil }
+        let remaining = options.filter { $0.id != track.id }
+        let other = asPrimary ? second : first
+        let swapped = asPrimary ? first : second
+        let prior = other?.id == track.id ? swapped : other
+        let retained = remaining.first { $0 == prior }
+        if asPrimary {
+            let companion = retained ?? remaining.first { $0.language.lowercased().hasPrefix("en") } ?? remaining.first
+            return (track,companion,wanted.second && companion != nil ? .bilingual : .primary)
+        }
+        let companion = retained ?? CaptionTrack.defaults(remaining).0
+        return (companion,track,wanted.first && companion != nil ? .bilingual : .secondary)
     }
     func missing(_ first:CaptionTrack?,_ second:CaptionTrack?,loaded:Set<String>) -> [CaptionTrack] {
         var seen = loaded

@@ -4846,5 +4846,16 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackStallRecoveryPolicyTest.kt"
+  ],
+  "CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt"
   ]
 }

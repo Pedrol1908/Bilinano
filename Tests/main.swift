@@ -24899,5 +24899,67 @@ private func checkManifestWindow392() {
 }
 checkManifestWindow392()
 
+// VideoLoadRequestPolicyTest / BiliSubtitlePolicyTest / BpxPlayerTrackMergePolicyTest.
+private func checkCaptionPlayerInfo392() {
+    typealias P = CaptionLoadPolicy
+    let session = UUID(),voice = UUID(),bv = "BV0000000001"
+    func request(_ cid:Int = 21,visit:UUID? = nil,dub:UUID? = nil,account:Int = 17,retry:Int = 0) -> P.InfoRequest {
+        .init(session:visit ?? session,voice:dub ?? voice,scope:HistoryScope(primary:account,session:session),
+              key:bv,bv:bv,cid:cid,retry:retry)
+    }
+    let original = request()
+    check(original == request() && original != request(22) && original != request(visit:UUID()),
+          "player info belongs to an exact visit and part even when the visible key does not change")
+    check(original != request(dub:UUID()) && original != request(account:18) && original != request(retry:1),
+          "voice replacement, account and explicit retry each supersede the outstanding player-info request")
+    check(P.belongs(Wire(["bvid":bv,"cid":"21","last_play_cid":"22"]),bv:bv,cid:21) &&
+          P.belongs(Wire(["last_play_cid":22]),bv:bv,cid:21),
+          "the history part cannot supersede the owner of a valid or legacy player-info response")
+    check(!P.belongs(Wire(["bvid":bv,"cid":"22"]),bv:bv,cid:21) &&
+          !P.belongs(Wire(["bvid":"BV0000000002","cid":"21"]),bv:bv,cid:21) &&
+          !P.belongs(Wire(["cid":"21.5"]),bv:bv,cid:21) &&
+          !P.belongs(Wire(["cid":true]),bv:bv,cid:1) && !P.belongs(Wire(),bv:bv,cid:21),
+          "reject other parts, other videos, malformed part fields and absent player-info")
+    let imported = CaptionTrack(id:"import",language:"",label:"本地",ai:false)
+    let english = CaptionTrack(id:"en",language:"en-US",label:"英文",ai:false,
+                               url:URL(string:"https://i0.hdslb.com/subtitle/en"))
+    check(P.lacksDirectory([]) && P.lacksDirectory([imported,BpxPlayerTrackPolicy.external]) &&
+          !P.lacksDirectory([imported,english]) && !P.lacksDirectory([english.offline(0)]),
+          "a local import or BPX fallback leaves online directory retry available without replacing cached tracks")
+}
+checkCaptionPlayerInfo392()
+
+private func checkCaptionChoice392() {
+    let first = CaptionTrack(id:"one",language:"zh-CN",label:"中文一",ai:false)
+    let other = CaptionTrack(id:"other",language:"zh-CN",label:"中文二",ai:false)
+    let second = CaptionTrack(id:"two",language:"en-US",label:"英文",ai:false)
+    let options = [first,other,second]
+    var request = CaptionRequest()
+    request.select(.bilingual)
+    request.failed(primary:true,secondary:false)
+    let selected = request.choosing(other,asPrimary:true,first:first,second:second,options:options)
+    check(request.visible == .primary && selected?.primary == other && selected?.secondary == second &&
+          selected?.mode == .bilingual,"changing the surviving primary keeps the missing companion requested")
+    request.failed(primary:false,secondary:true)
+    let changed = request.choosing(other,asPrimary:false,first:first,second:second,options:options)
+    check(request.visible == .secondary && changed?.primary == first && changed?.secondary == other &&
+          changed?.mode == .bilingual,"changing the surviving secondary retries the primary")
+    let swapped = request.choosing(first,asPrimary:false,first:first,second:second,options:options)
+    check(swapped?.primary == second && swapped?.secondary == first && swapped?.mode == .bilingual,
+          "moving a track to its opposite slot swaps the exact two identities")
+    let recovered = request.choosing(second,asPrimary:false,first:second,second:nil,options:options)
+    check(recovered?.primary == first && recovered?.secondary == second && recovered?.mode == .bilingual,
+          "fill a vacant primary using the remaining default when moving its only selection to secondary")
+    let missing = request.choosing(other,asPrimary:true,first:first,second:second,options:[first,second])
+    check(missing == nil,"an obsolete menu choice cannot displace the current pair")
+    request.select(.primary)
+    let one = request.choosing(other,asPrimary:true,first:first,second:nil,options:options)
+    check(one?.primary == other && one?.secondary == second && one?.mode == .primary,
+          "an English companion can be offered without enabling a second track")
+    check(request.choosing(first,asPrimary:true,first:first,second:nil,options:[first])?.secondary == nil,
+          "the same file cannot occupy both positions")
+}
+checkCaptionChoice392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

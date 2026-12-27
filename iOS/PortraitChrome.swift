@@ -92,6 +92,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     @State private var editorWindow = PortraitComposerWindow.Reference()
     @AppStorage("privateMode") private var privateMode = false
     @State private var reload:UInt = 0
+    @State private var reloadCaptions:UUID?
     @State private var warning:String?
 
     private enum Tool:Equatable { case captions,send,nearby }
@@ -136,11 +137,19 @@ struct PortraitChrome<ProgressEntries:View>:View {
     private var captionLoad:Load? {
         // PortraitPageSupplement loads one player-info response for captions
         // and chapters. A shared, initialized empty directory is reusable too.
-        guard !engine.offline,engine.ready,!engine.subtitles.initialized,let owner = captionPage else { return nil }
+        guard !engine.offline,engine.ready,let owner = captionPage,
+              !engine.subtitles.initialized || (reloadCaptions == owner.captions && engine.subtitles.lacksDirectory)
+        else { return nil }
         return Load(owner:owner,reload:reload)
     }
     private func load(_ request:Load?) async {
         guard !Task.isCancelled,let request,let current = source,request == captionLoad else { return }
+        let captions = engine.subtitles
+        let token = captions.startDirectoryLoad()
+        defer {
+            captions.endDirectoryLoad(token)
+            if request.reload == reload,reloadCaptions == request.owner.captions { reloadCaptions = nil }
+        }
         do {
             let info = try await engine.playerInfo(for:current)
             guard !Task.isCancelled,request == captionLoad else { return }
@@ -269,7 +278,10 @@ struct PortraitChrome<ProgressEntries:View>:View {
                     NearbyPanel().environment(library).id(panel.id)
                 case .captions:
                     CaptionPanel(engine:engine,item:panel.media) {
-                        if owns(panel),panel.page == captionPage { reload &+= 1 }
+                        if owns(panel),panel.page == captionPage {
+                            reloadCaptions = panel.captions
+                            reload &+= 1
+                        }
                     }
                     .id(panel.id)
                     .disabled(phase != .active || engine.storySwitching || engine.controlsLocked)

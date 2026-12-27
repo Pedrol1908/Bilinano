@@ -4092,25 +4092,35 @@ struct DetailPlayer: View {
         .task { await exercisePlayback() }
         #endif
     }
+    private var playerInfoLoad:CaptionLoadPolicy.InfoRequest? {
+        guard engine.ready,!engine.live,!engine.offline,!library.privacy.locked,
+              let media = engine.source,!media.bv.isEmpty,media.cid > 0 else { return nil }
+        return .init(session:engine.subtitles.identity,voice:engine.subtitles.voiceRevision,
+                     scope:library.historyScope,key:media.key,bv:media.bv,cid:media.cid,retry:storyRetry)
+    }
+    private func loadPlayerInfo(_ request:CaptionLoadPolicy.InfoRequest?) async {
+        guard !Task.isCancelled,let request,request == playerInfoLoad,let media = engine.source else { return }
+        let captions = engine.subtitles
+        let token = captions.startDirectoryLoad()
+        let musicKey = musicRequest
+        let result = try? await engine.playerInfo(for:media)
+        captions.endDirectoryLoad(token)
+        guard !Task.isCancelled,request == playerInfoLoad else { return }
+        guard let data = result else {
+            engine.missingPlayerDetails(for:request.key)
+            engine.storyUnavailable(for:request.key)
+            return
+        }
+        if let musicKey,musicRequest == musicKey { music.playerInfo(data,for:musicKey) }
+        engine.setPlayerDetails(data,for:request.key)
+        await engine.loadStory(data["interaction"],for:media)
+    }
     private var playbackData:some View {
         playbackSession.task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)-\(library.historyScope.session)") {
             guard entry.kind == .live,phase == .active else { return }
             await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime,scope:library.historyScope)
         }
-        .task(id: engine.ready ? "\(entry.key)-\(storyRetry)" : "") {
-            guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
-            let key = entry.key
-            let musicKey = musicRequest
-            if let data = try? await engine.playerInfo(for:entry),
-               !Task.isCancelled, entry.key == key {
-                if let musicKey,musicRequest == musicKey { music.playerInfo(data,for:musicKey) }
-                engine.setPlayerDetails(data,for:key)
-                await engine.loadStory(data["interaction"],for:entry)
-            } else if !Task.isCancelled {
-                engine.missingPlayerDetails(for:key)
-                engine.storyUnavailable(for:key)
-            }
-        }
+        .task(id:playerInfoLoad) { [request = playerInfoLoad] in await loadPlayerInfo(request) }
         .task(id:ownerKey) {
             let key = ownerKey, mid = entry.mid
             guard !key.isEmpty,key != statsKey else { return }

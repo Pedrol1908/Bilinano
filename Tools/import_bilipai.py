@@ -608,6 +608,7 @@ ports["ShortVideo.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift Tr
 ports["Discussion.swift LocatedDiscussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift"] = "SubReplyDetailComponents SubReplyThreadRows SubReplySheet SubReplySortPolicy VideoCommentViewModel"
 ports["VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift FullscreenTools.swift"] = "VideoPlaybackViewModel MiniPlayerManager PlaybackCompletionPolicy VideoPlayerSection EpisodeSelectionSheet CollectionRow"
 ports["VideoPartSwitchPolicy.swift Transport.swift Network.swift"] = "VideoPlaybackViewModel VideoRepository VideoPlaybackPolicies PlaybackQualityMode NetworkUtils VideoPlaybackUseCase"
+ports["CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies BiliSubtitlePolicy PiliSubtitleSession VideoDetailScreenStateHolder PortraitVideoPager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -615,6 +616,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift": ["VideoLoadRequestPolicyTest", "PiliSubtitleSessionTest", "BiliSubtitlePolicyTest"],
     "VideoPartSwitchPolicy.swift Transport.swift Network.swift": ["VideoLoadRequestPolicyTest", "PlaybackQualityModeTest", "PlaybackRequestPolicyTest", "PlaybackStallRecoveryPolicyTest"],
     "VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift FullscreenTools.swift": ["VideoLoadRequestPolicyTest", "PlayerSleepTimerPolicyTest", "PlaybackCompletionPolicyTest", "PlaybackFirstFrameTrackerTest"],
     "Discussion.swift LocatedDiscussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift": ["SubReplyThreadRowsTest", "SubReplyDetailPresentationPolicyTest", "VideoCommentThreadRecoveryTest"],

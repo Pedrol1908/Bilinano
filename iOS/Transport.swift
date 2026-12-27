@@ -4757,7 +4757,9 @@ private final class StereoTap {
         try validate()
         if let preparedInfo,preparedInfo.key == media.key {
             self.preparedInfo = nil
-            return preparedInfo.response
+            if CaptionLoadPolicy.belongs(preparedInfo.response,bv:media.bv,cid:media.cid) {
+                return preparedInfo.response
+            }
         }
         let start = postLoad
         try await start.wait(.playerInfo)
@@ -4766,6 +4768,9 @@ private final class StereoTap {
         let data = try await Service.shared.scopedRequest(.getPlayerInfo,["bvid":media.bv,"cid":String(media.cid)],scope:scope,signed:true)
         guard start == postLoad else { throw CancellationError() }
         try validate()
+        guard CaptionLoadPolicy.belongs(data,bv:media.bv,cid:media.cid) else {
+            throw Failure("播放器信息与当前分 P 不符，请重新获取")
+        }
         return data
     }
     private(set) var onlineRequested = false
@@ -8152,6 +8157,7 @@ private final class StereoTap {
         initialQualityCheck = nil
         recovery = renewal
         streams = updated
+        if !audioOnly { subtitles.voiceChanged() }
         if !updated.languages.isEmpty { languages = updated.languages }
         setVideoMode(plan.mode)
         quality = track.id
@@ -8209,6 +8215,7 @@ private final class StereoTap {
         cancelLanguageRequest()
         let resume = !expireSleepTimer() && requestedPlay
         streams = prior.previous
+        if !audioOnly { subtitles.voiceChanged() }
         languages = prior.languages
         audioRequest = prior.previousRequest
         quality = prior.video.id
