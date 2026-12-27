@@ -5285,7 +5285,7 @@ struct DetailPlayer: View {
                     Section("清晰度") {
                         ForEach(engine.qualityMenu) { row in
                             Button { engine.selectQuality(row,pair:pair) } label: {
-                                if engine.quality == row.id { Label(row.title,systemImage:"checkmark") }
+                                if engine.quality == row.id { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
                                 else { Text(row.title) }
                             }.disabled(!row.available)
                         }

@@ -559,7 +559,7 @@ private final class StereoTap {
             if qualitySwitch.pending != nil {
                 showFeedback(.message("正在切换清晰度","clock"))
             } else {
-                let automatic = automaticVideo != nil
+                let automatic = hasAdaptiveChoices
                 automaticVideo = nil
                 showFeedback(.message(automatic ? "本次播放已锁定当前清晰度" : "已是当前清晰度","checkmark.circle"))
             }
@@ -1312,6 +1312,9 @@ private final class StereoTap {
             let at = self.clock
             let resume = PlaybackCDN.resume(paused:self.player.timeControlStatus == .paused,
                                              requested:self.requestedPlay,running:self.player.rate > 0,buffering:self.buffering)
+            // An explicit route wins over a later automatic representation
+            // change, which would rebuild both lists from the response.
+            self.automaticVideo = nil
             self.videoHosts = change.video
             self.audioHosts = change.audio
             self.warmSound = nil
@@ -4666,6 +4669,7 @@ private final class StereoTap {
         let cap:Int
         let network = NWPathMonitor()
         var policy = AdaptiveVideoPolicy()
+        var handlingStarvation = false
         var last:PlaybackNetworkSpeedPolicy.Sample?
         var lastPoll = -Double.infinity
         var ticket:UUID?
@@ -4680,10 +4684,25 @@ private final class StereoTap {
         func interrupt() {
             last = nil
             ticket = nil
+            handlingStarvation = false
             policy.interrupt()
         }
     }
-    @ObservationIgnored private var automaticVideo:AutomaticVideo?
+    private var automaticVideo:AutomaticVideo?
+    private var hasAdaptiveChoices:Bool {
+        guard let mode = automaticVideo,let streams,let track = currentVideo,
+              currentAudio?.track.hasDashByteRanges == true,!compatible,!offline,!live,
+              !dlna.active,!usingProjection,track.id == quality else { return false }
+        return !AdaptiveVideoPolicy.ladder(streams,current:track,codecs:codecs,cap:mode.cap).isEmpty
+    }
+    var qualityControlTitle:String {
+        let tier = Pai.quality[quality] ?? "清晰度"
+        return hasAdaptiveChoices ? "自动 · " + tier : tier
+    }
+    func qualityActionTitle(_ row:Streams.QualityOption) -> String {
+        guard row.id == quality,row.available,hasAdaptiveChoices else { return row.title }
+        return row.title + " · 自适应中，点按锁定"
+    }
     private func beginAutomaticVideo(_ mode:PlaybackQualityMode,track:Streams.Track,
                                      streams:Streams,item:Media) {
         automaticVideo = nil
@@ -4781,6 +4800,8 @@ private final class StereoTap {
         session.last = sample
         let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         let choices = ladder.filter { $0.id <= cap || $0 == current }
+        session.handlingStarvation = choices.contains { $0.bandwidth < current.bandwidth && $0.id <= current.id }
+        if session.handlingStarvation,weakOffer != nil { weakOffer = nil }
         let target = session.policy.target(ladder:choices,current:current,now:ProcessInfo.processInfo.systemUptime,
             throughput:throughput,buffer:Self.forward(main),waiting:waiting,rate:Double(rate))
         guard let target,target != current,target.id <= cap else { return }
@@ -4809,6 +4830,10 @@ private final class StereoTap {
               let library,!library.privacy.locked,library.activeVideo === self,
               historyScope == library.historyScope,owner == library.account?.id,
               UserDefaults.standard.object(forKey:"weakPlaybackPrompt") as? Bool != false else { return false }
+        // Do not offer a manual downgrade while an eligible automatic
+        // session is handling the same shortage. The prompt remains the
+        // fallback for a fixed source or a stream without usable ranges.
+        if automaticVideo?.handlingStarvation == true { return false }
         return quality > 0 && currentVideo?.id == quality
     }
     private func weakIdentity() -> WeakPlayback.Scope? {

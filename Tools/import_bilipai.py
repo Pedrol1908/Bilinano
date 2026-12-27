@@ -473,6 +473,7 @@ ports["BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionVi
 ports["PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift"] = "VideoPlayerMenuEntries PiliPlayerMenuSession VideoPlayerOverlay PlayerMenuEditor"
 ports["AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift"] = "AdaptiveDashTrackPolicy VideoPlaybackUseCase VideoResponse SettingsManager SettingsModels PlayerSettingsCache PlaybackSettingsScreen"
 ports["CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift"] = "CommentContentProjection AiReplyFilter RepeatedReplyDetector GoodsReplyFilter ContentFilterRules ReplyComponents"
+ports["Transport.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift FullscreenTools.swift AdaptiveVideoPolicy.swift"] = "QualityMenu PlaybackQualityMode VideoQuality VideoPlaybackUseCase AdaptiveDashTrackPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -480,6 +481,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Transport.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift FullscreenTools.swift AdaptiveVideoPolicy.swift": ["PlaybackQualityModeTest", "AdaptiveDashTrackPolicyTest"],
     "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift": ["AiReplyFilterTest", "RepeatedReplyDetectorTest", "GoodsReplyFilterTest"],
     "AdaptiveVideoPolicy.swift DashPolicy.swift PlaybackNetworkSpeedPolicy.swift Transport.swift Account.swift Preferences.swift": ["AdaptiveDashTrackPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],
     "PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": ["FullscreenMenuCustomizationTest"],

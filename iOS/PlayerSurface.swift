@@ -331,7 +331,7 @@ private struct SurfaceQualityMenu:View {
         if Self.available(engine) {
             let source = engine.source?.key
             let session = engine.dlna.sessionID
-            let title = Pai.quality[engine.quality] ?? "清晰度"
+            let title = engine.qualityControlTitle
             let pair = engine.logPair
             Menu {
                 ForEach(engine.qualityMenu) { row in
@@ -341,7 +341,7 @@ private struct SurfaceQualityMenu:View {
                         engine.selectQuality(row,pair:pair)
                         reveal()
                     } label: {
-                        if engine.quality == row.id { Label(row.title,systemImage:"checkmark") }
+                        if engine.quality == row.id { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
                         else { Text(row.title) }
                     }.disabled(!row.available)
                 }

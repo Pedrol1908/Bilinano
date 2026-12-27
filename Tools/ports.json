@@ -3493,5 +3493,14 @@
     "core-data/src/test/java/com/android/purebilibili/data/repository/AiReplyFilterTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/RepeatedReplyDetectorTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/GoodsReplyFilterTest.kt"
+  ],
+  "Transport.swift PlayerSurface.swift PortraitChrome.swift PlaybackUI.swift FullscreenTools.swift AdaptiveVideoPolicy.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/model/VideoQuality.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualityMenu.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicyTest.kt"
   ]
 }

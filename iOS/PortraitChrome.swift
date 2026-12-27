@@ -294,7 +294,7 @@ struct PortraitChrome:View {
         if selectableQuality {
             let key = source?.key
             let session = engine.subtitles.identity
-            let current = Pai.quality[engine.quality] ?? "清晰度"
+            let current = engine.qualityControlTitle
             let pair = engine.logPair
             Menu {
                 ForEach(engine.qualityMenu) { row in
@@ -303,7 +303,7 @@ struct PortraitChrome:View {
                               selectableQuality else { return }
                         engine.selectQuality(row,pair:pair)
                     } label: {
-                        if row.id == engine.quality { Label(row.title,systemImage:"checkmark") }
+                        if row.id == engine.quality { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
                         else { Text(row.title) }
                     }.disabled(!row.available)
                 }
