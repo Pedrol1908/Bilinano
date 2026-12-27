@@ -21476,5 +21476,42 @@ private func checkBluetoothUnresolvedOutput81() {
 }
 checkBluetoothUnresolvedOutput81()
 
+private func checkCastReceiverNetwork81() {
+    typealias Link = PlayerDLNAMonitorPolicy.Link
+    let wifi = Link(index:4,address:0xc0a80a05,mask:0xffffff00)
+    let otherInterface = Link(index:7,address:wifi.address,mask:wifi.mask)
+    let renew = Link(index:wifi.index,address:0xc0a80a06,mask:wifi.mask)
+    let differentSubnet = Link(index:wifi.index,address:wifi.address,mask:0xffff0000)
+    check(wifi.status([]) == .absent && wifi.status([wifi]) == .present,
+          "a missing LAN may reconnect but cannot carry a command while absent")
+    check(wifi.status([otherInterface]) == .changed && wifi.status([renew]) == .changed &&
+          wifi.status([differentSubnet]) == .changed && wifi.status([wifi,otherInterface]) == .changed,
+          "DLNA binds the interface index, address and netmask and rejects ambiguous routes")
+    typealias Contact = PlayerDLNAMonitorPolicy.Contact
+    typealias Track = PlayerCastContinuationPolicy.ReceiverTrack
+    guard let url = URL(string:"https://video.example.org/a.mp4?cid=1"),var track = Track(url) else {
+        check(false,"receiver identity fixture"); return
+    }
+    let now = ContinuousClock().now
+    let legacy = Contact.reading(track.observe(uri:nil,received:true,now:now),answered:true)
+    check(legacy == .legacy && !legacy.suspended && !legacy.identified,
+          "an uninterrupted legacy receiver can be manually rechecked but cannot identify a handoff")
+    let missing = Contact.reading(track.observe(uri:nil,received:false,now:now),answered:false)
+    let noURI = Contact.reading(track.observe(uri:"NOT_IMPLEMENTED",received:true,now:now),answered:true)
+    check(missing == .unreachable && missing.suspended && noURI == .unconfirmed && noURI.suspended,
+          "an unverified TV stays suspended after reconnecting without its media address")
+    let recovered = Contact.reading(track.observe(uri:url.absoluteString,received:true,now:now),answered:true)
+    check(recovered == .current && recovered.identified && !recovered.suspended &&
+          Contact.reading(.replaced,answered:true).suspended,
+          "only matching playback identity restores a suspended TV session")
+    var monitor = PlayerDLNAMonitorPolicy()
+    check(monitor.observe(nil,hasPosition:false,nowMS:0) == .missing &&
+          monitor.observe(nil,hasPosition:true,nowMS:29_999) == .live("") &&
+          monitor.observe(nil,hasPosition:false,nowMS:30_000) == .missing &&
+          monitor.observe(nil,hasPosition:false,nowMS:60_000) == .timeout,
+          "an identified receiver reply resets the loss timer even when it supplies no clock")
+}
+checkCastReceiverNetwork81()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

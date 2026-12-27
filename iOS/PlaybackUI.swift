@@ -3644,6 +3644,7 @@ struct DetailPlayer: View {
             if engine.seat.detail == token { engine.dlna.setBackground(phase != .active) }
         }
         .onChange(of:engine.dlna.sessionID) { engine.refreshTelevisionRemote() }
+        .onChange(of:engine.dlna.contact) { engine.refreshTelevisionRemote() }
         .onChange(of:engine.dlna.busy) { engine.refreshTelevisionRemote() }
         .onChange(of:engine.dlna.isPlaying) { engine.refreshTelevisionRemote() }
         .onChange(of:engine.dlna.isBuffering) {

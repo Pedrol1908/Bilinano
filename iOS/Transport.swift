@@ -1110,6 +1110,7 @@ private final class StereoTap {
     func surfaceToggle(session:UUID?) {
         guard session == dlna.sessionID,!dlna.busy else { return }
         guard let session else { toggle(); return }
+        guard !dlna.contact.suspended else { notice = "电视连接或视频身份尚未确认，请打开投屏面板"; return }
         guard castMatchesPage else { notice = "请到投屏面板查看电视正在播放的内容"; return }
         let shouldPause = surfaceWillPause
         Task { @MainActor [weak self] in
@@ -1217,7 +1218,7 @@ private final class StereoTap {
             clearCastUpdate(keep:false)
             return
         }
-        guard eligibleForDLNA,UIApplication.shared.applicationState == .active,
+        guard dlna.contact.identified,eligibleForDLNA,UIApplication.shared.applicationState == .active,
               qualitySwitch.pending == nil,audioSwitch.pending == nil,pendingSeek == nil,
               item.status == .readyToPlay,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay,
               let source,
@@ -1242,8 +1243,8 @@ private final class StereoTap {
                 guard !Task.isCancelled,self.castAttempt == attempt,self.castContext == context,
                       self.castState == saved,let latest = self.source,item === self.player.currentItem,
                       self.castTracks(item,media:latest,session:context.session) == tracks else { return false }
-                guard self.localCastOwner != nil,!self.dlna.busy,self.library?.showLogin == false,
-                      UIApplication.shared.applicationState == .active else {
+                guard self.localCastOwner != nil,!self.dlna.busy,self.dlna.contact.identified,
+                      self.library?.showLogin == false,UIApplication.shared.applicationState == .active else {
                     self.observedSource = nil
                     return false
                 }
@@ -1346,7 +1347,7 @@ private final class StereoTap {
             guard castMatchesPage,dlna.device?.googleRoute == nil,!dlna.failedAtReceiver,
                   dlna.confirmedPosition != nil else { return nil }
         case .reload:
-            guard let state = castState,state.context == castContext else { return nil }
+            guard dlna.contact.identified,let state = castState,state.context == castContext else { return nil }
         }
         return .init(owner:origin,previous:castContext,command:dlna.commandID,purpose:purpose)
     }
@@ -10214,7 +10215,7 @@ private final class StereoTap {
     // transport and must never fall through into a local command handler.
     private var televisionAllowed:Bool {
         controlsThisSession && library?.privacy.locked == false && permitsSystemRemote &&
-            !externalVideo && !usingProjection && !audioOnly && dlna.active
+            !externalVideo && !usingProjection && !audioOnly && dlna.active && !dlna.contact.suspended
     }
 
     // Called when an in-app or receiver command completes, when polling

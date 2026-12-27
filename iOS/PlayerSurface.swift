@@ -948,8 +948,14 @@ private struct CastSurfaceStatus:View {
     var body:some View {
         HStack(spacing:4) {
             Image(systemName:"tv")
-            Text(engine.surfaceBuffering ? "电视缓冲中" : engine.surfacePlaying ? "正在投屏" : "投屏已暂停")
-                .layoutPriority(1)
+            Group {
+                switch engine.dlna.contact {
+                case .unreachable:Text("电视重连中")
+                case .unconfirmed:Text("电视视频待确认")
+                case .current,.legacy:
+                    Text(engine.surfaceBuffering ? "电视缓冲中" : engine.surfacePlaying ? "正在投屏" : "投屏已暂停")
+                }
+            }.layoutPriority(1)
             if let name = engine.dlna.device?.name {
                 Text(verbatim:name).foregroundStyle(.secondary)
             }
@@ -1139,7 +1145,7 @@ struct PlayerSurface: View {
                 }
                 .contentShape(Rectangle())
         }.accessibilityLabel(pause ? "暂停" : "播放").accessibilityIdentifier("pai-play")
-            .disabled(remote && engine.dlna.busy)
+            .disabled(remote && (engine.dlna.busy || engine.dlna.contact.suspended))
             .accessibilityFocused($focus).transition(.identity)
     }
     private func skipButton(forward:Bool) -> some View {

@@ -4295,5 +4295,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/player/MediaQueueSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt"
+  ],
+  "PlayerDLNAController.swift PlayerDLNAMonitorPolicy.swift PlayerDLNAPanel.swift PlayerSurface.swift PlaybackUI.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt"
   ]
 }

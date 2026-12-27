@@ -370,7 +370,7 @@ private struct PlayerDLNAControls:View {
         phase == .active && !library.privacy.locked && engine.seat.ownsDetail &&
         cast.sessionID == id && cast.device == device
     }
-    private var current:Bool { attached && !submitting && !cast.busy }
+    private var current:Bool { attached && !submitting && !cast.busy && !cast.contact.suspended }
     private func jump(_ time:Double) {
         guard current,cast.canSeek,time.isFinite else { return }
         Task { @MainActor in
@@ -421,21 +421,40 @@ private struct PlayerDLNAControls:View {
             Text(verbatim:cast.title).lineLimit(2)
             if cast.checkingReceiver { ProgressView("正在确认电视的设备信息…") }
             else if cast.busy { ProgressView("等待电视响应") }
+            else if cast.contact == .unreachable {
+                Label("暂时联系不上电视，正在重试",systemImage:"wifi.exclamationmark")
+                    .accessibilityIdentifier("pai-dlna-unreachable")
+                Text("已暂停遥控。连续 30 秒收不到状态和进度时，将断开本机控制。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if cast.contact == .unconfirmed {
+                Label("电视在线，无法确认当前视频",systemImage:"questionmark.video")
+                    .accessibilityIdentifier("pai-dlna-unconfirmed")
+                Text("正在等待电视返回原视频地址。若电视不提供地址，请断开控制后重新选择设备。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             else if cast.failedAtReceiver { Label("电视报告播放错误",systemImage:"exclamationmark.triangle") }
             else if cast.isBuffering { Text("电视正在缓冲") }
             else { Text(cast.isPlaying ? "电视正在播放" : "电视未在播放") }
-            progress
-            HStack {
-                if cast.canSeek { button("快退 15 秒","gobackward.15") { jump(cast.position-15) } }
-                Spacer()
-                let pause = cast.isPlaying || cast.isBuffering
-                button(pause ? "暂停电视" : "播放电视",pause ? "pause.fill" : "play.fill",action:toggle)
-                Spacer()
-                if cast.canSeek { button("快进 15 秒","goforward.15") { jump(cast.position+15) } }
+            if cast.contact == .legacy {
+                Label("此电视不返回视频地址",systemImage:"info.circle")
+                    .font(.subheadline).accessibilityIdentifier("pai-dlna-legacy")
+                Text("可以手动遥控。为避免操作其他视频，切换电视、重新投送和回到本机续播暂不可用。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !cast.contact.suspended {
+                progress
+                HStack {
+                    if cast.canSeek { button("快退 15 秒","gobackward.15") { jump(cast.position-15) } }
+                    Spacer()
+                    let pause = cast.isPlaying || cast.isBuffering
+                    button(pause ? "暂停电视" : "播放电视",pause ? "pause.fill" : "play.fill",action:toggle)
+                    Spacer()
+                    if cast.canSeek { button("快进 15 秒","goforward.15") { jump(cast.position+15) } }
+                }
             }
             if let issue = cast.issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.secondary) }
         }
-        if let selection = engine.televisionQualitySelection,selection.previous?.session == id {
+        if cast.contact.identified,let selection = engine.televisionQualitySelection,selection.previous?.session == id {
             Menu {
                 ForEach(engine.qualityMenu.filter { $0.id > 0 }) { row in
                     Button {
@@ -464,7 +483,7 @@ private struct PlayerDLNAControls:View {
                 jump(position)
             }.disabled(!current).accessibilityIdentifier("pai-dlna-retry-seek")
         }
-        if engine.canReturnFromTelevision {
+        if cast.contact.identified,engine.canReturnFromTelevision {
             Button("停止电视并在本机继续播放",systemImage:"iphone") {
                 Task { @MainActor in
                     guard current else { return }
