@@ -324,14 +324,18 @@ struct VideoDynamicPicker:View {
     }
 }
 
-private struct FullscreenTool:Identifiable {
+struct FullscreenTool:Identifiable {
     let id = UUID()
     let action:FullscreenMenu.Item
     let key:String
     let account:UUID
     let cover:URL?
     let clip:Transport.ClipSession?
+    var native:FullscreenMenu.Visit? = nil
     @MainActor func current(_ engine:Transport,_ library:Library) -> Bool {
+        if let native {
+            guard engine.nativeToolOwner === library,engine.nativeToolVisit == native else { return false }
+        }
         guard let source = engine.source,source.key == key,library.historyScope.session == account,
               library.activeVideo === engine,engine.inFullScreen,!library.privacy.locked,
               !engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil else { return false }
@@ -1139,7 +1143,7 @@ private struct VideoSharePanel:View {
     }
 }
 
-private struct FullscreenCover:View {
+struct FullscreenCover:View {
     let tool:FullscreenTool
     let engine:Transport
     @Environment(Library.self) private var library
@@ -1195,7 +1199,7 @@ private struct FullscreenCover:View {
     }
 }
 
-private struct FullscreenPoolView:View {
+struct FullscreenPoolView:View {
     let tool:FullscreenTool
     let engine:Transport
     @Environment(Library.self) private var library
@@ -1207,6 +1211,7 @@ private struct FullscreenPoolView:View {
     @State private var refresh = 0
     let requestLogin:() -> Void
     @AppStorage("danmaku") private var poolEnabled = true
+    @AppStorage("privateMode") private var privateMode = false
     @State private var selection:BulletSelection?
     @State private var rows:[Bullet] = []
     @State private var votes:[String:DanmakuVote] = [:]
@@ -1235,7 +1240,7 @@ private struct FullscreenPoolView:View {
     }
     private func open(_ bullet:Bullet,_ result:Search) {
         guard current(result),let page = result.page else { return }
-        selection = engine.focusPoolRow(bullet,page:page)
+        selection = engine.focusPoolRow(bullet,page:page,native:tool.native)
     }
     private func row(_ bullet:Bullet,_ result:Search,ownerHash:String?,ownerID:Int) -> some View {
         let stamp = Format.clock(Int(bullet.start))
@@ -1300,7 +1305,7 @@ private struct FullscreenPoolView:View {
                     Text("时间").tag(false)
                     Text("热度").tag(true)
                 }.pickerStyle(.segmented)
-                if library.account == nil,!engine.offline {
+                if library.account == nil,!engine.offline,!privateMode {
                     Button("登录后参与弹幕互动",systemImage:"person.crop.circle") {
                         guard allowed,phase == .active,selection == nil else { return }
                         requestLogin()
@@ -1362,8 +1367,10 @@ final class BulletSelection:Identifiable {
     let pool:FullscreenBulletPool.Page?
     private let hits:BulletHitMap?
     let hot:HotDanmakuPolicy.Action?
+    let native:FullscreenMenu.Visit?
     init(id:UUID,row:Bullet,hits:BulletHitMap? = nil,pool:FullscreenBulletPool.Page? = nil,
-         hot:HotDanmakuPolicy.Action? = nil) {
+         hot:HotDanmakuPolicy.Action? = nil,native:FullscreenMenu.Visit? = nil) {
+        self.native = native
         self.hot = hot
         self.id = id
         self.row = row
@@ -3476,9 +3483,12 @@ struct DetailPlayer: View {
         .onChange(of:canKeepComposer) {
             if !canKeepComposer { inlineDM = nil; savedDM = nil }
         }
-        .onChange(of:library.historyScope) { inlineDM = nil; savedDM = nil }
-        .onChange(of:entry.key) { inlineDM = nil; savedDM = nil }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { inlineDM = nil; savedDM = nil } }
+        .onChange(of:library.historyScope) { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
+        .onChange(of:entry.key) { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
+        .onChange(of:privateOwnerMode) { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
+        .onChange(of:library.privacy.locked) {
+            if library.privacy.locked { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
+        }
         .onChange(of:landscapePage != nil) { if landscapePage == nil { commentsOpen = false } }
         .onChange(of:drawerOpen) {
             if drawerOpen { commentsOpen = false } else { chapterDrawer = false }

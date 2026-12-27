@@ -3585,5 +3585,21 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicyTest.kt"
+  ],
+  "NativePlaybackPanel.swift FullscreenTools.swift Transport.swift PlayerSurfacePolicy.swift PlaybackUI.swift PlayerTools.swift DanmakuActions.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailOverlayHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerMenuEditor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuPoolSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialog.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/FullscreenMenuCustomizationTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuPoolSheetLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenuPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialogLayoutPolicyTest.kt"
   ]
 }

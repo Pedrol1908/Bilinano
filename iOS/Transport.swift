@@ -1204,6 +1204,22 @@ private final class StereoTap {
         }
     }
 
+    // A menu belongs to the actual AVKit presentation. The track pair is
+    // meaningful offline too, even though there is no network log pair.
+    var nativeToolOwner:Library? {
+        guard let library,library.activeVideo === self,library.ready,!library.privacy.locked,
+              !library.showLogin,let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,seat.detail != nil,fullscreenTools != nil,customScreen == nil,
+              inFullScreen,ready,!busy,!live,!audioOnly,!controlsLocked,!requestingPicture,!inPictureInPicture,
+              !usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
+              !storySwitching,storyPrompt == nil,!interruption.active,displacedIntent == nil,
+              error == nil,player.currentItem != nil else { return nil }
+        return library
+    }
+    var nativeToolVisit:FullscreenMenu.Visit? {
+        guard let library = nativeToolOwner,let source else { return nil }
+        return .init(source,scope:library.historyScope,seat:seat.detail,pair:failurePair)
+    }
     // PlaybackNetworkDiagnostics. An AVPlayer access log is optional (for
     // example progressive files may have none). Never substitute probe speeds.
     var logPair:UUID? {
@@ -2979,7 +2995,7 @@ private final class StereoTap {
     @ObservationIgnored private var routeToken:NSObjectProtocol?
     @ObservationIgnored private var inactiveToken:NSObjectProtocol?
     @ObservationIgnored private var resumptionToken:NSObjectProtocol?
-    @ObservationIgnored private var interruption = PlaybackInterruption()
+    private var interruption = PlaybackInterruption()
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
     @ObservationIgnored private var routeAudio = PlayerRouteAudioPolicy.Session()
@@ -6030,6 +6046,7 @@ private final class StereoTap {
         guard poolAvailable,let identity = activeBulletSource,let library,library.activeVideo === self,
               let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               ready,inFullScreen,!inPictureInPicture,!requestingPicture,!controlsLocked,!library.privacy.locked,
+              !library.showLogin,!usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
               error == nil,!storySwitching,storyPrompt == nil else { return nil }
         return .init(source:identity,generation:poolGeneration,revision:bullets.revision,segments:bulletWindow.segments)
     }
@@ -6037,15 +6054,17 @@ private final class StereoTap {
         guard page == poolPage,!page.source.offline else { return [:] }
         return bulletWindow.votes
     }
-    func focusPoolRow(_ row:Bullet,page:FullscreenBulletPool.Page) -> BulletSelection? {
-        guard page == poolPage,selectedBullet == nil,poolFocus == nil,
+    func focusPoolRow(_ row:Bullet,page:FullscreenBulletPool.Page,native:FullscreenMenu.Visit? = nil) -> BulletSelection? {
+        guard native == nil || native == nativeToolVisit,
+              page == poolPage,selectedBullet == nil,poolFocus == nil,
               page.contains(row,in:bullets),!bulletWindow.recalled.contains(row.id) else { return nil }
-        let focus = BulletSelection(id:UUID(),row:row,pool:page)
+        let focus = BulletSelection(id:UUID(),row:row,pool:page,native:native)
         poolFocus = focus
         return focus
     }
     func recognizesBullet(_ selection:BulletSelection) -> Bool {
         if let page = selection.pool {
+            if let native = selection.native,native != nativeToolVisit { return false }
             return poolFocus === selection && selectedBullet == nil && page == poolPage &&
                 !bulletWindow.recalled.contains(selection.row.id)
         }
@@ -6090,7 +6109,9 @@ private final class StereoTap {
               let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               let identity = activeBulletSource,identity == bulletWindow.source,!bulletWindow.stopped,
               !bulletWindow.recalled.contains(selection.row.id),ready,error == nil,!storySwitching,
-              !inPictureInPicture,!requestingPicture,!usingProjection,!controlsLocked else { return nil }
+              !inPictureInPicture,!requestingPicture,!usingProjection,!controlsLocked,!library.showLogin,
+              !dlna.active,!dlna.busy,!player.isExternalPlaybackActive,!interruption.active,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { return nil }
         return DanmakuActionTarget(row:selection.row,source:identity,scope:historyScope)
     }
     private(set) var hotVoteRevision:UInt = 0
@@ -7723,6 +7744,7 @@ private final class StereoTap {
         vibration.clear()
         vibrationFallback = nil
         fullscreenTools?.cancelEpisode()
+        fullscreenTools?.clearNativeSession()
         portraitEnd = nil
         projectionRemote = ProjectionRemote()
         releaseRemote()

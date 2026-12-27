@@ -363,6 +363,7 @@ struct SendBullet: View {
     let engine:Transport
     var repeatSelection:BulletSelection? = nil
     var visit:Composer.Visit? = nil
+    var nativeVisit:FullscreenMenu.Visit? = nil
     var restored:Composer.Draft? = nil
     var changed:((Composer.Draft) -> Void)? = nil
     var finish:((Bool) -> Void)? = nil
@@ -386,6 +387,9 @@ struct SendBullet: View {
             engine.source?.key == item.key
     }
     private var current:BulletWindow.Source? {
+        if let nativeVisit {
+            guard engine.nativeToolVisit == nativeVisit,!privateMode,engine.nativeToolOwner === library else { return nil }
+        }
         guard !library.privacy.locked,validRepeat,let user = library.account?.id,user == owner,
               let target,target == engine.postingTarget(for:item,user:user),
               target.aid == item.aid,target.cid == item.cid,target.key == item.key,
@@ -462,7 +466,7 @@ struct SendBullet: View {
     private var sheet:some View {
         NavigationStack {
             Form {
-                Section("视频时间 " + Format.clock(Int(visit?.portrait == true ? engine.clock : time))) {
+                Section("视频时间 " + Format.clock(Int(exactly:(visit != nil ? engine.clock : time).rounded(.down)) ?? 0)) {
                     TextField(library.account == nil ? "登录后发送弹幕" : "发个友善的弹幕见证当下",
                               text:input,axis:.vertical).lineLimit(1...3)
                     settings
@@ -481,7 +485,7 @@ struct SendBullet: View {
     }
     var body:some View {
         Group {
-            if let visit,!visit.portrait {
+            if let visit,!visit.portrait,nativeVisit == nil {
                 LandscapeDanmakuComposer(text:input,sending:sending,canSubmit:canSubmit,
                     attention:draft.attention,error:error,cancel:{ close(false) },send:request) { settings }
             } else { sheet }

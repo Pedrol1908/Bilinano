@@ -17426,5 +17426,34 @@ private func checkBookmarkRevisions701() throws {
 }
 try checkBookmarkRevisions701()
 
+private func checkNativeFullscreenMenu701() {
+    let scope = HistoryScope(primary:7)
+    guard var media = Media(Wire(["bvid":"BV1234567890","aid":33,"cid":41,"title":"视频","duration":100])),
+          let visit = FullscreenMenu.Visit(media,scope:scope,seat:UUID(),pair:UUID()) else {
+        check(false,"native menu origin")
+        return
+    }
+    var layout = FullscreenMenu()
+    func menu(offline:Bool = false,privacy:Bool = false,pool:Bool = true) -> [FullscreenMenu.Item] {
+        layout.nativeItems(media,visit:visit,offline:offline,privateMode:privacy,pool:pool,clip:!offline,canReload:true)
+    }
+    let normal = Set(menu())
+    check(normal.isSuperset(of:[.pool,.notes,.watchLater,.reload,.report,.danmakuSettings,.volume,.timer,.info,.clip]),
+          "native full screen exposes supported video and danmaku actions")
+    check(!menu(pool:false).contains(.pool) && menu(pool:false).contains(.danmakuSettings),
+          "a missing segment does not disable the preferences entry")
+    let hidden:Set<FullscreenMenu.Item> = [.clip,.watchLater,.notes,.report]
+    check(hidden.isDisjoint(with:menu(privacy:true)) && menu(privacy:true).contains(.pool),
+          "privacy removes personal actions but retains the already-buffered list")
+    check(Set(menu(offline:true)).isDisjoint(with:hidden.union([.reload,.download,.cover])),
+          "offline full screen has no online or receiver actions")
+    layout.show(.pool,false)
+    check(!menu().contains(.pool) && menu() == layout.order.filter { normal.contains($0) && $0 != .pool },
+          "native sheet entries use the stored order and hidden menu rows")
+    media.cid += 1
+    check(menu().isEmpty,"an open menu never retargets the next part of the same BV")
+}
+checkNativeFullscreenMenu701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -339,6 +339,23 @@ struct FullscreenMenu:Equatable,Sendable {
             regular ? URL(string:"https://www.bilibili.com/appeal/?avid=\(aid)") : nil
         }
     }
+    // AVKit supplies its own fixed controls. The additional action menu
+    // uses the same order, hidden entries, media rights and local-only rules.
+    func nativeItems(_ media:Media,visit:Visit,offline:Bool,privateMode:Bool,
+                     pool:Bool,clip:Bool,canReload:Bool) -> [Item] {
+        guard visit.key == media.key,visit.aid == media.aid,media.kind == .video else { return [] }
+        var allowed = Self.supported(media,ready:true,offline:offline,pool:pool)
+        allowed.formUnion([.timer,.volume,.danmakuSettings])
+        if clip && !privateMode && !offline { allowed.insert(.clip) }
+        if !offline {
+            if visit.reloadable && canReload { allowed.insert(.reload) }
+            if !privateMode {
+                if visit.aid > 0 { allowed.insert(.notes) }
+                if visit.regular { allowed.formUnion([.watchLater,.report]) }
+            }
+        }
+        return order.filter { allowed.contains($0) && !hidden.contains($0) }
+    }
     static let shortcuts:[Item] = [.pool,.download,.cover,.info]
     static func supported(_ media:Media,ready:Bool,offline:Bool,pool:Bool = true) -> Set<Item> {
         var result:Set<Item> = [.info]

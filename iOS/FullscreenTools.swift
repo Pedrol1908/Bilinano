@@ -133,6 +133,9 @@ import SwiftUI
     private let button = UIButton(type:.system)
     private weak var chapterHost:UIViewController?
     private weak var chapterSheet:UIViewController?
+    private var nativeDraft:DanmakuComposerPolicy.Saved?
+    private var draftVisit:FullscreenMenu.Visit?
+    private var laterWork:Task<Void,Never>?
     private let dim = UIView()
     private var hide:Task<Void,Never>?
     private var mode:ScreenDrag? {
@@ -260,6 +263,7 @@ import SwiftUI
         }
         chapterSheet = nil
         chapterHost = nil
+        clearNativeSession()
         NotificationCenter.default.removeObserver(self,name:UIAccessibility.voiceOverStatusDidChangeNotification,object:nil)
         cancelEpisode()
         engine.dragPreview = nil
@@ -297,9 +301,15 @@ import SwiftUI
     }
     private func actions() -> [UIMenuElement] {
         let entry = engine.source?.key
+        let pair = engine.logPair
+        let item = engine.player.currentItem.map { ObjectIdentifier($0) }
+        let receiver = engine.dlna.sessionID
         func action(_ title:String,checked:Bool = false,run:@escaping @MainActor (Transport)->Void) -> UIAction {
             UIAction(title:title,state:checked ? .on : .off) { [weak self] _ in
-                guard let self,self.engine.source?.key == entry,self.engine.storyPrompt == nil,!self.engine.controlsLocked,self.engine.inFullScreen else { return }
+                guard let self,self.engine.fullscreenTools === self,self.engine.source?.key == entry,
+                      self.engine.logPair == pair,self.engine.dlna.sessionID == receiver,
+                      self.engine.player.currentItem.map({ ObjectIdentifier($0) }) == item,
+                      self.engine.storyPrompt == nil,!self.engine.controlsLocked,self.engine.inFullScreen else { return }
                 run(self.engine)
                 self.button.accessibilityValue = String(format:"%g×",self.engine.rate)
                 self.showTools()
@@ -424,8 +434,117 @@ import SwiftUI
         result.append(UIMenu(title:"画面比例",children:FrameMode.menu.map { option in
             action(option.title,checked:engine.frameMode == option) { $0.selectFrame(option) }
         }))
+        let extras = nativeActions()
+        if !extras.isEmpty { result.append(UIMenu(title:"视频与弹幕",children:extras)) }
         result.append(action("锁定全屏操作") { $0.lockControls(true) })
         return result
+    }
+    func clearNativeSession() {
+        nativeDraft = nil
+        draftVisit = nil
+        laterWork?.cancel()
+        laterWork = nil
+    }
+    private func nativeActions() -> [UIMenuElement] {
+        guard let visit = engine.nativeToolVisit,let library = engine.nativeToolOwner,
+              let media = engine.source,chapterHost?.viewIfLoaded?.window != nil,
+              engine.fullscreenTools === self else { return [] }
+        if draftVisit != visit { clearNativeSession(); draftVisit = visit }
+        let defaults = UserDefaults.standard
+        let hidden = defaults.bool(forKey:"privateMode")
+        let layout = FullscreenMenu.read(defaults.string(forKey:FullscreenMenu.key) ?? "") ?? FullscreenMenu()
+        let available = layout.nativeItems(media,visit:visit,offline:engine.offline,privateMode:hidden,
+            pool:engine.poolPage != nil,clip:engine.clipSession != nil,
+            canReload:!engine.compatible && !engine.checkingMP4 && !engine.changingLanguage)
+        let saved = library.later.contains { $0.id == media.id }
+        let revision = library.laterRevision
+        let muted = engine.userMuted
+        let guest = library.account == nil
+        func row(_ title:String,_ run:@escaping @MainActor (FullscreenTools,Library) -> Void) -> UIAction {
+            UIAction(title:title) { [weak self] _ in
+                guard let self,self.engine.fullscreenTools === self,self.engine.nativeToolVisit == visit,
+                      self.draftVisit == visit,let owner = self.engine.nativeToolOwner,UIApplication.shared.applicationState == .active,
+                      self.chapterSheet == nil,self.chapterHost?.viewIfLoaded?.window != nil,
+                      UserDefaults.standard.bool(forKey:"privateMode") == hidden else { return }
+                run(self,owner)
+            }
+        }
+        var result:[UIMenuElement] = []
+        if !hidden,!engine.offline,media.episodeHidesBullets != true,
+           engine.bulletSendingRestriction == nil,!layout.hidden.contains(.pool) {
+            if guest {
+                result.append(row("登录后发送弹幕") { host,_ in host.presentNative(.login,visit:visit) })
+            } else if let user = library.account?.id,let source = engine.postingTarget(for:media,user:user) {
+                result.append(row("发送弹幕") { host,owner in
+                    guard owner.account?.id == user,
+                          host.engine.postingTarget(for:media,user:user) == source else { return }
+                    host.presentNative(.compose(.init(source:source)),visit:visit)
+                })
+            }
+        }
+        for action in available {
+            switch action {
+            case .volume:
+                result.append(row(muted ? "取消静音" : "静音") { host,_ in
+                    if host.engine.userMuted == muted { host.engine.setUserMute(!muted) }
+                })
+            case .watchLater:
+                let title = guest ? "登录后加入稍后再看" : (saved ? "移出稍后再看" : "加入稍后再看")
+                result.append(row(title) { host,owner in
+                    if guest { host.presentNative(.login,visit:visit); return }
+                    guard host.laterWork == nil else { return }
+                    host.laterWork = Task { @MainActor [weak host,weak owner] in
+                        defer { if !Task.isCancelled { host?.laterWork = nil } }
+                        guard !Task.isCancelled,let host,let owner,host.engine.nativeToolVisit == visit,
+                              host.engine.fullscreenTools === host,host.engine.nativeToolOwner === owner,
+                              UIApplication.shared.applicationState == .active,
+                              !UserDefaults.standard.bool(forKey:"privateMode"),
+                              !owner.changing.contains(media.id),owner.laterRevision == revision,
+                              owner.later.contains(where:{ $0.id == media.id }) == saved else { return }
+                        await owner.setLater(media,add:!saved)
+                        guard !Task.isCancelled,host.engine.nativeToolVisit == visit,
+                              !UserDefaults.standard.bool(forKey:"privateMode"),
+                              owner.later.contains(where:{ $0.id == media.id }) != saved else { return }
+                        host.hint(saved ? "已移出稍后再看" : "已加入稍后再看",symbol:"checkmark.circle")
+                    }
+                })
+            case .reload:
+                result.append(row(action.title) { host,_ in host.engine.reloadFullscreenVideo(pair:visit.pair) })
+            case .report:
+                if let url = visit.reportURL {
+                    result.append(row("举报视频 · 打开哔哩哔哩") { _,_ in UIApplication.shared.open(url) })
+                }
+            default:
+                let tool = FullscreenTool(action:action,key:visit.key,account:visit.scope.session,
+                    cover:CreatorAppearance.image(media.cover),clip:action == .clip ? engine.clipSession : nil,
+                    native:visit)
+                result.append(row(action.title) { host,_ in host.presentNative(.menu(tool),visit:visit) })
+            }
+        }
+        return result
+    }
+    private func presentNative(_ destination:NativePlaybackPanel.Destination,visit:FullscreenMenu.Visit) {
+        guard let host = chapterHost,host.viewIfLoaded?.window != nil,!host.isBeingDismissed,
+              chapterSheet == nil,host.presentedViewController == nil,engine.fullscreenTools === self,
+              engine.nativeToolVisit == visit,let library = engine.nativeToolOwner,let source = engine.source else { return }
+        var saved:DanmakuComposerPolicy.Draft?
+        if case .compose(let composer) = destination,draftVisit == visit {
+            saved = nativeDraft?.restore(for:composer.source)
+        }
+        let screen = NativePlaybackPanel(engine:engine,visit:visit,video:source,destination:destination,
+            active:{ [weak self] in
+                guard let self else { return false }
+                return self.engine.fullscreenTools === self && self.draftVisit == visit
+            },restored:saved,draft:{ [weak self] latest in
+                guard let self,self.draftVisit == visit,self.engine.nativeToolVisit == visit,
+                      !UserDefaults.standard.bool(forKey:"privateMode") else { return }
+                self.nativeDraft = latest
+            })
+        let panel = UIHostingController(rootView:screen.environment(library))
+        panel.modalPresentationStyle = .pageSheet
+        panel.sheetPresentationController?.prefersGrabberVisible = true
+        chapterSheet = panel
+        host.present(panel,animated:true)
     }
     private func presentChapters(_ visit:NativeChapterVisit) {
         guard let host = chapterHost,host.viewIfLoaded?.window != nil,!host.isBeingDismissed,

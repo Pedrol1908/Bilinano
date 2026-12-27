@@ -1068,6 +1068,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuContextMenuPolicyTest.kt": "ffd1c10c47af2e2747a1c856e1f3478243542c74bd7624548350df092e2a1409",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuPoolSheetLayoutPolicyTest.kt": "0882d4b487a3ea06fd8245009eb6038529af5b5b8d77d2c6c2d8369defc84c56",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuReportParityPolicyTest.kt": "025935f22f9ab4ac327ca0c50141c8e5db6441ef5222c1e4f1f5f890b3cef070",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialogLayoutPolicyTest.kt": "2509135296bf2b81189900c0f83d0628e24bdbdcc7e5119da0ae82a8e9655bf6",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuSettingsPanelPolicyTest.kt": "c7213ea2b59cd297d1d0f3e1ccc563d4eb4ccbe32e869c404073310fffcc3ec1",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/EpisodeSheetLayoutPolicyTest.kt": "5e6e70dd4f6b680eb2d57518f773e402d8149560904579b7f398b36398bab14a",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/FullscreenMenuCustomizationTest.kt": "012744ac6f21e6ca91b8fcd6a54805e19fb049935c480a444076bfc308d73c0d",
