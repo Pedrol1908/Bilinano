@@ -13865,5 +13865,29 @@ func checkRelatedFollowing937() {
 }
 checkRelatedFollowing937()
 
+
+
+func checkInlineReturn938() {
+    var state = InlineRotationReturn()
+    state.begin()
+    guard let ticket = state.revision else { check(false,"missing rotation request"); return }
+    state.begin()
+    check(ticket == state.revision && state.consumesBack,"repeat exit does not start a second request")
+    let late = state.collapse(ticket,landscape:true)
+    check(!late && state.phase == .waitingForPortrait,"late landscape ignored during exit")
+    let returned = state.collapse(ticket,landscape:false)
+    check(returned && state.consumesBack,"portrait collapses exactly once")
+    state.finish(ticket)
+    check(!state.consumesBack,"inline returns back navigation")
+    state.begin()
+    guard let current = state.revision else { check(false,"missing new request"); return }
+    let stale = state.collapse(ticket,landscape:false)
+    let forced = state.collapse(current,landscape:true,timeout:true)
+    check(!stale && forced,"ignore stale response, tolerate denied orientation")
+    state.finish(ticket)
+    check(state.phase == .collapsing,"old completion cannot release a newer exit")
+}
+checkInlineReturn938()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

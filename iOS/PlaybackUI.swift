@@ -2541,6 +2541,44 @@ struct DetailPlayer: View {
     @State private var commentsOpen = false
     @State private var commentsLeft = false
     @State private var landscapeBounds = false
+    @State private var inlineReturn = InlineRotationReturn()
+    private var expansionBinding:Binding<Bool> {
+        Binding(get:{ expanded },set:{ requestExpansion($0) })
+    }
+    private func requestExpansion(_ next:Bool) {
+        if next {
+            guard !expanded else { return }
+            inlineReturn = InlineRotationReturn()
+            expanded = true
+            return
+        }
+        guard expanded,!inlineReturn.consumesBack else { return }
+        // Same-window vertical fullscreen, tablet windows, denied rotations
+        // and players that began in landscape have no portrait to restore.
+        guard custom,!portraitAction,phase == .active,!engine.requestingPicture,!engine.inPictureInPicture,
+              engine.seat.detail == token,library.activeVideo === engine,engine.requestInlinePortrait?() == true
+        else { expanded = false; return }
+        inlineReturn.begin()
+    }
+    private func completeRotation(_ ticket:UUID,timeout:Bool) {
+        guard inlineReturn.revision == ticket else { return }
+        guard expanded,custom,engine.seat.detail == token,library.activeVideo === engine else {
+            inlineReturn = InlineRotationReturn()
+            return
+        }
+        if inlineReturn.collapse(ticket,landscape:landscapeBounds,timeout:timeout) { expanded = false }
+    }
+    private func waitForInline(_ ticket:UUID?) async {
+        guard let ticket else { return }
+        // Geometry normally completes the transition. A refused or cancelled
+        // rotation cannot trap the viewer in fullscreen.
+        do { try await Task.sleep(for:.milliseconds(MiniFullscreenRotationPolicy.timeoutMS)) }
+        catch { return }
+        guard !Task.isCancelled,ticket == inlineReturn.revision else { return }
+        if inlineReturn.phase == .waitingForPortrait { completeRotation(ticket,timeout:true) }
+        await Task.yield()
+        if !Task.isCancelled { inlineReturn.finish(ticket) }
+    }
     @AppStorage("landscapeBackShowsComments") private var commentsOnBack = false
     @AppStorage("phoneExpansion") private var phoneMode = 0
     private var segments:[Chapter] { engine.chapters }
@@ -3148,7 +3186,13 @@ struct DetailPlayer: View {
             }
         }
         .background(Color.canvas)
-        .onGeometryChange(for:Bool.self) { $0.size.width > $0.size.height } action: { landscapeBounds = $0 }
+        .onGeometryChange(for:Bool.self) { $0.size.width > $0.size.height } action: { wide in
+            landscapeBounds = wide
+            if !wide,inlineReturn.phase == .waitingForPortrait,let ticket = inlineReturn.revision {
+                completeRotation(ticket,timeout:false)
+            }
+        }
+        .task(id:inlineReturn.revision) { await waitForInline(inlineReturn.revision) }
         .accessibilityHidden(drawerOpen || commentsOpen || inlineDM != nil)
         .allowsHitTesting(inlineDM == nil)
         .overlay {
@@ -3194,9 +3238,14 @@ struct DetailPlayer: View {
         .persistentSystemOverlays(expanded ? .hidden : .automatic)
         .onChange(of:canFold) { if !canFold { engine.discardInlinePause() } }
         .onChange(of:pauseOnFold) { engine.discardInlinePause() }
-        .onChange(of:custom) { if !custom { expanded = false } }
+        .onChange(of:custom) {
+            if !custom { inlineReturn = InlineRotationReturn(); expanded = false }
+        }
         .onChange(of:phase,initial:true) {
-            if phase != .active { engine.discardInlinePause() }
+            if phase != .active {
+                engine.discardInlinePause()
+                if inlineReturn.consumesBack { inlineReturn = InlineRotationReturn(); expanded = false }
+            }
             if engine.seat.detail == token { engine.dlna.setBackground(phase != .active) }
         }
         .onChange(of:engine.dlna.sessionID) { engine.refreshTelevisionRemote() }
@@ -3415,7 +3464,7 @@ struct DetailPlayer: View {
         case .fullscreen:
             guard custom else { return }
             if !expanded { portraitAction = false }
-            expanded.toggle()
+            requestExpansion(!expanded)
         case .theater:
             guard !expanded else { return }
             // Preserve the current collapse fraction when theater changes height.
@@ -4068,12 +4117,12 @@ struct DetailPlayer: View {
             playerBack()
         case .exit:
             guard expanded else { return }
-            expanded = false
+            requestExpansion(false)
         case .portrait,.enter:
             guard !expanded else { return }
             if hint.action == .portrait,enterPortraitFeed() { break }
             portraitAction = hint.action == .portrait
-            expanded = true
+            requestExpansion(true)
         }
         UISelectionFeedbackGenerator().selectionChanged()
     }
@@ -4103,7 +4152,7 @@ struct DetailPlayer: View {
             }
             if custom && !engine.inPictureInPicture && !engine.controlsLocked && engine.storyPrompt == nil {
                 if engine.error == nil {
-                    PlayerSurface(engine:engine,item:entry,expanded:$expanded,portraitAction:$portraitAction,drawerOpen:$drawerOpen,
+                    PlayerSurface(engine:engine,item:entry,expanded:expansionBinding,portraitAction:$portraitAction,drawerOpen:$drawerOpen,
                         close:playerBack,backLabel:backTarget.title,
                         mini:engine.supportsMini ? { requestWindow() } : nil,preferPicture:preferPicture,
                         captions:{ showingCaptions = true },
@@ -4234,13 +4283,14 @@ struct DetailPlayer: View {
         return page
     }
     private var backTarget:DetailBackPolicy {
-        DetailBackPolicy.target(expanded:expanded,landscape:landscapeBounds && !portraitAction,
+        if inlineReturn.consumesBack { return .exitFull }
+        return DetailBackPolicy.target(expanded:expanded,landscape:landscapeBounds && !portraitAction,
             stable:engine.inFullScreen && !returningVideo && !leavingDetail && !engine.requestingPicture,
             enabled:commentsOnBack,canComment:landscapePage != nil && !drawerOpen,
             showing:commentsOpen,theater:theater)
     }
     private func playerBack() {
-        guard !leavingDetail,phase == .active else { return }
+        guard !leavingDetail,phase == .active,!inlineReturn.consumesBack else { return }
         if selectingEpisode { selectingEpisode = false; return }
         switch backTarget {
         case .comments:openLandscapeComments()
@@ -4248,7 +4298,7 @@ struct DetailPlayer: View {
             guard engine.seat.detail == token,library.activeVideo === engine,!library.privacy.locked else { return }
             engine.retainLandscapeOnBack()
             leaveVideo()
-        case .exitFull:expanded = false
+        case .exitFull:requestExpansion(false)
         case .exitTheater:theater = false
         case .back:leaveVideo()
         }

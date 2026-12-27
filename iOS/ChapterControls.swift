@@ -1636,7 +1636,11 @@ struct NativePlayer: UIViewControllerRepresentable {
         private let hotTap = PlayerHotTap()
         private weak var expandedScene:UIWindowScene?
         private var restoreMask:UIInterfaceOrientationMask?
+        private var rotationID = UUID()
+        private var expansionID = UUID()
         private func orient(_ controller:AVPlayerViewController,direction:Int,portrait:Bool) {
+            let ticket = UUID()
+            rotationID = ticket
             // The mini overlay has already requested this rotation. A denied
             // or timed-out request must not trigger another wait on entry.
             if let handoff = engine.miniResumeRotation,
@@ -1656,11 +1660,21 @@ struct NativePlayer: UIViewControllerRepresentable {
             restoreMask = previous.isPortrait ? .portrait : (previous == .landscapeLeft ? .landscapeLeft : .landscapeRight)
             scene.requestGeometryUpdate(.iOS(interfaceOrientations:wantPortrait ? .portrait : .landscape)) { [weak self] _ in
                 // iOS can deny rotation. Keep the existing expanded view fully operable.
-                self?.restoreMask = nil
-                self?.expandedScene = nil
+                guard let self,self.rotationID == ticket,self.expandedScene === scene else { return }
+                self.restoreMask = nil
+                self.expandedScene = nil
             }
         }
+        private func beginInlinePortrait() -> Bool {
+            guard expanded,requested,let controller,engine.ownsDisplay(controller),
+                  let scene = expandedScene,controller.viewIfLoaded?.window?.windowScene === scene,
+                  scene.activationState == .foregroundActive,scene.traitCollection.userInterfaceIdiom == .phone,
+                  restoreMask == .portrait else { return false }
+            restoreOrientation()
+            return true
+        }
         private func restoreOrientation() {
+            rotationID = UUID()
             defer { restoreMask = nil; expandedScene = nil }
             if engine.consumeLandscapeBack(controller) { return }
             if let scene = expandedScene,let mask = restoreMask {
@@ -1671,13 +1685,16 @@ struct NativePlayer: UIViewControllerRepresentable {
             guard enabled != requested else { return }
             if enabled { stopInlineHold() }
             requested = enabled
+            let ticket = UUID()
+            expansionID = ticket
             viewport?.transition(to:enabled)
             Task { @MainActor [weak self] in
-                guard let self, let controller = self.controller, self.requested == enabled,
+                guard let self,self.expansionID == ticket,let controller = self.controller,self.requested == enabled,
                       self.expanded != enabled,self.engine.ownsDisplay(controller) else { return }
                 self.expanded = enabled
                 if enabled,let viewport = self.viewport {
                     self.engine.customScreen = viewport.view
+                    self.engine.requestInlinePortrait = { [weak self] in self?.beginInlinePortrait() ?? false }
                     self.engine.inFullScreen = true
                     self.attachChoices(viewport)
                     self.orient(controller,direction:direction,portrait:portrait)
@@ -1850,6 +1867,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             let current = engine.ownsDisplay(controller)
             if current {
                 engine.customScreen = nil
+                engine.requestInlinePortrait = nil
                 engine.fullscreenTools = nil
             }
             tools?.unmount()
@@ -1879,6 +1897,8 @@ struct NativePlayer: UIViewControllerRepresentable {
                 engine.showFeedback(nil)
             }
             requested = false
+            expansionID = UUID()
+            rotationID = UUID()
             tap.view?.removeGestureRecognizer(tap)
             leaveFullScreen()
             for item in inputGestures { item.view?.removeGestureRecognizer(item) }

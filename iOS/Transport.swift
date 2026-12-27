@@ -125,6 +125,7 @@ private final class StereoTap {
     var controlsPulse = 0
     var dragPreview: Double?
     @ObservationIgnored weak var customScreen: UIView?
+    @ObservationIgnored var requestInlinePortrait:(@MainActor () -> Bool)?
     var userMuted: Bool { mutedByUser }
     private func applyUserMute(_ value:Bool) {
         mutedByUser = value

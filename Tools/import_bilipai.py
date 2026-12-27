@@ -403,6 +403,7 @@ ports["SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy
 ports["PlaybackSessionPolicy.swift PlaybackUI.swift Transport.swift"] = "PlaybackPostLoadPlan VideoPlaybackViewModel PluginPollingPolicy"
 ports["EpisodeGuide.swift EpisodePanel.swift PortraitChrome.swift PlayerSurface.swift Transport.swift"] = "OnlineCountPolling VideoOnlineCountVisibilityEffect VideoOnlineCountLabel PlaybackPostLoadPlan VideoPlaybackViewModel"
 ports["RelatedVideoCardPolicy.swift RelatedVideoCard.swift Library.swift PlaybackUI.swift PortraitEngagement.swift UPPreview.swift"] = "VideoPlaybackViewModel ActionRepository RelatedVideoItem PlaybackPostLoadPlan"
+ports["MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift"] = "ContinuousPlayerTransitionPolicy VideoDetailBackPolicy FullscreenPlayerOverlay VideoDetailPlayerTransitionHost"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -410,6 +411,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniFullscreenRotationPolicy.swift PlaybackUI.swift ChapterControls.swift Transport.swift": ["ContinuousPlayerTransitionPolicyTest", "VideoDetailBackPolicyTest", "FullscreenPlayerOverlayPolicyTest"],
     "RelatedVideoCardPolicy.swift RelatedVideoCard.swift Library.swift PlaybackUI.swift PortraitEngagement.swift UPPreview.swift": ["RelatedVideoItemPolicyTest", "VideoInteractionStatusCacheTest", "PlaybackPostLoadPlanPolicyTest"],
     "EpisodeGuide.swift EpisodePanel.swift PortraitChrome.swift PlayerSurface.swift Transport.swift": ["OnlineCountPollingTest", "PlaybackPostLoadPlanPolicyTest"],
     "PlaybackSessionPolicy.swift PlaybackUI.swift Transport.swift": ["PlaybackPostLoadPlanPolicyTest", "PluginPollingPolicyTest"],
