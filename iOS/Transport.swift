@@ -892,7 +892,7 @@ private final class StereoTap {
         return streams?.vipQualities.contains(code) == true ? label + " · 大会员" : label
     }
     private func updateTiers(_ original:Streams,quality:Int,item:Media,scope:HistoryScope,
-                             revision:Int,preference:TrackPreference) {
+                             revision:Int,preference:TrackPreference,voice:String? = nil) {
         let token = iteration
         tierWork?.cancel()
         loadingQualityTiers = original.response
@@ -903,7 +903,11 @@ private final class StereoTap {
                 }
             }
             guard let richer = try? await original.enriched(at:quality,fetch:{ tier in
-                try await Service.shared.supplement(for:item,quality:tier,revision:revision,preference:preference)
+                if let voice {
+                    return try await Service.shared.voiceTracks(for:item,quality:tier,language:voice,scope:scope,
+                                                                 revision:revision,preference:preference)
+                }
+                return try await Service.shared.supplement(for:item,quality:tier,revision:revision,preference:preference)
             }) else { return }
             guard !Task.isCancelled,await Service.shared.playbackRevision == revision,let self,
                   self.iteration == token,self.source?.key == item.key,self.library?.historyScope == scope,
@@ -7078,11 +7082,52 @@ private final class StereoTap {
         let video:Streams.Track
         let sound:Streams.Sound
         let picture,audio:[URL]
-        let request:Int
+        let request,previousRequest:Int
         let listening:Bool
         let keptPicture:Bool
     }
     @ObservationIgnored private var voiceReturn:VoiceReturn?
+
+    private struct VoicePlan {
+        let mode:AdaptiveVideoPolicy.Mode
+        let track:Streams.Track
+        let request:Int
+        let choice:Streams.AudioChoice
+        let routes:AdaptiveVideoPolicy.VoiceRoutes
+    }
+    // Never use the permissive final retry from routeOrder while the
+    // existing pair can still play. A changed output or account cancels
+    // the whole request through the issuing menu's identity.
+    private func voicePlan(_ streams:Streams,previous:Set<URL>,skipped:MissingMediaFiles,
+                           item:String,scope:HistoryScope) throws -> VoicePlan? {
+        let mode = effectiveVideoMode,saving = automaticSaving
+        let target = AdaptiveVideoPolicy.VoiceDirectory.target(mode:mode,current:quality,saving:saving)
+        guard let track = mode.replacing(streams,current:target,saving:saving,codecs:codecs),
+              !saving || mode.locked != nil || track.id <= 32 else {
+            throw Failure("所选配音不支持当前画质，已保留原音轨")
+        }
+        let request = AdaptiveVideoPolicy.VoiceDirectory.audioRequest(audioRequest,session:routeAudio,
+            enabled:UserDefaults.standard.bool(forKey:PlayerRouteAudioPolicy.key),streams:streams)
+        let choice = streams.selection(request,rate:rate)
+        guard let next = choice.sound else { throw Failure("当前音质或倍速没有可用配音，已保留原音轨") }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        func eligible(_ urls:[URL],audio:Bool) -> [URL] {
+            let preferred = audio ? chosenMirrors?.audio : chosenMirrors?.video
+            let ordered = routeOrder(urls,preferred:preferred,audio:audio)
+            let remaining = missingMedia.remaining(ordered,audio:audio)
+            return skipped.remaining(remaining,audio:audio).filter {
+                !cdnHealth.cooling($0,item:item,session:scope.session,now:uptime)
+            }
+        }
+        let decision = AdaptiveVideoPolicy.VoiceRoutes.resolve(video:eligible(track.urls,audio:false),
+            audio:eligible(next.track.urls,audio:true),previous:previous,now:Date.now.timeIntervalSince1970)
+        switch decision {
+        case .expired:return nil
+        case .unchanged:throw Failure("平台返回了原来的音轨，未切换配音")
+        case .unavailable:throw Failure("所选配音暂无可用线路，已保留原音轨")
+        case .prepare(let routes):return .init(mode:mode,track:track,request:request,choice:choice,routes:routes)
+        }
+    }
 
     func changeLanguage(_ value:String,menu:AdaptiveVideoPolicy.VoiceMenu) {
         guard voiceMenu == menu,allowPartTrackChange() else { return }
@@ -7096,7 +7141,7 @@ private final class StereoTap {
               !player.isExternalPlaybackActive,reportedDenial == nil,error == nil,
               let library,library.account?.id == owner,!library.privacy.locked,!library.showLogin,
               let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
-        let qn = effectiveVideoMode.request(current:quality,saving:automaticSaving)
+        let qn = AdaptiveVideoPolicy.VoiceDirectory.target(mode:effectiveVideoMode,current:quality,saving:automaticSaving)
         let listening = audioOnly
         selectionChanged()
         cancelTierRequest()
@@ -7134,59 +7179,102 @@ private final class StereoTap {
             do {
                 let revision = await Service.shared.playbackRevision
                 guard let self,current(self) else { return }
-                let updated = try await Service.shared.replacementStreams(for:item,quality:qn,language:value,
-                    preference:.saved(),discovering:false,scope:scope,revision:revision)
+                let codecs = VideoCodec.available.subtracting(self.codecs.failed)
+                let preference = TrackPreference.saved()
+                let vivid = qn == 129 && self.hasHDPlaybackAccess
+                let load:@Sendable () async throws -> AdaptiveVideoPolicy.VoiceDirectory = {
+                    try await Service.shared.voiceDirectory(for:item,target:qn,language:value,scope:scope,
+                        revision:revision,preference:preference,allowed:codecs,vivid:vivid)
+                }
+                var directory = try await load()
                 guard current(self) else { return }
-                guard updated.isDash,updated.language == value else { throw AdaptiveVideoPolicy.MissingVoice() }
+                let oldURLs = Set(previous.sounds.flatMap { $0.track.urls })
                 let began = ProcessInfo.processInfo.systemUptime
                 var anchor:AdaptiveVideoPolicy.VoicePreparation?
                 var preparedURL:URL?
+                var skipped = MissingMediaFiles()
+                var renewal = SourceRecovery()
                 while current(self) {
                     let now = ProcessInfo.processInfo.systemUptime
                     guard AdaptiveVideoPolicy.VoicePreparation.withinBudget(start:began,now:now) else {
                         throw Failure("配音准备超时，已保留原音轨")
                     }
                     if self.canStartTrackChange {
+                        var expired = false
+                        if let pending = standby,pending.failed,let url = preparedURL {
+                            let report = await Self.mediaStatus(pending.diagnosticItem)
+                            guard current(self),await Service.shared.playbackRevision == revision,current(self) else { return }
+                            let error = pending.preparationError
+                            guard SourceRecovery.classify(status:report.code,error:error) == .network,
+                                  !Self.decoderFailed(error) else {
+                                throw Failure("新配音无法解码或加载，已保留原音轨")
+                            }
+                            expired = SourceRecovery.expired(status:report.code,video:nil,audio:url,
+                                nowMS:Int64(Date.now.timeIntervalSince1970*1000))
+                            if !expired {
+                                guard report.code != 403 else { throw Failure("新配音请求被拒绝，已保留原音轨") }
+                                skipped.stalled(url,audio:true)
+                            }
+                            standby?.stop()
+                            standby = nil
+                            preparedURL = nil
+                            if !expired { continue }
+                        }
+                        let updated = directory.streams
+                        guard !expired,let plan = try self.voicePlan(updated,previous:oldURLs,skipped:skipped,
+                                                                   item:item.key,scope:scope) else {
+                            // An expired 403 and an expired preflight share one
+                            // refresh. Do not poison the old or reissued CDN.
+                            standby?.stop()
+                            standby = nil
+                            preparedURL = nil
+                            let left = 8 - (ProcessInfo.processInfo.systemUptime - began)
+                            guard left > 0,renewal.renewExpired() else {
+                                throw Failure("新配音地址已过期，已保留原音轨")
+                            }
+                            let limit = max(1,Int(min(8,left)*1000))
+                            directory = try await withThrowingTaskGroup(of:AdaptiveVideoPolicy.VoiceDirectory.self) { group in
+                                group.addTask { try await load() }
+                                group.addTask {
+                                    try await Task.sleep(for:.milliseconds(limit))
+                                    throw Failure("重新获取配音地址超时，已保留原音轨")
+                                }
+                                defer { group.cancelAll() }
+                                guard let refreshed = try await group.next() else { throw CancellationError() }
+                                return refreshed
+                            }
+                            continue
+                        }
+                        guard let url = plan.routes.audio.first else { throw AdaptiveVideoPolicy.MissingVoice() }
                         self.samplePosition()
                         let position = listening ? self.clock : self.audioTarget(self.clock)
-                        let selection = updated.selection(self.audioRequest,rate:self.rate)
-                        guard let next = selection.sound,let url = self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio,audio:true).first,
-                              PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970) else {
-                            throw Failure("当前音质或倍速没有可用配音，已保留原音轨")
-                        }
-                        guard !previous.sounds.contains(where:{ $0.track.urls.contains(url) }) else {
-                            throw Failure("平台返回了原来的音轨，未切换配音")
-                        }
                         if preparedURL != url || anchor?.stale(at:now,position:position,speed:self.rate,
                                 seek:self.seekRevision,offset:self.syncOffset) != false {
                             standby?.stop()
-                            let candidate = self.asset(url)
-                            candidate.audioTimePitchAlgorithm = .spectral
-                            standby = VideoQualityStandby(candidate)
+                            let sound = self.asset(url)
+                            sound.audioTimePitchAlgorithm = .spectral
+                            standby = VideoQualityStandby(sound)
                             preparedURL = url
                             anchor = .init(start:now,position:position,speed:self.rate,seek:self.seekRevision,offset:self.syncOffset)
                         }
-                        guard let pending = standby,!pending.failed else {
-                            throw Failure("新配音无法解码或加载，已保留原音轨")
-                        }
-                        if pending.prepared(near:position,rate:self.rate) {
+                        if let pending = standby,pending.prepared(near:position,rate:self.rate),pending.hasAudioTrack {
                             guard await Service.shared.playbackRevision == revision,current(self) else { return }
-                            // The actor hop may have overlapped a user seek or a rate change.
                             self.samplePosition()
                             let target = listening ? self.clock : self.audioTarget(self.clock)
                             let instant = ProcessInfo.processInfo.systemUptime
+                            // Re-evaluate the route, speed and permissions after
+                            // the actor hop, before detaching the prepared sound.
                             if self.canStartTrackChange,AdaptiveVideoPolicy.VoicePreparation.withinBudget(start:began,now:instant),
                                anchor?.stale(at:instant,position:target,speed:self.rate,seek:self.seekRevision,offset:self.syncOffset) == false,
-                               updated.selection(self.audioRequest,rate:self.rate).sound == next,
-                               self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio,audio:true).first == url,
-                               PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970),
-                               pending.prepared(near:target,rate:self.rate),let prepared = pending.take() {
-                                let mode = self.effectiveVideoMode
-                                guard let track = mode.replacing(updated,current:self.quality,saving:self.automaticSaving,codecs:self.codecs) else {
-                                    throw Failure("所选配音不支持当前画质，已保留原音轨")
+                               let confirmed = try self.voicePlan(updated,previous:oldURLs,skipped:skipped,item:item.key,scope:scope),
+                               confirmed.choice.sound == plan.choice.sound,confirmed.routes.audio.first == url,
+                               pending.prepared(near:target,rate:self.rate),pending.hasAudioTrack,let prepared = pending.take() {
+                                self.commitLanguage(updated,previous:self.streams ?? previous,plan:confirmed,prepared:prepared,
+                                                    scope:scope,item:item.key,renewal:renewal)
+                                if let tier = directory.backgroundTier,self.streams?.response == updated.response {
+                                    self.updateTiers(updated,quality:tier,item:item,scope:scope,revision:revision,
+                                                     preference:preference,voice:value)
                                 }
-                                self.commitLanguage(updated,previous:previous,track:track,mode:mode,choice:selection,
-                                                    prepared:prepared,scope:scope,item:item.key)
                                 return
                             }
                         }
@@ -7200,18 +7288,22 @@ private final class StereoTap {
         }
     }
 
-    private func commitLanguage(_ updated:Streams,previous:Streams,track:Streams.Track,mode:AdaptiveVideoPolicy.Mode,
-                                choice:Streams.AudioChoice,prepared:AVPlayerItem,scope:HistoryScope,item:String) {
-        guard let next = choice.sound,let main = player.currentItem,!expireSleepTimer(),
+    private func commitLanguage(_ updated:Streams,previous:Streams,plan:VoicePlan,
+                                prepared:AVPlayerItem,scope:HistoryScope,item:String,renewal:SourceRecovery) {
+        let track = plan.track
+        guard let next = plan.choice.sound,let main = player.currentItem,!expireSleepTimer(),
+              let video = plan.routes.video.first,let url = plan.routes.audio.first,
+              (prepared.asset as? AVURLAsset)?.url == url,
               !sleepDeadlinePassed,player.status != .failed,main.status != .failed,
               sound.status != .failed,sound.currentItem?.status != .failed else { return }
         let resume = trackChangePlayIntent
         let oldTrack = currentVideo,oldSound = currentAudio,oldLanguages = languages
+        let oldRequest = audioRequest
         let oldVideo = videoHosts,oldAudio = audioHosts
         let picture = AdaptiveVideoPolicy.retainedPicture(previous:oldTrack,selected:track,
             installed:(main.asset as? AVURLAsset)?.url,active:oldVideo,
-            eligible:routeOrder(track.urls,preferred:chosenMirrors?.video),now:Date.now.timeIntervalSince1970)
-        let keep = previous.isDash && !audioOnly && hasSeparateAudio && picture != nil && prepared.asset is AVURLAsset &&
+            eligible:plan.routes.video,now:Date.now.timeIntervalSince1970)
+        let keep = previous.isDash && !audioOnly && hasSeparateAudio && picture != nil &&
             main.status == .readyToPlay && player.status == .readyToPlay && main.error == nil && player.error == nil
         languageTicket = nil
         requestedLanguage = nil
@@ -7219,22 +7311,27 @@ private final class StereoTap {
         cancelPreheat()
         tierWork?.cancel()
         initialQualityCheck = nil
-        recovery = SourceRecovery()
+        recovery = renewal
         streams = updated
         if !updated.languages.isEmpty { languages = updated.languages }
-        setVideoMode(mode)
-        if keep,let picture,let url = (prepared.asset as? AVURLAsset)?.url {
-            quality = track.id
-            currentVideo = track
+        setVideoMode(plan.mode)
+        quality = track.id
+        currentVideo = track
+        videoHosts = plan.routes.video
+        backupVariants = codecs.alternatives(updated,after:track)
+        currentAudio = next
+        audioRequest = plan.request
+        routeAudio.handled()
+        audioRecovery = AudioRecovery()
+        audioHosts = plan.routes.audio
+        audioHint = audioMessage(plan.choice)
+        if keep,let picture {
             videoHosts = picture
-            backupVariants = codecs.alternatives(updated,after:track)
-            currentAudio = next
-            audioRecovery = AudioRecovery()
-            audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio,audio:true)
-            audioHint = audioMessage(choice)
             replaceAudio(url,main:main,prepared:prepared)
         } else {
-            install(track:track,streams:updated,jump:clock,autoplay:resume,selection:choice,
+            // Do not pick the first manifest URL again. It may be expired,
+            // cooling or already rejected during this language change.
+            install(video:video,audio:url,jump:clock,autoplay:resume,
                     prepared:audioOnly ? prepared : nil,preparedAudio:audioOnly ? nil : prepared)
         }
         // Bind the one-shot return to the newly installed pair, not the menu
@@ -7243,7 +7340,7 @@ private final class StereoTap {
            (!updated.castRestricted || previous.castRestricted),(!updated.clipRestricted || previous.clipRestricted) {
             voiceReturn = .init(menu:menu,scope:scope,item:item,previous:previous,languages:oldLanguages,
                 video:oldTrack,sound:oldSound,picture:oldVideo,audio:oldAudio,request:audioRequest,
-                listening:audioOnly,keptPicture:keep)
+                previousRequest:oldRequest,listening:audioOnly,keptPicture:keep)
         }
     }
 
@@ -7258,7 +7355,7 @@ private final class StereoTap {
               !interruption.active,displacedIntent == nil,!storySwitching,storyPrompt == nil,
               !dlna.active,!dlna.busy,!player.isExternalPlaybackActive,!requestingPicture,!inPictureInPicture,
               !prior.keptPicture || (!video && soundFailed),
-              prior.previous.selection(audioRequest,rate:rate).sound == prior.sound,
+              prior.previous.selection(prior.previousRequest,rate:rate).sound == prior.sound,
               qualitySwitch.pending == nil,audioSwitch.pending == nil else { return false }
         let now = Date.now.timeIntervalSince1970
         let audio = missingMedia.alternatives(prior.audio).filter {
@@ -7274,6 +7371,7 @@ private final class StereoTap {
         let resume = !expireSleepTimer() && requestedPlay
         streams = prior.previous
         languages = prior.languages
+        audioRequest = prior.previousRequest
         quality = prior.video.id
         currentVideo = prior.video
         currentAudio = prior.sound

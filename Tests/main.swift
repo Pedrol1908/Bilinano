@@ -21753,5 +21753,79 @@ private func checkPartRoutesC6() {
 }
 checkPartRoutesC6()
 
+// PlaybackQualityDiscovery, AudioStreamSelectionPolicy, PlayUrlCachePolicy.
+private func checkVoiceDirectory701() {
+    typealias Directory = AdaptiveVideoPolicy.VoiceDirectory
+    typealias Routes = AdaptiveVideoPolicy.VoiceRoutes
+    guard let item = Media(Wire(["bvid":"BV1234567890","cid":41])),
+          let v = URL(string:"https://v.bilivideo.com/80.m4s?deadline=2000"),
+          let a = URL(string:"https://a.bilivideo.com/en.m4s?deadline=2000"),
+          let b = URL(string:"https://b.bilivideo.com/en.m4s?deadline=3000"),
+          let old = URL(string:"https://a.bilivideo.com/origin.m4s?deadline=3000"),
+          let gone = URL(string:"https://a.bilivideo.com/end.m4s?deadline=1000"),
+          let bad = URL(string:"https://a.bilivideo.com/end.m4s?deadline=bad"),
+          let peer = URL(string:"https://mcdn.bilivideo.com/a.m4s?deadline=1") else {
+        check(false,"701 配音换轨样本创建失败"); return
+    }
+    let start = Directory.fields(for:item,quality:Streams.initialQuality(80),language:"en-US")
+    let supplement = Directory.fields(for:item,quality:80,language:"en-US")
+    check(start?["qn"] == "129" && supplement?["qn"] == "80" && start?["cid"] == "41" &&
+          start?["cur_language"] == "en-US" && supplement?["cur_language"] == "en-US",
+          "701 发现与补查始终请求同一分 P 和配音")
+    check(Directory.fields(for:item,quality:32,language:"")?["cur_language"] == nil &&
+          Directory.fields(for:item,quality:80,language:"en&cid=9") == nil,
+          "701 恢复原声时移除语言字段，拒绝无效配音编号")
+    check(Directory.matches(Wire(["video_info":["cid":41,"cur_language":"en"]]),item:item,language:"en") &&
+          !Directory.matches(Wire(["video_info":["cid":42]]),item:item,language:"en") &&
+          !Directory.matches(Wire(["bvid":"BV9999999999"]),item:item,language:"en") &&
+          !Directory.matches(Wire(["cur_language":"zh"]),item:item,language:"en"),
+          "701 拒绝错误视频、分 P 或配音的补查结果")
+    check(Directory.target(mode:.manual(112),current:80,saving:true) == 112 &&
+          Directory.target(mode:.preset,current:80,saving:true) == 32 &&
+          Directory.target(mode:.automatic(cap:64,explicit:true),current:80,saving:false) == 64,
+          "701 手动档位、自动上限和省流约束分别生效")
+    func resolve(_ video:[URL],_ audio:[URL],now:Double = 1000) -> Routes.Decision {
+        Routes.resolve(video:video,audio:audio,previous:[old],now:now)
+    }
+    check(resolve([gone,v],[gone,b,a]) == .prepare(.init(video:[v],audio:[b,a])),
+          "701 音视频首地址过期后按用户顺序选择仍有效的备用线路")
+    check(resolve([v],[gone]) == .expired && resolve([gone],[b]) == .expired &&
+          resolve([v],[b],now:2000) == .expired,"701 任一必需轨失去全部有效地址时触发过期处理")
+    check(resolve([v],[bad]) == .unavailable && resolve([v],[peer]) == .unavailable &&
+          resolve([],[gone]) == .unavailable && resolve([v],[a],now:.nan) == .unavailable,
+          "701 空轨、非法期限、无效时钟和不受信任线路不可触发重取")
+    check(resolve([v],[old]) == .unchanged && resolve([v],[a,old]) == .unchanged,
+          "701 新配音的备用列表不能混入原声")
+    var renewal = SourceRecovery()
+    check(renewal.renewExpired() && !renewal.renewExpired() &&
+          renewal.next(.network,quality:80,choices:[80],audioOnly:false) == .stop,
+          "701 换配音准备与安装后的重复过期不能各重取一次")
+    let video:[String:Any] = ["id":112,"baseUrl":v.absoluteString,"codecs":"avc1"]
+    let ordinary:[String:Any] = ["id":30280,"baseUrl":a.absoluteString,"codecs":"mp4a"]
+    let premium:[String:Any] = ["id":30251,"baseUrl":b.absoluteString,"codecs":"flac"]
+    let first:[String:Any] = ["video":[video],"audio":[ordinary],"flac":["audio":premium]]
+    let other:[String:Any] = ["video":[["id":80,"baseUrl":v.absoluteString,"codecs":"avc1"] as [String:Any]],
+                               "audio":[["id":30216,"baseUrl":old.absoluteString] as [String:Any]]]
+    guard let initial = try? Streams(Wire(["dash":first,"cur_language":"en","support_formats":[["quality":80]]] as [String:Any])),
+          let extra = try? Streams(Wire(["dash":other,"cur_language":"en"] as [String:Any])) else {
+        check(false,"701 配音清晰度目录样本创建失败"); return
+    }
+    let merged = initial.addingVideos(extra)
+    check(initial.supplement(target:80) == .beforeStart(80) && initial.supplement(target:112) == .background(80) &&
+          merged.choices.map(\.id) == [112,80] && merged.sounds == initial.sounds && merged.language == "en",
+          "701 补查仅合并画质，保留首个响应的配音和音质")
+    var session = PlayerRouteAudioPolicy.Session()
+    session.moved(to:.init(.bluetooth),now:0)
+    session.start(Pai.autoAudio)
+    let requested = Directory.audioRequest(Pai.autoAudio,session:session,enabled:true,streams:merged)
+    check(requested == 30251 && merged.selection(requested,rate:1).sound?.id == 30251 &&
+          merged.selection(requested,rate:2).sound?.id == 30280,
+          "701 新语种新增无损时重新选择耳机音质，超倍速回到普通音轨")
+    session.chose(30280,at:.init(.bluetooth))
+    check(Directory.audioRequest(30280,session:session,enabled:true,streams:merged) == 30280,
+          "701 换配音不覆盖当前输出设备上的手动音质")
+}
+checkVoiceDirectory701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

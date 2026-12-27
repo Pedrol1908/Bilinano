@@ -153,6 +153,65 @@ struct AdaptiveVideoPolicy:Sendable {
         }
     }
 
+    // VideoRepository.getInitialPlayback and PlaybackQualityDiscovery. A
+    // language is part of the request identity, including supplementary tiers
+    // and the single refresh allowed when the media deadline passes.
+    struct VoiceDirectory:Sendable {
+        let streams:Streams
+        let backgroundTier:Int?
+
+        static func target(mode:Mode,current:Int,saving:Bool) -> Int {
+            let target = mode.request(current:current,saving:saving)
+            return saving && mode.locked == nil ? min(32,target) : target
+        }
+        static func fields(for media:Media,quality:Int,language:String) -> [String:String]? {
+            guard media.episode == 0,media.episodeRestriction == nil,media.cid > 0,
+                  media.bv.hasPrefix("BV"),quality > 0,language.isEmpty || Translation.valid(language) else { return nil }
+            var result = ["bvid":media.bv,"cid":String(media.cid),"qn":String(quality),
+                          "fnver":"0","fnval":"4048","fourk":"1","voice_balance":"1"]
+            if !language.isEmpty { result["cur_language"] = language }
+            return result
+        }
+        static func matches(_ data:Wire,item:Media,language:String) -> Bool {
+            for payload in [data,data["video_info"]] where payload.exists {
+                if payload["cid"].exists,payload["cid"].int != item.cid { return false }
+                if payload["bvid"].exists,payload["bvid"].text != item.bv { return false }
+                if payload["cur_language"].exists,payload["cur_language"].text.trimmed != language { return false }
+            }
+            return true
+        }
+        // The previous language might have had no Hi-Res track. Reapply
+        // the actual output policy unless the viewer pinned this device.
+        static func audioRequest(_ current:Int,session:PlayerRouteAudioPolicy.Session,
+                                 enabled:Bool,streams:Streams) -> Int {
+            guard session.manual != session.route,let base = session.preferred else { return current }
+            return session.route.choose(base,enabled:enabled,available:Set(streams.sounds.map(\.id)),
+                                        ordinary:streams.ordinary != nil)
+        }
+    }
+
+    // Keep the selected order from routeOrder. Only URLs returned for the
+    // new representation can become the installed primary or its backups.
+    struct VoiceRoutes:Equatable,Sendable {
+        let video,audio:[URL]
+        enum Decision:Equatable { case prepare(VoiceRoutes),expired,unavailable,unchanged }
+        static func resolve(video:[URL],audio:[URL],previous:Set<URL>,now:TimeInterval) -> Decision {
+            guard now.isFinite,now > 0 else { return .unavailable }
+            let picture = video.filter { PlaybackCDN.allowed($0,now:now) }
+            let sound = audio.filter { PlaybackCDN.allowed($0,now:now) }
+            guard previous.isDisjoint(with:sound) else { return .unchanged }
+            if !picture.isEmpty && !sound.isEmpty { return .prepare(.init(video:picture,audio:sound)) }
+            // Only a valid, positive deadline can make a URL allowed at
+            // time zero but ineligible now. A malformed URL or a missing
+            // track must not cause another request.
+            guard !picture.isEmpty || video.contains(where:{ PlaybackCDN.allowed($0,now:0) }),
+                  !sound.isEmpty || audio.contains(where:{ PlaybackCDN.allowed($0,now:0) }) else {
+                return .unavailable
+            }
+            return .expired
+        }
+    }
+
     struct VoicePreparation:Sendable {
         let start:TimeInterval
         let position:Double

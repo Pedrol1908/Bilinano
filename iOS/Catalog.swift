@@ -474,6 +474,67 @@ enum MediaRoute {
 }
 
 extension Service {
+    // VideoRepository.getInitialPlayback includes the same audioLang on
+    // every WBI read. Language changes never fall through to legacy HTML5
+    // playback, which could silently install the original sound.
+    func voiceTracks(for item:Media,quality:Int,language:String,scope:HistoryScope,
+                     revision:Int,preference:TrackPreference,allCodecs:Bool = false) async throws -> Streams {
+        guard revision == playbackRevision else { throw CancellationError() }
+        guard let fields = AdaptiveVideoPolicy.VoiceDirectory.fields(for:item,quality:quality,language:language)
+        else { throw AdaptiveVideoPolicy.MissingVoice() }
+        let data = try await scopedRequest(.getPlayUrl,fields,scope:scope,signed:true)
+        guard revision == playbackRevision else { throw CancellationError() }
+        try Streams.requireAccess(data)
+        guard AdaptiveVideoPolicy.VoiceDirectory.matches(data,item:item,language:language) else {
+            throw AdaptiveVideoPolicy.MissingVoice()
+        }
+        let result = try Streams(data,preference:preference,
+                                 available:allCodecs ? Set(VideoCodec.allCases) : VideoCodec.available,
+                                 requestedLanguage:language)
+        guard result.isDash,result.language == language else { throw AdaptiveVideoPolicy.MissingVoice() }
+        return result
+    }
+
+    func voiceDirectory(for item:Media,target:Int,language:String,scope:HistoryScope,
+                        revision:Int,preference:TrackPreference,allowed:Set<VideoCodec>,
+                        vivid:Bool) async throws -> AdaptiveVideoPolicy.VoiceDirectory {
+        let initial:Streams
+        if target == 129,vivid {
+            // Only an existing, authorized Vivid selection uses the HD
+            // endpoint. The discovery value 129 alone is not an opt-in.
+            initial = try await fetchVideoTier(item,quality:129,language:language,scope:scope,
+                                               revision:revision,preference:preference)
+        } else {
+            initial = try await voiceTracks(for:item,quality:Streams.initialQuality(target),language:language,
+                                             scope:scope,revision:revision,preference:preference,allCodecs:true)
+        }
+        guard !initial.sounds.isEmpty else { throw AdaptiveVideoPolicy.MissingVoice() }
+        let supplement:@Sendable (Int) async throws -> Streams = { tier in
+            try await self.voiceTracks(for:item,quality:tier,language:language,scope:scope,
+                                       revision:revision,preference:preference)
+        }
+        let resolved:Streams?
+        var background:Int?
+        if initial.compatible(with:allowed) == nil {
+            resolved = try await initial.resolvingCodec(allowed,fetch:supplement)
+        } else {
+            switch initial.supplement(target:target) {
+            case .beforeStart(let tier):
+                let merged = try await initial.enriched(at:tier,fetch:supplement)
+                resolved = merged.compatible(with:allowed)
+            case .background(let tier):
+                background = tier
+                resolved = initial.compatible(with:allowed)
+            case .none:
+                resolved = initial.compatible(with:allowed)
+            }
+        }
+        try Task.checkCancellation()
+        guard revision == playbackRevision else { throw CancellationError() }
+        guard let resolved else { throw Failure("所选配音没有设备可用的视频编码，已保留原音轨") }
+        return .init(streams:resolved,backgroundTier:background)
+    }
+
     // The supplement is one signed request. Never try a legacy source or
     // reuse another account's response when the server refuses a tier.
     func supplement(for media:Media,quality:Int,revision:Int,preference:TrackPreference) async throws -> Streams {

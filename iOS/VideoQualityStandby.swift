@@ -28,6 +28,10 @@ import AVFoundation
     // Inspect only the standby item's own error log. The visible player
     // still belongs to the old part, even when the two use the same CDN.
     var diagnosticItem:AVPlayerItem { item }
+    var hasAudioTrack:Bool {
+        !failed && item.status == .readyToPlay &&
+            item.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .audio }
+    }
     var preparationError:NSError? {
         let engine = player.error as NSError?
         if SourceRecovery.classify(status:0,error:engine) == .denied { return engine }

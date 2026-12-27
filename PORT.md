@@ -477,6 +477,8 @@
 
 - 对照 701 switchPage、recoverPlaybackSource、PlaybackCdnFallbackPolicyTest。目标分 P 各自记录视频和音频失败的文件，优先在所选编码和音轨内换用上游提供的有效备用地址，保留另一轨已准备好的位置。过期地址最多重取一次，账号限制不重试。沿用同一网络探测器到安装前，重新按音频输出、校准、倍速和省流偏好选择。撤销回退权限不再等同于已出画或已开始记录观看。
 
+- 对照 changeAudioLanguage、getInitialPlayback 和 PlaybackQualityDiscovery。新配音从目标语言的清单补查档位，在旧音轨仍可用时静音准备新音轨，兼顾手动选择、设备音质和倍速。使用同一份候选线路准备和安装，遇到明确过期时只重取一次。失败恢复时使用原请求音质。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
