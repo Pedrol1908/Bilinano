@@ -3029,6 +3029,7 @@ private final class StereoTap {
     @ObservationIgnored private var televisionPublication = PlayerTelevisionRemotePolicy()
     @ObservationIgnored private var remotePlaying = false
     @ObservationIgnored private var iteration = UUID()
+    private(set) var postLoad = PlaybackPostLoad()
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
     var live: Bool { source?.kind == .live }
     private(set) var liveQualities:[LiveQuality] = []
@@ -3060,7 +3061,12 @@ private final class StereoTap {
             self.preparedInfo = nil
             return preparedInfo.response
         }
+        let start = postLoad
+        try await start.wait(.playerInfo)
+        try validate()
+        guard start == postLoad else { throw CancellationError() }
         let data = try await Service.shared.scopedRequest(.getPlayerInfo,["bvid":media.bv,"cid":String(media.cid)],scope:scope,signed:true)
+        guard start == postLoad else { throw CancellationError() }
         try validate()
         return data
     }
@@ -3429,6 +3435,7 @@ private final class StereoTap {
             enabled:defaults.object(forKey:"cloudResume") as? Bool != false,jump:jump,watchLater:watchLater)
         let fields = ["bvid":item.bv,"cid":String(item.cid)]
         async let history:Wire? = loadRemote ? (try? Service.shared.historyCall(.progress,fields,scope:scope)) : nil
+        postLoad = PlaybackPostLoad()
         stage = "playurl"
         var result:Streams
         if let preparedNext,preparedNext.part == item.key,item.interactive != true {
@@ -4960,6 +4967,7 @@ private final class StereoTap {
                     self.duration = Double(streams.duration)
                     target.duration = streams.duration
                     self.source = target
+                    self.postLoad = PlaybackPostLoad()
                     self.loadSponsorSegments(target)
                     self.loadPlayerExtensions(target)
                     self.recovery = SourceRecovery()
@@ -5471,7 +5479,9 @@ private final class StereoTap {
         let revision = BpxLocalTrackStore.revision
         let token = iteration,session = subtitles.identity,request = extensionRequest
         let length = duration.isFinite && duration > 0 && duration < Double(Int32.max) ? Int(duration) : max(0,item.duration)
+        let plan = postLoad
         extensionJob = Task { @MainActor [weak self,weak library] in
+            do { try await plan.wait(.extensions) } catch { return }
             func current() -> Bool {
                 guard let self,let library,!Task.isCancelled,self.iteration == token,
                       self.extensionRequest == request,self.subtitles.identity == session,
@@ -5825,6 +5835,7 @@ private final class StereoTap {
         let bulletID = sponsorConfig.localDetectDanmakuEnabled != false ? permittedBulletSource : nil
         guard comments || bulletID != nil else { return }
         let token = iteration,config = sponsorConfig,length = duration
+        let plan = postLoad
         sponsorSocialJob = Task { @MainActor [weak self,weak library] in
             func current() -> Bool {
                 guard let self,let library,!Task.isCancelled,!library.privacy.locked,
@@ -5834,7 +5845,7 @@ private final class StereoTap {
                       scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return false }
                 return true
             }
-            do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
+            do { try await plan.wait(.extensions) } catch { return }
             guard current() else { return }
             let params = ["oid":String(item.aid),"type":"1","pn":"1","ps":"20","sort":"1"]
             let data:Wire?
@@ -5876,6 +5887,7 @@ private final class StereoTap {
         sponsorCaptionJob?.cancel()
         sponsorCaptionTrack = track
         sponsorInference.captionHits = []
+        let plan = postLoad
         sponsorCaptionJob = Task { @MainActor [weak self,weak library] in
             func current() -> Bool {
                 guard let self,let library,!Task.isCancelled,!library.privacy.locked,
@@ -5888,7 +5900,7 @@ private final class StereoTap {
             }
             // Let an already selected subtitle track load first. Never switch
             // the displayed language, consume an import, or apply a user offset.
-            do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
+            do { try await plan.wait(.extensions) } catch { return }
             while current(),self?.subtitles.busy == true {
                 do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
             }
@@ -5913,6 +5925,7 @@ private final class StereoTap {
               item.kind == .video,item.episode == 0,!audioOnly else { return }
         requestedSponsorAI = true
         let token = iteration,config = sponsorConfig
+        let plan = postLoad
         sponsorAI = Task { @MainActor [weak self,weak library] in
             func current() -> Bool {
                 guard let self,let library,!Task.isCancelled,!library.privacy.locked,
@@ -5923,7 +5936,7 @@ private final class StereoTap {
                       !self.offline,!self.live,!self.audioOnly else { return false }
                 return true
             }
-            do { try await Task.sleep(for:.milliseconds(900)) } catch { return }
+            do { try await plan.wait(.extensions) } catch { return }
             guard current() else { return }
             let fields = ["bvid":item.bv,"cid":String(item.cid),"up_mid":String(item.mid)]
             guard let data = try? await Service.shared.scopedRequest(.getAiConclusion,fields,scope:scope,signed:true),
@@ -5964,7 +5977,12 @@ private final class StereoTap {
         if fetch || !readRemote { remoteSegments = [] }
         let token = iteration
         let cached = offline ? localCopy : nil
+        let plan = postLoad
         sponsorWork = Task { [weak self] in
+            if fetch && reloadRemote {
+                do { try await plan.wait(.extensions) } catch { return }
+                guard self?.postLoad == plan,self?.draftTarget == context,self?.sponsorConfig == config else { return }
+            }
             if fetch {
                 var bases = [config.activeServer]
                 if config.activeServer == SponsorBlock.defaultBase { bases.append(SponsorBlock.backupBase) }
@@ -6311,6 +6329,9 @@ private final class StereoTap {
         let now = ProcessInfo.processInfo.systemUptime
         guard running || heartbeat.sessionStart != nil else { return }
         heartbeat.sample(clock,playing:running,now:now)
+        // Account for actual viewing immediately. Only defer the first
+        // periodic network send, never the final pause or exit report.
+        guard flush || postLoad.remaining(.heartbeat,now:now) == 0 else { return }
         guard running || flush,let start = heartbeat.sessionStart,
               duration >= 1,duration < Double(Int.max),clock.isFinite,clock >= 0,clock < Double(Int.max),
               heartbeat.due(position:Int(clock),now:now,flush:flush),
@@ -6508,6 +6529,7 @@ private final class StereoTap {
         pictureFailure = nil
         controlsLocked = false
         iteration = UUID()
+        postLoad = PlaybackPostLoad()
         postDisabledFor = nil
         bulletRestriction = nil
         clearJumpSuggestion()

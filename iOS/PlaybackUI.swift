@@ -3608,8 +3608,11 @@ struct DetailPlayer: View {
         .task(id:ownerKey) {
             let key = ownerKey, mid = entry.mid
             guard !key.isEmpty,key != statsKey else { return }
-            if let card = try? await Service.shared.request(.getUserCard,["mid":String(mid),"photo":"false"]),
-               !Task.isCancelled,key == ownerKey,let appearance = CreatorAppearance.card(card,owner:mid) {
+            let plan = engine.postLoad,scope = library.historyScope
+            do { try await plan.wait(.owner) } catch { return }
+            guard key == ownerKey,scope == library.historyScope,key != statsKey else { return }
+            if let card = try? await Service.shared.scopedRequest(.getUserCard,["mid":String(mid),"photo":"false"],scope:scope),
+               !Task.isCancelled,key == ownerKey,scope == library.historyScope,let appearance = CreatorAppearance.card(card,owner:mid) {
                 ownerCard = appearance
                 statsForOwner = VideoInfoPolicy.cardLabels(card,owner:mid)
                 statsKey = key

@@ -13799,5 +13799,18 @@ func checkSponsorBullet934() {
 }
 checkSponsorBullet934()
 
+
+
+func checkPlaybackPostLoad935() {
+    let plan = PlaybackPostLoad(now:50)
+    check(plan.remaining(.tags,now:50) == 0 && plan.remaining(.relation,now:50) == 0,"first group")
+    check(plan.remaining(.playerInfo,now:50) == 0.15 && plan.remaining(.owner,now:50) == 0.45,"metadata before enrichment")
+    check(plan.remaining(.following,now:51) == 0 && plan.remaining(.extensions,now:51) == 0,"no accumulated delay")
+    check(plan.remaining(.heartbeat,now:50) == 0.9 && plan.remaining(.polling,now:50) == 1.2,"heartbeat before polling")
+    check(plan.remaining(.audience,now:50.5) == 1,"only remaining part of online count delay")
+    check(plan != PlaybackPostLoad(now:50),"each playback has a separate identity")
+}
+checkPlaybackPostLoad935()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

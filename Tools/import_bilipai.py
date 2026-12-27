@@ -400,6 +400,7 @@ ports["SponsorInferencePolicy.swift SponsorBlockPolicy.swift OfflineSponsorPolic
 ports["SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "LocalSponsorDetector SponsorBlockPlugin SponsorBlockPlaybackSession SubtitleContentRepository SubtitleCueMemoryCache"
 ports["SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "LocalSponsorDetector SponsorBlockPlugin CommentRepository SponsorBlockPlaybackSession"
 ports["SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Danmaku.swift Transport.swift"] = "LocalSponsorDetector SponsorBlockPlugin DanmakuContextMenu DanmakuContentRepository VideoPlayerDanmakuLoadPolicy"
+ports["PlaybackSessionPolicy.swift PlaybackUI.swift Transport.swift"] = "PlaybackPostLoadPlan VideoPlaybackViewModel PluginPollingPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -407,6 +408,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackSessionPolicy.swift PlaybackUI.swift Transport.swift": ["PlaybackPostLoadPlanPolicyTest", "PluginPollingPolicyTest"],
     "SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Danmaku.swift Transport.swift": ["LocalSponsorDetectorTest", "DanmakuContextMenuPolicyTest", "DanmakuRepositoryPolicyTest"],
     "SponsorSocialPolicy.swift SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],
     "SponsorInferencePolicy.swift SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest"],

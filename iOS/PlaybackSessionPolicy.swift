@@ -71,6 +71,36 @@ enum NextContinuation {
     }
 }
 
+// PlaybackPostLoadPlan measures every delay from the same media activation.
+// A prepared history response or a user-initiated operation need not wait.
+struct PlaybackPostLoad:Equatable,Sendable {
+    enum Work:Sendable {
+        case tags,relation,playerInfo,owner,following,heartbeat,extensions,polling,audience
+        var milliseconds:Int {
+            switch self {
+            case .tags,.relation:return 0
+            case .playerInfo:return 150
+            case .owner,.following:return 450
+            case .heartbeat,.extensions:return 900
+            case .polling:return 1200
+            case .audience:return 1500
+            }
+        }
+    }
+    let id = UUID()
+    let start:TimeInterval
+    init(now:TimeInterval = ProcessInfo.processInfo.systemUptime) { start = now }
+    func remaining(_ work:Work,now:TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+        let elapsed = max(0,now-start)
+        return max(0,Double(work.milliseconds)/1000-elapsed)
+    }
+    func wait(_ work:Work) async throws {
+        let left = remaining(work)
+        if left > 0 { try await Task.sleep(for:.seconds(left)) }
+        try Task.checkCancellation()
+    }
+}
+
 struct PlaybackHeartbeat:Sendable {
     static func permitted(_ settings:UserDefaults) -> Bool {
         settings.bool(forKey:"syncHistory") && !settings.bool(forKey:"privateMode") &&
