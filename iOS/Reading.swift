@@ -122,6 +122,7 @@ struct ArticlePage: View {
                 Discussion(subject:Subject(id:String(id),type:12))
             }.padding().frame(maxWidth:760)
         }.navigationTitle("专栏").navigationBarTitleDisplayMode(.inline)
+            .avoidAudioBar()
             .toolbar { ShareLink(item:link) }
             .sheet(isPresented:$web) { WebPage(url:link).ignoresSafeArea() }
             .problem($message)

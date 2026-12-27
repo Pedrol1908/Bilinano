@@ -3161,5 +3161,15 @@
     "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
     "core-player/src/test/java/com/android/purebilibili/core/player/PlaybackHttpDataSourcePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/player/PlaybackMediaCacheRepairTest.kt"
+  ],
+  "AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingBar.kt",
+    "app/src/main/java/com/android/purebilibili/navigation/AppNavigationBottomChrome.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/BottomBarScrollHidePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/ui/SettingsPageScaffold.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingBarMotionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/ui/BottomBarScrollHidePolicyTest.kt"
   ]
 }

@@ -15188,5 +15188,63 @@ func checkPartialMediaCache973() {
 }
 checkPartialMediaCache973()
 
+
+private func checkIndependentAudioBar973() {
+    typealias Bar = AudioBarPolicy
+    func swipe(_ x:CGFloat,_ y:CGFloat,independent:Bool = true) -> Bar.Swipe {
+        var swipe = Bar.Swipe()
+        swipe.update(CGSize(width:x,height:y),independent:independent)
+        return swipe
+    }
+    check(swipe(8,8).axis == .waiting && swipe(9,9).axis == .horizontal,"slop and horizontal tie break")
+    check(swipe(0,21.99).action == .none && swipe(2,22).action == .collapse &&
+          swipe(-3,-22).action == .collapse,"an independent bar collapses in either vertical direction")
+    check(swipe(0,80,independent:false).action == .none,"inline tab accessory never claims a vertical collapse")
+    check(swipe(64,1).action == .none && swipe(-65,0).action == .skip(1) &&
+          swipe(65,3).action == .skip(-1),"strict horizontal track threshold and signed direction")
+    var horizontal = swipe(11,10)
+    horizontal.update(CGSize(width:63,height:250),independent:true)
+    check(horizontal.action == .none && horizontal.offset(width:36).width <= 9 &&
+          horizontal.offset(width:36).height == 0,"no fallback to vertical after horizontal lock")
+    var vertical = swipe(0,-16)
+    vertical.update(CGSize(width:100,height:23),independent:true)
+    check(vertical.action == .collapse && vertical.offset(width:300).width == 0 &&
+          vertical.offset(width:300).height < 28,"vertical reversal retains the first axis")
+    check(swipe(.infinity,45).action == .none && swipe(1,.nan).action == .none,"bad samples cannot skip or collapse")
+    typealias Dock = AudioBarPolicy.Dock
+    let box = Dock.Box(size:CGSize(width:400,height:800),top:40,bottomInset:20,leading:0,trailing:0,tablet:false)
+    var dock = Dock()
+    dock.collapse()
+    var drag = Dock.Drag()
+    check(drag.point(dock,in:box) == CGPoint(x:364,y:664) && abs(box.maxLift-440) < 0.001,
+          "48-point edge cover respects tab bar, safe bottom, 12-point edge and 16-point inset")
+    drag.update(CGSize(width:-100,height:-1000),origin:dock.lift,in:box)
+    drag.update(CGSize(width:-100,height:-990),origin:dock.lift,in:box)
+    drag.finish(&dock,in:box)
+    check(dock.side == .right && abs(dock.lift-430) < 0.001,"exact quarter width stays on this side and reverses from upper limit")
+    drag = Dock.Drag()
+    drag.update(CGSize(width:-101,height:1000),origin:dock.lift,in:box)
+    drag.finish(&dock,in:box)
+    check(dock.side == .left && dock.lift == 0 && Dock.Drag().point(dock,in:box).x == 36,
+          "left snap commits the same center used for hit testing")
+    drag = Dock.Drag()
+    drag.update(CGSize(width:110,height:-30),origin:dock.lift,in:box)
+    drag.finish(&dock,in:box)
+    check(dock.side == .right && dock.lift == 30,"snap back to right while raising the floating cover")
+    dock.restore()
+    check(dock.side == nil,"tap restores the bar without entering a player")
+    dock.collapse()
+    check(dock.side == .right && dock.lift == 30,"next collapse remembers vertical position")
+    let tablet = Dock.Box(size:CGSize(width:1024,height:750),top:20,bottomInset:20,leading:0,trailing:0,tablet:true)
+    check(tablet.right-tablet.left == 528,"regular tablet uses the centered 600-point content column")
+    let short = Dock.Box(size:CGSize(width:330,height:240),top:24,bottomInset:8,leading:0,trailing:0,tablet:false)
+    check(short.point(.right,lift:800).y >= 64 && short.maxLift <= short.bottom-64,"short window clamps lifted cover inside safe area")
+    check(Bar.clearance(independent:true,nativeBar:false,base:12,existing:30) == 104 &&
+          Bar.clearance(independent:true,nativeBar:true,base:12,existing:30) == 30 &&
+          Bar.clearance(independent:true,nativeBar:false,base:12,existing:140) == 140,
+          "settings reserve the larger bottom inset without counting the native accessory twice")
+}
+checkIndependentAudioBar973()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

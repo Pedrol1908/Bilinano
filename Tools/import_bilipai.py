@@ -439,6 +439,7 @@ ports["DashPolicy.swift PlaybackSessionPolicy.swift Network.swift Transport.swif
 ports["PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift"] = "PlaylistManager PortraitVideoPager PortraitMainPlayerSyncPolicy PortraitPlaybackAdvancePolicy PlaybackCompletionPolicy"
 ports["DashPolicy.swift Transport.swift Account.swift ShortVideo.swift Preferences.swift"] = "PlaybackLoadPreferences NetworkUtils SettingsManager PlaybackSettingsScreen PlaybackSettingsSelectionPolicy"
 ports["CachePolicy.swift CacheTransfer.swift Library.swift Transport.swift"] = "PlaybackHttpDataSourceFactory PlaybackMediaCache VideoPlaybackPolicies VideoPlaybackViewModel VideoPlayerState"
+ports["AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift"] = "AudioNowPlayingBar AppNavigationBottomChrome AudioNowPlayingVisibilityPolicy BottomBarScrollHidePolicy SettingsPageScaffold"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -446,6 +447,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift": ["AudioNowPlayingVisibilityPolicyTest", "AudioNowPlayingBarMotionPolicyTest", "BottomBarScrollHidePolicyTest"],
     "CachePolicy.swift CacheTransfer.swift Library.swift Transport.swift": ["PlaybackHttpDataSourcePolicyTest", "PlaybackMediaCacheRepairTest"],
     "DashPolicy.swift Transport.swift Account.swift ShortVideo.swift Preferences.swift": ["PlaybackDefaultQualityPolicyTest", "PlaybackSettingsSelectionPolicyTest", "PlaybackLoaderTest"],
     "PortraitMainPlayerSyncPolicy.swift PortraitSwitchPolicy.swift ShortVideo.swift PlaybackUI.swift": ["PlaylistManagerShufflePolicyTest", "PortraitVideoPagerPolicyTest", "PortraitMainPlayerSyncPolicyTest", "PortraitPlaybackAdvancePolicyTest", "PlaybackCompletionPolicyTest"],

@@ -1,6 +1,33 @@
 // GPL-3.0 · AudioNowPlayingBar, AppNavigationBottomChrome and AudioNowPlayingSession.
 import SwiftUI
 
+// A route with a fixed composer must not lose its bottom buttons to
+// either the expanded bar or the floating cover. Scope this to the tab
+// hierarchy instead of keeping a mutable flag in a shared player.
+private struct AudioBarConflict:PreferenceKey {
+    static var defaultValue:Bool { false }
+    static func reduce(value:inout Bool,nextValue:()->Bool) { value = value || nextValue() }
+}
+private struct AudioBarObstacle:ViewModifier {
+    @State private var visible = false
+    func body(content:Content) -> some View {
+        content.preference(key:AudioBarConflict.self,value:visible)
+            .onAppear { visible = true }.onDisappear { visible = false }
+    }
+}
+extension View {
+    func avoidAudioBar() -> some View { modifier(AudioBarObstacle()) }
+}
+private struct AudioBarClearance:EnvironmentKey {
+    static let defaultValue:CGFloat = 0
+}
+extension EnvironmentValues {
+    var audioBarClearance:CGFloat {
+        get { self[AudioBarClearance.self] }
+        set { self[AudioBarClearance.self] = newValue }
+    }
+}
+
 struct AudioBarSettings:View {
     @AppStorage(AudioBarPolicy.enabledKey) private var enabled = true
     @AppStorage(AudioBarPolicy.opensAudioKey) private var opensAudio = false
@@ -14,6 +41,8 @@ struct AudioBarSettings:View {
                 Text("听视频").tag(true)
             }
             Toggle("显示播放条关闭按钮",isOn:$closeButton)
+            Text("在展开的播放条上向上或向下滑动可收起。拖动封面球调整高度或换边，轻点还原。收听队列时左右滑动可切换曲目。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -31,6 +60,9 @@ struct AudioBarHost:ViewModifier {
     @AppStorage(AudioBarPolicy.opensAudioKey) private var opensAudio = false
     @AppStorage("privateMode") private var privacy = false
     @State private var destination:Destination?
+    @State private var dock = AudioBarPolicy.Dock()
+    @State private var conflict = false
+    @State private var keyboard = false
 
     private var session:AudioBarPolicy.Session? {
         guard let value = library.audioBarSession,phase == .active,!privacy,
@@ -38,7 +70,7 @@ struct AudioBarHost:ViewModifier {
                 listenerPage:library.tab == 3,window:library.mini != nil || library.pictureOwner != nil,
                 otherPlayer:library.activeVideo != nil || library.resumedVideo != nil || destination != nil,
                 landscape:vertical == .compact,tablet:UIDevice.current.userInterfaceIdiom == .pad,
-                conflict:library.showLogin || library.sleepFinished != nil),
+                conflict:conflict || keyboard || library.showLogin || library.sleepFinished != nil),
               value.bookmark != nil || library.listener.audioBarPoint != nil else { return nil }
         return value
     }
@@ -56,11 +88,33 @@ struct AudioBarHost:ViewModifier {
     }
     func body(content:Content) -> some View {
         let current = session
+        let bar = current != nil && dock.side == nil
+        let bubble = current != nil && dock.side != nil
+        let reserve = AudioBarPolicy.clearance(independent:bubble,nativeBar:bar,base:0,existing:0)
         return content
-            .tabViewBottomAccessory(isEnabled:current != nil) {
-                if let current {
-                    AudioBarRow(session:current,expand:{ expand(current) }).id(current.id)
+            .environment(\.audioBarClearance,reserve)
+            .onPreferenceChange(AudioBarConflict.self) { conflict = $0 }
+            .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in
+                keyboard = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)) { _ in
+                keyboard = false
+            }
+            .tabViewBottomAccessory(isEnabled:bar) {
+                if let current,bar {
+                    AudioBarRow(session:current,expand:{ expand(current) },collapse:{
+                        guard session?.id == current.id,dock.side == nil else { return }
+                        dock.collapse()
+                    }).id(current.id)
                 }
+            }
+            .overlay {
+                if let current,bubble {
+                    AudioEdgeBall(session:current,dock:$dock).id(current.id)
+                }
+            }
+            .onChange(of:library.audioBarSession?.id) {
+                if library.audioBarSession == nil { dock = AudioBarPolicy.Dock() }
             }
             .fullScreenCover(item:$destination) { target in
                 NavigationStack {
@@ -73,7 +127,10 @@ struct AudioBarHost:ViewModifier {
                     }
                 }
             }
-            .onChange(of:library.historyScope) { destination = nil }
+            .onChange(of:library.historyScope) {
+                destination = nil
+                dock = AudioBarPolicy.Dock()
+            }
             .onChange(of:library.privacy.locked) {
                 if library.privacy.locked { library.clearAudioBar(); destination = nil }
             }
@@ -85,10 +142,80 @@ struct AudioBarHost:ViewModifier {
     }
 }
 
+private struct AudioEdgeBall:View {
+    let session:AudioBarPolicy.Session
+    @Binding var dock:AudioBarPolicy.Dock
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.horizontalSizeClass) private var horizontal
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("reduceMotion") private var steady = false
+    @GestureState private var drag = AudioBarPolicy.Dock.Drag()
+    private var active:Bool {
+        phase == .active && dock.side != nil && library.canUseAudioBar(session)
+    }
+    private func gesture(_ box:AudioBarPolicy.Dock.Box) -> some Gesture {
+        DragGesture(minimumDistance:6,coordinateSpace:.global)
+            .updating($drag) { value,state,transaction in
+                transaction.animation = nil
+                state.update(value.translation,origin:dock.lift,in:box)
+            }
+            .onEnded { value in
+                guard active else { return }
+                var end = drag
+                end.update(value.translation,origin:dock.lift,in:box)
+                var next = dock
+                end.finish(&next,in:box)
+                withAnimation(reduce || steady ? nil : .easeOut(duration:0.18)) { dock = next }
+            }
+    }
+    private func move(_ side:AudioBarPolicy.Dock.Side,by amount:CGFloat,in box:AudioBarPolicy.Dock.Box) {
+        guard active else { return }
+        dock.place(side,height:box.clamp(dock.lift)+amount,in:box)
+    }
+    var body:some View {
+        if let point = session.bookmark ?? library.listener.audioBarPoint,let side = dock.side {
+            GeometryReader { proxy in
+                let safe = proxy.safeAreaInsets
+                let box = AudioBarPolicy.Dock.Box(size:proxy.size,top:safe.top,bottomInset:safe.bottom,
+                    leading:safe.leading,trailing:safe.trailing,
+                    tablet:UIDevice.current.userInterfaceIdiom == .pad && horizontal == .regular)
+                let center = drag.point(dock,in:box)
+                // Lay out only a 48-point button at its painted center.
+                // No transparent full-width hit target or stationary blur.
+                Button {
+                    if active { dock.restore() }
+                } label: {
+                    Cover(point.item.cover,symbol:"music.note")
+                        .frame(width:48,height:48).background(Color.secondary.opacity(0.2))
+                        .clipShape(Circle())
+                        .overlay { Circle().strokeBorder(Color.accentColor.opacity(point.playing ? 0.75 : 0.35),lineWidth:1.5) }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain).contentShape(Circle())
+                .shadow(color:.black.opacity(0.23),radius:6,y:2)
+                .highPriorityGesture(gesture(box))
+                .accessibilityLabel("展开听视频条，" + point.item.title)
+                .accessibilityValue(point.playing ? "正在收听" : "已暂停")
+                .accessibilityIdentifier("audio-bar-edge")
+                .accessibilityAction(named:"移到另一侧") { move(side == .right ? .left : .right,by:0,in:box) }
+                .accessibilityAction(named:"上移") { move(side,by:64,in:box) }
+                .accessibilityAction(named:"下移") { move(side,by:-64,in:box) }
+                .position(center)
+                .id(box)
+            }
+        }
+    }
+}
+
 private struct AudioBarRow:View {
     let session:AudioBarPolicy.Session
-    let expand:() -> Void
+    let expand,collapse:() -> Void
     @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("reduceMotion") private var steady = false
+    @GestureState private var swipe = AudioBarPolicy.Swipe()
+    @State private var barWidth:CGFloat = 0
     @Environment(\.scenePhase) private var phase
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @AppStorage(AudioBarPolicy.closeKey) private var closeButton = true
@@ -96,6 +223,25 @@ private struct AudioBarRow:View {
     private var inline:Bool { placement == .inline }
     private func dismiss() {
         if active { library.dismissAudioBar(session) }
+    }
+    private var swipeGesture:some Gesture {
+        DragGesture(minimumDistance:8,coordinateSpace:.global)
+            .updating($swipe) { value,state,transaction in
+                transaction.animation = nil
+                state.update(value.translation,independent:!inline)
+            }
+            .onEnded { value in
+                guard active else { return }
+                var end = swipe
+                end.update(value.translation,independent:!inline)
+                switch end.action {
+                case .collapse: if !inline { collapse() }
+                case .skip(let direction):
+                    guard session.bookmark == nil,library.canStepListen(direction) else { return }
+                    library.next(direction)
+                case .none: break
+                }
+            }
     }
     @ViewBuilder private func skip(_ offset:Int) -> some View {
         Button {
@@ -145,7 +291,13 @@ private struct AudioBarRow:View {
                 }
             }
             .padding(.horizontal,10).buttonStyle(.plain)
+            .onGeometryChange(for:CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+            .contentShape(Rectangle())
+            .offset(reduce || steady ? .zero : swipe.offset(width:barWidth))
+            .animation(reduce || steady ? nil : .easeOut(duration:0.18),value:swipe.axis == .waiting)
+            .highPriorityGesture(swipeGesture)
             .contextMenu {
+                if !inline { Button("收起到屏幕边缘",systemImage:"arrow.down.right",action:collapse) }
                 Button("暂停并关闭播放条",systemImage:"xmark",action:dismiss)
             }
         }

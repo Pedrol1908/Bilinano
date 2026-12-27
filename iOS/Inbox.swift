@@ -169,6 +169,7 @@ struct Chat: View {
             }
         }
         .navigationTitle(chat.name).navigationBarTitleDisplayMode(.inline)
+        .avoidAudioBar()
         .toolbar {
             NavigationLink { SessionSettings(chat:chat) } label: { Label("会话设置",systemImage:"gearshape") }
             if chat.unread > 0 && chat.seq > 0 {

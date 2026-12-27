@@ -1394,6 +1394,7 @@ struct Discussion: View {
     private func thread(_ item: Remark) -> some View {
         ScrollView { Discussion(subject: subject, root: item) }
             .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
+            .avoidAudioBar()
     }
     private func load(_ reset: Bool) async {
         if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }

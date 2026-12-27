@@ -62,6 +62,7 @@ struct SongPage: View {
                 Discussion(subject:Subject(id:String(id),type:14))
             }.padding().frame(maxWidth:680)
         }.navigationTitle("音频详情").navigationBarTitleDisplayMode(.inline)
+            .avoidAudioBar()
             .onDisappear { player.pause() }
             .task(id:id) {
                 guard let raw = try? await Service.shared.request(.getSongLyric,["sid":String(id)]).text else { return }

@@ -120,6 +120,7 @@ struct PostDetail: View {
                 Discussion(subject: current.subject)
             }.frame(maxWidth: 720)
         }.background(Color.canvas).navigationTitle("动态详情").navigationBarTitleDisplayMode(.inline)
+            .avoidAudioBar()
             .task { fresh = try? await Service.shared.dynamic(item.id) }
     }
 }

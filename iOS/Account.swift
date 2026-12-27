@@ -210,6 +210,7 @@ struct SavedList: View {
 }
 
 struct SettingsPage: View {
+    @Environment(\.audioBarClearance) private var audioClearance
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @AppStorage("channels") private var channels = ""
@@ -387,6 +388,7 @@ struct SettingsPage: View {
                     Text("非官方移植，与哔哩哔哩无隶属关系。").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .safeAreaPadding(.bottom,audioClearance)
             .navigationTitle("设置")
             .toolbar { Button("完成") { close() } }
             .destinations()

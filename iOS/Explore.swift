@@ -257,6 +257,7 @@ struct SeasonPage:View {
                 }
             }.padding(12)
         }
+        .avoidAudioBar()
         .task { if catalog == nil { await load() } }
         .refreshable { await load() }
         .onChange(of:playback) { _,value in
