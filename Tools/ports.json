@@ -2944,5 +2944,14 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
+  ],
+  "MiniPlayer.swift MiniPlayerPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicy.kt",
+    "design-tokens/src/main/java/com/android/purebilibili/core/ui/motion/AppMotionEasing.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayLayoutPolicyTest.kt"
   ]
 }

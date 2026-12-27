@@ -420,6 +420,7 @@ ports["SponsorBlockPolicy.swift SponsorInsightPolicy.swift SponsorInsightView.sw
 ports["SponsorBlockPolicy.swift SponsorBlockSettings.swift ChapterControls.swift PlayerSurface.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockCommunityPolicy SponsorBlockModels PlayerOverlayModels SponsorBlockPlaybackSession"
 ports["SponsorBlockPolicy.swift SponsorFeedPolicy.swift SponsorFeedBadge.swift SponsorBlockSettings.swift Transport.swift"] = "SponsorBlockPlugin SponsorBlockServerRouter SponsorBlockRepository SponsorBlockPlaybackSession SponsorFeedBadge"
 ports["SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "SponsorBlockCommunityPolicy SponsorBlockRepository SponsorBlockPlugin SponsorBlockPlaybackSession"
+ports["MiniPlayer.swift MiniPlayerPolicy.swift"] = "MiniPlayerManager MiniPlayerOverlay MiniPlayerOverlayLayoutPolicy MiniPlayerOverlayPositionPolicy AppMotionEasing"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -427,6 +428,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "MiniPlayer.swift MiniPlayerPolicy.swift": ["MiniPlayerOverlayPositionPolicyTest", "MiniPlayerOverlayLayoutPolicyTest"],
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift": ["SponsorBlockPluginPolicyTest", "SponsorBlockPlaybackSessionTest"],
     "SponsorBlockPolicy.swift SponsorFeedPolicy.swift SponsorFeedBadge.swift SponsorBlockSettings.swift Transport.swift": ["SponsorBlockPluginPolicyTest", "SponsorFeedBadgePolicyTest"],
     "SponsorBlockPolicy.swift SponsorBlockSettings.swift ChapterControls.swift PlayerSurface.swift Transport.swift": ["SponsorBlockPluginPolicyTest"],

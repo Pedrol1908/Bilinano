@@ -14224,5 +14224,49 @@ func checkSponsorTracking954() {
 }
 checkSponsorTracking954()
 
+
+
+func checkEdgeMini955() {
+    let screen = CGSize(width:390,height:840)
+    let aspect = 16.0 / 9
+    let box = MiniLayout(screen:screen,aspect:aspect,requested:300)
+    let normal = MiniLayout(screen:screen,aspect:aspect,requested:nil)
+    let point = box.clamp(CGPoint(x:box.maxX,y:240))
+    let y = box.handleOrigin(point)
+    let start = box.collapse(0,side:.left,from:point,handleY:y)
+    check(start.offset == .zero && start.sx == 1 && start.sy == 1 &&
+          start.cardAlpha == 1 && start.gripAlpha == 0,"mini expanded geometry")
+    let mid = box.collapse(0.5,side:.left,from:point,handleY:y)
+    check(abs(mid.cardAlpha - 0.2) < 0.0001 && abs(mid.gripAlpha - 0.15 / 0.65) < 0.0001 &&
+          abs(Double(mid.offset.width) + Double(point.x) / 2) < 0.001,"mini edge crossfade and motion")
+    let end = box.collapse(1,side:.right,from:point,handleY:y)
+    check(end.cardAlpha == 0 && end.gripAlpha == 1 &&
+          abs(box.width * end.sx - box.handleWidth) < 0.001 &&
+          abs(box.height * end.sy - box.handleHeight) < 0.001 &&
+          abs(Double(point.x + end.offset.width) + box.handleWidth - Double(screen.width)) < 0.001 &&
+          abs(Double(point.y + end.offset.height) - y) < 0.001,"mini right edge matches grip")
+    check(box.resetAnchor(point) == CGPoint(x:normal.maxX,y:point.y),"mini reset retains right dock")
+    let portrait = MiniLayout(screen:screen,aspect:9.0 / 16,requested:168)
+    let standard = MiniLayout(screen:screen,aspect:9.0 / 16,requested:nil)
+    check(portrait.resetAnchor(CGPoint(x:portrait.minX,y:portrait.maxY)) ==
+          CGPoint(x:standard.minX,y:standard.maxY),"mini reset reclamps portrait bottom")
+    var pull = MiniHandlePull()
+    pull.update(CGSize(width:-12,height:-1000),side:.left,box:box,origin:y)
+    check(pull.inward == 0 && pull.y == box.minY,"mini handle rejects outward debt")
+    pull.update(CGSize(width:15,height:-995),side:.left,box:box,origin:y)
+    check(!pull.restored && pull.inward == 27 && pull.y == box.minY + 5,"mini handle reverses immediately at limit")
+    pull.update(CGSize(width:16,height:-980),side:.left,box:box,origin:y)
+    check(pull.restored && pull.y == box.minY + 5,"mini handle restores at 28 before lift")
+    pull.update(.zero,side:.left,box:box,origin:y)
+    check(pull.restored && pull.inward == 28 && pull.y == box.minY + 5,"mini handle ignores residual drag")
+    var right = MiniHandlePull()
+    right.update(CGSize(width:-25,height:20),side:.right,box:box,origin:y)
+    right.update(CGSize(width:-6,height:24),side:.right,box:box,origin:y)
+    check(!right.restored && right.inward == 6 && right.y == y + 24,"mini right pull subtracts reversals")
+    right.update(CGSize(width:-28,height:24),side:.right,box:box,origin:y)
+    check(right.restored,"mini right pull threshold")
+}
+checkEdgeMini955()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

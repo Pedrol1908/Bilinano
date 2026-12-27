@@ -367,6 +367,26 @@ private struct MiniContactGesture:UIGestureRecognizerRepresentable {
     }
 }
 
+// Keep MiniOutput mounted while both layers follow the same edge progress.
+// The release spring still operates on the card's unscaled window position.
+private struct MiniEdgeStage:ViewModifier,Animatable {
+    let box:MiniLayout
+    let side:MiniLayout.Side
+    let origin:CGPoint
+    let handleY:Double
+    let grip:Bool
+    var animatableData:Double
+    func body(content:Content) -> some View {
+        let frame = box.collapse(animatableData,side:side,from:origin,handleY:handleY)
+        let alpha = grip ? frame.gripAlpha : frame.cardAlpha
+        return content
+            .scaleEffect(x:grip ? 1 : frame.sx,y:grip ? 1 : frame.sy,anchor:.topLeading)
+            .opacity(alpha)
+            .offset(frame.offset)
+            .allowsHitTesting(alpha > 0.01)
+    }
+}
+
 private struct MiniOverlay:View {
     let session:MiniSession
     let restore:(Bool) -> Void
@@ -379,7 +399,9 @@ private struct MiniOverlay:View {
     @State private var anchor:CGPoint?
     @State private var landing:MiniLayout.Release?
     @State private var tuckedY:Double?
-    @GestureState private var handleDrag = CGSize.zero
+    @GestureState private var pulling = false
+    @State private var handleDrag = MiniHandlePull()
+    @State private var lastSide:MiniLayout.Side = .right
     @State private var preferredWidth:Double?
     @State private var stash:MiniLayout.Side?
     @State private var armed:MiniLayout.Side?
@@ -425,7 +447,9 @@ private struct MiniOverlay:View {
     private func tuck(_ side:MiniLayout.Side,box:MiniLayout,position:CGPoint) {
         landing = nil
         anchor = box.clamp(position)
+        handleDrag = MiniHandlePull()
         tuckedY = box.handleOrigin(position)
+        lastSide = side
         stash = side
     }
     private func menu(_ box:MiniLayout) -> some View {
@@ -441,6 +465,14 @@ private struct MiniOverlay:View {
             if engine.canRequestPicture {
                 Button { action { engine.requestPicture() } } label: { Label("桌面画中画",systemImage:"pip.enter") }
             }
+            Button("恢复默认大小") {
+                action {
+                    guard stash == nil else { return }
+                    landing = nil
+                    anchor = box.resetAnchor(anchor)
+                    preferredWidth = nil
+                }
+            }.accessibilityIdentifier("mini-reset-size")
             Button("收起到屏幕边缘") {
                 action {
                     let point = box.clamp(anchor)
@@ -482,7 +514,7 @@ private struct MiniOverlay:View {
     }
     private func move(_ update:MiniMotion,state:UIGestureRecognizer.State,screen:CGSize,
                       base:MiniLayout,start:CGPoint,nominal:Double) {
-        guard session.current(library),!engine.inPictureInPicture,phase == .active,
+        guard stash == nil,session.current(library),!engine.inPictureInPicture,phase == .active,
               state == .began || state == .changed || state == .ended else {
             motion = MiniMotion()
             armed = nil
@@ -555,37 +587,55 @@ private struct MiniOverlay:View {
         .accessibilityIdentifier("mini-card")
     }
     private func grip(_ side:MiniLayout.Side,_ box:MiniLayout,highlighted:Bool) -> some View {
-        Image(systemName:side == .left ? "chevron.right" : "chevron.left")
-            .font(.title3.bold()).frame(width:box.handleWidth,height:box.handleHeight)
-            .background(highlighted ? Color.accentColor : Color.black.opacity(0.83),in:.rect(cornerRadius:12))
-            .foregroundStyle(.white)
+        let left = side == .left
+        return Image(systemName:left ? "chevron.right" : "chevron.left")
+            .font(.system(size:13,weight:.semibold))
+            .foregroundStyle(highlighted ? Color.accentColor : Color.secondary)
+            .offset(x:left ? 3 : -3)
+            .frame(width:24,height:48)
+            .background(.regularMaterial,in:.rect(cornerRadius:14))
+            .overlay {
+                RoundedRectangle(cornerRadius:14)
+                    .stroke(.primary.opacity(highlighted ? 0.28 : 0.14),lineWidth:0.8)
+            }
+            .shadow(color:.black.opacity(0.22),radius:3)
+            .offset(x:left ? -8 : 8)
+            .frame(width:box.handleWidth,height:box.handleHeight,alignment:left ? .leading : .trailing)
+            .contentShape(Rectangle())
     }
     private func untuck(_ side:MiniLayout.Side,_ box:MiniLayout,y:Double) {
         guard stash == side,phase == .active,!engine.inPictureInPicture,session.current(library) else { return }
         anchor = box.restore(side,handleY:y)
-        tuckedY = nil
+        tuckedY = y
         stash = nil
+        UIImpactFeedbackGenerator(style:.light).impactOccurred()
         reveal()
     }
-    private func handle(_ side:MiniLayout.Side,_ box:MiniLayout,_ width:CGFloat) -> some View {
-        let y = box.clampedHandle(tuckedY ?? box.handleOrigin(box.clamp(anchor)))
+    private func handle(_ side:MiniLayout.Side,_ box:MiniLayout,y:Double) -> some View {
+        func track(_ translation:CGSize) {
+            guard stash == side,phase == .active,!engine.inPictureInPicture,session.current(library) else { return }
+            handleDrag.update(translation,side:side,box:box,origin:y)
+            let moved = box.clampedHandle(handleDrag.y ?? y)
+            if handleDrag.restored { untuck(side,box,y:moved) }
+            else { tuckedY = moved }
+        }
         let drag = DragGesture(minimumDistance:6,coordinateSpace:.global)
-            .updating($handleDrag) { value,state,_ in state = value.translation }
+            .updating($pulling) { _,state,_ in state = true }
+            .onChanged { track($0.translation) }
             .onEnded { value in
-                guard stash == side,phase == .active,!engine.inPictureInPicture,session.current(library) else { return }
-                let moved = box.clampedHandle(y + Double(value.translation.height))
-                if MiniLayout.pullToRestore(side,dx:Double(value.translation.width)) {
-                    untuck(side,box,y:moved)
-                } else { tuckedY = moved }
+                track(value.translation)
+                handleDrag = MiniHandlePull()
             }
         return Button { untuck(side,box,y:y) } label: {
-            grip(side,box,highlighted:MiniLayout.pullToRestore(side,dx:Double(handleDrag.width)))
+            grip(side,box,highlighted:false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("显示小窗").accessibilityIdentifier("mini-show")
         .accessibilityHint("轻点或向屏幕内拖动以展开，上下拖动可调整位置")
         .highPriorityGesture(drag)
-        .offset(x:side == .left ? 0 : width - box.handleWidth,y:box.clampedHandle(y + Double(handleDrag.height)))
+    }
+    private var edgeAnimation:Animation? {
+        reduceMotion || engine.inPictureInPicture ? nil : .timingCurve(0.4,0,0.2,1,duration:0.22)
     }
     var body:some View {
         GeometryReader { geo in
@@ -595,38 +645,68 @@ private struct MiniOverlay:View {
             let start = base.clamp(anchor)
             let position = box.clamp(CGPoint(x:start.x + motion.offset.width,y:start.y + motion.offset.height))
             let limits = (base.minWidth / nominal)...(base.maxWidth / nominal)
+            let side = stash ?? lastSide
+            let gripY = box.clampedHandle(tuckedY ?? box.handleOrigin(position))
+            let progress = stash == nil ? 0.0 : 1.0
             ZStack(alignment:.topLeading) {
                 card(box)
                     .gesture(MiniContactGesture(limits:limits) { value,state in
                         move(value,state:state,screen:geo.size,base:base,start:start,nominal:nominal)
                     })
+                    .modifier(MiniEdgeStage(box:box,side:side,origin:position,handleY:gripY,
+                                            grip:false,animatableData:progress))
+                    .animation(edgeAnimation,value:stash)
                     .offset(x:position.x)
                     .animation(spring(landing?.initial.width ?? 0,at:position),value:position.x)
                     .offset(y:position.y)
                     .animation(spring(landing?.initial.height ?? 0,at:position),value:position.y)
-                    .opacity(stash == nil && !engine.inPictureInPicture ? 1 : 0)
+                    .opacity(engine.inPictureInPicture ? 0 : 1)
                     .allowsHitTesting(stash == nil && !engine.inPictureInPicture)
                     .accessibilityHidden(stash != nil || engine.inPictureInPicture)
-                if let stash,!engine.inPictureInPicture {
-                    handle(stash,box,geo.size.width)
-                } else if moving,!motion.resizing,!engine.inPictureInPicture,
-                          let preview = box.preview(Double(start.x + motion.offset.width)) {
+                handle(side,box,y:gripY)
+                    .modifier(MiniEdgeStage(box:box,side:side,origin:position,handleY:gripY,
+                                            grip:true,animatableData:progress))
+                    .animation(edgeAnimation,value:stash)
+                    .offset(x:position.x,y:position.y)
+                    .opacity(engine.inPictureInPicture ? 0 : 1)
+                    .allowsHitTesting(stash != nil && !engine.inPictureInPicture)
+                    .accessibilityHidden(stash == nil || engine.inPictureInPicture)
+                if stash == nil,moving,!motion.resizing,!engine.inPictureInPicture,
+                   let preview = box.preview(Double(start.x + motion.offset.width)) {
                     grip(preview.side,box,highlighted:armed == preview.side)
-                        .opacity(0.35 + 0.65 * preview.progress)
+                        .overlay(alignment:.leading) {
+                            if armed == preview.side {
+                                Text("松手收起").font(.caption).lineLimit(1).foregroundStyle(.white)
+                                    .padding(.vertical,8).frame(width:88)
+                                    .background(.black.opacity(0.78),in:.rect(cornerRadius:12))
+                                    .offset(x:preview.side == .left ? 48 : -96)
+                            }
+                        }
+                        .opacity(0.3 + 0.7 * preview.progress)
+                        .scaleEffect(0.88 + 0.12 * preview.progress,anchor:preview.side == .left ? .leading : .trailing)
                         .offset(x:preview.side == .left ? 0 : geo.size.width - box.handleWidth,
                                 y:box.handleOrigin(position))
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:stash)
+            .onChange(of:pulling) { if !pulling { handleDrag = MiniHandlePull() } }
         }
         .alert("画中画",isPresented:Binding(get:{ engine.pictureFailure != nil },set:{ if !$0 { engine.pictureFailure = nil } })) {
             Button("好") { engine.pictureFailure = nil }
         } message: { Text(engine.pictureFailure ?? "") }
         .onChange(of:engine.playing) { reveal() }
-        .onChange(of:engine.inPictureInPicture) { motion = MiniMotion(); reveal() }
-        .onChange(of:phase) { if phase != .active { motion = MiniMotion() } }
+        .onChange(of:engine.inPictureInPicture) {
+            motion = MiniMotion()
+            handleDrag = MiniHandlePull()
+            reveal()
+        }
+        .onChange(of:phase) {
+            if phase != .active {
+                motion = MiniMotion()
+                handleDrag = MiniHandlePull()
+            }
+        }
         .onChange(of:moving) { if !moving { armed = nil } }
         .onChange(of:armed) {
             if armed != nil { UIImpactFeedbackGenerator(style:.light).impactOccurred() }

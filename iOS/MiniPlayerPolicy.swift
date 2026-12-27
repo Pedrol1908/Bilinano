@@ -264,8 +264,30 @@ struct MiniMotion:Equatable {
     }
 }
 
+// StashedMiniPlayerView consumes incremental drag deltas. Pushing farther
+// against the edge never incurs a debt on the next inward pull.
+struct MiniHandlePull {
+    private var previous = CGSize.zero
+    private(set) var inward = 0.0
+    private(set) var restored = false
+    private(set) var y:Double?
+
+    mutating func update(_ translation:CGSize,side:MiniLayout.Side,box:MiniLayout,origin:Double) {
+        guard !restored,translation.width.isFinite,translation.height.isFinite else { return }
+        let dx = Double(translation.width - previous.width)
+        let dy = Double(translation.height - previous.height)
+        previous = translation
+        let direction = side == .left ? 1.0 : -1.0
+        inward = max(0,inward + direction * dx)
+        restored = MiniLayout.pullToRestore(side,dx:direction * inward)
+        if !restored { y = box.clampedHandle((y ?? origin) + dy) }
+    }
+}
+
 struct MiniLayout {
     enum Side { case left, right }
+    private let viewport:CGSize
+    private let mediaAspect:Double
     let width,height,minWidth,maxWidth,defaultWidth:Double
     let minX,maxX,minY,maxY,radius,handleWidth,handleHeight,maxHandleY:Double
 
@@ -279,6 +301,8 @@ struct MiniLayout {
         return (h * ratio,h)
     }
     init(screen:CGSize,aspect:Double,requested:Double?) {
+        viewport = screen
+        mediaAspect = aspect
         let w = screen.width.isFinite ? max(1,Double(screen.width)) : 1
         let h = screen.height.isFinite ? max(1,Double(screen.height)) : 1
         let defaults:(Double,Double,Double,Double,Double,Double,Double,Double)
@@ -329,6 +353,27 @@ struct MiniLayout {
     }
     func restore(_ side:Side,handleY:Double) -> CGPoint {
         clamp(CGPoint(x:side == .left ? minX : maxX,y:clampedHandle(handleY) - (height-handleHeight) / 2))
+    }
+    // Default width is a request. Recompute the effective width and height
+    // in the current safe area, including short or portrait presentations.
+    func resetAnchor(_ position:CGPoint?) -> CGPoint {
+        let normal = MiniLayout(screen:viewport,aspect:mediaAspect,requested:nil)
+        let point = clamp(position)
+        return normal.clamp(CGPoint(x:point.x == maxX ? normal.maxX : point.x,y:point.y))
+    }
+
+    struct Collapse {
+        let offset:CGSize
+        let sx,sy,cardAlpha,gripAlpha:Double
+    }
+    func collapse(_ progress:Double,side:Side,from point:CGPoint,handleY:Double) -> Collapse {
+        let p = progress.isFinite ? min(1,max(0,progress)) : 0
+        let edgeX = side == .left ? 0 : max(0,Double(viewport.width) - handleWidth)
+        let dx = (edgeX - Double(point.x)) * p
+        let dy = (clampedHandle(handleY) - Double(point.y)) * p
+        return Collapse(offset:CGSize(width:dx,height:dy),
+            sx:1 + (handleWidth / width - 1) * p,sy:1 + (handleHeight / height - 1) * p,
+            cardAlpha:max(0,1 - 1.6 * p),gripAlpha:min(1,max(0,(p - 0.35) / 0.65)))
     }
     static func pullToRestore(_ side:Side,dx:Double) -> Bool {
         dx.isFinite && (side == .left ? dx : -dx) >= 28
