@@ -5629,30 +5629,77 @@ private final class StereoTap {
         else { return false }
         return true
     }
+    @ObservationIgnored private var controllerRevision:String?
+    @ObservationIgnored private var localControllers = [BpxLocalTrack]()
     private func sampleControls(finished:Bool = false) {
         let prefs = UserDefaults.standard
-        guard let study = BpxControl.Study(prefs),canDispatchControls,let item = source else { return }
+        if prefs.bool(forKey:"privateMode") {
+            if controllerRevision != nil || controlJob != nil {
+                controllerRevision = nil
+                localControllers = []
+                clearControlEvents()
+            }
+            return
+        }
+        let revision = BpxLocalTrackStore.revision
+        if controllerRevision != revision {
+            clearControlEvents()
+            localControllers = BpxLocalTrackStore.controllers
+            controllerRevision = revision
+        }
+        let study = BpxControl.Study(prefs)
+        guard study != nil || !localControllers.isEmpty,canDispatchControls,let item = source else { return }
         let running = !finished && player.timeControlStatus == .playing && player.rate > 0
         if !finished && player.timeControlStatus == .waitingToPlayAtSpecifiedRate { return }
         let now = ProcessInfo.processInfo.systemUptime
         let events = controlEvents.sample(playing:running,finished:finished,rate:rate,now:now)
-        guard let event = events.first(where:{ study.handles($0,position:clock,rate:rate) }) else { return }
+        guard !events.isEmpty else { return }
+        let handlers = localControllers.filter { script in
+            events.contains { script.subscription?.accepts($0) == true }
+        }
+        let builtin = events.first { study?.handles($0,position:clock,rate:rate) == true }
+        guard builtin != nil || !handlers.isEmpty else { return }
         let token = iteration,seek = seekRevision,observed = rate,request = UUID(),route = outputRevision
-        let input:[String:Any] = ["event":event.rawValue,"bvid":item.bv,"aid":item.aid,"cid":item.cid,
-            "durationSec":Int(duration),"positionMs":Int(min(duration,clock)*1000),"rate":rate,"isPlaying":running]
+        let milliseconds = Int(min(duration,clock)*1000),length = Int(duration)
+        let actionScope = historyScope
         controlJob?.cancel()
         controlRequest = request
         controlJob = Task { @MainActor [weak self] in
             defer { if self?.controlRequest == request { self?.controlJob = nil } }
-            guard let result = try? await ScriptRuntime.cookbook("smart-player-control",handler:"onPlayerEvent",
-                                                               input:input,settings:study.options),
-                  let self,!Task.isCancelled,self.controlRequest == request,self.iteration == token,
-                  self.seekRevision == seek,self.outputRevision == route,self.rate == observed,
-                  self.source?.key == item.key,self.canDispatchControls,self.player.timeControlStatus == .playing,
-                  study == BpxControl.Study(prefs),study.handles(event,position:self.clock,rate:self.rate),
-                  let action = BpxControl.Action(result,canControl:true,duration:self.duration)
-            else { return }
-            self.applyControl(action,id:BpxControl.Study.id,name:"学习模式")
+            func current() -> Bool {
+                guard let self,!Task.isCancelled,self.controlRequest == request,self.iteration == token,
+                      self.seekRevision == seek,self.outputRevision == route,self.rate == observed,
+                      self.source?.key == item.key,self.historyScope == actionScope,self.canDispatchControls,
+                      BpxLocalTrackStore.revision == revision,
+                      ProcessInfo.processInfo.systemUptime-now < 4 else { return false }
+                if finished { return self.player.rate == 0 && self.clock >= self.duration-0.2 }
+                return running ? self.player.timeControlStatus == .playing : self.player.timeControlStatus == .paused
+            }
+            for event in events {
+                guard current() else { return }
+                let input:[String:Any] = ["event":event.rawValue,"bvid":item.bv,"aid":item.aid,"cid":item.cid,
+                    "durationSec":length,"positionMs":milliseconds,"rate":observed,"isPlaying":running]
+                if event == builtin,let study,study == BpxControl.Study(prefs),
+                   let result = try? await ScriptRuntime.cookbook("smart-player-control",handler:"onPlayerEvent",
+                                                                input:input,settings:study.options),
+                   current(),let self,study == BpxControl.Study(prefs),
+                   study.handles(event,position:self.clock,rate:self.rate),
+                   let action = BpxControl.Action(result,canControl:true,duration:self.duration) {
+                    self.applyControl(action,id:BpxControl.Study.id,name:"学习模式")
+                }
+                for script in handlers {
+                    guard current() else { return }
+                    guard let grants = script.subscription,grants.accepts(event) else { continue }
+                    let remaining = 4 - (ProcessInfo.processInfo.systemUptime-now)
+                    guard let result = try? await ScriptRuntime.offlinePlayerTrack(script,input:input,budget:min(2,remaining)),
+                          current(),let self,let action = BpxControl.Action(result,canControl:grants.canControl,duration:self.duration)
+                    else { continue }
+                    // Completion is owned by the player. An asynchronous reply
+                    // cannot rewind an ended item or cancel automatic advance.
+                    if finished && action.operation != .toast { continue }
+                    self.applyControl(action,id:"local." + script.id,name:script.title)
+                }
+            }
         }
     }
     private func applyControl(_ action:BpxControl.Action,id:String,name:String) {

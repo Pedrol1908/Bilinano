@@ -203,6 +203,10 @@ import WebKit
         try Task.checkCancellation()
         guard revision == BpxLocalTrackStore.revision,!UserDefaults.standard.bool(forKey:"privateMode")
         else { throw CancellationError() }
+        if script.subscription != nil {
+            guard result.valueMap != nil else { throw Failure("播放事件返回格式错误") }
+            return result
+        }
         guard let payload = result.valueMap,
               ["markers","subtitles","danmaku"].allSatisfy({ payload[$0] == nil || payload[$0] is [Any] })
         else { throw Failure("播放器轨道返回格式错误") }

@@ -80,7 +80,7 @@ struct PluginSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 NavigationLink("智能倍速与学习模式") { BpxStudySettings() }
-                NavigationLink("本机播放轨道扩展") { BpxLocalTrackSettings() }
+                NavigationLink("本机播放器扩展") { BpxLocalTrackSettings() }
                 NavigationLink("查看来源和许可") {
                     List(Pai.samples.keys.sorted(),id:\.self) { name in
                         NavigationLink(name) {

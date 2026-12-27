@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
     static func installed() throws -> [Installed] {
         if let cache,cache.revision == revision { return cache.rows }
         guard FileManager.default.fileExists(atPath:LibraryFiles.folder.appendingPathComponent(file).path)
-        else { return [] }
+        else { cache = (revision,[]); return [] }
         guard let records = LibraryFiles.read([Record].self,name:file) else { throw Failure("本机扩展列表无法读取。") }
         var seen = Set<String>()
         let rows = try records.map { record -> Installed in
@@ -36,7 +36,8 @@ import UniformTypeIdentifiers
         guard !UserDefaults.standard.bool(forKey:"privateMode"),let rows = try? installed() else { return [] }
         return rows.filter(\.enabled).map(\.script)
     }
-    static var hasEnabled:Bool { !enabled.isEmpty }
+    static var hasEnabled:Bool { enabled.contains { $0.subscription == nil } }
+    static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
         let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled) }
         try LibraryFiles.write(persisted,name:file)
@@ -63,7 +64,7 @@ import UniformTypeIdentifiers
         let start = ProcessInfo.processInfo.systemUptime
         let token = revision
         var results:[Wire] = []
-        for script in enabled {
+        for script in enabled where script.subscription == nil {
             guard token == revision,!Task.isCancelled,!UserDefaults.standard.bool(forKey:"privateMode")
             else { return [] }
             let remaining = 18 - (ProcessInfo.processInfo.systemUptime - start)
@@ -123,7 +124,16 @@ struct BpxLocalTrackSettings:View {
         } catch { issue = error.localizedDescription }
     }
     private func capabilities(_ script:BpxLocalTrack) -> String {
-        script.metadata ? "可读取视频标题、简介、公开链接、时长、BV 号、AV 号和分 P 编号。" : "不提供视频元数据。"
+        if let sub = script.subscription {
+            let labels:[BpxControl.Event:String] = [.started:"开始",.paused:"暂停",.position:"进度",.rateChanged:"变速",.ended:"结束"]
+            let names = BpxControl.Event.allCases.filter { sub.accepts($0) }.compactMap { labels[$0] }
+            var lines = ["订阅播放事件 " + names.joined(separator:"、") + "。"]
+            if script.metadata { lines.append("可读取视频编号、分 P 编号和时长。") }
+            if sub.position { lines.append("可读取当前进度、倍速与播放状态。") }
+            lines.append(sub.canControl ? "启用后可跳转、改倍速、暂停和显示提示。" : "仅可显示提示，不能控制播放。")
+            return lines.joined(separator:"\n")
+        }
+        return script.metadata ? "可读取视频标题、简介、公开链接、时长、BV 号、AV 号和分 P 编号。不能控制播放。" : "不提供视频元数据。不能控制播放。"
     }
     private func audit(_ script:BpxLocalTrack) -> some View {
         List {
@@ -134,13 +144,13 @@ struct BpxLocalTrackSettings:View {
                 LabeledContent("标识",value:script.id)
                 LabeledContent("版本",value:script.version)
                 LabeledContent("协议",value:"BPX \(script.protocolVersion)")
-                LabeledContent("挂载点",value:"player.track")
+                LabeledContent("挂载点",value:script.slot)
                 LabeledContent("处理函数",value:script.entry)
                 if !script.license.isEmpty { LabeledContent("许可",value:script.license) }
             }
             Section("运行权限") {
                 Text(capabilities(script))
-                Text("仅离线运行。禁止联网、持久存储、读取账号和控制播放。扩展使用清单中的默认设置。")
+                Text("仅离线运行。禁止联网、持久存储和读取账号。扩展使用清单中的默认设置。")
             }
             Section("文件摘要 · SHA-256") {
                 Text(verbatim:script.digest).font(.caption.monospaced()).textSelection(.enabled)
@@ -170,7 +180,7 @@ struct BpxLocalTrackSettings:View {
                     .accessibilityIdentifier("bpx-track-import")
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("仅支持离线播放器轨道。查看清单和安装都不会运行脚本，启用后下次播放时才会运行。")
+                Text("支持单挂载的播放轨道和 BPX 2 播放事件扩展。查看和安装不会运行脚本，启用后可在普通在线视频播放期间运行。")
             }
             ForEach(rows) { row in
                 Section {
@@ -178,6 +188,10 @@ struct BpxLocalTrackSettings:View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(verbatim:row.script.title).font(.headline)
                             Text(verbatim:row.script.id).font(.caption).foregroundStyle(.secondary)
+                            if let sub = row.script.subscription {
+                                Label(sub.canControl ? "播放控制" : "播放事件",systemImage:"play.circle")
+                                    .font(.caption).foregroundStyle(.tint)
+                            }
                         }
                     }
                     Toggle("允许此扩展运行",isOn:toggle(row))
@@ -200,7 +214,7 @@ struct BpxLocalTrackSettings:View {
         }
         .confirmationDialog("允许此脚本在播放时运行？",isPresented:Binding(get:{ enabling != nil },
             set:{ if !$0 { enabling = nil } }),titleVisibility:.visible,presenting:enabling) { script in
-            Button("允许离线运行") { if phase == .active { change(script,true) } }
+            Button(script.subscription?.canControl == true ? "允许控制播放" : "允许离线运行") { if phase == .active { change(script,true) } }
             Button("取消",role:.cancel) {}
         } message: { script in
             Text(verbatim:script.id + "\n" + capabilities(script) + "请仅启用自己信任的源码。")

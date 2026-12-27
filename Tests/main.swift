@@ -14005,5 +14005,33 @@ func checkStudy944() {
 }
 checkStudy944()
 
+
+
+func checkControllerManifest945() {
+    func source(_ permissions:String) -> String {
+        """
+        globalThis.BPX = {
+          manifest: { bpxVersion: 2, id: "local.control.example", name: "示例", author:{ name:"作者" },
+            permissions:\(permissions), mounts:[{slot:"player.control",id:"main",entry:"onPlayerEvent"}] },
+          handlers: { onPlayerEvent(ctx) { return { action:"none" }; } }
+        };
+        """
+    }
+    let granted = source(#"{events:["player.position"],videoContext:["playbackPosition"],playerControl:true}"#)
+    guard let script = try? BpxLocalTrack(granted) else { check(false,"valid event manifest"); return }
+    check(script.subscription?.canControl == true && !script.metadata,"explicit control entitlement")
+    let context = try? script.context(["event":"player.position","positionMs":200,"bvid":"BV1234567890","cookie":"never"])
+    check(context?["positionMs"] as? Int == 200 && context?["bvid"] == nil && context?["cookie"] == nil,"only granted event fields")
+    check((try? script.context(["event":"player.paused"])) == nil,"unsubscribed event")
+    check((try? BpxLocalTrack(source("{}")))?.subscription?.canControl == false,"default read only")
+    for unsupported in [#"{events:["account.changed"]}"#,#"{networkDomains:["example.org"]}"#,"{storage:true}","{playerControl:1}"] {
+        check((try? BpxLocalTrack(source(unsupported))) == nil,"reject nonlocal player permissions")
+    }
+    check((try? BpxLocalTrack(granted.replacingOccurrences(of:"bpxVersion: 2",with:"bpxVersion: 1"))) == nil,"BPX 2 only")
+    let official = Pai.samples["smart-player-control.bpx.js"] ?? ""
+    check((try? BpxLocalTrack(official))?.subscription?.canControl == true,"upstream control sample")
+}
+checkControllerManifest945()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

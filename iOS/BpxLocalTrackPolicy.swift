@@ -134,6 +134,15 @@ struct BpxLocalTrack:Identifiable,Sendable {
     static let maxSource = 192 * 1024
     let source,id,title,author,version,summary,license:String
     let entry,digest:String
+    // Only single-mount, local scripts are admitted. A track mount can
+    // never subscribe to events or issue a player control action.
+    struct Subscription:Sendable {
+        let events:Set<BpxControl.Event>
+        let position,canControl:Bool
+        func accepts(_ event:BpxControl.Event) -> Bool { events.isEmpty || events.contains(event) }
+    }
+    let subscription:Subscription?
+    var slot:String { subscription == nil ? "player.track" : "player.control" }
     let metadata:Bool
     let protocolVersion:Int
     private let defaults:Data
@@ -171,6 +180,35 @@ struct BpxLocalTrack:Identifiable,Sendable {
             }
         }
         return metadata
+    }
+    private static func playerPermissions(_ raw:Any?) throws -> (Bool,Subscription) {
+        let denied = Failure("此播放器事件扩展申请了不支持的权限或事件。仅允许本机运行。")
+        guard let values = (raw ?? [:]) as? [String:Any] else { throw denied }
+        var fields = Set<String>()
+        var events = Set<BpxControl.Event>()
+        var control = false
+        for (key,value) in values {
+            switch key {
+            case "videoContext":
+                guard let names = value as? [String],names.allSatisfy({ ["metadata","playbackPosition"].contains($0) }) else { throw denied }
+                fields = Set(names)
+            case "playerControl":
+                guard let allowed = flag(value) else { throw denied }
+                control = allowed
+            case "events":
+                guard let names = value as? [String] else { throw denied }
+                for name in names {
+                    guard let event = BpxControl.Event(rawValue:name) else { throw denied }
+                    events.insert(event)
+                }
+            case "networkDomains":
+                guard (value as? [String])?.isEmpty == true else { throw denied }
+            case "storage","externalPlayback","clipboardWrite","openExternalLink","draftRead":
+                guard flag(value) == false else { throw denied }
+            default:throw denied
+            }
+        }
+        return (fields.contains("metadata"),Subscription(events:events,position:fields.contains("playbackPosition"),canControl:control))
     }
     private static func settingDefaults(_ raw:Any?) throws -> Data {
         let unsupported = Failure("该脚本的设置项无效，或要求输入密钥和其他非默认值。")
@@ -223,9 +261,25 @@ struct BpxLocalTrack:Identifiable,Sendable {
               version.range(of:#"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"#,options:.regularExpression) != nil
         else { throw Failure("扩展标识、名称、作者或版本无效。") }
         guard let mounts = manifest["mounts"] as? [[String:Any]],mounts.count == 1,
-              let mount = mounts.first,mount["slot"] as? String == "player.track",
-              let entry = (mount["entry"] ?? "loadTracks") as? String,Self.identifier(entry)
-        else { throw Failure("只支持单一 player.track 挂载和有效的处理函数名。") }
+              let mount = mounts.first,let slot = mount["slot"] as? String,
+              slot == "player.track" || (slot == "player.control" && level == 2)
+        else { throw Failure("只支持一个播放轨道挂载或 BPX 2 播放控制挂载。") }
+        let entry:String
+        if slot == "player.control" {
+            guard let handler = mount["entry"] as? String,Self.identifier(handler) else {
+                throw Failure("请在 player.control 中明确指定处理函数。")
+            }
+            entry = handler
+            let grants = try Self.playerPermissions(manifest["permissions"])
+            metadata = grants.0
+            subscription = grants.1
+        } else {
+            guard let handler = (mount["entry"] ?? "loadTracks") as? String,Self.identifier(handler)
+            else { throw Failure("播放轨道的处理函数名无效。") }
+            entry = handler
+            metadata = try Self.permissions(manifest["permissions"])
+            subscription = nil
+        }
         self.source = source
         self.id = id
         self.title = title
@@ -235,11 +289,22 @@ struct BpxLocalTrack:Identifiable,Sendable {
         self.protocolVersion = level
         summary = manifest["description"] as? String ?? ""
         license = manifest["license"] as? String ?? ""
-        metadata = try Self.permissions(manifest["permissions"])
         defaults = try Self.settingDefaults(manifest["settings"])
         digest = SHA256.hash(data:Data(source.utf8)).map { String(format:"%02x",$0) }.joined()
     }
     func context(_ input:[String:Any]) throws -> [String:Any] {
+        if let subscription {
+            guard let name = input["event"] as? String,let event = BpxControl.Event(rawValue:name),
+                  subscription.accepts(event) else { throw Failure("未订阅该播放事件。") }
+            var output:[String:Any] = ["event":name]
+            if metadata {
+                for key in ["bvid","aid","cid","durationSec"] { output[key] = input[key] }
+            }
+            if subscription.position {
+                for key in ["positionMs","rate","isPlaying"] { output[key] = input[key] }
+            }
+            return output
+        }
         guard metadata else { return [:] }
         guard let bv = input["bvid"] as? String,bv.range(of:#"^BV[A-Za-z0-9]{10}\z"#,options:.regularExpression) != nil,
               let cid = Self.integer(input["cid"],default:0),cid > 0 else { throw Failure("当前视频信息不完整。") }
