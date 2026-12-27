@@ -1488,6 +1488,7 @@ struct BulletOverlay: View {
     var officialMask:MaskDrawing? = nil
     var videoFlip = VideoFlip()
     var lightBackground = false
+    var livePresentation:BulletPresentation? = nil
     @AppStorage("dmTextColor") private var configuredColor = DanmakuContrast.original
     @AppStorage("dmDarkBgAdaptiveStroke") private var adaptiveStroke = false
     @AppStorage("dmStrokeWidth") private var strokeWidth = DanmakuContrast.defaultWidth
@@ -1544,15 +1545,17 @@ struct BulletOverlay: View {
         let owner = tap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
             revision:hotVoteRevision,canSend:hotCanSend,counts:animateCounts ? hotCounts : nil) : nil
-        let timeline = paint && time.isFinite && prepared?.revision == key.revision &&
+        let videoTimeline = paint && time.isFinite && prepared?.revision == key.revision &&
             prepared?.options == options ? prepared : nil
+        let timeline = livePresentation ?? videoTimeline
         let clock = playback ?? DanmakuPlaybackTime(media:time)
         let media = specialTime ?? clock.media
         let special = timeline?.advanced.sample(at:media)
         // Read the preferences during body evaluation. A slider change while
         // paused can repaint without downloading or filtering the timeline.
         let face = DanmakuTypeface.level(typeWeight)
-        let contrast = DanmakuContrast(color:configuredColor,adaptive:adaptiveStroke,width:strokeWidth,light:lightBackground)
+        let contrast = DanmakuContrast(color:configuredColor,adaptive:livePresentation == nil && adaptiveStroke,
+                                       width:strokeWidth,light:lightBackground)
         let flow = DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
             fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
             playbackRate:playbackRate)
@@ -1578,7 +1581,7 @@ struct BulletOverlay: View {
             }
         }
         .task(id:key) {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,livePresentation == nil else { return }
             releaseHits()
             guard paint else { releaseTimeline(); return }
             // A tap preference change only needs a new map. On a real window
@@ -1622,7 +1625,7 @@ struct BulletOverlay: View {
         }
         visibleCount += bar.layout.entries.count
         let band = BulletChrome.Band(top:available.top+bar.slot,bottom:available.bottom)
-        let share = region?.fill == true ? 1.0 : max(0.2,min(area,1.0))
+        let share = livePresentation != nil ? LiveBulletSource.area(area) : (region?.fill == true ? 1.0 : max(0.2,min(area,1.0)))
         let lanes = max(1,min(10,Int(band.height * share / (25*fontScale)) - 1))
         var occupied = Array(repeating:DanmakuLane(),count:lanes)
         var fixed = [4: -1.0,5: -1.0]
@@ -3808,9 +3811,9 @@ struct DetailPlayer: View {
         #endif
     }
     private var playbackData:some View {
-        playbackSession.task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)") {
+        playbackSession.task(id:"\(entry.room)-\(phase)-\(realtime)-\(library.account?.id ?? 0)-\(library.historyScope.session)") {
             guard entry.kind == .live,phase == .active else { return }
-            await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime)
+            await chat.run(room:entry.room,owner:library.account?.id ?? 0,enabled:realtime,scope:library.historyScope)
         }
         .task(id: engine.ready ? "\(entry.key)-\(storyRetry)" : "") {
             guard engine.ready, !engine.live, !engine.offline, !entry.bv.isEmpty,entry.cid > 0 else { return }
@@ -4331,6 +4334,9 @@ struct DetailPlayer: View {
             // during a loan so returning creates a fresh output coordinator.
             if portraitPending?.shared != true {
                 NativePlayer(engine:engine,landscape:landscape,custom:custom,expanded:expanded,portraitAction:portraitAction,
+                             liveSource:engine.live && entry.kind == .live && realtime && phase == .active &&
+                                !library.privacy.locked && engine.seat.detail == token
+                                ? LiveBulletSource(chat:chat,scope:library.historyScope,room:entry.room) : nil,
                              bulletHost:BulletHostState(covered:covered,background:phase == .background,
                                                        dragging:returningVideo,removing:leavingDetail),
                              windowSwipe:windowGesture(landscape:landscape,covered:covered),windowMove:windowMove,

@@ -3,7 +3,8 @@ import SwiftUI
 
 // One set of playback preferences for inline, fullscreen and portrait.
 // The send composer's own RGB selection and VIP gradient remain independent.
-private struct BulletContrastControls:View {
+struct BulletContrastControls:View {
+    var live = false
     @AppStorage("dmTextColor") private var color = DanmakuContrast.original
     @AppStorage("dmStrokeWidth") private var width = DanmakuContrast.defaultWidth
     @AppStorage("dmDarkBgAdaptiveStroke") private var adaptive = false
@@ -39,10 +40,15 @@ private struct BulletContrastControls:View {
                 .accessibilityLabel("弹幕描边宽度")
                 .accessibilityIdentifier("danmaku-stroke-width")
         }
-        Toggle("深色背景弹幕优化",isOn:$adaptive)
-            .accessibilityIdentifier("danmaku-adaptive-stroke")
-        Text("为深色文字换用白描边，保留原有字色。描边宽度为零时不生效。普通播放、全屏和竖屏共用字重、字色与描边。")
-            .font(.footnote).foregroundStyle(.secondary)
+        if live {
+            Text("字色和描边宽度与普通视频、竖屏连播共用。只影响画面上的弹幕，不改变聊天列表和发送颜色。")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else {
+            Toggle("深色背景弹幕优化",isOn:$adaptive)
+                .accessibilityIdentifier("danmaku-adaptive-stroke")
+            Text("为深色文字换用白描边，保留原有字色。描边宽度为零时不生效。普通播放、全屏和竖屏共用字重、字色与描边。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 

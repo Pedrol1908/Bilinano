@@ -15846,5 +15846,41 @@ func checkReceiverHandoff98x() {
 }
 checkReceiverHandoff98x()
 
+
+private func checkLiveOverlayPalette() {
+    let all = BulletFilter("",top:false,bottom:false,scroll:false,color:false)
+    let noColors = BulletFilter("",top:false,bottom:false,scroll:false,color:true)
+    let noTop = BulletFilter("",top:true,bottom:false,scroll:false,color:false)
+    func event(_ raw:Int,_ mode:Int,_ extra:String = "") -> LiveLine? {
+        var header:[Any] = [0,mode,25,raw,42]
+        header += Array(repeating:0 as Any,count:10)
+        header.append(["extra":extra])
+        let info:[Any] = [header,"测试",[7,"观众"] as [Any]]
+        return LiveLine(message:Wire(["cmd":"DANMU_MSG:4:0","info":info]))
+    }
+    let modern = event(0xff0000,1,#"{"id_str":"r1","color":1716030,"mode":5}"#)
+    let row = modern?.overlayRow(since:0,owner:7,filter:all)
+    check(row?.color == 1716030 && row?.mode == 5 && row?.isSelf == true && row?.id == "r1",
+          "live extra payload overrides metadata before resolving the text palette")
+    check(modern?.overlayRow(since:0,owner:0,filter:noColors) == nil &&
+          modern?.overlayRow(since:0,owner:0,filter:noTop) == nil,"live filters see source color and source placement")
+    let legacy = event(0x663399,4)
+    check(legacy?.overlayColor == 0x663399 && legacy?.overlayMode == 4 &&
+          event(0,1)?.overlayColor == 0xFFFFFF,"live metadata color, bottom pin and default white")
+    check(legacy?.overlayRow(since:(legacy?.overlayStart ?? 0)+1,owner:0,filter:all) == nil &&
+          LiveLine(Wire(["uid":7,"text":"history"]))?.overlayRow(since:0,owner:0,filter:all) == nil &&
+          LiveLine(notice:"notice").overlayRow(since:0,owner:0,filter:all) == nil,
+          "live room history, inactive events and notices do not replay into the video")
+    let sc = LiveLine(message:Wire(["cmd":"SUPER_CHAT_MESSAGE","data":["message":"card","id":"sc","time":30] as [String:Any]]),now:100)
+    check(sc?.amount != nil && sc?.overlayRow(since:0,owner:0,filter:all) == nil,"paid cards stay outside the standard live text flow")
+    let auto = DanmakuContrast(color:DanmakuContrast.automatic,adaptive:false,width:1,light:true)
+    let fixed = DanmakuContrast(color:DanmakuContrast.opaque(0),adaptive:false,width:0,light:true)
+    let original = DanmakuContrast(color:DanmakuContrast.original,adaptive:false,width:1,light:true)
+    check(auto.ink(0xff0000).fill == 0xFF141414 && auto.ink(0xff0000).stroke == 0xE6FFFFFF &&
+          fixed.ink(0xffffff).fill == 0xFF000000 && fixed.width == 0 &&
+          original.ink(0x111111).stroke == 0xFF000000,"live automatic contrast is distinct from optional per-glyph dark text optimization")
+}
+checkLiveOverlayPalette()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

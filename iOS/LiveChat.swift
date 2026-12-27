@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor @Observable final class LiveChat {
     private(set) var room = 0
+    private(set) var inputRoom = 0
+    private(set) var session:HistoryScope?
     private(set) var resolved = 0
     private(set) var anchor = 0
     private(set) var online = 0
@@ -16,7 +18,9 @@ import SwiftUI
     @ObservationIgnored private var token = UUID()
     @ObservationIgnored private var lastFrame = Date.distantPast
 
-    func run(room input:Int,owner:Int,enabled:Bool) async {
+    func run(room input:Int,owner:Int,enabled:Bool,scope:HistoryScope) async {
+        session = scope
+        inputRoom = input
         let current = UUID()
         token = current
         room = 0; connected = false; lines = []; status = ""; viewers = ""; liveVote = nil
@@ -161,6 +165,7 @@ struct LiveMessages: View {
     let chat:LiveChat
     @Environment(Library.self) private var library
     @AppStorage("realTimeLive") private var refresh = true
+    @AppStorage("liveDanmaku") private var overlayEnabled = true
     @AppStorage("dmWords") private var words = ""
     @AppStorage private var level:Int
     @AppStorage private var members:Bool
@@ -204,6 +209,15 @@ struct LiveMessages: View {
                 Spacer()
                 Button(paused == nil ? "暂停滚动" : "回到最新") { paused = paused == nil ? chat.lines : nil }
             }.font(.caption)
+            DisclosureGroup("画面弹幕") {
+                Toggle("在直播画面显示弹幕",isOn:$overlayEnabled)
+                    .accessibilityIdentifier("live-danmaku-enabled")
+                if !refresh {
+                    Text("开启实时直播弹幕后，新的文字消息才会出现在画面中。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if overlayEnabled { BulletContrastControls(live:true) }
+            }
             DisclosureGroup("弹幕过滤") {
                 Stepper("最低等级 \(level)",value:$level,in:0...60)
                 Toggle("仅正式会员",isOn:$members)

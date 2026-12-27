@@ -155,6 +155,15 @@ struct LiveLine: Identifiable,Sendable {
     var privileged = false
     var imageOnly = false
     var system = false
+    private(set) var overlayStart:Double?
+    private(set) var overlayColor = 0xFFFFFF
+    private(set) var overlayMode = 1
+    func overlayRow(since:Double,owner:Int,filter:BulletFilter) -> Bullet? {
+        guard !system,amount == nil,let start = overlayStart,start >= since,start.isFinite else { return nil }
+        let row = Bullet(start:start,mode:overlayMode,color:overlayColor,text:text,
+                         id:id,isSelf:owner > 0 && uid == owner)
+        return filter.allows(row) ? row : nil
+    }
     var medal = ""
     var amount:Int?
     var expiry:Int?
@@ -184,6 +193,13 @@ struct LiveLine: Identifiable,Sendable {
             privileged = user[2].yes || info[7].int > 0
             medal = modern["medal"]["name"].text.or(info[3][1].text)
             let extra = try? Wire(data:Data(meta[15]["extra"].text.utf8))
+            // Extra payload has priority. Zero is the server's default white,
+            // distinct from an explicitly selected opaque black overlay.
+            let raw = Int(extra?["color"].text ?? "") ?? Int(meta[3].text) ?? 0xFFFFFF
+            overlayColor = raw == 0 ? 0xFFFFFF : raw & 0xFFFFFF
+            let mode = Int(extra?["mode"].text ?? "") ?? Int(meta[1].text) ?? 1
+            overlayMode = (1...6).contains(mode) ? mode : 1
+            overlayStart = ProcessInfo.processInfo.systemUptime + 0.05
             imageOnly = LiveEmotes.only(text,direct:meta[13],inline:extra?["emots"] ?? Wire())
             id = (extra?["id_str"].text ?? "").or(meta[4].text + "-" + String(uid) + "-" + text)
         } else if command == "ROOM_SILENT_ON" || command == "ROOM_SILENT_OFF" {

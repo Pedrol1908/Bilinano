@@ -262,7 +262,7 @@ private struct MaskLoader:View {
 
 // Sample only the decoded video. Text and the player's own controls cannot
 // feed back into the contrast decision. No frame is persisted or uploaded.
-private actor DanmakuLumaReader {
+actor DanmakuLumaReader {
     private lazy var context = CIContext(options:[.cacheIntermediates:false])
     private let rgb = CGColorSpace(name:CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     func measure(_ input:CVReadOnlyPixelBuffer,transform:CGAffineTransform,area:Double,flipped:Bool) -> Double? {

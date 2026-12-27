@@ -878,6 +878,7 @@ private struct PlaybackLayers:View {
     let nativeFeedback:Bool
     let landscape:Bool
     let host:BulletHostState
+    let liveSource:LiveBulletSource?
     let hdr:PlayerHDRHost
     @State private var hasBounds = false
     @Environment(\.accessibilityReduceMotion) private var reduceEntryMotion
@@ -931,6 +932,11 @@ private struct PlaybackLayers:View {
                 } else if engine.busy || engine.checkingMP4 {
                     ProgressView().tint(.white).padding(12).background(.black.opacity(0.7),in:.circle)
                 }
+            }
+            if let liveSource,engine.live,hasBounds,engine.firstFrame,engine.ready,engine.error == nil,
+               !host.covered,!host.background,!host.removing,!engine.inPictureInPicture,!engine.requestingPicture,
+               !engine.audioOnly,!engine.dlna.active,!engine.usingProjection,!engine.player.isExternalPlaybackActive {
+                LiveBulletDisplay(source:liveSource,engine:engine).id(liveSource.scope)
             }
             if danmaku && !engine.portraitClean && !engine.bullets.isEmpty {
                 let work = host.work(visible:hasBounds,firstFrame:engine.firstFrame,
@@ -1255,6 +1261,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let expanded: Bool
     private let portraitAction:Bool
     @AppStorage("danmaku") private var hdrBullets = true
+    private let liveSource:LiveBulletSource?
     private let bulletHost:BulletHostState
     private let askBas:((BasNavigation) -> Void)?
     private let basInput:Bool
@@ -1268,7 +1275,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     private let windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)?
     @AppStorage("phoneExpansion") private var direction = 0
     init(engine:Transport,landscape:Bool,custom:Bool = false,expanded:Bool = false,portraitAction:Bool = false,
-         bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
+         liveSource:LiveBulletSource? = nil,bulletHost:BulletHostState = BulletHostState(),windowSwipe:PlayerWindowSwipe? = nil,
          windowMove:((PlayerWindowSwipe.Hint?,Bool) -> Void)? = nil,inlineSpeed:Bool? = nil,basInput:Bool = false,
          portraitInput:Bool = true,portraitControls:Bool = true,portraitClean:Bool = false,portraitComments:Bool = false,
          portraitManipulating:((Bool) -> Void)? = nil,
@@ -1283,6 +1290,7 @@ struct NativePlayer: UIViewControllerRepresentable {
         self.inlineSpeed = inlineSpeed
         self.windowSwipe = windowSwipe
         self.windowMove = windowMove
+        self.liveSource = liveSource
         self.bulletHost = bulletHost
         self.portraitAction = portraitAction
         self.custom = custom
@@ -1329,7 +1337,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             (container as? PlayerViewport)?.refreshPlacement()
         }
         (container as? PlayerViewport)?.enhancementHost.update(controller,engine:engine)
-        context.coordinator.updateLayers(landscape:landscape,host:bulletHost,
+        context.coordinator.updateLayers(landscape:landscape,host:bulletHost,liveSource:liveSource,
             controls:pager && portraitControls && !portraitClean,comments:pager && portraitComments)
         let chrome = engine.bulletChrome
         let controls = pager ? portraitControls && !portraitClean : custom && (chrome.top > 0 || chrome.bottom > 0)
@@ -1365,9 +1373,11 @@ struct NativePlayer: UIViewControllerRepresentable {
         private var captionComments = false
         private let placement = CaptionPlacementTouch()
         private let captionPan = UIPanGestureRecognizer()
-        func updateLayers(landscape:Bool,host:BulletHostState,controls:Bool,comments:Bool) {
-            guard self.landscape != landscape || bulletHost != host ||
+        private var liveSource:LiveBulletSource?
+        func updateLayers(landscape:Bool,host:BulletHostState,liveSource:LiveBulletSource?,controls:Bool,comments:Bool) {
+            guard self.landscape != landscape || bulletHost != host || self.liveSource != liveSource ||
                   captionControls != controls || captionComments != comments else { return }
+            self.liveSource = liveSource
             captionControls = controls
             captionComments = comments
             self.landscape = landscape
@@ -1384,11 +1394,12 @@ struct NativePlayer: UIViewControllerRepresentable {
             let wide = landscape
             let native = tap.view == nil
             let state = bulletHost
+            let source = liveSource
             let presentation = hdr
             let placement = self.placement,controls = captionControls,comments = captionComments
             return UIHostingConfiguration {
                 PlaybackLayers(engine:playback,placement:placement,captionControls:controls,captionComments:comments,
-                    nativeFeedback:native,landscape:wide,host:state,hdr:presentation)
+                    nativeFeedback:native,landscape:wide,host:state,liveSource:source,hdr:presentation)
             }
                 .margins(.all,0)
         }
