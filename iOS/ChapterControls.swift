@@ -73,14 +73,12 @@ struct ChapterRibbon: View {
     let segments:[Chapter]
     @AppStorage("sakura") private var skin = false
     private var highlight:Color { skin ? .sakura("seekbarAccent") : .accentColor }
-    private func sponsorColor(_ key:String) -> Color {
-        Color(paiHex: SponsorBlock.category(key)?.color ?? "#FF8A65")
-    }
     var body: some View {
         let visit = ChapterSurfaceVisit(engine)
         let total = max(1,engine.surfaceDuration)
         let position = engine.surfaceClock
         let loop = visit.session == nil ? engine.abLoop : AbLoop()
+        let colors = engine.sponsorColors
         let sponsors = SponsorBlockSegments.tracks(engine.sponsorTracks,duration:total,behaviors:engine.sponsorBehaviors)
         GeometryReader { proxy in
             let width = max(1,proxy.size.width)
@@ -106,7 +104,7 @@ struct ChapterRibbon: View {
                     let x = width * sponsor.start/total
                     let length = max(2,width * (sponsor.end-sponsor.start)/total)
                     let rect = CGRect(x:x,y:9,width:length,height:5)
-                    context.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(sponsorColor(sponsor.category)))
+                    context.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(SponsorMarkerPaint.color(sponsor.category,colors)))
                 }
                 LoopTrack(loop,duration:total).paint(&context,width:width,mid:11.5,thickness:5)
                 let cx = min(width-5,max(5,width*position/total))

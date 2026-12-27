@@ -2919,5 +2919,13 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockInsightSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockDailySummaryWorker.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt"
+  ],
+  "SponsorBlockPolicy.swift SponsorBlockSettings.swift ChapterControls.swift PlayerSurface.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockCommunityPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerOverlayModels.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt"
   ]
 }

@@ -128,6 +128,7 @@ private struct PlayerTimeline: View {
 
     var body: some View {
         let fill = Color.accentColor
+        let colors = engine.sponsorColors
         let buffer = engine.surfaceBuffered
         let heat = visible && !remote ? engine.heat : nil
         let adjustable = canAdjust
@@ -171,7 +172,7 @@ private struct PlayerTimeline: View {
                     line(cut - 1,cut + 1,.black.opacity(0.8))
                 }
                 for segment in markers {
-                    let color = Color(paiHex:SponsorBlock.category(segment.category)?.color ?? "#FF8A65")
+                    let color = SponsorMarkerPaint.color(segment.category,colors)
                     let a = x(segment.start)
                     line(a,min(width,max(a + 2,x(segment.end))),color)
                 }

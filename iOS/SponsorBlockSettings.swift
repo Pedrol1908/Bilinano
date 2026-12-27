@@ -1,6 +1,56 @@
 // GPL-3.0 · SponsorBlockConfigStore: server, user id and per-category behavior.
 import SwiftUI
 
+enum SponsorMarkerPaint {
+    static func color(_ category:String,_ colors:[String:String]) -> Color {
+        if let hex = colors[category] { return Color(paiHex:hex) }
+        if category == "sponsor" { return Color(paiHex:"#FF8A65") }
+        return Color(paiHex:"#FDE68A").opacity(0.72)
+    }
+}
+
+private struct SponsorColors:View {
+    @Binding var config:SponsorBlockConfig
+    @Environment(\.self) private var environment
+    private func binding(_ category:SponsorCategoryInfo) -> Binding<Color> {
+        Binding(get:{ Color(paiHex:config.markerColors[category.key] ?? category.color) },
+                set:{ color in
+            let rgb = color.resolve(in:environment)
+            func channel(_ component:Float) -> Int { Int((min(1,max(0,component))*255).rounded()) }
+            let value = String(format:"#%02X%02X%02X",channel(rgb.red),channel(rgb.green),channel(rgb.blue))
+            var custom = config.markerColors
+            custom[category.key] = value
+            config.categoryColorHex = custom
+        })
+    }
+    var body:some View {
+        Form {
+            Section {
+                ForEach(SponsorBlock.categories,id:\.key) { category in
+                    let selected = config.markerColors[category.key]
+                    HStack {
+                        ColorPicker(selection:binding(category),supportsOpacity:false) {
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(category.title)
+                                Text(selected ?? "跟随默认颜色").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if selected != nil {
+                            Button {
+                                config.categoryColorHex?.removeValue(forKey:category.key)
+                            } label: { Image(systemName:"arrow.counterclockwise") }
+                            .buttonStyle(.borderless).accessibilityLabel("还原" + category.title + "颜色")
+                        }
+                    }
+                }
+                Button("还原全部颜色") { config.categoryColorHex = nil }.disabled(config.markerColors.isEmpty)
+            } footer: {
+                Text("返回空降助手设置并保存后生效。更改颜色不会改变跳过规则。整段标签只在片段列表中显示。")
+            }
+        }.navigationTitle("片段标记颜色")
+    }
+}
+
 struct SponsorBlockSettings: View {
     @State private var config = SponsorBlock.config()
     @State private var server = ""
@@ -50,11 +100,12 @@ struct SponsorBlockSettings: View {
                         },set:{config.localLowConfidenceManualOnly = $0}))
                     }
                 }
-                Picker("进度条标记",selection:Binding(get:{config.markerMode ?? "all"},set:{config.markerMode = $0})) {
+                Picker("进度条标记",selection:Binding(get:{config.progressMode},set:{config.markerMode = $0})) {
                     Text("全部片段").tag("all")
                     Text("仅赞助").tag("sponsor")
                     Text("隐藏").tag("off")
                 }
+                NavigationLink("片段标记颜色") { SponsorColors(config:$config) }
                 Toggle("跳过后显示撤销按钮",isOn:Binding(get:{config.skipToast != false},set:{config.skipToast = $0}))
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
@@ -132,6 +183,7 @@ struct SponsorBlockSettings: View {
             message = "已保存"
         }
         let previous = SponsorBlock.config()
+        config.categoryColorHex = config.markerColors
         SponsorBlock.save(config)
         Task {
             if previous.activeServer != config.activeServer {

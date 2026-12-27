@@ -144,6 +144,27 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     var contributionEnabled: Bool?
     var minimumSeconds: Int?
     var markerMode: String?
+    var categoryColorHex:[String:String]?
+    var progressMode:String {
+        switch markerMode?.lowercased() {
+        case "all","all_skippable":return "all"
+        case "off":return "off"
+        default:return "sponsor"
+        }
+    }
+    var markerColors:[String:String] {
+        var result = [String:String]()
+        for (key,value) in categoryColorHex ?? [:] where SponsorBlock.category(key) != nil {
+            guard value.utf8.count == 7,value.first == "#",value.dropFirst().allSatisfy({ $0.isHexDigit && $0.isASCII }) else { continue }
+            result[key] = value.uppercased()
+        }
+        return result
+    }
+    func progressRows(_ rows:[SponsorSegment]) -> [SponsorSegment] {
+        let mode = progressMode
+        guard mode != "off" else { return [] }
+        return rows.filter { $0.action != "full" && (mode == "all" || $0.category == "sponsor") }
+    }
     var skipToast: Bool?
     var feedBadgeEnabled: Bool?
     var dailySummaryNotificationEnabled:Bool?

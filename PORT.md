@@ -203,6 +203,8 @@
 
 - 按 `SponsorBlockDailySummaryWorker` 与 `SponsorBlockInsightPolicy` 移植。iOS 缺少 Android 周期任务的精确定时保证，改用当日有记录才安排的本地通知，时间默认 21 点可调。更新账号、无痕状态、清空或新增记录时重算。不会自动申请权限或注册远程推送。未编译、未发送通知。
 
+- 按 `SponsorBlockPlugin` 与 `PlayerOverlayModels` 接入颜色覆盖和默认标记范围，兼容既有全部、仅赞助和隐藏偏好，整段标签不会铺满进度条。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

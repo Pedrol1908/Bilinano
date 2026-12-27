@@ -1356,6 +1356,7 @@ private final class StereoTap {
     @ObservationIgnored private var sponsorConfig = SponsorBlockConfig()
     private(set) var sponsorMuted = false
     private(set) var sponsorTracks: [SponsorSegment] = []
+    private(set) var sponsorColors:[String:String] = [:]
     var draftTarget: SponsorDraftTarget? {
         guard let historyScope,historyScope == library?.historyScope,let source,
               !source.bv.isEmpty,source.cid > 0,!live else { return nil }
@@ -6311,8 +6312,8 @@ private final class StereoTap {
         sponsorSegments = rows
         if let sponsorMarker,!rows.contains(sponsorMarker) { self.sponsorMarker = nil }
         if let lastSponsorSkip,!rows.contains(lastSponsorSkip) { dismissSponsorSkip() }
-        let mode = sponsorConfig.markerMode ?? "all"
-        sponsorTracks = rows.filter { mode == "all" || (mode == "sponsor" && $0.category == "sponsor") }
+        sponsorColors = sponsorConfig.markerColors
+        sponsorTracks = sponsorConfig.progressRows(rows)
         if rows.isEmpty { sponsorCursor = SponsorCursor() }
         else { sponsorCursor.retainMutes(at:clock,rows:rows) }
         applySponsorMute()

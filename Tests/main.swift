@@ -14161,5 +14161,23 @@ func checkSponsorDaily951() {
 }
 checkSponsorDaily951()
 
+
+
+func checkSponsorColors952() {
+    var config = SponsorBlockConfig()
+    let skip = SponsorSegment(start:2,end:6,category:"sponsor",action:"skip",uuid:"s")
+    let intro = SponsorSegment(start:8,end:10,category:"intro",action:"skip",uuid:"i")
+    let tag = SponsorSegment(start:0,end:20,category:"sponsor",action:"full",uuid:"f")
+    let rows = [skip,intro,tag]
+    check(config.progressRows(rows) == [skip],"sponsor only default, no full video tag")
+    config.markerMode = "ALL_SKIPPABLE"
+    check(config.progressRows(rows) == [skip,intro],"all skippable")
+    config.markerMode = "off"
+    check(config.progressRows(rows).isEmpty,"hidden")
+    config.categoryColorHex = ["sponsor":"#ac101F","unknown":"#123456","intro":"#F00","outro":"#00gg00"]
+    check(config.markerColors == ["sponsor":"#AC101F"],"normalize RGB for known categories only")
+}
+checkSponsorColors952()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
