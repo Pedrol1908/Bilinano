@@ -173,21 +173,35 @@ struct PictureStrip: View {
     private(set) var authoritativeCount:Int?
     private(set) var confirmed:CommentWritePolicy
     private var pendingRemovals = VideoCommentPolicy.Removals()
-    fileprivate func removingReply(_ id:String) -> Bool { pendingRemovals.contains(id) }
+    func pendingDeletion(_ id:String) -> Bool { pendingRemovals.contains(id) }
+    fileprivate func removingReply(_ id:String) -> Bool {
+        pendingDeletion(id) || VideoCommentPreviewCache.shared.deleting(id,elsewhere:self)
+    }
     fileprivate func beginRemoval(_ row:Remark,under parent:Remark?) -> VideoCommentPolicy.Removals.Ticket? {
-        pendingRemovals.begin(row,under:parent,writes:confirmed)
+        guard !removingReply(row.id) else { return nil }
+        return pendingRemovals.begin(row,under:parent,writes:confirmed)
     }
     fileprivate func endRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket) {
         pendingRemovals.end(ticket)
     }
-    fileprivate func confirmRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?) -> Bool {
-        var writes = confirmed
-        let live = parent.map { original in
+    private func currentParent(_ parent:Remark?) -> Remark? {
+        parent.map { original in
             selected.items.first(where:{ $0.id == original.id }) ??
                 page.items.first(where:{ $0.id == original.id }) ?? original
         }
+    }
+    func receiveDeletion(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?) {
+        guard threadID == nil else { return }
+        var writes = confirmed
+        guard let delta = ticket.apply(under:currentParent(parent),writes:&writes) else { return }
+        apply(writes,delta:delta)
+    }
+    fileprivate func confirmRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?) -> Bool {
+        var writes = confirmed
+        let live = currentParent(parent)
         guard let delta = pendingRemovals.confirm(ticket,under:live,writes:&writes) else { return false }
         apply(writes,delta:delta)
+        VideoCommentPreviewCache.shared.removed(ticket,under:live,from:self)
         return true
     }
     private var headers:[Int:VideoCommentHeaderPolicy] = [:]
@@ -244,6 +258,7 @@ struct PictureStrip: View {
         initial.select(VideoCommentPolicy.defaultSort(thread:threadID != nil))
         self.positions = initial
         if threadID != nil { secondary = CursorPage() }
+        else { VideoCommentPreviewCache.shared.register(self) }
     }
     func select(_ sort:Int) {
         guard VideoCommentPolicy.supports(sort,thread:threadID != nil),current.sort != sort else { return }
@@ -771,8 +786,9 @@ struct Discussion: View {
     var picture = false
     var portrait:PortraitCommentVisit? = nil
     var portraitCurrent:(() -> Bool)? = nil
+    private var deletedFloor:Bool { root.map { confirmed.deleted($0.id) } == true }
     private var canAct:Bool {
-        guard portrait == nil || portraitCurrent?() == true else { return false }
+        guard !deletedFloor,portrait == nil || portraitCurrent?() == true else { return false }
         guard let dialogVisit else { return true }
         return dialogVisit.key.matches(floor) && dialogCurrent?() == true
     }
@@ -978,6 +994,7 @@ struct Discussion: View {
     @State private var replyExport:ExportVisit?
     private struct ExportVisit:Identifiable {
         let key:ListKey
+        let reply:String
         let document:ReplySharePolicy.Document
         var id:UUID { document.id }
     }
@@ -1200,7 +1217,8 @@ struct Discussion: View {
         return .init(subject:subject,scope:library.historyScope,root:root,target:highlighted)
     }
     private var retainedTarget:Remark? {
-        guard let highlighted,!removedHighlight,!confirmed.deleted(highlighted.id) else { return nil }
+        guard let highlighted,!removedHighlight,!confirmed.deleted(highlighted.id),
+              root.map({ confirmed.deleted($0.id) }) != true else { return nil }
         if replyViewport == nil || subject.type != 1 {
             return displayedRows.first(where:{ $0.id == highlighted.id }) ?? highlighted
         }
@@ -1307,13 +1325,18 @@ struct Discussion: View {
               rules.detection.active || hasLocalRules || rules.blockGoods || privateComments else { return nil }
         var rows = [CommentContent]()
         var visits = [CommentHitPolicy.Visit]()
+        // Thread headers, conversation seeds and cached previews can predate
+        // a receipt from the other host. They must not influence classification
+        // or be recorded again as local rule hits after a confirmed deletion.
+        let writes = confirmed
+        func removed(_ id:String) -> Bool { removedInFloor.contains(id) || writes.deleted(id) }
         func append(_ row:Remark,under parent:String?,including fetched:[CommentPreview]? = nil,
                     evidenceOnly:Bool = false,threadRoot:Bool = false) {
-            guard !removedInFloor.contains(row.id) else { return }
+            guard !removed(row.id),parent.map(removed) != true else { return }
             let index = rows.count
             if !evidenceOnly { visits.append(.init(index:index,threadRoot:threadRoot)) }
             rows.append(row.content.enclosing(parent))
-            for child in fetched ?? row.previews where !removedInFloor.contains(child.id) {
+            for child in fetched ?? row.previews where !removed(child.id) {
                 if !evidenceOnly { visits.append(.init(index:rows.count,previewOf:index)) }
                 rows.append(child.content.enclosing(parent ?? row.id))
             }
@@ -1507,7 +1530,9 @@ struct Discussion: View {
         LazyVStack(alignment: .leading, spacing: 16) {
             if let root,dialogVisit == nil {
                 Group {
-                    if !filter.classified(root.content) {
+                    if confirmed.deleted(root.id) {
+                        Label("这条评论已删除",systemImage:"trash").foregroundStyle(.secondary)
+                    } else if !filter.classified(root.content) {
                         ProgressView("正在更新楼层显示")
                     } else if filter.blocks(root.content,root:true) {
                         placeholder
@@ -1556,7 +1581,9 @@ struct Discussion: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             commentHeader
-            if dialogVisit == nil {
+            if deletedFloor {
+                EmptyView()
+            } else if dialogVisit == nil {
                 if inputDisabled {
                     Label(readBlock ?? (root == nil ? pageHeader?.mainHint ?? "" : childHint).or("此评论区已关闭回复"),
                           systemImage:"lock").font(.footnote).foregroundStyle(.secondary)
@@ -1607,7 +1634,7 @@ struct Discussion: View {
             if ready.count < combined.count || (retained != nil && filter.pending != nil) {
                 ProgressView("正在更新评论显示").frame(maxWidth:.infinity)
             }
-            if !page.items.isEmpty || (combined.isEmpty && (root != nil || pageHeader?.card == nil)) || page.more != nil || page.error != nil || page.busy {
+            if !deletedFloor,!page.items.isEmpty || (combined.isEmpty && (root != nil || pageHeader?.card == nil)) || page.more != nil || page.error != nil || page.busy {
                 if videoActions,dialogVisit == nil,!page.started,!page.busy,page.error == nil {
                     Button("加载评论") { Task { await load(true) } }.frame(maxWidth:.infinity)
                 } else {
@@ -1718,7 +1745,7 @@ struct Discussion: View {
         .sheet(item:$conversation) { visit in conversationSheet(visit) }
         .sheet(item:$replyExport) { export in
             ReplySharePreview(document:export.document,scope:export.key.scope,current:{
-                canExportReply && export.key == listKey && replyExport?.id == export.id &&
+                canExportReply && export.key == listKey && replyExport?.id == export.id && !confirmed.deleted(export.reply) &&
                 export.document.source == replySource
             }).id(export.id)
         }
@@ -1788,6 +1815,7 @@ struct Discussion: View {
             if let openedThread,writes.deleted(openedThread.id) { self.openedThread = nil }
             if let removing,writes.deleted(removing.id) { self.removing = nil }
             if let target,writes.deleted(target.id) { self.target = nil }
+            if let replyExport,writes.deleted(replyExport.reply) { self.replyExport = nil }
             if let highlighted,writes.deleted(highlighted.id) {
                 stopLocating()
                 removedHighlight = true
@@ -1928,7 +1956,7 @@ struct Discussion: View {
             let key = listKey
             if compact {
                 Button("复制用户名",systemImage:"person.crop.rectangle") {
-                    guard canExportReply,key == listKey else { return }
+                    guard canExportReply,key == listKey,!confirmed.deleted(item.id) else { return }
                     UIPasteboard.general.string = item.shareExtras.author
                 }
             } else if item.shareExtras.allowed {
@@ -1937,11 +1965,11 @@ struct Discussion: View {
                 }
             }
             Button("保存评论图片",systemImage:"photo") {
-                guard canExportReply,replyExport == nil,key == listKey,
+                guard canExportReply,replyExport == nil,key == listKey,!confirmed.deleted(item.id),
                       ReplySharePolicy.address(subject:subject,item:item,root:root?.id,source:replySource) == link,
                       !LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(item.content) else { return }
                 editing = false
-                replyExport = ExportVisit(key:key,document:ReplySharePolicy.document(item,address:link,source:replySource))
+                replyExport = ExportVisit(key:key,reply:item.id,document:ReplySharePolicy.document(item,address:link,source:replySource))
             }.accessibilityIdentifier("comment-save-card-"+item.id)
             Divider()
         }
@@ -1990,7 +2018,7 @@ struct Discussion: View {
     private func replyRowContent(_ item:Remark,filter:LocalCommentFilter,replyTo:String?,tree:Bool,
                                  choice:Binding<BpxRowChoice?>?) -> some View {
         let key = previewKey(item)
-        let available = previews[key] ?? item.previews
+        let available = confirmed.supplements(previews[key] ?? item.previews,for:item.id)
         let snippets = available.map(\.content).filter {
             filter.classified($0,under:item.id) && !filter.blocks($0)
         }.prefix(previewVisible ? key.count : 0)
@@ -2069,7 +2097,9 @@ struct Discussion: View {
             if item.canReply && !inputDisabled {
                 Button("回复",systemImage:"arrowshape.turn.up.left") { beginReply(item) }
             }
-            Button("复制正文",systemImage:"doc.on.doc") { UIPasteboard.general.string = item.text }
+            Button("复制正文",systemImage:"doc.on.doc") {
+                if canAct,!confirmed.deleted(item.id) { UIPasteboard.general.string = item.text }
+            }
             replyExports(item,compact:true)
             if let choice {
                 BpxRowMenu(options:.comment(id:item.id,author:item.name,content:item.text),selection:choice)
@@ -2100,12 +2130,14 @@ struct Discussion: View {
         await readPage(reset)
     }
     private func readPage(_ reset:Bool,first:MobileCommentPolicy.ThreadStart? = nil) async {
+        if let root,confirmed.deleted(root.id) { return }
         if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }
         let key = listKey
         let cursor = page
         let children = max(root?.replies ?? 0,root?.previews.count ?? 0)
         func active() -> Bool {
             key == listKey && cursor === page && canAct &&
+                key.root.map({ confirmed.deleted($0) }) != true &&
                 (key.subject.type != 1 || key.scope.accepts(library.historyScope,loggedIn:library.account?.id))
         }
         if let videoPage {

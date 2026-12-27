@@ -30,6 +30,35 @@ import UIKit
     @ObservationIgnored private var timers = [Key:Task<Void,Never>]()
     @ObservationIgnored private var writes = [UUID:Subject]()
 
+    // The detail and portrait hosts can coexist while borrowing the same
+    // player. Share confirmed deletions with live roots only. No reply text,
+    // cursors, IDs or decisions survive here when a page goes away.
+    private final class LivePage {
+        weak var page:VideoCommentPage?
+        init(_ page:VideoCommentPage) { self.page = page }
+    }
+    @ObservationIgnored private var live = [LivePage]()
+    func register(_ page:VideoCommentPage) {
+        guard page.threadID == nil else { return }
+        live.removeAll { $0.page == nil || $0.page === page }
+        live.append(LivePage(page))
+    }
+    func deleting(_ id:String,elsewhere origin:VideoCommentPage) -> Bool {
+        live.contains {
+            guard let page = $0.page,page !== origin,page.session == origin.session,
+                  page.subject == origin.subject else { return false }
+            return page.pendingDeletion(id)
+        }
+    }
+    func removed(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?,from origin:VideoCommentPage) {
+        guard origin.session == ticket.scope,origin.subject == ticket.subject,origin.confirmed.deleted(ticket.id) else { return }
+        live.removeAll { $0.page == nil }
+        for page in live.compactMap(\.page) where page !== origin &&
+            page.session == ticket.scope && page.subject == ticket.subject {
+            page.receiveDeletion(ticket,under:parent)
+        }
+    }
+
     func connect(_ owner:Library) {
         if library !== owner { clear(); library = owner }
     }

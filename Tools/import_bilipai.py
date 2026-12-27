@@ -528,6 +528,7 @@ ports["PlayerCastContinuationPolicy.swift PlayerCastRelay.swift PlayerDLNAContro
 ports["BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift"] = "BpxComposerPolicy BpxSandboxRuntime BpxStickerCache BpxComposerPanelContent CommentInputDialog"
 ports["PlayerRouteAudioPolicy.swift Transport.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager"
 ports["AdaptiveVideoPolicy.swift DashPolicy.swift Transport.swift Network.swift"] = "VideoLoadPolicy VideoPlaybackViewModel VideoRepository VideoPlaybackUseCase"
+ports["Discussion.swift VideoCommentPreviewCache.swift VideoCommentPolicy.swift"] = "VideoCommentViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -535,6 +536,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift VideoCommentPreviewCache.swift VideoCommentPolicy.swift": ["VideoCommentViewModelTest", "VideoCommentThreadRecoveryTest", "VideoCommentCountPolicyTest"],
     "AdaptiveVideoPolicy.swift DashPolicy.swift Transport.swift Network.swift": ["VideoLoadPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest", "PlaybackCooldownManagerTest"],
     "PlayerRouteAudioPolicy.swift Transport.swift": ["BluetoothAudioExperiencePolicyTest"],
     "BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift": ["BpxComposerPolicyTest"],

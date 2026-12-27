@@ -88,6 +88,17 @@ enum VideoCommentPolicy {
             let scope:HistoryScope
             let id:String
             let root:String?
+            // Apply a confirmed result to another live presentation of the
+            // same comment subject. The recipient supplies its own latest
+            // parent, so an old reply count cannot overwrite a newer send.
+            func apply(under parent:Remark?,writes:inout CommentWritePolicy) -> Int? {
+                guard subject.type == 1,writes.matches(subject,scope),parent?.id == root else { return nil }
+                if let parent {
+                    guard ["","0",subject.id].contains(parent.content.objectID),
+                          parent.content.replyType == 0 || parent.content.replyType == subject.type else { return nil }
+                }
+                return writes.record(.removed(id),under:parent)
+            }
         }
         private var pending = [String:Ticket]()
         func contains(_ id:String) -> Bool { pending[id] != nil }
@@ -112,7 +123,7 @@ enum VideoCommentPolicy {
             guard pending[ticket.id] == ticket,writes.matches(ticket.subject,ticket.scope),
                   parent?.id == ticket.root else { return nil }
             end(ticket)
-            return writes.record(.removed(ticket.id),under:parent)
+            return ticket.apply(under:parent,writes:&writes)
         }
     }
     // SubReplyDetailComponents: an entry request is consumed once. Unlike

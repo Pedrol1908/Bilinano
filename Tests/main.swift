@@ -20058,5 +20058,50 @@ private func checkPremiumStart701() {
 }
 checkPremiumStart701()
 
+private func checkCommentRemovalRelay701() {
+    let subject = Subject(id:"99",type:1)
+    let session = HistoryScope(primary:17)
+    let child:[String:Any] = ["rpid":41,"oid":99,"type":1,"mid":17,"root":31,"content":["message":"待删除回复"]]
+    let other:[String:Any] = ["rpid":42,"oid":99,"type":1,"mid":8,"root":31,"content":["message":"保留回复"]]
+    func root(_ count:Int,_ oid:Int = 99) -> Remark? {
+        let row:[String:Any] = ["rpid":31,"oid":oid,"type":1,"mid":17,"count":count,
+                                "content":["message":"主评论"],"replies":[child,other]]
+        return Remark(Wire(row))
+    }
+    guard let portrait = root(3),let detail = root(5),let foreign = root(7,98),let reply = Remark(Wire(child)) else {
+        check(false,"701 无法创建跨入口删除样本"); return
+    }
+    var source = CommentWritePolicy(subject:subject,scope:session)
+    var target = CommentWritePolicy(subject:subject,scope:session)
+    var different = CommentWritePolicy(subject:Subject(id:"98",type:1),scope:session)
+    var relogin = CommentWritePolicy(subject:subject,scope:HistoryScope(primary:17))
+    var pending = VideoCommentPolicy.Removals()
+    guard let ticket = pending.begin(reply,under:portrait,writes:source),
+          pending.confirm(ticket,under:portrait,writes:&source) == -1 else {
+        check(false,"701 竖屏删除未获得确认"); return
+    }
+    check(ticket.apply(under:nil,writes:&target) == nil && ticket.apply(under:foreign,writes:&target) == nil &&
+          ticket.apply(under:detail,writes:&different) == nil && ticket.apply(under:detail,writes:&relogin) == nil &&
+          target.revision == 0 && different.revision == 0 && relogin.revision == 0,
+          "701 不同评论区、同账号重新登录或缺少正确楼层时拒绝删除回执")
+    check(ticket.apply(under:detail,writes:&target) == -1 && ticket.apply(under:detail,writes:&target) == nil &&
+          target.revision == 1,"701 详情页只接受一次竖屏删除回执")
+    let visible = target.main([detail],includeSends:true,started:0).first
+    check(visible?.replies == 4 && visible?.previews.map(\.id) == ["42"] &&
+          visible?.searchChildren.map(\.id) == ["42"] &&
+          target.supplements(detail.previews,for:detail.id).map(\.id) == ["42"] &&
+          target.replies([reply],root:detail.id,includeSends:true).isEmpty,
+          "701 接收页用自己的最新计数，迟到预览、搜索和楼中楼都剔除已删回复")
+    guard let floor = pending.begin(portrait,under:nil,writes:source),
+          pending.confirm(floor,under:nil,writes:&source) == -1 else {
+        check(false,"701 无法创建删除主评论回执"); return
+    }
+    check(floor.apply(under:nil,writes:&target) == -1 && target.main([detail],includeSends:true,started:0).isEmpty &&
+          target.supplements(detail.previews,for:detail.id).isEmpty &&
+          target.replies(detail.searchChildren,root:detail.id,includeSends:false).isEmpty,
+          "701 删除主楼后旧缓存中的其他子回复也不得重新出现")
+}
+checkCommentRemovalRelay701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

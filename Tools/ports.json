@@ -4035,5 +4035,11 @@
     "app/src/test/java/com/android/purebilibili/data/repository/VideoLoadPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
     "app/src/test/java/com/android/purebilibili/core/cooldown/PlaybackCooldownManagerTest.kt"
+  ],
+  "Discussion.swift VideoCommentPreviewCache.swift VideoCommentPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModelTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicyTest.kt"
   ]
 }
