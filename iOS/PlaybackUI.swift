@@ -5383,7 +5383,7 @@ struct DetailPlayer: View {
                             Button { engine.selectQuality(row,pair:pair) } label: {
                                 if engine.qualitySelected(row) { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
                                 else { Text(engine.qualityActionTitle(row)) }
-                            }.disabled(!row.available)
+                            }.disabled(!row.selectable)
                         }
                     }
                 }

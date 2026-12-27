@@ -18853,5 +18853,53 @@ private func checkManualReplyReading701() throws {
 }
 try checkManualReplyReading701()
 
+private func checkRequestedQuality701() throws {
+    let track:[String:Any] = ["id":64,"baseUrl":"https://video.bilivideo.com/64.m4s","codecs":"avc1"]
+    let unsupported:[String:Any] = ["id":116,"baseUrl":"https://video.bilivideo.com/116.m4s","codecs":"av01"]
+    let menu = try Streams(Wire(["accept_quality":[129,120,116,112,80,64,32],
+        "dash":["video":[track,unsupported]]] as [String:Any]),available:[.avc])
+    let codecs = VideoCodecSession()
+    func options(_ loggedIn:Bool,_ vip:Bool?,_ premium:Bool = true) -> [Streams.QualityOption] {
+        menu.qualityMenu(codecs:codecs,loggedIn:loggedIn,vip:vip,allowPremiumAPIOnly:premium,offerLookup:true)
+    }
+    check(options(false,nil).filter(\.selectable).map(\.id) == [64],"guest sees no signed tier request")
+    check(options(true,false).filter(\.requestable).map(\.id) == [80] &&
+          options(true,nil).filter(\.requestable).map(\.id) == [80],"unconfirmed VIP does not enable premium lookup")
+    check(options(true,true).filter(\.requestable).map(\.id) == [120,112,80] &&
+          options(true,true,false).filter(\.requestable).map(\.id) == [80],
+          "do not re-fetch unsupported codecs, low tiers or App-only HDR Vivid")
+    check(options(true,true).filter(\.available).map(\.id) == [64] &&
+          codecs.exact(menu,80) == nil,"a requestable tier is not playable or castable yet")
+    let higher:[String:Any] = ["id":80,"baseUrl":"https://video.bilivideo.com/80.m4s","codecs":"avc1"]
+    let fresh = try Streams(Wire(["dash":["video":[higher]],"no_cast":1] as [String:Any]),available:[.avc])
+    let expanded = menu.addingVideos(fresh)
+    check(codecs.exact(expanded,80)?.id == 80 && codecs.exact(expanded,64)?.id == 64 &&
+          expanded.castRestricted && expanded.response == menu.response,"merge the requested tier and stricter permissions")
+    guard var item = Media(Wire(["bvid":"BV1234567890","cid":17] as [String:Any])) else {
+        throw Failure("按需获取样本")
+    }
+    let fields = Streams.explicitQualityFields(item,quality:80,language:"zh-CN")
+    check(fields?["cur_language"] == "zh-CN" && fields?["cid"] == "17" && fields?["qn"] == "80" &&
+          fields?["bvid"] == item.bv,"explicit requests stay on the selected part and voice")
+    check(Streams.explicitQualityFields(item,quality:129,language:"") == nil &&
+          Streams.explicitQualityFields(item,quality:80,language:"invalid/voice") == nil,"no substitute request")
+    item.cid = 0
+    check(Streams.explicitQualityFields(item,quality:80,language:"") == nil,"do not request an unresolved part")
+    var cooldown = Streams.QualityCooldown()
+    cooldown.record(-101,voucher:false,revision:5,now:20)
+    check(cooldown.remaining(for:120,revision:5,now:21) == 0,"login errors are not playback risk cooldowns")
+    for code in [-351,-352,-412,0] {
+        var session = Streams.QualityCooldown()
+        session.record(code,voucher:code == 0,revision:7,now:20)
+        check(session.remaining(for:120,revision:7,now:20) == 120 &&
+              session.remaining(for:112,revision:7,now:139.5) == 1 &&
+              session.remaining(for:112,revision:7,now:140) == 0 &&
+              session.remaining(for:80,revision:7,now:21) == 0 &&
+              session.remaining(for:120,revision:8,now:21) == 0,
+              "premium cooldown follows account revision, risk status or voucher and exact expiry")
+    }
+}
+try checkRequestedQuality701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

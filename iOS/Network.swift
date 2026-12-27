@@ -1042,6 +1042,7 @@ actor Service {
     private var segmentBackoff = DanmakuGRPC.Backoff()
     private var commentRoutes = MobileCommentPolicy.Memo()
     var playbackRevision:Int { generation }
+    private var qualityCooldown = Streams.QualityCooldown()
     private var wbi = ""
     private var broadcasts = CreatorBroadcastCache()
     func clearCreatorBroadcasts() { broadcasts.clear() }
@@ -1408,11 +1409,42 @@ actor Service {
         if api.url == Endpoint.getVideoRelation.url {
             return try CollectionSubscription.relation(Wire(data:raw.0))
         }
-        do { return try decode(raw.0) }
-        catch let e as Failure {
+        do {
+            let payload = try decode(raw.0)
+            if api.url == Endpoint.getPlayUrl.url,snapshot == generation,
+               !payload["v_voucher"].text.trimmed.isEmpty || !payload["video_info"]["v_voucher"].text.trimmed.isEmpty {
+                qualityCooldown.record(0,voucher:true,revision:snapshot,now:ProcessInfo.processInfo.systemUptime)
+            }
+            return payload
+        } catch let e as Failure {
             if signed && e.code == -403 { wbi = "" }
+            if api.url == Endpoint.getPlayUrl.url,snapshot == generation {
+                qualityCooldown.record(e.code,voucher:false,revision:snapshot,now:ProcessInfo.processInfo.systemUptime)
+            }
             throw e
         }
+    }
+
+    // A manual advertised tier is a single account-bound, signed read.
+    // A denial, different part or challenge can never trigger a guest retry.
+    func fetchVideoTier(_ media:Media,quality:Int,language:String,scope:HistoryScope,
+                        revision:Int,preference:TrackPreference) async throws -> Streams {
+        guard scope.primary > 0,let fields = Streams.explicitQualityFields(media,quality:quality,language:language)
+        else { throw CancellationError() }
+        try validateSession(scope,version:revision)
+        let wait = qualityCooldown.remaining(for:quality,revision:revision,now:ProcessInfo.processInfo.systemUptime)
+        guard wait == 0 else { throw Failure("平台要求验证，请在 \(wait) 秒后再尝试获取该画质") }
+        let data = try await scopedRequest(.getPlayUrl,fields,scope:scope,signed:true)
+        try validateSession(scope,version:revision)
+        try Streams.requireAccess(data)
+        let payload = data["video_info"].exists ? data["video_info"] : data
+        guard !payload["cid"].exists || payload["cid"].int == media.cid,
+              !payload["bvid"].exists || payload["bvid"].text == media.bv else {
+            throw Failure("返回的播放分 P 已变化")
+        }
+        let result = try Streams(data,preference:preference,requestedLanguage:language)
+        guard result.isDash,result.language == language else { throw Failure("未取得相同配音的 DASH 线路") }
+        return result
     }
 
     // JSON body POST: query fields stay in the URL, the object becomes the body.

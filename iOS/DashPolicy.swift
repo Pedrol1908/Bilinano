@@ -469,25 +469,59 @@ struct Streams: Sendable {
         let response:UUID
         let name:String
         let reason:String?
+        var requestable = false
         var title:String { reason.map { name + " · " + $0 } ?? name }
         var available:Bool { reason == nil }
+        var selectable:Bool { available || requestable }
+    }
+    // VideoRepository records the risk-control response against the active
+    // account. Service.generation retires the cooldown with that session.
+    struct QualityCooldown:Sendable {
+        private var revision:Int?
+        private var until:TimeInterval = 0
+        mutating func record(_ code:Int,voucher:Bool,revision:Int,now:TimeInterval) {
+            guard now.isFinite,now >= 0,voucher || [-351,-352,-412].contains(code) else { return }
+            self.revision = revision
+            until = now + 120
+        }
+        func remaining(for quality:Int,revision:Int,now:TimeInterval) -> Int {
+            guard quality >= 112,self.revision == revision,now.isFinite,now >= 0,now < until else { return 0 }
+            return Int(min(120,ceil(until-now)))
+        }
+    }
+    static func explicitQualityFields(_ media:Media,quality:Int,language:String) -> [String:String]? {
+        // Upstream uses an App-specific source for a requested 129. Do not
+        // turn that selection into an unrelated Web discovery request.
+        guard media.kind == .video,media.episode == 0,media.interactive != true,
+              media.bv.hasPrefix("BV"),media.cid > 0,media.episodeRestriction == nil,
+              (80..<129).contains(quality),Pai.quality[quality] != nil || quality == 100,
+              language.isEmpty || Translation.valid(language) else { return nil }
+        var fields = ["bvid":media.bv,"cid":String(media.cid),"qn":String(quality),
+                      "fnver":"0","fnval":"4048","fourk":"1","voice_balance":"1"]
+        if !language.isEmpty { fields["cur_language"] = language }
+        return fields
     }
     func qualityMenu(codecs:VideoCodecSession,loggedIn:Bool,vip:Bool?,
-                     allowPremiumAPIOnly:Bool = true) -> [QualityOption] {
+                     allowPremiumAPIOnly:Bool = true,offerLookup:Bool = false) -> [QualityOption] {
         guard isDash else { return [] }
         let ids = advertised.union(choices.map(\.id))
         return ids.filter { $0 > 0 }.sorted(by:>).compactMap { id -> QualityOption? in
             let playable = codecs.exact(self,id) != nil
             if !playable && !allowPremiumAPIOnly && id >= 112 { return nil }
             let needsVIP = vipQualities.contains(id)
+            let paid = needsVIP || id == 100 || id >= 112
+            let lookup = offerLookup && loggedIn && !playable && (80..<129).contains(id) &&
+                (Pai.quality[id] != nil || id == 100) && advertised.contains(id) &&
+                !receivedQualities.contains(id) && (!paid || vip == true)
             let reason:String?
             if playable { reason = nil }
-            else if (needsVIP || id == 100 || id >= 112) && (!loggedIn || vip == false) {
+            else if paid && (!loggedIn || vip == false) {
                 reason = "需要大会员"
-            } else if id >= 80 && !loggedIn { reason = "登录后可用" }
+            } else if (id >= 80 || loginQualities.contains(id)) && !loggedIn { reason = "登录后可用" }
+            else if lookup { reason = "按需获取" }
             else { reason = "当前视频不可切换" }
             let label = (Pai.quality[id] ?? String(id)) + (playable && needsVIP ? " · 大会员" : "")
-            return QualityOption(id:id,response:response,name:label,reason:reason)
+            return QualityOption(id:id,response:response,name:label,reason:reason,requestable:lookup)
         }
     }
     func select(_ quality:Int) -> Track {

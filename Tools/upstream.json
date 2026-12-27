@@ -852,6 +852,7 @@
     "app/src/test/java/com/android/purebilibili/core/ai/AiSkillAndCapabilitiesTest.kt": "a1494e68f71a13dab1313bb8ce55a4bbb9902d68aad682b11b1a401a0824d385",
     "app/src/test/java/com/android/purebilibili/core/ai/AiToolProtocolAndGateTest.kt": "c6d014a19cca1ff33826cf7e37bf73d7034cc8db7d58ba9a09c71ad92c70c181",
     "app/src/test/java/com/android/purebilibili/core/cache/PlayUrlCachePolicyTest.kt": "c227e8e14b139bcba08167e2dcdc78ad64fffa3a949bae3cedf257eba729ad8f",
+    "app/src/test/java/com/android/purebilibili/core/cooldown/PlaybackCooldownManagerTest.kt": "7b6fe1bed95925f119e8ffc68f0c9dab47bbf22f3812e6e99ac649c14328de3d",
     "app/src/test/java/com/android/purebilibili/core/network/DynamicApiContractTest.kt": "423a9fa317cb2132b33555e5548401b13ba686d382abff68e1255ded2820cb06",
     "app/src/test/java/com/android/purebilibili/core/network/SpaceAggregateRequestPolicyTest.kt": "4ea69c177e0f03fd811b2edeaaa37b578a6c70a9874e599a79bd79fafefbd82c",
     "app/src/test/java/com/android/purebilibili/core/notification/liveupdate/LiveUpdatePolicyTest.kt": "652084ecafff5e8359cbcfa960e896c21ecceff02ee5b017f088c25ba2aa1b11",

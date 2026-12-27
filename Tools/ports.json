@@ -3818,5 +3818,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicyTest.kt"
+  ],
+  "DashPolicy.swift Network.swift Transport.swift PlayerSurface.swift PlaybackUI.swift PortraitChrome.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoLoadPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/VideoLoadPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/cooldown/PlaybackCooldownManagerTest.kt"
   ]
 }

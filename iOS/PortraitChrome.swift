@@ -317,7 +317,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
                     } label: {
                         if engine.qualitySelected(row) { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }
                         else { Text(engine.qualityActionTitle(row)) }
-                    }.disabled(!row.available)
+                    }.disabled(!row.selectable)
                 }
             } label: {
                 Text(current).fontWeight(.medium).lineLimit(1)
