@@ -285,6 +285,27 @@ private struct PlayerHeaderStatus:View {
     }
 }
 
+// VideoPlayerMenuEntries / NearbyHandoffHost. Opening the picker does not
+// authorize a transfer, enable discovery or change local playback.
+@MainActor enum PlayerNearbyUI {
+    static let icon = "iphone.radiowaves.left.and.right"
+    static var count:Int {
+        let session = NearbySession.shared
+        return session.enabled ? session.online.count : 0
+    }
+    static var title:String { count > 0 ? "设备接力 · \(count) 台在线" : "设备接力" }
+    static func available(_ engine:Transport,key:String?,library:Library) -> Bool {
+        guard let key,engine.source?.key == key,engine.ready,!engine.busy,engine.error == nil,
+              !engine.offline,!engine.usingProjection,!engine.player.isExternalPlaybackActive,
+              !engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
+              !engine.dlna.active,!engine.dlna.busy,!engine.storySwitching,engine.storyPrompt == nil,
+              library.ready,!library.privacy.locked,!library.showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { return false }
+        return engine.audioOnly ? library.listener === engine && library.activeVideo == nil &&
+            !library.listeningOffline : library.activeVideo === engine
+    }
+}
+
 struct PlayerHeaderActions {
     let reactions:VideoResponseState?
     let logged,busy,comments:Bool
@@ -504,6 +525,7 @@ private struct FullPlayerHeader:View {
     let actions:PlayerHeaderActions
     let backLabel:String
     let exit,reveal,captions:() -> Void
+    let nearby:() -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(Library.self) private var library
@@ -527,8 +549,8 @@ private struct FullPlayerHeader:View {
                 items.formUnion([.like,.dislike,.coin,.favorite])
                 if item.cid > 0,item.episodeHidesBullets != true { items.insert(.send) }
             }
-            if positionURL != nil { items.insert(.handoff) }
         }
+        if positionURL != nil || canOfferNearby { items.insert(.handoff) }
         if engine.dlna.active {
             items.subtract([.audio,.sponsor,.pip,.send,.bullets,.style,.related])
         }
@@ -538,6 +560,9 @@ private struct FullPlayerHeader:View {
         return PlayerHeaderItem.layout(width:Double(size.width-reserve),portrait:size.height >= size.width,
             offline:engine.offline,ugc:item.episode == 0,available:items,visible:options.visible,
             preferred:ordered.preferred)
+    }
+    private var canOfferNearby:Bool {
+        !privateMode && PlayerNearbyUI.available(engine,key:item.key,library:library)
     }
     private func label(_ slot:PlayerHeaderItem) -> (String,String) {
         switch slot {
@@ -568,8 +593,28 @@ private struct FullPlayerHeader:View {
             Button { reveal(); share() } label: { Label(title,systemImage:icon) }
                 .accessibilityLabel(title)
                 .accessibilityIdentifier("pai-fullscreen-share")
-        } else if slot == .share || slot == .handoff {
-            if let url = (slot == .share ? item.link : positionURL) {
+        } else if slot == .handoff {
+            if canOfferNearby {
+                if let url = positionURL {
+                    Menu {
+                        Button("打开设备接力",systemImage:icon,action:nearby)
+                        ShareLink(item:url) { Label("分享播放进度",systemImage:"link") }
+                    } label: {
+                        Label(PlayerNearbyUI.title,systemImage:icon)
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityLabel(PlayerNearbyUI.title)
+                    .accessibilityIdentifier("pai-fullscreen-nearby")
+                } else {
+                    Button(PlayerNearbyUI.title,systemImage:icon,action:nearby)
+                        .accessibilityIdentifier("pai-fullscreen-nearby")
+                }
+            } else if let url = positionURL {
+                ShareLink(item:url) { Label("分享播放进度",systemImage:"link") }
+                    .accessibilityLabel("分享播放进度")
+            }
+        } else if slot == .share {
+            if let url = item.link {
                 ShareLink(item:url) { Label(title,systemImage:icon) }.accessibilityLabel(title)
             }
         } else {
@@ -886,6 +931,9 @@ struct PlayerSurface: View {
     @Binding var expanded: Bool
     @Binding var portraitAction:Bool
     @Binding var drawerOpen:Bool
+    @Environment(Library.self) private var library
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var nearbyPresented = false
     @AppStorage("playerDrawerHint") private var hintEnabled = true
     @AppStorage(RelatedVisibility.key) private var showRelated = true
     @AppStorage(PlayerHeaderItem.send.rawValue) private var showComposer = true
@@ -943,6 +991,12 @@ struct PlayerSurface: View {
     private var backStep:Int { PlayerTap.seconds(backwardSeconds,legacy:step) }
     private var forwardStep:Int { PlayerTap.seconds(forwardSeconds,legacy:step) }
     private func reveal() { visible = true; revision &+= 1 }
+    private func openNearby() {
+        guard !nearbyPresented,!drawerOpen,!watchCovered,!privateMode,phase == .active,
+              PlayerNearbyUI.available(engine,key:item.key,library:library) else { return }
+        reveal()
+        nearbyPresented = true
+    }
     private func exit() {
         reveal()
         close()
@@ -995,6 +1049,10 @@ struct PlayerSurface: View {
                     if let share = fullActions.share {
                         Button("分享视频",systemImage:"square.and.arrow.up",action:share)
                     } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
+                }
+                if !privateMode,PlayerNearbyUI.available(engine,key:item.key,library:library) {
+                    Button(PlayerNearbyUI.title,systemImage:PlayerNearbyUI.icon,action:openNearby)
+                        .accessibilityIdentifier("pai-inline-nearby")
                 }
                 if !remote,item.kind == .video {
                     if let capture = fullActions.capture {
@@ -1396,7 +1454,7 @@ struct PlayerSurface: View {
                         mini:mini != nil,preferPicture:preferPicture,showing:showing,
                         metadataVisible:!watchCovered && !drawerOpen && preview == nil,
                         ordered:fullEntries(geo.size),actions:fullActions,
-                        backLabel:backLabel,exit:exit,reveal:reveal,captions:captions)
+                        backLabel:backLabel,exit:exit,reveal:reveal,captions:captions,nearby:openNearby)
                         .opacity(showing ? 1 : 0).allowsHitTesting(showing).accessibilityHidden(!showing)
                 }
             }
@@ -1453,6 +1511,12 @@ struct PlayerSurface: View {
             }
             .task(id:requestedShots && showShots && !remote) { if !remote { await loadShots() } }
         }
+        .sheet(isPresented:$nearbyPresented,onDismiss:reveal) {
+            NearbyPanel().environment(library)
+        }
+        .onChange(of:library.historyScope) { nearbyPresented = false }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { nearbyPresented = false } }
+        .onChange(of:privateMode) { if privateMode { nearbyPresented = false } }
         .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {
             Button("开启") {
                 FineScrubGuide.markShown()

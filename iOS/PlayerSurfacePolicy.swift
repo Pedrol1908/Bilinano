@@ -200,7 +200,7 @@ enum PlayerHeaderItem:String, CaseIterable, Sendable {
         case .status: return ("电量与时间","clock")
         case .audio: return ("转到听视频","headphones")
         case .cast: return ("投屏与 AirPlay","airplayvideo")
-        case .handoff: return ("分享播放进度","iphone.radiowaves.left.and.right")
+        case .handoff: return ("设备接力","iphone.radiowaves.left.and.right")
         case .sponsor: return ("空降助手","forward.end")
         case .send: return ("发弹幕","paperplane")
         case .bullets: return ("弹幕开关","text.bubble.fill")

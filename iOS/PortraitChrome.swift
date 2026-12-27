@@ -94,7 +94,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     @State private var reload:UInt = 0
     @State private var warning:String?
 
-    private enum Tool:Equatable { case captions,send }
+    private enum Tool:Equatable { case captions,send,nearby }
     private struct Panel:Identifiable {
         let id = UUID()
         let tool:Tool
@@ -157,6 +157,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
               !engine.inPictureInPicture,!engine.requestingPicture else { return false }
         if panel.tool == .captions {
             guard let page = panel.page,page.slot == item.key,page == presentedPage() else { return false }
+        } else if panel.tool == .nearby {
+            guard !privateMode,!library.showLogin,!engine.dlna.active,!engine.usingProjection else { return false }
         }
         return true
     }
@@ -211,6 +213,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
         if tool == .captions {
             guard let expected,expected == captionPage,expected == presentedPage() else { return }
             owner = expected
+        } else if tool == .nearby {
+            guard !privateMode,PlayerNearbyUI.available(engine,key:media.key,library:library) else { return }
         } else {
             guard !privateMode,!engine.offline,media.episodeHidesBullets != true,media.aid > 0,media.cid > 0 else { return }
             guard let user = library.account?.id else { library.showLogin = true; return }
@@ -261,6 +265,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
         PrivacyGate {
             if owns(panel) {
                 switch panel.tool {
+                case .nearby:
+                    NearbyPanel().environment(library).id(panel.id)
                 case .captions:
                     CaptionPanel(engine:engine,item:panel.media) {
                         if owns(panel),panel.page == captionPage { reload &+= 1 }
@@ -504,6 +510,12 @@ struct PortraitChrome<ProgressEntries:View>:View {
                 }.disabled(!interactive).accessibilityIdentifier("portrait-introduction")
             }
             if source != nil {
+                if !privateMode,PlayerNearbyUI.available(engine,key:key,library:library) {
+                    Button(PlayerNearbyUI.title,systemImage:PlayerNearbyUI.icon) {
+                        guard interactive,key == source?.key,session == engine.subtitles.identity else { return }
+                        open(.nearby)
+                    }.disabled(!interactive).accessibilityIdentifier("portrait-more-nearby")
+                }
                 if engine.compatible {
                     Button("恢复原线路") {
                         if accessible,key == source?.key,session == engine.subtitles.identity { engine.returnFromMP4() }

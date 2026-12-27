@@ -80,6 +80,7 @@ struct BiliPaiApp: App {
                 #endif
             }
                 .modifier(MiniPlayerHost())
+                .modifier(NearbyHost(library:library))
                 .modifier(SponsorDailyHost(library:library))
                 .environment(library)
                 .transaction { if reduceMotion { $0.disablesAnimations = true } }

@@ -666,6 +666,16 @@ private struct Shelf: Codable {
         if UserDefaults.standard.object(forKey:"tabListen") as? Bool == false { UserDefaults.standard.set(true,forKey:"tabListen") }
         tab = 3
     }
+    // An incoming handoff is provisional until the peer supplies its last
+    // position. Never replace a temporary queue or save a peer's playlist.
+    func prepareNearbyListener(_ item:Media) {
+        guard ready,!temporaryListening,!privacy.locked,!showLogin,item.kind == .video,
+              item.episode == 0,item.cid > 0 else { return }
+        listener.watchLater = false
+        listener.start(item,library:self,audioOnly:true,jump:0,part:item.cid,forcedPlay:false,
+                       online:true,selectedEpisode:true)
+        openListenTab()
+    }
     func listenLater(_ displayed:[Media]) {
         guard account != nil,!privacy.locked else { return }
         let items = displayed.filter { $0.kind == .video }.distinct()

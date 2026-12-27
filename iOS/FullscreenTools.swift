@@ -476,6 +476,14 @@ import SwiftUI
             }
         }
         var result:[UIMenuElement] = []
+        if !hidden,PlayerNearbyUI.available(engine,key:media.key,library:library),
+           defaults.object(forKey:PlayerHeaderItem.handoff.rawValue) as? Bool != false {
+            let nearby = row(PlayerNearbyUI.title) { host,owner in
+                host.presentNearby(visit:visit,library:owner)
+            }
+            nearby.image = UIImage(systemName:PlayerNearbyUI.icon)
+            result.append(nearby)
+        }
         if !hidden,!engine.offline,media.episodeHidesBullets != true,
            engine.bulletSendingRestriction == nil,!layout.hidden.contains(.pool) {
             if guest {
@@ -588,6 +596,17 @@ import SwiftUI
                 self.nativeDraft = latest
             })
         let panel = UIHostingController(rootView:screen.environment(library))
+        panel.modalPresentationStyle = .pageSheet
+        panel.sheetPresentationController?.prefersGrabberVisible = true
+        chapterSheet = panel
+        host.present(panel,animated:true)
+    }
+    private func presentNearby(visit:FullscreenMenu.Visit,library:Library) {
+        guard let host = chapterHost,host.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              chapterSheet == nil,host.presentedViewController == nil,!host.isBeingDismissed,
+              engine.fullscreenTools === self,engine.nativeToolVisit == visit,engine.nativeToolOwner === library,
+              PlayerNearbyUI.available(engine,key:engine.source?.key,library:library) else { return }
+        let panel = UIHostingController(rootView:NearbyPanel().environment(library))
         panel.modalPresentationStyle = .pageSheet
         panel.sheetPresentationController?.prefersGrabberVisible = true
         chapterSheet = panel

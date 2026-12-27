@@ -461,7 +461,7 @@ struct PlayerHeaderSettings:View {
             Section { toggles(PlayerHeaderItem.primary) } header: {
                 Text("顶部功能按钮")
             } footer: {
-                Text("横屏和单视频竖屏全屏共用设置。时间、电量、听视频和投屏只在横屏显示。分享播放进度可通过系统分享菜单发送带时间的网页链接。")
+                Text("横屏和单视频竖屏全屏共用设置。时间、电量、听视频和投屏只在横屏显示。点按设备接力可选择附近设备，也可分享带播放进度的网页链接。")
             }
             Section { toggles(PlayerHeaderItem.interaction) } header: {
                 Text("互动与侧栏按钮")
@@ -554,6 +554,7 @@ struct PlaybackGestures: View {
         Form {
             Section {
                 Toggle("BiliPai 播放控件",isOn:$custom)
+                PlayerNearbyButton()
                 Toggle("播放页显示相关推荐",isOn:$showRelated)
                     .accessibilityHint("同时控制全屏推荐。保留手动队列、外部列表及单独的续播设置。")
                 NavigationLink("智能倍速与学习模式") { BpxStudySettings() }

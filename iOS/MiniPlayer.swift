@@ -191,6 +191,7 @@ struct MiniPlayerHost:ViewModifier {
                     })
                 }
             }.overlay { SleepFinishedPrompt() }
+                .overlay(alignment:.top) { NearbyBanner().environment(library) }
         }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { invalidate() } }
         .onChange(of:library.historyScope) { invalidate() }

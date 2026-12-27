@@ -17,6 +17,50 @@ extension PlaybackAudioFocus {
     }
 }
 
+// AudioModeMusicPlayer: the listener uses the video handoff protocol.
+// The independent song preview and local document player have no BV/CID.
+struct PlayerNearbyButton:View {
+    var listener:Transport? = nil
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var presented = false
+    var body:some View {
+        let key = listener?.source?.key
+        let session = NearbySession.shared
+        let online = PlayerNearbyUI.count
+        let enabled = !privateMode && !library.privacy.locked && !library.showLogin &&
+            (listener.map { PlayerNearbyUI.available($0,key:key,library:library) } ?? true)
+        Button {
+            guard phase == .active,enabled,!presented,!library.privacy.locked,!library.showLogin,
+                  !UserDefaults.standard.bool(forKey:"privateMode") else { return }
+            if let listener {
+                guard listener === library.listener,PlayerNearbyUI.available(listener,key:key,library:library) else { return }
+            }
+            presented = true
+        } label: {
+            HStack {
+                Label("设备接力",systemImage:PlayerNearbyUI.icon)
+                Spacer(minLength:6)
+                if privateMode {
+                    Text("无痕模式下不可用").font(.footnote).foregroundStyle(.secondary)
+                } else if online > 0 {
+                    Text("\(online) 台在线").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text(session.enabled ? "暂无在线设备" : "未开启").font(.footnote).foregroundStyle(.secondary)
+                }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!enabled)
+        .accessibilityIdentifier(listener == nil ? "pai-settings-nearby" : "pai-listen-nearby")
+        .sheet(isPresented:$presented) { NearbyPanel().environment(library) }
+        .onChange(of:library.historyScope) { presented = false }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { presented = false } }
+        .onChange(of:privateMode) { if privateMode { presented = false } }
+    }
+}
+
 struct MusicLookup: View {
     @State private var text = ""
     private var id: Int? {

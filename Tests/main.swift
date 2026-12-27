@@ -20340,5 +20340,59 @@ private func checkDanmakuReplayLayers701() {
 }
 checkDanmakuReplayLayers701()
 
+private func checkDeviceHandoff701() throws {
+    typealias N = NearbyPolicy
+    let pin = String(repeating:"ab",count:32),other = String(repeating:"cd",count:32)
+    let peer = N.Peer(id:String(pin.prefix(32)),name:"平板 + 1",pin:pin,host:"192.168.1.15",port:N.port,deviceType:"tablet")
+    let key = String(other.prefix(32))
+    guard let code = N.Code(peer:peer,token:key),let raw = code.string else {
+        check(false,"701 使用本地地址创建配对码"); return
+    }
+    check(N.Code(raw) == code && N.Code(raw+"&token="+key) == nil &&
+          N.Code(raw.replacingOccurrences(of:"192.168.1.15",with:"www.example.org")) == nil &&
+          N.Code(raw.replacingOccurrences(of:"192.168.1.15",with:"8.8.8.8")) == nil &&
+          N.Code(raw.replacingOccurrences(of:"192.168.1.15",with:"127.0.0.1")) == nil,
+          "只接收局域网 IP 字面量与唯一配对字段")
+    check(N.local("fd00::1234") && N.local("172.31.255.10") && !N.local("172.32.0.1") &&
+          !N.local("224.0.0.251") && !N.local("192.168.1.2\u{0}.example") && !N.local("::1"),
+          "局域网地址边界和空字节")
+    check(N.verification(pin,other) == N.verification(other,pin) &&
+          N.verification(pin,other).split(separator:" ").count == 8,"两端按相同顺序显示八组身份校验码")
+    check(N.cover("//i0.hdslb.com/x.jpg") == "https://i0.hdslb.com/x.jpg" &&
+          N.cover("https://hdslb.com.example.org/x").isEmpty && N.cover("https://hdslb.com@other.example/x").isEmpty &&
+          N.cover("https://example.org@hdslb.com/x").isEmpty,"接力封面仅允许上游图床且禁止用户信息")
+    let bv = "BV1xx411c7mD"
+    let items = (1...64).map { N.Item(bvid:bv,cid:$0,title:"P\($0)") }
+    var video = N.Video(bvid:bv,cid:18,positionMs:30000,speed:1.5)
+    video.queue = N.Queue.window(items,index:17,mode:"LOOP",external:"",video:video)
+    check(video.valid && video.queue?.items.count == 24 && video.queue?.items.first?.cid == 12 &&
+          video.queue?.currentIndex == 6 && video.presence.queue == nil,"窗口最多 24 项，在线状态不含播放队列")
+    var changed = video
+    changed.positionMs += 4500
+    check(video.stillPlaying(changed,elapsed:3),"倍速对应的正常时间推进")
+    changed.positionMs += 5000
+    check(!video.stillPlaying(changed,elapsed:3),"主动跳转后拒绝接管旧进度")
+    changed = video
+    changed.cid += 1
+    check(!changed.valid && !video.stillPlaying(changed,elapsed:0),"不能将接力队列和确认用到另一分 P")
+    changed = video
+    changed.playing = false
+    check(!video.stillPlaying(changed,elapsed:1),"暂停后不使用旧接力确认")
+    var msg = N.Message(requestId:key,transferId:key,kind:"video",id:peer.id,video:video)
+    let frame = try msg.frame()
+    let length = try N.Message.length(Data(frame.prefix(4)))
+    let decoded = try N.Message.read(Data(frame.dropFirst(4)),from:pin)
+    check(length == frame.count-4 && decoded.video == video &&
+          (try? N.Message.read(Data(frame.dropFirst(4)),from:other)) == nil,
+          "大端四字节长度与同一 TLS 公钥归属")
+    msg.kind = "presence"
+    check((try? msg.frame()) == nil,"在线状态不传队列")
+    msg.video = video.presence
+    msg.version = 2
+    check((try? msg.frame()) == nil && (try? N.Message.length(Data([0,0,128,1]))) == nil &&
+          (try? N.Message.length(Data([0,0,0,0]))) == nil,"拒绝旧协议、超长和空消息")
+}
+try checkDeviceHandoff701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -5337,6 +5337,10 @@ struct DetailPlayer: View {
     }
     private func detailActions(covered:Bool) -> some View {
         HStack(spacing:12) {
+            if NearbySession.shared.enabled,!privateOwnerMode,!engine.offline,
+               PlayerNearbyUI.available(engine,key:engine.source?.key,library:library) {
+                NearbyDetailButton()
+            }
             if !engine.live {
                 if !engine.offline {
                     Button {
@@ -5783,7 +5787,10 @@ struct Listen: View {
                                     .disabled(!library.canStepListen(1))
                                 TimerAction(engine: engine).labelStyle(.iconOnly)
                             }.buttonStyle(.borderless).font(.body)
-                            if !library.listeningOffline { ListenOrderControls() }
+                            if !library.listeningOffline {
+                                ListenOrderControls()
+                                if !engine.offline { PlayerNearbyButton(listener:engine) }
+                            }
                         }.padding(.vertical, 10)
                     }
                 }

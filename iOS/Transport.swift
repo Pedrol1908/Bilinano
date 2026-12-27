@@ -11624,3 +11624,89 @@ extension Transport {
     }
 }
 #endif
+
+
+// NearbyPlaybackBridge.resolvePlayerForMedia. Read only the active transport,
+// including its private generation and intent, before a handoff or late ACK.
+extension Transport {
+    func nearbyBinding(for app:Library) -> NearbyPlayback.Binding? {
+        guard library === app,ownsMute(app),let scope = historyScope,
+              scope.accepts(app.historyScope,loggedIn:app.account?.id),let source,
+              ready,!busy,error == nil,!offline,!interacting,!controlsLocked,dragPreview == nil,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!player.isExternalPlaybackActive,
+              !dlna.active,!dlna.busy,castAttempt == nil,!checkingMP4,
+              !storySwitching,story == nil,storyPrompt == nil,source.interactive != true,
+              source.episodeRestriction == nil,!interruption.active,audioHandoff == nil,
+              !bluetoothResume.pending,!sleepDeadlinePassed,!heldRate.pressing,
+              !changingLanguage,!awaitingSound,qualitySwitch.pending == nil,audioSwitch.pending == nil,
+              !seekWaiting,pendingSeek == nil,audioSeek == nil,partSelection == nil,
+              let item = player.currentItem,item.status == .readyToPlay,
+              item.error == nil,player.error == nil,rate.isFinite,rate > 0 else { return nil }
+        // A native pause or rate command can arrive before the next tick.
+        let active = player.timeControlStatus != .paused
+        guard requestedPlay == active,active || player.rate == 0,
+              player.rate == 0 || abs(player.rate-rate) < 0.01 else { return nil }
+        return .init(scope:scope,iteration:iteration,pair:failurePair,route:outputRevision,
+                     player:ObjectIdentifier(player),item:ObjectIdentifier(item),
+                     audio:sound.currentItem.map { ObjectIdentifier($0) },key:source.key,
+                     seek:seekRevision,intent:castReturnIntent,command:inlineCommand,
+                     playing:active,rate:rate,audioOnly:audioOnly,portrait:portraitPager,
+                     seat:seat,watchLater:watchLater,quality:live ? liveQuality : quality,
+                     completion:CompletionChoice.current().rawValue,
+                     listenMode:audioOnly ? app.listenOrder.mode.rawValue : "",
+                     shuffled:audioOnly && app.listenOrder.shuffled)
+    }
+}
+
+
+// NearbyHandoffHost. The receive token also exists before AVFoundation
+// has installed an item, when nearbyBinding(for:) correctly returns nil.
+extension Transport {
+    var nearbyReceiveToken:NearbyReceive.Token {
+        .init(iteration:iteration,intent:castReturnIntent,seek:seekRevision,rate:rate)
+    }
+    var nearbyReceiverFree:Bool {
+        !interruption.active && displacedIntent == nil && audioHandoff == nil && !bluetoothResume.pending &&
+        !interacting && !heldRate.pressing && !controlsLocked && dragPreview == nil && !checkingMP4 &&
+        !inPictureInPicture && !requestingPicture && !usingProjection && !player.isExternalPlaybackActive &&
+        !dlna.active && !dlna.busy && castAttempt == nil && !storySwitching && storyPrompt == nil &&
+        partSelection == nil && !changingLanguage && qualitySwitch.pending == nil && audioSwitch.pending == nil
+    }
+    var nearbyOutputAttached:Bool {
+        if audioOnly { return true }
+        guard let display,display.player === player,let view = display.viewIfLoaded,
+              view.window?.windowScene?.activationState == .foregroundActive,!view.isHidden,
+              view.bounds.width > 1,view.bounds.height > 1 else { return false }
+        return true
+    }
+    var nearbyOutputPlaying:Bool {
+        guard nearbyOutputAttached,ready,!busy,!buffering,!awaitingSound,!missingVideoSound,
+              pendingSeek == nil,audioSeek == nil,requestedPlay,let main = player.currentItem,
+              main.status == .readyToPlay,player.timeControlStatus == .playing,
+              abs(player.rate-rate) < 0.01 else { return false }
+        if !audioOnly {
+            guard display?.isReadyForDisplay == true,main.presentationSize.width > 0,
+                  main.presentationSize.height > 0,live || firstFrame else { return false }
+        }
+        if let audio = sound.currentItem {
+            guard audio.status == .readyToPlay,sound.timeControlStatus == .playing,sound.rate > 0,
+                  abs(audio.currentTime().seconds-audioTarget(main.currentTime().seconds)) < 0.65 else { return false }
+        }
+        let track = sound.currentItem ?? main
+        return track.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .audio }
+    }
+    func commitNearbyPlayback(_ video:NearbyPolicy.Video,expected:NearbyPlayback.Binding,app:Library) -> Bool {
+        guard nearbyReceiverFree,nearbyOutputAttached,nearbyBinding(for:app) == expected,
+              !expected.playing,live == (video.mediaType == "live") else { return false }
+        if !live {
+            let seconds = Double(video.positionMs) / 1000
+            guard duration <= 0 || seconds < duration else { return false }
+            // Synchronize this session, without recording a manual speed
+            // preference. The regular seek path aligns a separate DASH track.
+            selectRate(video.speed,store:false)
+            movePlayhead(seconds,automatic:false)
+        }
+        startPlaying(restartAtEnd:false)
+        return tapPlaybackIntent
+    }
+}
