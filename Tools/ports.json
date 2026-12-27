@@ -4021,5 +4021,10 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxStickerCache.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt"
+  ],
+  "PlayerRouteAudioPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
   ]
 }

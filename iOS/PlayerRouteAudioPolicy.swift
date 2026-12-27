@@ -33,7 +33,9 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
     }
     enum Return:Equatable { case wait, cancel, resume, fade }
     func afterCall(on current:Self) -> Return {
-        if current.output == .call || (current.output == .unknown && output != .unknown) { return .wait }
+        // Zero or multiple outputs are not confirmation of a safe route,
+        // even if the interruption also began during a route transition.
+        if current.output == .call || current.output == .unknown { return .wait }
         // A call may temporarily conceal the media device. Never use an
         // automatic recommendation to transfer headphones to the speaker.
         if headphone && self != current { return .cancel }
@@ -58,6 +60,10 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
 
     struct Session {
         private(set) var route = PlayerRouteAudioPolicy(.unknown)
+        // AVAudioSession can publish HFP or an empty route before the
+        // interruption. Retain only the last confirmed headphone profile.
+        private var lastHeadphone:PlayerRouteAudioPolicy?
+        var interruptionOrigin:PlayerRouteAudioPolicy { lastHeadphone ?? route }
         private(set) var preferred:Int?
         private(set) var manual:PlayerRouteAudioPolicy?
         private(set) var pending = false
@@ -82,6 +88,7 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
             // The output can disappear or enter HFP while the media device
             // is unchanged. Retain its manual selection until it is identified.
             guard output.output != .unknown,output.output != .call else { pending = false; return }
+            lastHeadphone = output.headphone ? output : nil
             if manual?.output == .unknown || manual?.output == .call { manual = output }
             else if manual != output { manual = nil }
             settingsChanged(now:now)

@@ -19985,5 +19985,44 @@ private func checkComposerImages701() throws {
 }
 try checkComposerImages701()
 
+do {
+    typealias Output = PlayerRouteAudioPolicy
+    let unknown = Output(.unknown), call = Output(.call), speaker = Output(.speaker)
+    let owner = PlaybackAudioHandoff.Owner(scope:HistoryScope(primary:17),session:UUID(),
+                                          listening:false,media:"route#1",pair:UUID())
+    check(unknown.afterCall(on:unknown) == .wait,
+          "missing or ambiguous ports at both ends cannot authorize automatic playback")
+    for kind in [Output.Output.bluetooth,.wired,.usb] {
+        let initial = Output(kind,uid:"headphones-a"), replacement = Output(kind,uid:"headphones-b")
+        var route = Output.Session()
+        route.moved(to:initial,now:0)
+        route.moved(to:unknown,now:1)
+        route.moved(to:call,now:2)
+        route.moved(to:unknown,now:3)
+        check(route.interruptionOrigin == initial && route.route == unknown,
+              "a route callback preceding system interruption keeps the last headphone profile")
+        var grant = PlaybackAudioHandoff(owner:owner,output:route.interruptionOrigin)
+        grant.authorize(now:4)
+        func decision(_ current:Output,at time:TimeInterval = 4.1) -> Output.Return {
+            grant.decision(owner:owner,output:current,valid:true,now:time)
+        }
+        check(decision(call) == .wait && decision(unknown) == .wait && decision(unknown,at:6.1) == .cancel,
+              "unresolved output waits only for the existing two-second recovery window")
+        check(decision(speaker) == .cancel && decision(replacement) == .cancel &&
+              decision(Output(.other)) == .cancel,
+              "no implicit transfer from wired, USB or Bluetooth headphones to another output")
+        check(decision(initial) == (kind == .bluetooth ? .fade : .resume),
+              "the original headphone may return, with a fade only on Bluetooth")
+        route.moved(to:replacement,now:5)
+        route.moved(to:call,now:6)
+        check(route.interruptionOrigin == replacement && decision(replacement) == .cancel,
+              "a later profile change cannot retarget an earlier recommendation")
+        route.moved(to:speaker,now:7)
+        route.moved(to:unknown,now:8)
+        check(route.interruptionOrigin == unknown && Output.Session().interruptionOrigin == unknown,
+              "a confirmed speaker or fresh session no longer retains a previous headphone")
+    }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

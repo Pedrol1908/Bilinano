@@ -3314,7 +3314,6 @@ private final class StereoTap {
     private var interruption = PlaybackInterruption()
     private var audioHandoff:PlaybackAudioHandoff?
     @ObservationIgnored private var audioReturnTimeout:Task<Void,Never>?
-    @ObservationIgnored private var mediaBeforeCall:PlayerRouteAudioPolicy?
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
     @ObservationIgnored private var routeAudio = PlayerRouteAudioPolicy.Session()
@@ -3679,11 +3678,6 @@ private final class StereoTap {
             beginBluetoothFade(target:target,source:.call)
         }
         let profile = Self.policyForOutput(session)
-        if profile.output == .call || profile.output == .unknown,routeAudio.route.output == .bluetooth {
-            mediaBeforeCall = routeAudio.route
-        } else if profile.output != .unknown && profile.output != .call {
-            mediaBeforeCall = nil
-        }
         routeAudio.moved(to:profile,now:now)
         supportsDeviceEffect = profile.effectKey != nil
         deviceEffect = profile.effectKey.flatMap { UserDefaults.standard.string(forKey:$0) }
@@ -3803,7 +3797,7 @@ private final class StereoTap {
         let target = audioHandoffOwner
         let wasPlaying = target != nil && playing
         let intended = target != nil && requestedPlay
-        let prior = mediaBeforeCall ?? routeAudio.route
+        let prior = routeAudio.interruptionOrigin
         pause()
         releaseSpeed(force:true)
         interruption.begin(playing:wasPlaying,requested:intended)
@@ -9244,7 +9238,6 @@ private final class StereoTap {
         resumptionToken = nil
         interruption = PlaybackInterruption()
         cancelAudioHandoff()
-        mediaBeforeCall = nil
         runner?.cancel()
         runner = nil
         clearFailureObservers()
