@@ -150,6 +150,7 @@ struct CommentWritePolicy {
     private struct Thread {
         var sent:[Remark] = []
         var count = 0
+        var balance = 0
         var revision:UInt = 0
     }
     struct Reaction:Equatable,Sendable {
@@ -182,6 +183,7 @@ struct CommentWritePolicy {
         self.subject == subject && self.scope == scope
     }
     func deleted(_ id:String) -> Bool { removed.contains(id) }
+    func replyBalance(_ root:String) -> Int { threads[root]?.balance ?? 0 }
     func sentTarget(_ id:String,root:String) -> Remark? {
         guard !deleted(id),!deleted(root),
               let row = threads[root]?.sent.first(where:{ $0.id == id && $0.threadRoot == root }) else { return nil }
@@ -225,6 +227,7 @@ struct CommentWritePolicy {
             var entry = threads[parent.id] ?? Thread()
             let before = max(entry.count,parent.replies,parent.previews.count)
             entry.count = delta > 0 ? min(Int.max-1,before)+1 : max(0,before+delta)
+            entry.balance += delta
             entry.revision = revision
             threads[parent.id] = entry
         }

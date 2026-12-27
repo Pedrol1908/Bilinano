@@ -9,19 +9,47 @@ struct ReplyThreadViewport {
     let motion:Binding<UInt>
     let leading:Binding<String?>
     let moving:Binding<Bool>
+    let position:Binding<ScrollPosition>
+    let frames:ReplyThreadFrames
+}
+
+// This cache is deliberately not observable. Scrolling changes coordinates
+// continuously, but the page reader only samples them at a transaction edge.
+@MainActor final class ReplyThreadFrames {
+    enum Space:Hashable { case list }
+    var scroll = 0.0
+    var visible:[String:ReplyThreadPolicy.PageAnchor.Frame] = [:]
+}
+struct ReplyFramePreference:PreferenceKey {
+    static let defaultValue:[String:ReplyThreadPolicy.PageAnchor.Frame] = [:]
+    static func reduce(value:inout [String:ReplyThreadPolicy.PageAnchor.Frame],
+                       nextValue:() -> [String:ReplyThreadPolicy.PageAnchor.Frame]) {
+        value.merge(nextValue(),uniquingKeysWith:{ _,latest in latest })
+    }
 }
 
 struct LocatedReplyScroll<Content:View>:View {
     @State private var motion:UInt = 0
     @State private var leading:String?
     @State private var moving = false
+    @State private var position = ScrollPosition(idType:String.self)
+    @State private var frames = ReplyThreadFrames()
     @ViewBuilder let content:(ReplyThreadViewport) -> Content
     var body:some View {
         ScrollViewReader { reader in
             ScrollView {
-                content(ReplyThreadViewport(reader:reader,motion:$motion,leading:$leading,moving:$moving))
+                content(ReplyThreadViewport(reader:reader,motion:$motion,leading:$leading,moving:$moving,
+                                            position:$position,frames:frames))
+                    .coordinateSpace(name:ReplyThreadFrames.Space.list)
             }
-            .scrollPosition(id:$leading,anchor:.top)
+            .scrollPosition($position,anchor:.top)
+            .onChange(of:position.viewID(type:String.self),initial:true) { _,value in leading = value }
+            .onPreferenceChange(ReplyFramePreference.self) { rows in
+                Task { @MainActor in frames.visible = rows }
+            }
+            .onScrollGeometryChange(for:Double.self) { geometry in
+                Double(geometry.contentOffset.y+geometry.contentInsets.top)
+            } action: { _,value in frames.scroll = value }
             .modifier(ReplyPagingHost())
             .onScrollPhaseChange { _,phase in
                 if phase == .interacting { motion &+= 1 }

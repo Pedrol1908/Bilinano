@@ -583,6 +583,7 @@ ports["VideoNoteSheet.swift VideoNoteEditor.swift Transport.swift VideoPartSwitc
 ports["Recovery.swift Transport.swift PlayerSurface.swift TrackControls.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies CdnRegionPolicy PiliPlayerMenuSession"
 ports["Transport.swift Recovery.swift SurfaceOutputPolicy.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel PlaybackFirstFrameTracker PlayerErrorRecoveryPolicy"
 ports["Danmaku.swift DanmakuRenderView.swift SpecialDanmakuPolicy.swift Transport.swift"] = "DanmakuManager DanmakuSegmentWindowPolicy DanmakuPlaybackSyncPolicy"
+ports["Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift LocatedDiscussion.swift Social.swift"] = "TabletVideoLayout SubReplyDetailComponents SubReplyThreadRows VideoCommentViewModel SubReplySortPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -590,6 +591,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift ReplyThreadPolicy.swift ReplyThreadView.swift LocatedDiscussion.swift Social.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplyThreadRowsTest", "MainCommentReplyVisibilityTest", "SubReplySortPolicyTest"],
     "Danmaku.swift DanmakuRenderView.swift SpecialDanmakuPolicy.swift Transport.swift": ["DanmakuSegmentWindowPolicyTest", "DanmakuPlaybackSyncPolicyTest"],
     "Transport.swift Recovery.swift SurfaceOutputPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackCdnFallbackPolicyTest", "PlayerErrorRecoveryPolicyTest"],
     "Recovery.swift Transport.swift PlayerSurface.swift TrackControls.swift": ["PlaybackCdnFallbackPolicyTest", "PlaybackStallRecoveryPolicyTest", "CdnRegionPolicyTest"],

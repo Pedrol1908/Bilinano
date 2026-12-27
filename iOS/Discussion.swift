@@ -415,6 +415,32 @@ private struct CommentRowBounds:PreferenceKey {
 }
 private enum CommentSpace:Hashable { case content }
 
+// TabletVideoLayout: the floor belongs to the comments column. Keep the
+// main list mounted beneath it so the video and companion pane remain live.
+private struct SideReplyColumn:EnvironmentKey {
+    static let defaultValue = false
+}
+private extension EnvironmentValues {
+    var sideReplyColumn:Bool {
+        get { self[SideReplyColumn.self] }
+        set { self[SideReplyColumn.self] = newValue }
+    }
+}
+private struct SideReplyContent:PreferenceKey {
+    @MainActor final class Panel {
+        let id:UUID
+        let view:AnyView
+        init(_ id:UUID,_ view:some View) {
+            self.id = id
+            self.view = AnyView(view)
+        }
+    }
+    static let defaultValue:Panel? = nil
+    static func reduce(value:inout Panel?,nextValue:() -> Panel?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 struct DiscussionPosition:ViewModifier {
     let memory:VideoCommentPage?
     let section:Int
@@ -422,6 +448,7 @@ struct DiscussionPosition:ViewModifier {
     var related:RelatedScrollTarget? = nil
     var pane:InlinePlayerPane? = nil
     var wide = false
+    @State private var coveredByFloor:UUID?
     private var commentHost:PlaybackCommentPositions.Host { .init(wide:wide,hasPane:pane != nil) }
     var reading:DetailReadingHost? = nil
     var holdInline = false
@@ -642,6 +669,8 @@ struct DiscussionPosition:ViewModifier {
     }
     func body(content:Content) -> some View {
         let session = memory?.positions.session(commentHost)
+        let sideReplies = ReplyThreadPolicy.inline(wide:wide,section:section,hasPane:pane != nil,
+                                                   hasList:session != nil)
         let destination = Destination(session:session.map { ObjectIdentifier($0) },
             commentHost:session == nil ? nil : commentHost,section:section,
             key:mediaKey,readingScope:reading?.content.scope,textSize:textSize,
@@ -650,6 +679,7 @@ struct DiscussionPosition:ViewModifier {
         let activeCommentOwner = mounted == destination ? commentOwner : nil
         let activeLease = attached
         content.scrollPosition($position)
+            .environment(\.sideReplyColumn,sideReplies)
             .environment(\.commentOwner,activeCommentOwner)
             .environment(\.detailReadingOwner,reading == nil ? nil : activeLease)
             .onPreferenceChange(CommentRowBounds.self) { value in
@@ -709,7 +739,7 @@ struct DiscussionPosition:ViewModifier {
                       lease.canRestore(activeLease),scrolling == nil else { return }
                 readingMount.restore(reading,id:activeLease,pane:pane,position:$position)
             }
-            .scrollDisabled(holdInline)
+            .scrollDisabled(holdInline || coveredByFloor != nil)
             .scrollBounceBehavior(allowRefresh ? .always : .automatic,axes:.vertical)
             .onChange(of:holdInline) {
                 suspendMotion(activeLease,destination:destination,session:session)
@@ -798,12 +828,26 @@ struct DiscussionPosition:ViewModifier {
                 // Do not replay old commands on remount. Intro is backed by
                 // section 3 in a split pane and section 0 on a phone.
                 guard let request,request.target == tabTarget,request.target.key == mediaKey,
-                      pane != nil,refreshing == nil,
+                      pane != nil,refreshing == nil,coveredByFloor == nil,
                       request.target.cursor == session.map({ ObjectIdentifier($0) }),
                       request.target.tab == 1 ? section == 1 : (section == 0 || section == 3) else { return }
                 scrollToTop(destination,activeLease,session)
             }
             .overlay(alignment:.bottomTrailing) { backButton(destination,activeLease,session) }
+            .allowsHitTesting(coveredByFloor == nil)
+            .accessibilityHidden(coveredByFloor != nil)
+            .overlayPreferenceValue(SideReplyContent.self) { panel in
+                if sideReplies,let panel {
+                    panel.view
+                        .id(panel.id)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .background(Color.paper)
+                        .environment(\.sideReplyColumn,false)
+                        .accessibilityIdentifier("video-inline-reply-floor")
+                        .onAppear { coveredByFloor = panel.id }
+                        .onDisappear { if coveredByFloor == panel.id { coveredByFloor = nil } }
+                }
+            }
     }
 }
 
@@ -904,7 +948,7 @@ struct Discussion: View {
     @State private var flash:VideoCommentPolicy.Entry.Key?
     private enum ReplyTop { static let head = "subreply-root-header" }
     private struct PageReading:Equatable {
-        let first:String
+        let anchor:ReplyThreadPolicy.PageAnchor
         let count:Int
         let motion:UInt
         let list:ListKey
@@ -912,6 +956,7 @@ struct Discussion: View {
     }
     @State private var pageReading:PageReading?
     @State private var replyTotal:Int?
+    @State private var floorCount = ReplyThreadPolicy.Count()
     @State private var threadRefresh = 0
     @Environment(\.scenePhase) private var replyScene
     @AppStorage("showVideoDetailCommentCount") private var displayReplyCount = true
@@ -940,6 +985,15 @@ struct Discussion: View {
         let privacy:Bool
     }
     @State private var openedThread:OpenedThread?
+    @Environment(\.sideReplyColumn) private var sideReplyColumn
+    private var inlineFloor:SideReplyContent.Panel? {
+        guard sideReplyColumn,root == nil,let visit = openedThread,ownsThread(visit) else { return nil }
+        return .init(visit.id,threadBody(visit,inline:true))
+    }
+    private var modalThread:Binding<OpenedThread?> {
+        Binding(get:{ sideReplyColumn ? nil : openedThread },
+                set:{ if !sideReplyColumn { openedThread = $0 } })
+    }
     private func openThread(_ item:Remark,route:CommentAnchor? = nil) {
         guard canAct,!working,!picture,target == nil,openedThread == nil,!confirmed.deleted(item.id) else { return }
         if let route {
@@ -954,12 +1008,14 @@ struct Discussion: View {
         guard canAct,!picture,openedThread?.id == visit.id,visit.list == listKey,
               visit.source === videoPage,visit.privacy == privateComments,!library.privacy.locked,!library.showLogin,
               !confirmed.deleted(visit.row.id) else { return false }
-        return visit.route.map { !confirmed.deleted(String($0.target)) } ?? true
+        // A child may be deleted while reading its floor. Only removal of
+        // the root invalidates the whole visit and its other replies.
+        return true
     }
-    private func threadSheet(_ visit:OpenedThread) -> some View {
+    private func threadBody(_ visit:OpenedThread,inline:Bool) -> some View {
         let jump:(Double)->Void = { time in
             guard ownsThread(visit) else { return }
-            openedThread = nil
+            if !inline { openedThread = nil }
             seek?(time)
         }
         return NavigationStack {
@@ -979,13 +1035,19 @@ struct Discussion: View {
             .navigationTitle(visit.route == nil ? "评论详情" : "定位到的回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement:.confirmationAction) {
-                    Button("完成") { if openedThread?.id == visit.id { openedThread = nil } }
+                if inline {
+                    ToolbarItem(placement:.topBarLeading) {
+                        Button("返回评论",systemImage:"chevron.backward") {
+                            if openedThread?.id == visit.id { openedThread = nil }
+                        }.accessibilityIdentifier("video-inline-reply-back")
+                    }
+                } else {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("完成") { if openedThread?.id == visit.id { openedThread = nil } }
+                    }
                 }
             }.destinations()
         }
-        .presentationDetents([.medium,.large])
-        .presentationBackground(Color.paper)
     }
     @Environment(\.commentOwner) private var commentOwner
     @AppStorage("commentRep") private var rep = false
@@ -1108,7 +1170,8 @@ struct Discussion: View {
     @State private var folds = ReplyThreadPolicy.Folds()
     private var foldContext:ReplyThreadPolicy.Folds.Context? {
         guard canStyleReplies,let root else { return nil }
-        return .init(floor:.init(subject:subject,root:root.id,scope:library.historyScope),target:highlighted?.id)
+        let target = removedHighlight ? nil : highlighted?.id
+        return .init(floor:.init(subject:subject,root:root.id,scope:library.historyScope),target:target)
     }
     @State private var departingStyle:Bool?
     @State private var requestedStyle:Bool?
@@ -1139,6 +1202,7 @@ struct Discussion: View {
         let next = !threadedPreference
         finishStyle()
         stopLocating(keepExcerpt:true)
+        folds.resetStyle(in:foldContext)
         styleFeedback &+= 1
         if !reduceStyle,old != next {
             departingStyle = old
@@ -1195,11 +1259,22 @@ struct Discussion: View {
         let collapsed = folds.collapsed(in:context).contains(node.id) && !display.expanded.contains(node.id)
         return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:collapsed,toggle:{
             guard let context,context == foldContext,cursor === page,canAct,threading,!working,
+                  focusToken == nil,!confirmed.deleted(node.id),
                   !library.privacy.locked,!library.showLogin else { return }
             stopLocating(keepExcerpt:true)
             folds.toggle(node.id,collapsed:collapsed,shown:display,in:context)
         }) {
             measuredComment(item,index:index,filter:filter,replyTo:annotation,tree:node.depth > 0)
+        }
+        .background {
+            if replyViewport != nil,threading {
+                GeometryReader { proxy in
+                    let rect = proxy.frame(in:.named(ReplyThreadFrames.Space.list))
+                    Color.clear.preference(key:ReplyFramePreference.self,value:[
+                        node.id:.init(index:index,top:Double(rect.minY),height:Double(rect.height))
+                    ])
+                }.allowsHitTesting(false)
+            }
         }
         .modifier(ReplyRowFocus(index:index,tree:requestedStyle ?? threadedPreference,exiting:focusExit,
                               blur:focusBlur && !clearReplies && !reduceStyle,scale:Double(replyScale),
@@ -1409,9 +1484,12 @@ struct Discussion: View {
     }
     private var sortBinding:Binding<Int> {
         Binding(get:{ sort },set:{ value in
-            guard !working,canAct,value != sort,VideoCommentPolicy.supports(value,thread:root != nil) else { return }
+            guard !working,canAct,value != sort,!(canStyleReplies && page.busy),
+                  VideoCommentPolicy.supports(value,thread:root != nil) else { return }
             if let replyViewport {
                 stopLocating()
+                threadReading = nil
+                if highlighted != nil { removedHighlight = true }
                 replyViewport.reader.scrollTo(ReplyTop.head,anchor:.top)
             }
             if let videoPage { videoPage.select(value) }
@@ -1462,14 +1540,34 @@ struct Discussion: View {
         guard let snapshot,let replyViewport else { return }
         await Task.yield()
         guard !Task.isCancelled,pageReading == snapshot else { return }
-        pageReading = nil
-        guard canAct,threading,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
-              snapshot.list == listKey,snapshot.cursor == ObjectIdentifier(page),
-              snapshot.motion == replyViewport.motion.wrappedValue,!replyViewport.moving.wrappedValue,
-              page.started,!page.busy,page.error == nil,page.items.count > snapshot.count,
-              location.run == nil,let parent = ReplyThreadPolicy.pagingFallback(snapshot.first,tree:tree,visible:visible)
-        else { return }
-        replyViewport.reader.scrollTo(parent,anchor:.top)
+        defer { if pageReading == snapshot { pageReading = nil } }
+        func active() -> Bool {
+            !Task.isCancelled && pageReading == snapshot && canAct && threading && !picture &&
+                replyScene == .active && !blocksDetailReturn && !library.privacy.locked && !library.showLogin &&
+                snapshot.list == listKey && snapshot.cursor == ObjectIdentifier(page) &&
+                snapshot.motion == replyViewport.motion.wrappedValue && !replyViewport.moving.wrappedValue &&
+                page.started && !page.busy && page.error == nil && page.items.count > snapshot.count &&
+                location.run == nil
+        }
+        let anchor = snapshot.anchor
+        guard active(),let destination = anchor.destination(first:replyViewport.leading.wrappedValue,
+            frame:replyViewport.frames.visible[anchor.id],tree:tree,visible:visible) else { return }
+        switch destination {
+        case .top(let id):replyViewport.reader.scrollTo(id,anchor:.top)
+        case .offset(let y):replyViewport.position.wrappedValue.scrollTo(y:CGFloat(y))
+        case .reveal(let id,let index):
+            // Register the displaced lazy row first. Only its new frame
+            // can authorise the fine adjustment, never last page's frame.
+            replyViewport.reader.scrollTo(id,anchor:.top)
+            for _ in 0..<3 {
+                do { try await Task.sleep(for:.milliseconds(16)) } catch { return }
+                guard active() else { return }
+                if let y = anchor.y(replyViewport.frames.visible[id],at:index) {
+                    replyViewport.position.wrappedValue.scrollTo(y:CGFloat(y))
+                    return
+                }
+            }
+        }
     }
     private struct ThreadReturn:Equatable {
         let bookmark:UUID
@@ -1823,7 +1921,8 @@ struct Discussion: View {
     }
     private func repliesTitle(_ row:Remark,loaded:Int) -> String {
         guard displayReplyCount,videoActions else { return "回复" }
-        let count = ThreadPaging.total(declared:max(row.replies,row.previews.count),
+        let adjusted = floor.flatMap { floorCount.current($0,balance:confirmed.replyBalance(row.id),loaded:loaded) }
+        let count = adjusted ?? ThreadPaging.total(declared:max(row.replies,row.previews.count),
             remote:videoPage?.replyTotal ?? replyTotal,loaded:loaded)
         return count > 0 ? "回复 · " + Format.count(count) : "回复"
     }
@@ -1869,9 +1968,14 @@ struct Discussion: View {
                         placeholder
                     } else {
                         foldable(root,filter:filter,root:true) {
-                            Text(root.name).font(.subheadline.bold())
-                            message(root,allowReply:false)
-                            PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                            if canStyleReplies,replyViewport != nil,videoActions {
+                                replyRowContent(confirmed.reaction(root),filter:filter,replyTo:nil,tree:false,choice:nil)
+                                    .accessibilityIdentifier("subreply-root-"+root.id)
+                            } else {
+                                Text(root.name).font(.subheadline.bold())
+                                message(root,allowReply:false)
+                                PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
+                            }
                         }
                     }
                 }.id(ReplyTop.head)
@@ -1904,7 +2008,8 @@ struct Discussion: View {
                             Text("最热").tag(1); Text("最新").tag(0)
                             if root == nil { Text("回复最多").tag(2) }
                         }
-                    }.pickerStyle(.menu).disabled(working || !canAct).accessibilityIdentifier("comment-sort")
+                    }.pickerStyle(.menu).disabled(working || !canAct || (canStyleReplies && page.busy))
+                    .accessibilityIdentifier("comment-sort")
                 } else {
                     Button("返回楼层") { dismissConversation() }.disabled(working)
                         .accessibilityIdentifier("comment-dialog-return")
@@ -1978,6 +2083,7 @@ struct Discussion: View {
         }
         .scrollTargetLayout(isEnabled:videoPage != nil || replyViewport != nil || dialogVisit != nil)
         .preference(key:DetailCommentSuppression.self,value:blocksDetailReturn)
+        .preference(key:SideReplyContent.self,value:inlineFloor)
         .background {
             if root != nil,videoActions {
                 ReplyPagingTrigger(owner:owner,window:moreReplies,load:prefetchReplies)
@@ -2031,8 +2137,10 @@ struct Discussion: View {
         .onChange(of:reduceStyle) { if reduceStyle { finishStyle() } }
         .onChange(of:threadedPreference) { _,next in
             stopLocating(keepExcerpt:true)
+            folds.resetStyle(in:foldContext)
             if next != requestedStyle { finishStyle() }
         }
+        .onChange(of:foldContext) { _,context in folds.retain(context) }
         .onDisappear {
             stopLocating(keepExcerpt:true)
             if focusToken != nil { finishStyle() }
@@ -2149,7 +2257,11 @@ struct Discussion: View {
             if !ids.isEmpty { sentReplies.acknowledge(Set(ids),for:floor) }
         }
         .onChange(of:picture) { if picture { stopLocating(keepExcerpt:true); conversation = nil; openedThread = nil } }
-        .sheet(item:$openedThread) { visit in threadSheet(visit) }
+        .sheet(item:modalThread) { visit in
+            threadBody(visit,inline:false)
+                .presentationDetents([.medium,.large])
+                .presentationBackground(Color.paper)
+        }
         .sheet(isPresented:$showRules) {
             NavigationStack {
                 CommentBlockSettings().toolbar {
@@ -2258,6 +2370,13 @@ struct Discussion: View {
     private func beginReply(_ item:Remark) {
         guard canAct,!working,target == nil,openedThread == nil,conversation == nil,
               !inputDisabled,!confirmed.deleted(item.id),dialogVisit == nil || !page.busy else { return }
+        if root?.id == item.id,dialogVisit == nil {
+            guard item.canReply else { return }
+            stopLocating(keepExcerpt:true)
+            if library.account == nil { library.showLogin = true }
+            else { editing = true }
+            return
+        }
         let action = ReplyPrimaryTap.resolve(canReply:item.canReply && root?.canReply != false,
             hasThread:root == nil && (item.replies > 0 || !item.previews.isEmpty))
         editing = false
@@ -2482,7 +2601,7 @@ struct Discussion: View {
                             .disabled(busy)
                     }
                 }.font(.caption).disabled(working || (dialogVisit != nil && page.busy))
-                if canStyleReplies,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
+                if canStyleReplies,item.id != root?.id,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
                     Button("查看对话",systemImage:"bubble.left.and.bubble.right") {
                         openConversation(item,key:key)
                     }.font(.caption).disabled(working || picture)
@@ -2526,7 +2645,9 @@ struct Discussion: View {
            let replyViewport,!replyViewport.moving.wrappedValue,
            let first = replyViewport.leading.wrappedValue,first != ReplyTop.head,
            page.items.contains(where:{ $0.id == first }) {
-            pageReading = PageReading(first:first,count:page.items.count,motion:replyViewport.motion.wrappedValue,
+            let anchor = ReplyThreadPolicy.PageAnchor(id:first,frame:replyViewport.frames.visible[first],
+                                                       scroll:replyViewport.frames.scroll)
+            pageReading = PageReading(anchor:anchor,count:page.items.count,motion:replyViewport.motion.wrappedValue,
                                       list:listKey,cursor:ObjectIdentifier(page))
         }
         let saved = pageReading
@@ -2552,6 +2673,12 @@ struct Discussion: View {
         } else {
             if reset,root != nil { threadRefresh &+= 1 }
             let started = confirmed.revision
+            let countOwner = replyViewport == nil ? nil : floor
+            let balance = root.map { confirmed.replyBalance($0.id) } ?? 0
+            if let countOwner,let root {
+                let live = changesOwner?.selected.items.first(where:{ $0.id == root.id }) ?? root
+                floorCount.enter(countOwner,declared:max(live.replies,live.previews.count),balance:balance)
+            }
             await localPaging.fetch(cursor,reset:reset,subject:key.subject,root:key.root,sort:key.sort,
                 scope:key.scope,expectedCount:0,knownChildren:children,current:active,
                 threadStart:first,directed:directed != nil || highlighted != nil && reset,
@@ -2561,6 +2688,9 @@ struct Discussion: View {
                 }) { data,restart,_ in
                 if restart || data.header != nil { childHeader = data.header }
                 if root != nil {
+                    if let countOwner {
+                        floorCount.report(data.total,in:countOwner,reset:restart,started:balance)
+                    }
                     if restart { replyTotal = nil }
                     if let total = data.total { replyTotal = max(total,replyTotal ?? 0) }
                 }
@@ -2703,15 +2833,16 @@ struct Discussion: View {
         let key = listKey
         let deleting = action.url == Endpoint.deleteReply.url
         guard !deleting || item.mid == me.id else { return }
+        let parent = ReplyThreadPolicy.parent(of:item,in:root)
         let owner = deleting && subject.type == 1 ? changesOwner : nil
-        let removal = owner?.beginRemoval(item,under:root)
+        let removal = owner?.beginRemoval(item,under:parent)
         guard owner == nil || removal != nil else { return }
         defer { if let owner,let removal { owner.endRemoval(removal) } }
         let positive = action.url == Endpoint.likeReply.url
         let source = confirmed.reaction(displayedRows.first(where:{ $0.id == item.id }) ?? item)
         if !deleting,subject.type == 1,let host = changesOwner {
             do {
-                let accepted = try await reactToVideo(CommentPreview(confirmed:source),under:root?.id,
+                let accepted = try await reactToVideo(CommentPreview(confirmed:source),under:parent?.id,
                                                       positive:positive,owner:host,user:me.id)
                 guard accepted,!Task.isCancelled,canAct,!library.privacy.locked,key == listKey,
                       current === page,host === changesOwner,scope == library.historyScope,
@@ -2740,14 +2871,14 @@ struct Discussion: View {
             // checking the old sheet. Only live views may update their own UI.
             if let owner,let removal {
                 guard scope == library.historyScope,library.account?.id == me.id,
-                      owner.confirmRemoval(removal,under:root) else { return }
+                      owner.confirmRemoval(removal,under:parent) else { return }
             }
             guard canAct,!library.privacy.locked,key == listKey,library.account?.id == me.id,
                   scope == library.historyScope,current === page,!Task.isCancelled,
                   owner == nil || owner === changesOwner else { return }
             if deleting {
-                if removal == nil,!record(.removed(item.id),under:root) { return }
-                if root != nil {
+                if removal == nil,!record(.removed(item.id),under:parent) { return }
+                if parent != nil {
                     sentReplies.acknowledge([item.id],for:floor)
                     if floor != nil { removedInFloor.insert(item.id) }
                     dialogFallback.removeAll { $0.id == item.id }
@@ -2769,7 +2900,7 @@ struct Discussion: View {
             if copy.liked != wasLiked {
                 copy.likes = copy.liked ? min(Int.max-1,copy.likes)+1 : max(0,copy.likes-1)
             }
-            guard record(.reaction(copy),under:root) else { return }
+            guard record(.reaction(copy),under:parent) else { return }
             if let i = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[i] = copy }
             else if highlighted?.id == item.id,replyViewport == nil { page.items.insert(copy,at:0) }
             else if let i = dialogFallback.firstIndex(where:{ $0.id == item.id }) {

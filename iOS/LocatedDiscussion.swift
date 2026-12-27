@@ -40,7 +40,12 @@ struct LocatedDiscussion:View {
     var body:some View {
         Group {
             if let result,loaded == request {
-                if hidden(result.root) || hidden(result.highlighted) {
+                // Deleting the located child must not discard its readable
+                // siblings. Discussion observes the confirmed tombstone and
+                // retires the highlight without re-opening the floor.
+                let removedChild = result.root != nil &&
+                    result.highlighted.map { parentComments?.confirmed.deleted($0.id) == true } == true
+                if hidden(result.root) || (!removedChild && hidden(result.highlighted)) {
                     Label("这条评论已删除或被本机规则屏蔽",systemImage:"eye.slash")
                 } else if let root = result.root {
                     LocatedReplyScroll { viewport in

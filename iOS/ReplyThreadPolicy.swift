@@ -2,6 +2,50 @@
 import Foundation
 
 enum ReplyThreadPolicy {
+    static func inline(wide:Bool,section:Int,hasPane:Bool,hasList:Bool) -> Bool {
+        wide && section == 1 && hasPane && hasList
+    }
+    // A root shown above DetailList is still a main reply. Never submit
+    // its id as both the removed item and its parent.
+    static func parent(of item:Remark,in floor:Remark?) -> Remark? {
+        guard let floor,item.id != floor.id else { return nil }
+        return floor
+    }
+    // The root and DetailList count can arrive at different times. Apply
+    // only receipts newer than each sample; a like or repeated delete must
+    // not change the visible total, including after conversation return.
+    struct Count {
+        private struct Sample {
+            let value,balance:Int
+            func adjusted(_ current:Int) -> Int {
+                let (change,overflow) = current.subtractingReportingOverflow(balance)
+                if overflow { return current > balance ? Int.max : 0 }
+                let base = max(0,value)
+                return change > 0 ? min(Int.max-change,base)+change : max(0,base+change)
+            }
+        }
+        private var floor:VideoCommentPolicy.Floor?
+        private var root:Sample?
+        private var remote:Sample?
+        mutating func enter(_ floor:VideoCommentPolicy.Floor,declared:Int,balance:Int) {
+            guard self.floor != floor else { return }
+            self.floor = floor
+            root = Sample(value:declared,balance:balance)
+            remote = nil
+        }
+        mutating func report(_ value:Int?,in floor:VideoCommentPolicy.Floor,reset:Bool,started:Int) {
+            guard self.floor == floor else { return }
+            if reset { remote = nil }
+            if let value {
+                remote = Sample(value:max(value,remote?.adjusted(started) ?? 0),balance:started)
+            }
+        }
+        func current(_ floor:VideoCommentPolicy.Floor,balance:Int,loaded:Int) -> Int? {
+            guard self.floor == floor,let root else { return nil }
+            return VideoCommentPolicy.ThreadPaging.total(declared:root.adjusted(balance),
+                remote:remote?.adjusted(balance),loaded:loaded)
+        }
+    }
     struct Link:Equatable,Sendable {
         let id:String
         let parent:String
@@ -114,6 +158,46 @@ enum ReplyThreadPolicy {
         }
         return nil
     }
+    // Preserve the actual first row across a late parent insertion, even
+    // when its new index is outside LazyVStack's nearby lookup window.
+    struct PageAnchor:Equatable {
+        struct Frame:Equatable {
+            let index:Int
+            let top,height:Double
+        }
+        enum Destination:Equatable {
+            case top(String)
+            case offset(Double)
+            case reveal(String,Int)
+        }
+        let id:String
+        let index:Int?
+        let inset:Double?
+        init(id:String,frame:Frame?,scroll:Double) {
+            self.id = id
+            index = frame?.index
+            if let frame,frame.top.isFinite,frame.height.isFinite,frame.height > 0,scroll.isFinite,
+               scroll >= frame.top,scroll < frame.top+frame.height {
+                inset = scroll-frame.top
+            } else { inset = nil }
+        }
+        func y(_ frame:Frame?,at index:Int) -> Double? {
+            guard let inset,let frame,frame.index == index,frame.height > 0,
+                  frame.height.isFinite,frame.top.isFinite,frame.top >= 0 else { return nil }
+            let result = frame.top+min(inset,max(0,frame.height-1))
+            return result.isFinite ? result : nil
+        }
+        func destination(first:String?,frame:Frame?,tree:[Row],visible:[Row]) -> Destination? {
+            guard let next = visible.firstIndex(where:{ $0.id == id }) else {
+                guard let branch = ReplyThreadPolicy.pagingFallback(id,tree:tree,visible:visible),
+                      branch != first else { return nil }
+                return .top(branch)
+            }
+            guard first != id || (index != nil && index != next) else { return nil }
+            if let aligned = y(frame,at:next) { return .offset(aligned) }
+            return inset == nil ? .top(id) : .reveal(id,next)
+        }
+    }
     // SubReplyDetailComponents saves the all-replies list upon entry to a
     // conversation. iOS keeps the original scroll view mounted. Preserve its
     // pixel offset whenever the leading id survived at its original place.
@@ -157,7 +241,7 @@ enum ReplyThreadPolicy {
     }
     struct Folds {
         // Match remember(threadRootId, oid, targetReplyId), scoped to the
-        // current account. Neither sorting nor classic mode forgets a fold.
+        // current account. A style toggle deliberately opens every branch.
         struct Context:Equatable {
             let floor:VideoCommentPolicy.Floor
             let target:String?
@@ -169,6 +253,10 @@ enum ReplyThreadPolicy {
         }
         mutating func retain(_ current:Context?) {
             if context != current { ids.removeAll(); context = current }
+        }
+        mutating func resetStyle(in current:Context?) {
+            guard context == current else { return }
+            ids.removeAll()
         }
         mutating func reveal(_ expanded:Set<String>,in current:Context) {
             retain(current)

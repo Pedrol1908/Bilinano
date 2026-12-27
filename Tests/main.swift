@@ -23173,5 +23173,93 @@ private func checkDanmakuSegmentDiscontinuity701() {
 }
 checkDanmakuSegmentDiscontinuity701()
 
+// TabletVideoLayout, SubReplyDetailPresentationPolicyTest, SubReplyThreadRowsTest,
+// MainCommentReplyVisibilityTest and SubReplySortPolicyTest (701).
+private func checkFloorColumnC8() throws {
+    typealias Tree = ReplyThreadPolicy
+    typealias Anchor = Tree.PageAnchor
+    typealias Floor = VideoCommentPolicy.Floor
+    let subject = Subject(id:"99",type:1),scope = HistoryScope(primary:12)
+    let floor = Floor(subject:subject,root:"25",scope:scope)
+    let other = Floor(subject:subject,root:"25",scope:HistoryScope(primary:12))
+    check(Tree.inline(wide:true,section:1,hasPane:true,hasList:true) &&
+          !Tree.inline(wide:false,section:1,hasPane:true,hasList:true) &&
+          !Tree.inline(wide:true,section:0,hasPane:true,hasList:true) &&
+          !Tree.inline(wide:true,section:1,hasPane:false,hasList:true) &&
+          !Tree.inline(wide:true,section:1,hasPane:true,hasList:false),
+          "only the attached tablet comments column may host a nonmodal reply floor")
+    guard let root = Remark(Wire(["rpid":25,"oid":99,"type":1,"count":8,"rcount":8])),
+          let child = Remark(Wire(["rpid":26,"root":25,"oid":99,"type":1])),
+          let sent = Remark(Wire(["rpid":27,"root":25,"oid":99,"type":1]))
+    else { throw Failure("楼层操作样本无法创建") }
+    let parent = Tree.parent(of:child,in:root)
+    check(parent?.id == root.id && Tree.parent(of:root,in:root) == nil &&
+          Tree.parent(of:root,in:nil) == nil,
+          "the root header acts on a main comment while a child acts inside that floor")
+    var writes = CommentWritePolicy(subject:subject,scope:scope)
+    var removals = VideoCommentPolicy.Removals()
+    var counter = Tree.Count()
+    counter.enter(floor,declared:8,balance:writes.replyBalance(root.id))
+    counter.report(10,in:floor,reset:true,started:0)
+    guard let retry = removals.begin(child,under:parent,writes:writes) else { throw Failure("无法开始删除回复") }
+    removals.end(retry)
+    check(counter.current(floor,balance:writes.replyBalance(root.id),loaded:1) == 10 &&
+          !writes.deleted(child.id),"an unsuccessful deletion leaves the title and child visible")
+    guard let ticket = removals.begin(child,under:parent,writes:writes) else { throw Failure("无法重新删除回复") }
+    let removed = removals.confirm(ticket,under:parent,writes:&writes)
+    let repeated = removals.confirm(ticket,under:parent,writes:&writes)
+    check(removed == -1 && repeated == nil && !writes.deleted(root.id) &&
+          writes.replies([child,sent],root:root.id,includeSends:true).map(\.id) == [sent.id] &&
+          counter.current(floor,balance:writes.replyBalance(root.id),loaded:1) == 9,
+          "a routed child's deletion keeps siblings and decrements the displayed remote count exactly once")
+    counter.report(10,in:floor,reset:true,started:0)
+    check(counter.current(floor,balance:writes.replyBalance(root.id),loaded:1) == 9,
+          "a page requested before a deletion cannot reinstate the old count")
+    counter.report(9,in:floor,reset:true,started:writes.replyBalance(root.id))
+    _ = writes.record(.sent(sent,known:false),under:root)
+    _ = writes.record(.sent(sent,known:false),under:root)
+    _ = writes.record(.reaction(sent),under:root)
+    check(counter.current(floor,balance:writes.replyBalance(root.id),loaded:1) == 10 &&
+          counter.current(floor,balance:0,loaded:12) == 12,
+          "new sends after refresh adjust only the new sample and never undercount loaded rows")
+    counter.report(77,in:other,reset:true,started:0)
+    check(counter.current(floor,balance:0,loaded:1) == 10 && counter.current(other,balance:0,loaded:1) == nil,
+          "another account cannot replace a live floor count")
+    let rootParent = Tree.parent(of:root,in:root)
+    guard let rootTicket = removals.begin(root,under:rootParent,writes:writes) else { throw Failure("无法删除楼主行") }
+    let deletedRoot = removals.confirm(rootTicket,under:rootParent,writes:&writes)
+    check(deletedRoot == -1 && writes.deleted(root.id) &&
+          writes.replies([child,sent],root:root.id,includeSends:true).isEmpty,
+          "an acknowledged root removal retires all replies and local sends")
+
+    let links:[Tree.Link] = [.init(id:"26",parent:"25"),.init(id:"28",parent:"27"),
+                             .init(id:"29",parent:"26"),.init(id:"27",parent:"26")]
+    let rows = Tree.build(links,root:"25",threaded:true,collapsed:[])
+    let context = Tree.Folds.Context(floor:floor,target:"28")
+    var folds = Tree.Folds()
+    folds.toggle("26",collapsed:false,shown:Tree.display(rows,collapsed:[],target:nil),in:context)
+    folds.resetStyle(in:.init(floor:other,target:"28"))
+    check(folds.collapsed(in:context) == ["26"],"a stale style callback cannot open the active branch")
+    let folded = Tree.display(rows,collapsed:folds.collapsed(in:context),target:nil).rows
+    let anchor = Anchor(id:"28",frame:.init(index:1,top:100,height:80),scroll:124)
+    check(anchor.destination(first:"29",frame:nil,tree:rows,visible:folded) == .top("26"),
+          "a newly attached child hidden by a folded branch returns to the reachable ancestor")
+    folds.resetStyle(in:context)
+    check(folds.collapsed(in:context).isEmpty,"switching from threaded to classic resets all folds")
+    check(anchor.destination(first:"29",frame:.init(index:1,top:100,height:80),tree:rows,visible:rows) ==
+          .reveal("28",3),"an old frame cannot align a distant row after reparenting")
+    check(anchor.destination(first:"28",frame:.init(index:3,top:360,height:100),tree:rows,visible:rows) ==
+          .offset(384) && anchor.y(.init(index:3,top:360,height:10),at:3) == 369,
+          "a late parent preserves the in-row reading offset, clamped to a shorter new row")
+    check(anchor.y(.init(index:1,top:360,height:100),at:3) == nil &&
+          anchor.y(.init(index:3,top:.nan,height:100),at:3) == nil &&
+          anchor.destination(first:"29",frame:nil,tree:[],visible:[]) == nil,
+          "a stale frame, invalid geometry or removed target cannot synthesize a jump")
+    let settled = Anchor(id:"28",frame:.init(index:3,top:360,height:100),scroll:384)
+    check(settled.destination(first:"28",frame:nil,tree:rows,visible:rows) == nil,
+          "an unchanged first row does not re-scroll on every appended page")
+}
+try checkFloorColumnC8()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

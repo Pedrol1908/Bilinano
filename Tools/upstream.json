@@ -1240,6 +1240,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchLoaderTest.kt": "d7e38d26bc9e8a8eb8e6f53d1b867cdcc8c11dfdbc790130e495adb5331f18d6",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchWorkGateTest.kt": "a7b4acbede6f4892b217cd4caf84848582d4624ef4f90aa0b3fdb4a6eb11da02",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/ExternalPlaylistSyncPolicyTest.kt": "a5ab653f24ea8b55f4ee5373631d743e5387e604f4273d0f8fb0d49b0e482d79",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/MainCommentReplyVisibilityTest.kt": "ae8913a74f3c4597a518ecbf31599611a294c942c8d257a6825b19e791ee7859",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlayInOrderNextPolicyTest.kt": "7ccdf211b358b09e5a69712e435705c2dfa0692f681f35a5ad1ceda7871ed44f",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt": "741a58821a833526eec0776582bf073f3c386e2d38582bdf36d48ca5018ca014",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt": "a86d81180067f9f698e1b1204c76b9ca74c1c00d4b7abd67a8037a574c454b0e",
