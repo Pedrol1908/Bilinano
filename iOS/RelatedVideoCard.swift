@@ -10,7 +10,7 @@ struct RelatedVideoCard:View {
     let seat:UUID
     let scope:HistoryScope
     let stacked:Bool
-    let followsOwner:Bool
+    let followsOwner:Bool?
     let open:() -> Void
     let visitOwner:(Media) -> Void
     @Environment(Library.self) private var library
@@ -53,11 +53,17 @@ struct RelatedVideoCard:View {
     private var available:Bool { phase == .active && current && pending == nil && summary == nil }
     private var followed:Bool {
         guard scope.primary > 0,!privateMode,item.mid > 0 else { return false }
-        if item.mid == parent.mid { return followsOwner }
-        guard let target = MemberFollow.Target(engine.episodeGuide,source:parent,mid:item.mid,scope:scope,
-                                               offline:engine.offline) else { return false }
-        let status = library.memberFollows.state(target)
-        return status == .following || status == .mutual
+        guard scope == library.historyScope,!library.privacy.locked,item.mid != scope.primary else { return false }
+        if item.mid == parent.mid,let followsOwner { return followsOwner }
+        if let target = MemberFollow.Target(engine.episodeGuide,source:parent,mid:item.mid,scope:scope,
+                                            offline:engine.offline) {
+            switch library.memberFollows.state(target) {
+            case .following,.mutual:return true
+            case .notFollowing,.blocked,.quiet,.writing,.failed:return false
+            case .unknown,.loading:break
+            }
+        }
+        return library.relatedFollowing.badge(item.mid,scope:scope,now:ProcessInfo.processInfo.systemUptime)
     }
     private var later:Bool { library.later.contains { $0.id == item.id } }
     private var queued:Bool { engine.upcoming.items.contains { VideoUpNext.matches($0,item) } }

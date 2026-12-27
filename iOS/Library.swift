@@ -123,9 +123,19 @@ private struct Shelf: Codable {
     private var temporaryVideoQueue = VideoUpNext()
     private(set) var memberFollows = MemberFollow()
     private(set) var lastCreatorChange:(mid:Int,id:UUID)?
-    func invalidateCreator(_ mid:Int,scope:HistoryScope) {
+    private(set) var relatedFollowing = RelatedFollowing()
+    func publishRelatedFollowing(_ mids:Set<Int>,request:RelatedFollowing.Request) {
+        guard request.scope.accepts(historyScope,loggedIn:account?.id),!privacy.locked,!queueIsPrivate else { return }
+        relatedFollowing.publish(mids,request:request,current:historyScope,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func rememberPlaybackFollow(_ mid:Int,following:Bool?,scope:HistoryScope) {
+        guard scope.accepts(historyScope,loggedIn:account?.id),!queueIsPrivate else { return }
+        relatedFollowing.change(mid,to:following,scope:scope,now:ProcessInfo.processInfo.systemUptime)
+    }
+    func invalidateCreator(_ mid:Int,scope:HistoryScope,following:Bool? = nil) {
         guard mid > 0,scope.primary > 0,scope.accepts(historyScope,loggedIn:account?.id) else { return }
         memberFollows.invalidate(.init(scope:scope,mid:mid))
+        rememberPlaybackFollow(mid,following:following,scope:scope)
         lastCreatorChange = (mid,UUID())
     }
     private func allowsMemberFollow(_ target:MemberFollow.Target,engine:Transport) -> Bool {
@@ -165,6 +175,7 @@ private struct Shelf: Codable {
             message = expired ? "请重新登录后查询关注状态" : "无法确认操作结果，请重新查询成员关注状态"
             return false
         }
+        rememberPlaybackFollow(token.target.mid,following:!action.unfollow,scope:token.target.scope)
         message = action.unfollow ? "已取消关注" : "已关注"
         return true
     }
@@ -308,6 +319,7 @@ private struct Shelf: Codable {
         }
         historyScope = scope
         memberFollows = MemberFollow()
+        relatedFollowing = RelatedFollowing()
         lastCreatorChange = nil
         subscriptions = CollectionSubscription()
         subscriptionHints = scope.primary > 0 ? (LibraryFiles.read([String:Bool].self,name:subscriptionFile) ?? [:]) : [:]

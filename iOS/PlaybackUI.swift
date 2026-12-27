@@ -3633,6 +3633,7 @@ struct DetailPlayer: View {
         .onChange(of:entry.key) { unfollow = nil }
         .task(id:EntryLoadKey(subject:discussionKey,visit:entryVisit)) { await prepareDiscussion() }
         .task(id:EntryLoadKey(subject:relatedRequestKey,visit:entryVisit)) { await prepareRelated() }
+        .task(id:followingRequest) { await loadRelatedFollowing(followingRequest) }
         .task(id:"\(target?.id ?? "")-\(reloadActions)") {
             actions = nil; reactionError = nil
             guard let request = target else { return }
@@ -4580,6 +4581,33 @@ struct DetailPlayer: View {
         }
         await first.load()
     }
+    private var followingRequest:RelatedFollowing.Request? {
+        guard ownsEntry,!privateOwnerMode,phase == .active,!library.privacy.locked,!library.showLogin,
+              !engine.inPictureInPicture,!engine.inFullScreen,!engine.portraitPager,!leavingDetail,
+              entry.episode == 0,!detailKey.isEmpty,!engine.recommendations.isEmpty,
+              let account = library.account,account.id > 0,library.historyScope.primary == account.id else { return nil }
+        return .init(scope:library.historyScope,revision:library.relatedFollowing.revision,plan:engine.postLoad,detail:detailKey)
+    }
+    private func loadRelatedFollowing(_ request:RelatedFollowing.Request?) async {
+        guard let request else { return }
+        do {
+            try await request.plan.wait(.following)
+            guard followingRequest == request,
+                  !library.relatedFollowing.valid(request.scope,at:ProcessInfo.processInfo.systemUptime) else { return }
+            var mids = Set<Int>()
+            for page in 1...4 {
+                guard !Task.isCancelled,followingRequest == request,let params = request.fields(page:page) else { return }
+                let data = try await Service.shared.scopedRequest(.getFollowings,params,scope:request.scope)
+                guard !Task.isCancelled,followingRequest == request,data["list"].isList else { return }
+                let rows = data["list"].list
+                mids.formUnion(rows.map { $0["mid"].int }.filter { $0 > 0 })
+                if rows.count < 50 { break }
+            }
+            guard !Task.isCancelled,followingRequest == request else { return }
+            library.publishRelatedFollowing(mids,request:request)
+        } catch { /* A missing badge cannot block playback or change a follow control. */ }
+    }
+
     private func prepareRelated() async {
         guard !Task.isCancelled else { return }
         let lease = UUID()
@@ -4661,7 +4689,7 @@ struct DetailPlayer: View {
     @ViewBuilder private func relatedRow(_ video:Media,stacked:Bool) -> some View {
         if entry.episode == 0 {
             RelatedVideoCard(engine:engine,item:video,parent:entry,seat:token,scope:library.historyScope,
-                stacked:stacked,followsOwner:reactions?.follows == true,open:{
+                stacked:stacked,followsOwner:reactions?.follows,open:{
                     guard allowsDetailInput,canPublishRelated else { return }
                     chooseRelated(video)
                 },visitOwner:{ author in
@@ -5121,6 +5149,7 @@ struct DetailPlayer: View {
                       engine.detailConfirmed,phase == .active else { return }
                 let scope = library.historyScope
                 try await Service.shared.followVideoOwner(request,scope:scope,follow:follow)
+                library.rememberPlaybackFollow(request.video.mid,following:follow,scope:scope)
                 if request.id == target?.id,request.video.mid == entry.mid,
                    scope.accepts(library.historyScope,loggedIn:library.account?.id),!Task.isCancelled {
                     actions?.follows = follow

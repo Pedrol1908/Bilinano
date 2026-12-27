@@ -173,6 +173,8 @@
 
 - 按 `OnlineCountPolling` 和 `VideoOnlineCountVisibilityEffect` 接入播放引擎内的单个刷新任务。首次请求最早在播放起点 1.5 秒后发出，后续每 30 秒刷新，最后一个界面退出会取消等待。保留同一播放的最近值，服务明确拒绝时停止。未编译或实测。
 
+- 按 `VideoPlaybackViewModel.loadFollowingMids` 和 `ActionRepository` 接入推荐视频的关注标记。当前播放出现推荐后最早 450 毫秒发起，每页 50 条、最多四页，10 分钟内复用。旧操作版本和旧账号结果不回填。名单缺失不决定能否点击关注。未登录实测或编译。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

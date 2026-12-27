@@ -2,6 +2,58 @@
 // RelatedVideoItem and LocalizedFormatUtils.formatPublishTime.
 import Foundation
 
+// VideoPlaybackViewModel.loadFollowingMids and ActionRepository. A bounded
+// list supplies positive badges only; absence cannot authorize any mutation.
+struct RelatedFollowing:Sendable {
+    struct Request:Equatable,Sendable {
+        let scope:HistoryScope
+        let revision:UUID
+        let plan:PlaybackPostLoad
+        let detail:String
+        func fields(page:Int) -> [String:String]? {
+            guard (1...4).contains(page),scope.primary > 0 else { return nil }
+            return ["vmid":String(scope.primary),"pn":String(page),"ps":"50","order_type":""]
+        }
+    }
+    private var session:HistoryScope?
+    private(set) var revision = UUID()
+    private var snapshot = Set<Int>()
+    private var loaded:Double?
+    private var confirmed:[Int:(value:Bool,time:Double)] = [:]
+    private static func fresh(_ time:Double,at now:Double) -> Bool {
+        now >= time && now-time < 600
+    }
+    func valid(_ scope:HistoryScope,at now:Double) -> Bool {
+        guard session == scope,scope.primary > 0,let loaded else { return false }
+        return Self.fresh(loaded,at:now)
+    }
+    func badge(_ mid:Int,scope:HistoryScope,now:Double) -> Bool {
+        guard scope == session,scope.primary > 0,mid > 0,mid != scope.primary else { return false }
+        if let status = confirmed[mid],Self.fresh(status.time,at:now) { return status.value }
+        return valid(scope,at:now) && snapshot.contains(mid)
+    }
+    mutating func change(_ mid:Int,to value:Bool?,scope:HistoryScope,now:Double) {
+        guard mid > 0,scope.primary > 0,mid != scope.primary else { return }
+        if scope != session { self = Self(); session = scope }
+        revision = UUID()
+        confirmed = confirmed.filter { Self.fresh($0.value.time,at:now) }
+        confirmed[mid] = value.map { ($0,now) }
+        snapshot.remove(mid)
+        if value == nil { loaded = nil }
+    }
+    mutating func publish(_ mids:Set<Int>,request:Request,current:HistoryScope,now:Double) {
+        guard request.revision == revision,request.scope == current,current.primary > 0 else { return }
+        if current != session { confirmed.removeAll() }
+        session = current
+        snapshot = mids.filter { $0 > 0 && $0 != current.primary }
+        confirmed = confirmed.filter { Self.fresh($0.value.time,at:now) }
+        for (mid,status) in confirmed {
+            if status.value { snapshot.insert(mid) } else { snapshot.remove(mid) }
+        }
+        loaded = now
+    }
+}
+
 enum RelatedVideoCardPolicy {
     // The enclosing detail list and the transparent card each apply their
     // own padding. Round each edge independently, including split windows.

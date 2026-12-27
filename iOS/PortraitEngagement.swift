@@ -269,7 +269,7 @@ struct PortraitEngagement<Content:View>:View {
                     try await Service.shared.followVideoOwner(target,scope:bound.scope,follow:value)
                     guard valid() else { return }
                     state?.follows = value
-                    library.invalidateCreator(bound.mid,scope:bound.scope)
+                    library.invalidateCreator(bound.mid,scope:bound.scope,following:value)
                     say(value ? "已关注" : "已取消关注")
                 case .favorite(let id):
                     guard current.favorite == false,reactions?.favorite == false,quick else {

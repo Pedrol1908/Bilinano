@@ -2798,5 +2798,14 @@
     "app/src/main/java/com/android/purebilibili/core/ui/components/VideoOnlineCountLabel.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPollingTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt"
+  ],
+  "RelatedVideoCardPolicy.swift RelatedVideoCard.swift Library.swift PlaybackUI.swift PortraitEngagement.swift UPPreview.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoItem.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/ActionRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlan.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoItemPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/VideoInteractionStatusCacheTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt"
   ]
 }

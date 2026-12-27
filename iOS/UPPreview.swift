@@ -128,7 +128,7 @@ private struct UPPreviewGrid:View {
                   following == !desired else { return }
             do {
                 try await Service.shared.followVideoOwner(target,scope:visit.scope,follow:desired)
-                library.invalidateCreator(visit.author.mid,scope:visit.scope)
+                library.invalidateCreator(visit.author.mid,scope:visit.scope,following:desired)
                 guard !Task.isCancelled,current(),self.target?.id == target.id else { return }
                 following = desired
                 refresh = UUID()

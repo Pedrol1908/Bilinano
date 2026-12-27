@@ -13843,5 +13843,27 @@ func checkWatchingSession936() {
 }
 checkWatchingSession936()
 
+
+
+func checkRelatedFollowing937() {
+    var state = RelatedFollowing()
+    let scope = HistoryScope(primary:10,history:55)
+    let request = RelatedFollowing.Request(scope:scope,revision:state.revision,plan:.init(),detail:"episode")
+    check(request.fields(page:4)?["vmid"] == "10" && request.fields(page:5) == nil,"primary account, four pages")
+    state.publish([10,11,12],request:request,current:scope,now:100)
+    check(!state.badge(10,scope:scope,now:110) && state.badge(11,scope:scope,now:110),"positive badges without self")
+    check(!state.badge(11,scope:HistoryScope(primary:10),now:111),"relogin is a different session")
+    state.change(11,to:false,scope:scope,now:120)
+    state.publish([11,13],request:request,current:scope,now:121)
+    check(!state.badge(11,scope:scope,now:121) && !state.badge(13,scope:scope,now:121),"late list cannot restore a removed follow")
+    state.change(15,to:true,scope:scope,now:125)
+    check(state.badge(15,scope:scope,now:126),"new confirmation beats earlier pages")
+    check(!state.valid(scope,at:700) && !state.badge(15,scope:scope,now:725),"ten minute expiry")
+    let next = RelatedFollowing.Request(scope:scope,revision:state.revision,plan:.init(),detail:"new")
+    state.publish([11,12],request:next,current:scope,now:130)
+    check(state.badge(15,scope:scope,now:131) && !state.badge(11,scope:scope,now:131),"merge confirmed changes")
+}
+checkRelatedFollowing937()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
