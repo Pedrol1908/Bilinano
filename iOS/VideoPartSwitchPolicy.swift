@@ -1,6 +1,6 @@
 // GPL-3.0 · VideoPlaybackViewModel.switchPage and VideoDetailSessionPolicy.
 // A tap reserves the target CID. The active detail remains committed until
-// the new stream and its optional history have returned to the same visit.
+// both tracks have prerolled at the selected position for this visit.
 import Foundation
 
 enum VideoPartSwitchPolicy {
@@ -30,6 +30,27 @@ enum VideoPartSwitchPolicy {
             if let completedAt,completedAt == command { return play }
             if self.command != command || running != initiallyRunning { return running }
             return play
+        }
+    }
+    // A manually selected part can be prepared at a fixed destination.
+    // Expiry belongs to the tap, not the latest route or rate revision.
+    struct Preroll:Equatable,Sendable {
+        let picture:URL
+        let audio:URL?
+        let position:Int
+        let offset:Int
+        let speed:Float
+        let output:UUID
+        enum Step:Equatable { case wait,ready,failed,expired }
+        func step(elapsed:TimeInterval,videoReady:Bool,audioReady:Bool,failed:Bool) -> Step {
+            guard elapsed.isFinite,elapsed >= 0,elapsed < 10 else { return .expired }
+            guard !failed,position >= 0,speed.isFinite,speed > 0 else { return .failed }
+            return videoReady && (audio == nil || audioReady) ? .ready : .wait
+        }
+        func reusable(video:URL,sound:URL?,at:Int,speed:Float,now:TimeInterval) -> Bool {
+            guard picture == video,audio == sound,position == at,self.speed == speed,
+                  PlaybackCDN.allowed(video,now:now) else { return false }
+            return sound.map { PlaybackCDN.allowed($0,now:now) } ?? true
         }
     }
     enum Action:Equatable { case unavailable,keep,cancel,prepare }

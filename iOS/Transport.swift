@@ -4128,7 +4128,13 @@ private final class StereoTap {
     @ObservationIgnored private var partSelectionWork:Task<Void,Never>?
     private var partSelection:VideoPartSwitchPolicy.Selection?
     var pendingPartCID:Int? { partSelection?.cid }
+    private struct PartItems {
+        let plan:VideoPartSwitchPolicy.Preroll
+        let picture:AVPlayerItem
+        let audio:AVPlayerItem?
+    }
     private struct PreparedPart {
+        let items:PartItems
         let detail:VideoMetadata
         let item:Media
         let streams:Streams
@@ -4155,6 +4161,90 @@ private final class StereoTap {
         partSelection = nil
         partSelectionWork?.cancel()
         partSelectionWork = nil
+    }
+    private func preparePartItems(_ target:Media,streams:Streams,progress:Wire?,jump:Int?,
+                                  inherited:AdaptiveVideoPolicy.Part?,library:Library,
+                                  probe:NWPathMonitor,initial:PlaybackQualityMode.Connection,
+                                  selected:VideoPartSwitchPolicy.Selection,revision:Int) async throws
+                                  -> (PartItems,PlaybackQualityMode.Connection) {
+        let began = ProcessInfo.processInfo.systemUptime
+        let defaults = UserDefaults.standard
+        let total = Double(streams.duration > 0 ? streams.duration : target.duration)
+        let scope = selected.origin.scope
+        var prior:VideoPartSwitchPolicy.Preroll?
+        var picture:VideoQualityStandby?
+        var audio:VideoQualityStandby?
+        defer { picture?.stop(); audio?.stop() }
+        var checked:VideoPartSwitchPolicy.Preroll?
+        while !Task.isCancelled,selected.current(partSelection,at:partOrigin),self.library === library {
+            let path = probe.currentPath
+            let network = path.status == .satisfied ? Self.playbackConnection(path) : initial
+            let normal = network.initial(defaults,portrait:false,video:true)
+            let policy = inherited?.effectiveRequest(saving:normal.saving) ?? normal
+            guard let video = Self.startupVideo(streams,key:policy.key,saving:policy.saving,codecs:codecs) else {
+                throw Failure("所选分 P 没有可用的画质或编码")
+            }
+            let request = routeAudio.route.choose(TrackPreference.saved(defaults).audio,
+                enabled:defaults.bool(forKey:PlayerRouteAudioPolicy.key),available:Set(streams.sounds.map(\.id)),
+                ordinary:streams.ordinary != nil)
+            let choice = streams.selection(request,rate:rate)
+            guard !streams.isDash || streams.sounds.isEmpty || choice.sound != nil else {
+                throw Failure("所选分 P 没有适用于当前倍速的音轨")
+            }
+            let remember = defaults.object(forKey:"remember") as? Bool ?? true
+            let mayRead = scope.shouldRead(item:target,remember:remember,privateMode:defaults.bool(forKey:"privateMode"),
+                enabled:defaults.object(forKey:"cloudResume") as? Bool != false,jump:jump,watchLater:watchLater)
+            let saved = remember ? max(0,library.savedPosition(target)) : 0
+            let local = jump.map { max(0,$0) } ??
+                PlayerRestart.position(Double(saved),duration:Double(target.duration)) ?? 0
+            let remote = mayRead ? progress.flatMap { HistoryScope.resumeSeconds($0,cid:target.cid) } : nil
+            let position = HistoryScope.initialPosition(local:local,remote:remote,duration:total)
+            let plan = VideoPartSwitchPolicy.Preroll(picture:video.url,audio:choice.sound?.track.urls.first,
+                position:position,offset:syncOffset,speed:rate,output:outputRevision)
+            let now = Date.now.timeIntervalSince1970
+            guard plan.reusable(video:video.url,sound:plan.audio,at:position,speed:rate,now:now) else {
+                throw Failure("所选分 P 的播放地址不可用")
+            }
+            if plan != prior {
+                picture?.stop()
+                audio?.stop()
+                let main = asset(video.url)
+                if plan.audio == nil { main.audioTimePitchAlgorithm = .spectral }
+                picture = VideoQualityStandby(main)
+                audio = plan.audio.map { url in
+                    let item = asset(url)
+                    item.audioTimePitchAlgorithm = .spectral
+                    return VideoQualityStandby(item)
+                }
+                prior = plan
+                checked = nil
+            }
+            guard let picture else { throw CancellationError() }
+            let v = picture.preparedForPart(at:Double(position),rate:rate)
+            let targetTime = SoundCalibration.position(Double(position),offset:plan.offset,duration:total)
+            let a = audio?.preparedForPart(at:targetTime,rate:rate) ?? false
+            switch plan.step(elapsed:ProcessInfo.processInfo.systemUptime - began,videoReady:v,audioReady:a,
+                             failed:picture.failed || audio?.failed == true) {
+            case .wait:
+                checked = nil
+                try await Task.sleep(for:.milliseconds(60))
+            case .failed:throw Failure("所选分 P 的音视频未能载入或解码")
+            case .expired:throw Failure("所选分 P 的音视频准备超时")
+            case .ready:
+                // Re-enter after the service hop and re-read the route, clock,
+                // account, media identity and both players before detaching.
+                if checked != plan {
+                    guard await Service.shared.playbackRevision == revision else { throw CancellationError() }
+                    checked = plan
+                    continue
+                }
+                guard let main = picture.take() else { throw Failure("所选分 P 的画面准备失败") }
+                let sound = audio?.take()
+                guard plan.audio == nil || sound != nil else { throw Failure("所选分 P 的声音准备失败") }
+                return (PartItems(plan:plan,picture:main,audio:sound),network)
+            }
+        }
+        throw CancellationError()
     }
     private func preparePart(_ input:Media,library:Library,cid:Int,jump:Int?,forced:Bool?,online:Bool) -> Bool {
         guard let origin = partOrigin,input.bv == origin.bv,input.episode == 0,
@@ -4232,18 +4322,15 @@ private final class StereoTap {
                 }
                 guard owns() else { return }
                 let progress = await history
-                guard await Service.shared.playbackRevision == revision,owns(),
-                      let latest = self.partSelection else { return }
-                let network = probe.currentPath.status == .satisfied ? Self.playbackConnection(probe.currentPath) : initial
-                let latestNormal = network.initial(defaults,portrait:false,video:true)
-                let policy = inherited?.effectiveRequest(saving:latestNormal.saving) ?? latestNormal
-                // A codec that failed earlier in this session cannot be the
-                // only reason for tearing down the currently playable part.
-                guard let available = result.compatible(with:VideoCodec.available.subtracting(self.codecs.failed)),
-                      Self.startupVideo(available,key:policy.key,saving:policy.saving,codecs:self.codecs) != nil else {
+                guard await Service.shared.playbackRevision == revision,owns() else { return }
+                guard let available = result.compatible(with:VideoCodec.available.subtracting(self.codecs.failed)) else {
                     throw Failure("所选分 P 没有可用的画质或编码")
                 }
-                let resolved = PreparedPart(detail:detail,item:target,streams:available,revision:revision,
+                let (items,network) = try await self.preparePartItems(target,streams:available,progress:progress,
+                    jump:jump,inherited:inherited,library:library,probe:probe,initial:initial,
+                    selected:selected,revision:revision)
+                guard owns(),let latest = self.partSelection,!self.expireSleepTimer() else { return }
+                let resolved = PreparedPart(items:items,detail:detail,item:target,streams:available,revision:revision,
                     scope:origin.scope,network:network,codecs:self.codecs,history:progress)
                 let autoplay = latest.autoplay(command:self.castReturnIntent,running:self.trackChangePlayIntent)
                 self.partSelection = nil
@@ -4626,7 +4713,7 @@ private final class StereoTap {
         loadPlayerExtensions(item)
         // Warm only the currently selected track while waiting for the
         // history account. A network change can still invalidate it.
-        let warm = loadRemote && !result.needsSound(choice,listen:audioOnly)
+        let warm = loadRemote && preparedPart == nil && !result.needsSound(choice,listen:audioOnly)
         missingMedia.begin(part:item.key,session:scope.session)
         let warmVideo = missingMedia.preferred(track.urls).first ?? track.url
         let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? []).first
@@ -4674,8 +4761,19 @@ private final class StereoTap {
         let selected = finalMode == warmMode ? track :
             (Self.startupVideo(result,key:finalMode.key,saving:finalMode.saving,codecs:codecs) ?? track)
         let keepWarm = confirmedNext == nil || network.canReusePreheat
-        let preparedVideo = keepWarm && selected == track ? main : nil
-        let preparedSound = keepWarm ? separate : nil
+        // A manually prepared pair is all-or-nothing. Discovery, a route
+        // change or a different resume decision may invalidate either item.
+        var pair:PartItems?
+        if let part = preparedPart,part.streams.response == result.response,
+           let video = missingMedia.preferred(selected.urls).first,
+           part.items.plan.reusable(video:video,sound:warmAudio,at:at,speed:rate,now:Date.now.timeIntervalSince1970),
+           part.items.picture.status != .failed,part.items.audio?.status != .failed,
+           (part.items.picture.asset as? AVURLAsset)?.url == video,
+           (part.items.audio?.asset as? AVURLAsset)?.url == warmAudio {
+            pair = part.items
+        }
+        let preparedVideo = pair?.picture ?? (keepWarm && selected == track ? main : nil)
+        let preparedSound = pair?.audio ?? (keepWarm ? separate : nil)
         if let video = confirmedNext?.video,preparedVideo?.asset === video { warmPicture = preparedVideo }
         if let audio = confirmedNext?.audio,preparedSound?.asset === audio { warmSound = preparedSound }
         beginAutomaticVideo(finalMode,track:selected,streams:result,item:item,

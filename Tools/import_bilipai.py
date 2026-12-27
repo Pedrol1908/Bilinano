@@ -512,6 +512,7 @@ ports["SleepTimerPolicy.swift MiniPlayer.swift Transport.swift PlaybackUI.swift 
 ports["Danmaku.swift PlaybackUI.swift Transport.swift"] = "DanmakuManager DanmakuSegmentWindowPolicy DanmakuPlaybackSyncPolicy ByteDanceDanmakuEngine"
 ports["LocatedDiscussion.swift VideoConversationPolicy.swift Discussion.swift"] = "VideoCommentViewModel SubReplyDetailComponents"
 ports["DashPolicy.swift Transport.swift Network.swift Passport.swift"] = "VideoRepository PlaybackStreamDataSource PlaybackQualityDiscovery ApiClient AppSignUtils"
+ports["VideoPartSwitchPolicy.swift VideoQualityStandby.swift Transport.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy NextContinuationPreheater VideoPlaybackUseCase"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -519,6 +520,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoPartSwitchPolicy.swift VideoQualityStandby.swift Transport.swift": ["VideoLoadRequestPolicyTest", "PlaybackRequestPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],
     "DashPolicy.swift Transport.swift Network.swift Passport.swift": ["PlaybackStreamDataSourceTest", "PlaybackQualityDiscoveryTest", "HdQrLoginPolicyTest"],
     "LocatedDiscussion.swift VideoConversationPolicy.swift Discussion.swift": ["VideoCommentViewModelTest", "SubReplyDetailPresentationPolicyTest"],
     "Danmaku.swift PlaybackUI.swift Transport.swift": ["DanmakuSegmentWindowPolicyTest", "DanmakuPlaybackSyncPolicyTest"],

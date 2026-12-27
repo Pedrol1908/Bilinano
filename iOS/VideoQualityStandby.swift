@@ -54,6 +54,18 @@ import AVFoundation
         }
         return false
     }
+    // Manual part selection never chases the old part's moving playhead.
+    // An audio edit list can start just after zero even after successful preroll.
+    func preparedForPart(at position:Double,rate:Float) -> Bool {
+        let buffered = prepared(near:position,rate:rate)
+        guard !failed,phase == .ready,item.status == .readyToPlay,player.status == .readyToPlay,
+              player.timeControlStatus == .paused else { return false }
+        if buffered { return true }
+        return position == 0 && !item.isPlaybackBufferEmpty && item.loadedTimeRanges.contains {
+            let range = $0.timeRangeValue
+            return range.start.seconds >= 0 && range.start.seconds <= 0.1 && range.duration.seconds > 0
+        }
+    }
     func take() -> AVPlayerItem? {
         guard !failed,!Task.isCancelled else { stop(); return nil }
         stop()

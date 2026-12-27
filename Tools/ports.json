@@ -3903,5 +3903,14 @@
     "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackStreamDataSourceTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/PlaybackQualityDiscoveryTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/HdQrLoginPolicyTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift VideoQualityStandby.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheater.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt"
   ]
 }

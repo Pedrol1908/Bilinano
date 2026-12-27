@@ -19322,5 +19322,37 @@ private func checkVividTier701() throws {
 }
 try checkVividTier701()
 
+private func checkSelectedPartPreroll701() {
+    typealias Plan = VideoPartSwitchPolicy.Preroll
+    guard let v = URL(string:"https://v.bilivideo.com/2.m4s?deadline=1100"),
+          let a = URL(string:"https://a.bilivideo.com/2.m4s?deadline=1050") else {
+        check(false,"双轨分 P 地址样本"); return
+    }
+    let route = UUID()
+    let pair = Plan(picture:v,audio:a,position:18,offset:25,speed:1.5,output:route)
+    let muxed = Plan(picture:v,audio:nil,position:18,offset:25,speed:1.5,output:route)
+    check(pair.step(elapsed:1,videoReady:true,audioReady:false,failed:false) == .wait &&
+          pair.step(elapsed:1,videoReady:false,audioReady:true,failed:false) == .wait,
+          "只有一轨准备好时不能提前交出当前分 P")
+    check(pair.step(elapsed:2,videoReady:true,audioReady:true,failed:false) == .ready &&
+          muxed.step(elapsed:2,videoReady:true,audioReady:false,failed:false) == .ready,
+          "双轨全部就绪或合并轨道就绪才交接")
+    check(pair.step(elapsed:2,videoReady:true,audioReady:true,failed:true) == .failed &&
+          pair.step(elapsed:10,videoReady:true,audioReady:true,failed:false) == .expired &&
+          pair.step(elapsed:.nan,videoReady:false,audioReady:false,failed:false) == .expired,
+          "加载失败或超过统一的准备时限都应保留旧分 P")
+    check(pair.reusable(video:v,sound:a,at:18,speed:1.5,now:1000) &&
+          !pair.reusable(video:v,sound:a,at:18,speed:1.5,now:1050),
+          "移交时重新判断两条地址的有效期")
+    check(!pair.reusable(video:v,sound:nil,at:18,speed:1.5,now:1000) &&
+          !pair.reusable(video:v,sound:a,at:0,speed:1.5,now:1000) &&
+          !pair.reusable(video:v,sound:a,at:18,speed:1,now:1000),
+          "音轨、起播位置或倍速变化时不能混用此前的预载结果")
+    check(pair != Plan(picture:v,audio:a,position:18,offset:25,speed:1.5,output:UUID()) &&
+          pair != Plan(picture:v,audio:a,position:18,offset:0,speed:1.5,output:route),
+          "换输出设备或改变声音校准时重新准备两轨")
+}
+checkSelectedPartPreroll701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
