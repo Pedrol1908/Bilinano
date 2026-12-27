@@ -608,6 +608,43 @@ enum PlaybackAudioFocus {
     }
 }
 
+// The OS recommendation and the return from HFP to media output can arrive
+// in either order. Keep a bounded, single-use grant for the original player.
+struct PlaybackAudioHandoff {
+    struct Owner:Equatable {
+        let scope:HistoryScope
+        let session:UUID
+        let listening:Bool
+        let media:String?
+        let pair:UUID?
+        func matches(_ current:Self?) -> Bool {
+            guard let current,scope == current.scope,session == current.session,
+                  listening == current.listening else { return false }
+            // A call during initial load can end after the first pair is
+            // installed. A pair already heard must not silently change.
+            return (media == nil || media == current.media) && (pair == nil || pair == current.pair)
+        }
+    }
+    static let routeWindow:TimeInterval = 2
+    let id = UUID()
+    let owner:Owner
+    let output:PlayerRouteAudioPolicy
+    private(set) var authorizedAt:TimeInterval?
+    init(owner:Owner,output:PlayerRouteAudioPolicy) {
+        self.owner = owner
+        self.output = output
+    }
+    mutating func authorize(now:TimeInterval) {
+        if authorizedAt == nil,now.isFinite,now >= 0 { authorizedAt = now }
+    }
+    func decision(owner current:Owner?,output route:PlayerRouteAudioPolicy,
+                  valid:Bool,now:TimeInterval) -> PlayerRouteAudioPolicy.Return {
+        guard valid,owner.matches(current),let authorizedAt,now.isFinite,
+              (0...Self.routeWindow).contains(now - authorizedAt) else { return .cancel }
+        return output.afterCall(on:route)
+    }
+}
+
 // PlayerLifecyclePlaybackPolicy. An interruption may end after a remote pause,
 // output disconnect, expired sleep timer or navigation to another video.
 struct PlaybackInterruption {

@@ -1777,12 +1777,66 @@ struct TimerAction: View {
     @AppStorage("sleepFadeOn") private var fadeOn = true
     @State private var editingFade = false
     @State private var fadeText = ""
-    var body: some View {
-        Menu {
-            ForEach(Pai.timers, id: \.self) { minutes in
-                Button(minutes == 0 ? "关闭定时" : "\(minutes) 分钟") { engine.setTimer(minutes) }
+    @State private var editingMinutes = false
+    @State private var minuteOwner:Transport.TimerOwner?
+    @State private var hours = 0
+    @State private var minutes = 0
+    private var customTimer:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("小时",selection:$hours) {
+                        ForEach(0...24,id:\.self) { Text("\($0) 小时").tag($0) }
+                    }
+                    Picker("分钟",selection:$minutes) {
+                        ForEach(0...59,id:\.self) { Text("\($0) 分钟").tag($0) }
+                    }
+                } footer: {
+                    Text(hours == 0 && minutes == 0 ? "确认后关闭定时。" : "从确认时开始倒计时，暂停播放时也会计时。")
+                }
             }
-            if !engine.live { Button("播完当前内容") { engine.setTimer(-1) } }
+            .navigationTitle("自定义定时").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { editingMinutes = false } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("确认") {
+                        guard let value = SleepTimer.custom(hours:hours,minutes:minutes) else { return }
+                        engine.selectTimer(value,from:minuteOwner)
+                        editingMinutes = false
+                    }.disabled(minuteOwner == nil || minuteOwner != engine.timerOwner)
+                }
+            }
+        }
+        .presentationDetents([.medium,.large])
+    }
+    var body: some View {
+        let owner = engine.timerOwner
+        let canFinish = !engine.live && (engine.source?.cid ?? 0) > 0
+        Menu {
+            if canFinish,!engine.afterCurrent,SleepTimer.isLateNightNow() {
+                Button("夜深了，播完本集暂停",systemImage:"moon.zzz") { engine.selectTimer(-1,from:owner) }
+            }
+            ForEach(SleepTimer.choices(Pai.timers,including:engine.sleepMinutes), id: \.self) { value in
+                Button { engine.selectTimer(value,from:owner) } label: {
+                    let title = value == 0 ? "关闭定时" : "\(value) 分钟"
+                    if !engine.afterCurrent,(engine.sleepMinutes ?? 0) == value { Label(title,systemImage:"checkmark") }
+                    else { Text(title) }
+                }
+            }
+            Button("自定义定时",systemImage:"timer") {
+                guard let owner,owner == engine.timerOwner else { return }
+                let current = engine.sleepMinutes ?? 0
+                hours = current / 60
+                minutes = current % 60
+                minuteOwner = owner
+                editingMinutes = true
+            }.accessibilityIdentifier("sleep-custom")
+            if canFinish {
+                Button { engine.selectTimer(engine.afterCurrent ? 0 : -1,from:owner) } label: {
+                    if engine.afterCurrent { Label("播完当前内容",systemImage:"checkmark") }
+                    else { Text("播完当前内容") }
+                }
+            }
             Menu("结束时淡出") {
                 Toggle("启用淡出", isOn: $fadeOn)
                 if fadeOn {
@@ -1806,6 +1860,8 @@ struct TimerAction: View {
                 Label(engine.afterCurrent ? "播完暂停" : "定时", systemImage: "moon.zzz")
             }
         }.accessibilityLabel("定时关闭")
+        .disabled(owner == nil)
+        .sheet(isPresented:$editingMinutes) { customTimer }
         .alert("淡出时间",isPresented:$editingFade) {
             TextField("秒数",text:$fadeText).keyboardType(.numberPad)
             Button("取消",role:.cancel) {}
@@ -4156,12 +4212,17 @@ struct DetailPlayer: View {
             engine.notice = "当前视频尚未就绪或缓存已锁定，请重新选择后再试"
             return
         }
+        guard let timer = engine.sleepForListening(input) else {
+            if library.sleepFinished == nil { engine.notice = "当前播放状态暂时无法切换到听视频，请稍后再试" }
+            return
+        }
         let cached = engine.offline
         let online = engine.onlineRequested
         engine.stop()
         close()
         if cached { library.listenFromCache(input,jump:position) }
         else { library.enqueue(input,play:true,jump:position,online:online) }
+        library.listener.acceptListeningTimer(timer)
     }
 
     private var playbackSheets:some View {

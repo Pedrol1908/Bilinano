@@ -326,7 +326,7 @@ private final class StereoTap {
         if backgrounded,PlaybackExitBehavior.shouldPauseOnBackground(
             buffering:busy || buffering || pendingSeek != nil || player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
             keep:keep,active:playing || requestedPlay || player.rate != 0 || sound.rate != 0 ||
-                bluetoothResume.pending || interruption.active || foldOwner != nil) {
+                bluetoothResume.pending || interruption.active || audioHandoff != nil || foldOwner != nil) {
             pause()
         }
         for track in [player,sound] {
@@ -818,16 +818,43 @@ private final class StereoTap {
     var canStartDLNA:Bool { eligibleForDLNA && !dlna.busy && !dlna.active }
     private typealias CastLink = PlayerCastContinuationPolicy
     private enum TelevisionStream {
-        case direct(URL)
+        case direct(URL,Int)
         case relay(PlayerCastRelayPolicy.Source)
+        func deliveredQuality(selected:Int) -> Int? {
+            let value:Int
+            switch self {
+            case .direct(_,let q):value = q
+            case .relay(.dash(let pair)):value = pair.video.id
+            case .relay(.single):value = selected
+            }
+            return value > 0 ? value : nil
+        }
         var destination:CastLink.Destination {
             switch self {
-            case .direct(let url):return .init(url:url)
+            case .direct(let url,_):return .init(url:url)
             case .relay(let source):return .init(source:source)
             }
         }
     }
-    private var castState:CastLink.State?
+    private var castState:CastLink.State? {
+        didSet { if castState == nil { televisionQuality = nil } }
+    }
+    private(set) var televisionQuality:Int?
+    var televisionQualitySelection:PlayerCastContinuationPolicy.Selection? {
+        guard castMatchesPage,canStartTrackChange,!dlna.failedAtReceiver,!requestedPlay,!playing,
+              player.rate == 0,sound.rate == 0,!compatible,storyPrompt == nil,
+              let position = dlna.confirmedPosition,position.isFinite,position >= 0,
+              duration.isFinite,position < duration,
+              qualityMenu.contains(where:{ $0.id > 0 && $0.id != quality && $0.available }) else { return nil }
+        return televisionSelection(.reload)
+    }
+    func selectTelevisionQuality(_ item:Streams.QualityOption,selection:PlayerCastContinuationPolicy.Selection) {
+        guard item.available,item.id > 0,item.id != quality,streams?.response == item.response,
+              selection == televisionQualitySelection,qualityMenu.contains(item),
+              let id = selection.previous?.session,id == dlna.sessionID,
+              UIApplication.shared.applicationState == .active else { return }
+        changeQuality(item.id,receiver:id)
+    }
     private var castMatchesPage:Bool {
         guard let castState,castState.context == castContext,let source,ready,!busy,!offline,!live,!audioOnly,
               castState.signature.aid == source.aid,castState.signature.cid == source.cid,
@@ -871,7 +898,8 @@ private final class StereoTap {
         }
     }
     @ObservationIgnored private var castUpdate:Task<Void,Never>?
-    @ObservationIgnored private var castAttempt:UUID?
+    private var castAttempt:UUID?
+    @ObservationIgnored private var castReturnIntent:UInt = 0
     @ObservationIgnored private var observedSource:CastObservation?
     @ObservationIgnored private var receiverHandoff:CastLink.Handoff?
     private var localCastOwner:CastLink.Handoff.Owner? {
@@ -922,6 +950,7 @@ private final class StereoTap {
         var accepted = tracks
         accepted.session = context.session
         observedSource = accepted
+        televisionQuality = stream.deliveredQuality(selected:signature.quality)
         castState = .init(context:context,signature:signature,destination:stream.destination)
     }
     private func clearCastUpdate(keep:Bool) {
@@ -937,7 +966,13 @@ private final class StereoTap {
     // remote commands for the previous track cannot act on the new one.
     private func followTelevision(_ item:AVPlayerItem) {
         guard dlna.active else {
-            if castState != nil && !dlna.busy { clearCastUpdate(keep:false) }
+            if castState != nil && !dlna.busy {
+                // The controller already released this session. Disconnecting
+                // again would erase the terminal reason or confirmed Stop.
+                clearCastUpdate(keep:true)
+                castState = nil
+                if let message = dlna.issue { notice = message }
+            }
             return
         }
         guard !dlna.busy,let saved = castState else { return }
@@ -947,7 +982,9 @@ private final class StereoTap {
             return
         }
         guard eligibleForDLNA,UIApplication.shared.applicationState == .active,
-              item.status == .readyToPlay,let source,
+              qualitySwitch.pending == nil,audioSwitch.pending == nil,pendingSeek == nil,
+              item.status == .readyToPlay,sound.currentItem == nil || sound.currentItem?.status == .readyToPlay,
+              let source,
               let tracks = castTracks(item,media:source,session:context.session),
               tracks != observedSource else { return }
         clearCastUpdate(keep:true)
@@ -969,7 +1006,8 @@ private final class StereoTap {
                 guard !Task.isCancelled,self.castAttempt == attempt,self.castContext == context,
                       self.castState == saved,let latest = self.source,item === self.player.currentItem,
                       self.castTracks(item,media:latest,session:context.session) == tracks else { return false }
-                guard self.eligibleForDLNA,!self.dlna.busy,UIApplication.shared.applicationState == .active else {
+                guard self.localCastOwner != nil,!self.dlna.busy,self.library?.showLogin == false,
+                      UIApplication.shared.applicationState == .active else {
                     self.observedSource = nil
                     return false
                 }
@@ -987,7 +1025,7 @@ private final class StereoTap {
                 case .recast:
                     let relay:PlayerCastRelay?,url:URL
                     switch stream {
-                    case .direct(let address):relay = nil; url = address
+                    case .direct(let address,_):relay = nil; url = address
                     case .relay(let binding):
                         let next = try await PlayerCastRelay.open(source:binding,for:context.device)
                         guard current() else { next.stop(); return }
@@ -997,8 +1035,14 @@ private final class StereoTap {
                     let latest = saved.plan(context:self.castContext,signature:signature,active:self.dlna.active,
                                             destination:stream.destination,position:self.dlna.position,playing:self.dlna.isPlaying)
                     guard case .recast(let time,let autoplay) = latest else { relay?.stop(); return }
+                    guard let owner = self.localCastOwner else { relay?.stop(); self.observedSource = nil; return }
                     let success = await self.dlna.cast(to:context.device,url:url,title:source.title,creator:source.name,
-                        start:time,autoplay:autoplay,relay:relay,requestID:attempt,replacing:context.session)
+                        start:time,autoplay:autoplay,relay:relay,requestID:attempt,replacing:context.session,
+                        permitted:{ [weak self] in
+                            guard let self else { return false }
+                            return self.castAttempt == attempt && self.localCastOwner == owner &&
+                                self.library?.showLogin == false && UIApplication.shared.applicationState == .active
+                        })
                     guard self.castAttempt == attempt,!Task.isCancelled,self.castState == saved else { return }
                     if self.dlna.active,self.dlna.acceptedRequest == attempt,self.dlna.sessionID != context.session,
                        self.dlna.device == context.device,self.castContext?.scope == context.scope,
@@ -1019,7 +1063,7 @@ private final class StereoTap {
             let data = try await Service.shared.televisionResponse(for:source,quality:quality,owner:owner)
             try Task.checkCancellation()
             if let route = try? Projection(data),let url = route.urls.first(where:PlayerDLNAProtocol.validMedia) {
-                return .direct(url)
+                return .direct(url,route.quality)
             }
             if let pair = try Routes.dash(response:data,quality:quality),pair.durationMS > 0 {
                 return .relay(.dash(pair))
@@ -1053,9 +1097,55 @@ private final class StereoTap {
         }
         return .relay(.single(url))
     }
-    func sendDLNA(_ device:PlayerDLNADevice,key:String) async throws {
+    // Freeze the previous receiver and local presentation before asking for
+    // consent. Device searches alone must not start or stop any playback.
+    func televisionSelection(_ purpose:PlayerCastContinuationPolicy.Selection.Purpose)
+        -> PlayerCastContinuationPolicy.Selection? {
+        guard !dlna.busy,castAttempt == nil,televisionCommand == nil,let origin = localCastOwner,
+              library?.showLogin == false,!controlsLocked,!dlna.isBuffering else { return nil }
+        switch purpose {
+        case .connect:
+            guard canStartDLNA else { return nil }
+        case .move:
+            guard castMatchesPage,dlna.device?.googleRoute == nil,!dlna.failedAtReceiver,
+                  dlna.confirmedPosition != nil else { return nil }
+        case .reload:
+            guard let state = castState,state.context == castContext else { return nil }
+        }
+        return .init(owner:origin,previous:castContext,command:dlna.commandID,purpose:purpose)
+    }
+    var canReturnFromTelevision:Bool {
+        guard castMatchesPage,!dlna.busy,!dlna.isBuffering,!dlna.failedAtReceiver,
+              !requestedPlay,!playing,player.rate == 0,sound.rate == 0,castAttempt == nil,
+              localCastOwner != nil,let position = dlna.confirmedPosition,position.isFinite,position >= 0,
+              duration.isFinite,position < duration else { return false }
+        return true
+    }
+    // Only an acknowledged Stop can hand the playhead back. A disconnect,
+    // a timeout and a player that is already running leave local time alone.
+    @discardableResult func stopTelevision(_ id:UUID,resume:Bool = false) async -> Bool {
+        guard id == dlna.sessionID,!dlna.busy,let context = castContext,
+              !resume || (canReturnFromTelevision && UIApplication.shared.applicationState == .active) else { return false }
+        let handoff = castMatchesPage ? localCastOwner.map {
+            CastLink.Return(session:context.session,owner:$0,intent:castReturnIntent)
+        } : nil
+        guard await dlna.stop(id),!Task.isCancelled,dlna.sessionID == nil,dlna.lastStop?.session == id else {
+            return false
+        }
+        if castState?.context == context { clearCastUpdate(keep:true); castState = nil }
+        defer { refreshTelevisionRemote() }
+        guard let seconds = handoff?.destination(dlna.lastStop,current:localCastOwner,intent:castReturnIntent,
+                  localActive:playing || requestedPlay || player.rate != 0 || sound.rate != 0,
+                  receiverActive:dlna.busy || dlna.active,duration:duration) else { return true }
+        seek(seconds)
+        if resume,UIApplication.shared.applicationState == .active,!controlsLocked,
+           library?.showLogin == false,!interruption.active { play() }
+        return true
+    }
+    func sendDLNA(_ device:PlayerDLNADevice,selection:PlayerCastContinuationPolicy.Selection) async throws {
         try Task.checkCancellation()
-        guard canStartDLNA,UIApplication.shared.applicationState == .active,let source,source.key == key,
+        guard selection == televisionSelection(selection.purpose),selection.accepts(device),
+              UIApplication.shared.applicationState == .active,let source,source.key == selection.owner.key,
               let item = player.currentItem,let origin = localCastOwner else { throw CancellationError() }
         let token = iteration,scope = historyScope,revision = seekRevision,request = UUID()
         guard let detail = seat.detail,let tracks = castTracks(item,media:source,session:request) else {
@@ -1068,12 +1158,14 @@ private final class StereoTap {
                   let latest = self.source,item === player.currentItem else { return false }
             return castTracks(item,media:latest,session:request) == tracks
         }
-        func current() -> Bool { canStartDLNA && ownsSource() && localCastOwner == origin }
+        func current() -> Bool {
+            ownsSource() && televisionSelection(selection.purpose) == selection && selection.accepts(device)
+        }
         let stream = try await resolveTelevision(source,item:item)
         guard current() else { throw CancellationError() }
         let url:URL,relay:PlayerCastRelay?
         switch stream {
-        case .direct(let address):
+        case .direct(let address,_):
             url = address
             relay = nil
         case .relay(let binding):
@@ -1082,17 +1174,29 @@ private final class StereoTap {
             relay = session
             url = session.mediaURL
         }
-        let start = duration > 0 && clock >= duration - 0.2 ? 0 : clock
-        // Permission to launch still requires an active, uncancelled picker.
-        // Once sent, the TV can acknowledge Play before its initial seek has
-        // finished or after the picker has been dismissed.
-        receiverHandoff = .init(request:request,owner:origin)
+        let start = selection.start(local:clock,total:duration,remote:dlna.confirmedPosition,sameVideo:castMatchesPage)
+        let autoplay = selection.purpose == .connect || dlna.isPlaying ||
+            (selection.purpose == .reload && (dlna.failedAtReceiver || requestedPlay || playing))
+        // Once sent, the TV can acknowledge Play before its initial seek
+        // finishes. Do not let a failed switch consume an old handoff.
+        if selection.previous == nil { receiverHandoff = .init(request:request,owner:origin) }
         _ = await dlna.cast(to:device,url:url,title:source.title,creator:source.name,
-                            start:start,relay:relay,requestID:request)
+                            start:start,autoplay:autoplay,relay:relay,requestID:request,
+                            replacing:selection.previous?.session,moving:selection.purpose == .move,
+                            permitted:{ [weak self] in
+                                guard let self else { return false }
+                                return self.localCastOwner == origin && self.library?.showLogin == false &&
+                                    UIApplication.shared.applicationState == .active
+                            })
         if receiverHandoff?.request == request { reconcileReceiverHandoff() }
         guard dlna.active,dlna.acceptedRequest == request,dlna.device == device,token == iteration,
               scope == historyScope,detail == seat.detail else { return }
         rememberCast(stream,signature:signature,tracks:tracks)
+        if selection.purpose == .reload,autoplay,localCastOwner == origin,
+           requestedPlay || playing || player.rate > 0 || sound.rate > 0 {
+            receiverHandoff = .init(request:request,owner:origin)
+            reconcileReceiverHandoff()
+        }
         refreshTelevisionRemote()
     }
     var usingProjection:Bool { projectionQuality != nil }
@@ -1459,7 +1563,7 @@ private final class StereoTap {
             !audioOnly && !inFullScreen && !inPictureInPicture && !usingProjection && !interruption.active &&
             error == nil && !storySwitching && storyPrompt == nil && owner == library?.account?.id &&
             (historyScope == nil || historyScope == library?.historyScope) &&
-            (countdown.map { $0 > Date.now } ?? true)
+            !sleepDeadlinePassed
         let action = InlinePauseOwner.action(active:active,collapsed:collapsed,
             playing:player.timeControlStatus == .playing,requested:requestedPlay,
             ended:duration > 0 && clock >= duration - 0.2,owner:foldOwner,current:current)
@@ -1722,7 +1826,10 @@ private final class StereoTap {
     @ObservationIgnored private var speedGuideTimer:Task<Void,Never>?
     private(set) var volume:Float = 1
     private(set) var countdown: Date?
-    private var sleepMinutes:Int?
+    private(set) var sleepMinutes:Int?
+    @ObservationIgnored private var sleepClock:SleepTimer.Countdown?
+    @ObservationIgnored private var sleepAlarm:Task<Void,Never>?
+    @ObservationIgnored private var sleepPausedPlayer:UUID?
     private var sleepTarget:SleepTimer.Target?
     var afterCurrent:Bool { sleepTarget != nil }
     let subtitles = CaptionSession()
@@ -3053,6 +3160,9 @@ private final class StereoTap {
     @ObservationIgnored private var inactiveToken:NSObjectProtocol?
     @ObservationIgnored private var resumptionToken:NSObjectProtocol?
     private var interruption = PlaybackInterruption()
+    private var audioHandoff:PlaybackAudioHandoff?
+    @ObservationIgnored private var audioReturnTimeout:Task<Void,Never>?
+    @ObservationIgnored private var mediaBeforeCall:PlayerRouteAudioPolicy?
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
     @ObservationIgnored private var routeAudio = PlayerRouteAudioPolicy.Session()
@@ -3090,7 +3200,7 @@ private final class StereoTap {
         guard routeAudio.canApply(now:ProcessInfo.processInfo.systemUptime),bluetoothFadeTask == nil,
               ready,!busy,!live,!offline,!usingProjection,!compatible,!checkingMP4,
               !player.isExternalPlaybackActive,!changingLanguage,!storySwitching,storyPrompt == nil,
-              !interruption.active,!bluetoothResume.pending,!requestingPicture,
+              !interruption.active,audioHandoff == nil,!bluetoothResume.pending,!requestingPicture,
               qualitySwitch.pending == nil,audioSwitch.pending == nil,audioSeek == nil,pendingSeek == nil,
               let streams,streams.isDash,let library,owner == library.account?.id,
               historyScope == library.historyScope,!library.privacy.locked,error == nil else { return false }
@@ -3416,6 +3526,11 @@ private final class StereoTap {
             beginBluetoothFade(target:target,source:.call)
         }
         let profile = Self.policyForOutput(session)
+        if profile.output == .call || profile.output == .unknown,routeAudio.route.output == .bluetooth {
+            mediaBeforeCall = routeAudio.route
+        } else if profile.output != .unknown && profile.output != .call {
+            mediaBeforeCall = nil
+        }
         routeAudio.moved(to:profile,now:now)
         supportsDeviceEffect = profile.effectKey != nil
         deviceEffect = profile.effectKey.flatMap { UserDefaults.standard.string(forKey:$0) }
@@ -3482,7 +3597,7 @@ private final class StereoTap {
                     let pair = self.failurePair
                     let previous = self.bluetoothHistory.removed(prior.map { Self.bluetoothRoute($0) },
                         current:current,pair:pair,now:ProcessInfo.processInfo.systemUptime)
-                    if previous != .call || current != .media {
+                    if !PlayerRouteAudioPolicy.callTransition(from:previous,to:current) {
                         self.lostAudioOutput(previous:previous,current:current)
                     }
                 } else if PlaybackAudioFocus.returnedToSpeaker(
@@ -3496,6 +3611,9 @@ private final class StereoTap {
                 }
                 self.refreshProjectionRemote(routeChanged:true)
                 self.updateRoute(output)
+                if let grant = self.audioHandoff,grant.authorizedAt != nil {
+                    self.resumeAudioHandoff(grant)
+                }
             }
         }
     }
@@ -3508,21 +3626,51 @@ private final class StereoTap {
         do { try PlaybackAudioFocus.configure(AVAudioSession.sharedInstance(),music:audioOnly) }
         catch { notice = "声音设置暂未生效，下次播放时将重试" }
     }
+    private var audioHandoffOwner:PlaybackAudioHandoff.Owner? {
+        guard let library,let historyScope,let source,ownsMute(library),
+              historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !library.privacy.locked,!library.showLogin,!dlna.active,!dlna.busy,
+              !player.isExternalPlaybackActive else { return nil }
+        return .init(scope:historyScope,session:iteration,listening:audioOnly,
+                     media:ready ? source.key : nil,pair:ready ? failurePair : nil)
+    }
+    private func cancelAudioHandoff() {
+        audioReturnTimeout?.cancel()
+        audioReturnTimeout = nil
+        audioHandoff = nil
+    }
     private func interruptionBegan() {
         vibration.pause()
         guard !interruption.active else { return }
         // A detached listener may still be observing the shared session.
         // Returning ownership to it later cannot authorize this old hint.
-        let owned = library.map { ownsMute($0) && !$0.privacy.locked && !$0.showLogin } == true &&
-            !dlna.active && !dlna.busy && !player.isExternalPlaybackActive
-        let wasPlaying = owned && playing
-        let intended = owned && requestedPlay
+        let target = audioHandoffOwner
+        let wasPlaying = target != nil && playing
+        let intended = target != nil && requestedPlay
+        let prior = mediaBeforeCall ?? routeAudio.route
         pause()
         releaseSpeed(force:true)
         interruption.begin(playing:wasPlaying,requested:intended)
+        if let target,wasPlaying || intended {
+            audioHandoff = PlaybackAudioHandoff(owner:target,output:prior)
+        }
     }
     private func interruptionEnded(allowed:Bool) {
-        guard interruption.active else { return }
+        guard interruption.active else {
+            if !allowed,audioHandoff?.authorizedAt != nil { cancelAudioHandoff() }
+            return
+        }
+        guard interruption.end(allowed:allowed),var grant = audioHandoff else {
+            cancelAudioHandoff()
+            if requestedPlay || player.rate != 0 || sound.rate != 0 { pause() }
+            return
+        }
+        grant.authorize(now:ProcessInfo.processInfo.systemUptime)
+        audioHandoff = grant
+        resumeAudioHandoff(grant)
+    }
+    private func resumeAudioHandoff(_ grant:PlaybackAudioHandoff) {
+        guard audioHandoff?.id == grant.id,!interruption.active else { return }
         // A phone call can outlive the page, login, background allowance
         // or listener queue. Consume the system hint once even on rejection.
         let finished = ready && !live && pendingSeek == nil && duration.isFinite &&
@@ -3530,11 +3678,28 @@ private final class StereoTap {
         let keep = sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
         let valid = source != nil && error == nil && storyPrompt == nil && !storySwitching &&
             library?.showLogin == false && !player.isExternalPlaybackActive && !bluetoothResume.pending &&
-            (countdown.map { $0 > Date.now } ?? true) &&
+            !sleepDeadlinePassed &&
             PlaybackAudioFocus.canRestore(owned:library.map { ownsMute($0) } == true,
                 unlocked:library?.privacy.locked == false,receiver:dlna.active || dlna.busy,
                 background:UIApplication.shared.applicationState == .background,keepAudio:keep,finished:finished)
-        let decision = PlaybackStart.resume(allowed:interruption.end(allowed:allowed),valid:valid,
+        let route = Self.policyForOutput(AVAudioSession.sharedInstance())
+        let recovery = grant.decision(owner:audioHandoffOwner,output:route,valid:valid,
+                                      now:ProcessInfo.processInfo.systemUptime)
+        if recovery == .wait {
+            // The system authorized resumption while HFP was still selected.
+            // A route notification may finish this grant. A timer can only
+            // revoke it, never start playback or extend the original deadline.
+            guard audioReturnTimeout == nil else { return }
+            audioReturnTimeout = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for:.seconds(PlaybackAudioHandoff.routeWindow)) }
+                catch { return }
+                guard let self,self.audioHandoff?.id == grant.id else { return }
+                self.cancelAudioHandoff()
+            }
+            return
+        }
+        cancelAudioHandoff()
+        let decision = PlaybackStart.resume(allowed:recovery != .cancel,valid:valid,
                                             ready:ready,waiting:busy || awaitingSound)
         switch decision {
         case .cancel:
@@ -3545,7 +3710,7 @@ private final class StereoTap {
             requestedPlay = true
         case .play:
             // An allowed continuation is not an explicit replay command.
-            startPlaying(restartAtEnd:false,restoringAudio:true)
+            startPlaying(restartAtEnd:false,restoringAudio:route)
         }
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
@@ -3816,6 +3981,10 @@ private final class StereoTap {
         // player or handing off between video and the listening queue.
         let outgoing = library.activeVideo ?? library.listener
         let suppressed = interruption.active || (outgoing.source != nil && outgoing.interruption.active)
+        // A recommendation already received by the prior owner will not
+        // arrive again. Suppress this initial start without inheriting a
+        // permanent interruption or the other player's delayed permission.
+        let waitingForRoute = audioHandoff?.authorizedAt != nil || outgoing.audioHandoff?.authorizedAt != nil
         if let old = library.mini,old.engine !== self { library.closeMini(old) }
         if let active = library.pictureOwner?.delegate.engine,active !== self { active.stop() }
         if let other = library.activeVideo,other !== self { other.giveWay() }
@@ -3826,8 +3995,7 @@ private final class StereoTap {
         // ledger. The next resolve owns this immutable snapshot exclusively.
         let inherited = continuing && !audioOnly && !cacheOnly ?
             partQuality(input,cid:part,library:library) : nil
-        let deadline = sameScope ? countdown : nil
-        let originalMinutes = sameScope ? sleepMinutes : nil
+        let retainedClock = sameScope ? sleepClock : nil
         let stopAtEnd = sameScope ? sleepTarget : nil
         library.sleepFinished = nil
         let partOrigin = continuing && part != nil && canShowDrawer && source?.bv == input.bv
@@ -3881,10 +4049,9 @@ private final class StereoTap {
         error = nil
         errorCode = 0
         stage = "start"
-        countdown = deadline
-        sleepMinutes = originalMinutes
-        sleepTarget = stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil
-        requestedPlay = !keepReceiver && !interruption.active && PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
+        installSleepTimer(retainedClock,target:stopAtEnd?.keeps(chosen) == true ? stopAtEnd : nil)
+        requestedPlay = !keepReceiver && !interruption.active && !waitingForRoute &&
+            PlaybackStart.requested(forced:forcedPlay,live:input.kind == .live,
             continuing:continuing,audio:audioOnly,autoplay:UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true)
         automaticEntry = requestedPlay
         // Pauses, another player taking over, and audio route notifications
@@ -5693,7 +5860,7 @@ private final class StereoTap {
             recover(video:failedVideo,sound:failedAudio,error:failure)
             return false
         }
-        if interruption.active {
+        if interruption.active || audioHandoff != nil {
             // AVKit may restore the old rate during an item replacement,
             // PiP return or route change. Silence both tracks before tick
             // can turn that rate into a fresh request to play. Do not call
@@ -5721,7 +5888,7 @@ private final class StereoTap {
         } else {
             samplePosition()
         }
-        if previewOwner == nil,abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
+        if previewOwner == nil,!afterCurrent,abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
             seek(Double(start) / 1000)
         }
         if previewOwner == nil && !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
@@ -5752,7 +5919,8 @@ private final class StereoTap {
            sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
             if initialQualityCheck != nil,firstFrame || !requestedPlay { checkInitialQuality() }
             if let track = currentVideo,let change = qualitySwitch.pending,
-               qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive,current:track) {
+               qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive ||
+                   (dlna.active && !requestedPlay && audioSeek == nil),current:track) {
                 let manual = pendingManualQuality == change.id
                 pendingManualQuality = nil
                 automaticVideo?.transition = nil
@@ -5788,6 +5956,10 @@ private final class StereoTap {
         }
         if player.timeControlStatus == .playing {
             // The native AVKit play button can bypass startPlaying.
+            if sleepPausedPlayer == iteration,player.rate > 0 {
+                sleepPausedPlayer = nil
+                clearSleepPrompt()
+            }
             if !requestedPlay { applyAudioFocusPreference() }
             if windowPause.pending { discardWindowPause() }
             if bluetoothResume.pending,library?.privacy.locked != false { pause(); return true }
@@ -6767,10 +6939,11 @@ private final class StereoTap {
               selectedEpisode:source.episode == 0 && next.episode == 0 && !portraitPager)
     }
 
-    func changeQuality(_ q:Int,lock:Bool = true) {
+    func changeQuality(_ q:Int,lock:Bool = true) { changeQuality(q,lock:lock,receiver:nil) }
+    private func changeQuality(_ q:Int,lock:Bool = true,receiver:UUID?) {
         guard ready,!busy,!usingProjection,!compatible,!checkingMP4,let streams,q != quality,!storySwitching,
               !changingLanguage,storyPrompt == nil,!controlsLocked,!offline,!live,!audioOnly,
-              !dlna.busy,!dlna.active,let library,library.activeVideo === self,!library.privacy.locked,
+              !dlna.busy,receiver == dlna.sessionID,let library,library.activeVideo === self,!library.privacy.locked,
               !library.showLogin,owner == library.account?.id,historyScope == library.historyScope,
               let track = codecs.exact(streams,q) else { return }
         guard canStartTrackChange else {
@@ -6779,16 +6952,17 @@ private final class StereoTap {
         }
         recovery = SourceRecovery()
         samplePosition()
-        let resume = trackChangePlayIntent
+        let resume = receiver == nil && trackChangePlayIntent
+        let position = receiver == nil ? clock : (dlna.confirmedPosition ?? clock)
         automaticVideo?.interrupt()
         initialQualityCheck = nil
-        if track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
+        if receiver == nil,track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
            weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
         let previousPair = failurePair
-        qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:clock,autoplay:resume)
+        qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:position,autoplay:resume)
         pendingManualQuality = lock ? qualitySwitch.pending?.id : nil
         quality = track.id
-        install(track:track,streams:streams,jump:clock,autoplay:resume)
+        install(track:track,streams:streams,jump:position,autoplay:resume)
         if !lock { rememberAutomaticChange(from:previousPair,streams:streams) }
     }
     func speed(_ value:Float) { selectRate(value,store:true) }
@@ -6909,8 +7083,12 @@ private final class StereoTap {
     }
     // Also checked at installation. A timer can expire while the old monitor
     // is gone and the new source is still loading.
+    private var sleepDeadlinePassed:Bool {
+        if let sleepClock { return sleepClock.remaining() <= 0 }
+        return countdown.map { $0 <= .now } ?? false
+    }
     private func expireSleepTimer() -> Bool {
-        guard let countdown,countdown <= .now else { return false }
+        guard sleepDeadlinePassed else { return false }
         pause()
         finishSleepTimer(atEnd:false)
         return true
@@ -6920,6 +7098,7 @@ private final class StereoTap {
     }
     private func finishSleepTimer(atEnd:Bool) {
         let elapsed = sleepMinutes
+        sleepPausedPlayer = iteration
         setTimer(0)
         guard let library,let source,let historyScope,historyScope == library.historyScope,
               owner == library.account?.id,displacedIntent == nil,
@@ -6928,32 +7107,85 @@ private final class StereoTap {
             item:source.key,listening:audioOnly,afterCurrent:atEnd,minutes:elapsed,lateNight:SleepTimer.isLateNightNow())
     }
     func canRepeatSleepTimer(_ event:SleepTimer.Finished) -> Bool {
-        guard let library,library.sleepFinished?.id == event.id,!library.privacy.locked,
+        guard let library,library.sleepFinished?.id == event.id,!library.privacy.locked,!library.showLogin,
               historyScope == library.historyScope,owner == library.account?.id,
               event.matches(player:iteration,session:library.historyScope.session,item:source?.key),
-              event.listening == audioOnly,ready,!busy,error == nil,!playing,
+              event.listening == audioOnly,ready,!busy,error == nil,!playing,!requestedPlay,
+              player.rate == 0,sound.rate == 0,audioHandoff == nil,!usingProjection,!dlna.active,!dlna.busy,
               displacedIntent == nil,!interruption.active,storyPrompt == nil,!storySwitching,
               (audioOnly ? (library.listener === self && library.activeVideo == nil) : library.activeVideo === self) else { return false }
         return true
     }
     func repeatSleepTimer(_ event:SleepTimer.Finished) {
-        guard canRepeatSleepTimer(event) else { return }
+        guard UIApplication.shared.applicationState == .active,canRepeatSleepTimer(event) else { return }
         setTimer(event.repeatSetting)
         play()
     }
+    // Capture before the detail releases its AVPlayers. Never copy an
+    // interruption or an old listener's background-resume permission.
+    func sleepForListening(_ item:Media) -> SleepTimer.ListenerTransfer? {
+        guard let library,let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              library.activeVideo === self,source?.key == item.key,item.cid > 0,!audioOnly,!live,
+              !library.privacy.locked,!library.showLogin,!interruption.active,audioHandoff == nil,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!dlna.active,!dlna.busy,
+              !player.isExternalPlaybackActive,displacedIntent == nil,!storySwitching,storyPrompt == nil,
+              !expireSleepTimer(),library.sleepFinished == nil else { return nil }
+        let moving = player.timeControlStatus != .paused || pendingSeek != nil || buffering
+        return .init(previous:library.listener.iteration,scope:scope,key:item.key,
+            play:requestedPlay && moving,countdown:sleepClock,target:sleepTarget)
+    }
+    func acceptListeningTimer(_ transfer:SleepTimer.ListenerTransfer) {
+        guard audioOnly,let library,ownsMute(library),!library.privacy.locked,!library.showLogin,
+              transfer.accepts(player:iteration,scope:library.historyScope,item:source) else { return }
+        // The listener's resolver is queued on the main actor. Withdraw its
+        // default autoplay here, before it can install even a cached item.
+        if !transfer.play { pause() }
+        installSleepTimer(transfer.countdown,target:transfer.target)
+        _ = expireSleepTimer()
+    }
+    struct TimerOwner:Equatable {
+        let session:UUID
+        let scope:HistoryScope
+        let media:String
+    }
+    var timerOwner:TimerOwner? {
+        guard let library,let scope = historyScope,let source,ownsMute(library),
+              !library.privacy.locked,!library.showLogin,!dlna.active,!dlna.busy else { return nil }
+        return .init(session:iteration,scope:scope,media:source.key)
+    }
+    func selectTimer(_ minutes:Int,from owner:TimerOwner?) {
+        guard let owner,owner == timerOwner,UIApplication.shared.applicationState == .active,
+              minutes != -1 || (!live && (source?.cid ?? 0) > 0) else { return }
+        setTimer(minutes)
+    }
     func setTimer(_ minutes: Int) {
+        guard (-1...1499).contains(minutes) else { return }
         discardWindowPause()
         clearSleepPrompt()
-        countdown = minutes > 0 ? Date.now.addingTimeInterval(Double(minutes) * 60) : nil
-        sleepMinutes = minutes > 0 ? minutes : nil
-        sleepTarget = minutes == -1 ? SleepTimer.Target(source) : nil
+        installSleepTimer(SleepTimer.Countdown(minutes:minutes),target:minutes == -1 ? SleepTimer.Target(source) : nil)
+    }
+    private func installSleepTimer(_ clock:SleepTimer.Countdown?,target:SleepTimer.Target?) {
+        sleepAlarm?.cancel()
+        sleepAlarm = nil
+        sleepClock = clock
+        countdown = clock.map { Date.now.addingTimeInterval($0.remaining()) }
+        sleepMinutes = clock?.minutes
+        sleepTarget = target
         adjustVolume(0)
+        guard let clock else { return }
+        let token = iteration
+        // Tick may be absent during initial resolution, recovery, a call
+        // or a paused background item. The deadline still belongs to it.
+        sleepAlarm = Task { @MainActor [weak self] in
+            do { try await Task.sleep(until:clock.end,clock:ContinuousClock()) }
+            catch { return }
+            guard let self,!Task.isCancelled,self.iteration == token,self.sleepClock == clock else { return }
+            _ = self.expireSleepTimer()
+        }
     }
     func adjustVolume(_ delta:Float) {
         volume = min(1,max(0,volume+delta))
-        let left = countdown?.timeIntervalSinceNow ?? 0
-        let window = SleepTimer.fadeWindow(remaining:left,enabled:fadeEnabled,configured:fadeSeconds)
-        applyVolume(window > 0 ? SleepTimer.fadeFactor(elapsed:window-left,total:window) : 1)
+        applyVolume(sleepClock?.gain(enabled:fadeEnabled,configured:fadeSeconds) ?? 1)
     }
     private func applyVolume(_ factor:Float) {
         let output = PlayerMuteSession.gain(volume,fade:factor*bluetoothFactor,temporaryMute:sponsorMuted)
@@ -6966,7 +7198,15 @@ private final class StereoTap {
         adjustVolume(0)
     }
     func play() { startPlaying(restartAtEnd:true) }
-    private func startPlaying(restartAtEnd:Bool,restoringAudio:Bool = false) {
+    private func startPlaying(restartAtEnd:Bool,restoringAudio:PlayerRouteAudioPolicy? = nil) {
+        castReturnIntent &+= 1
+        guard !expireSleepTimer() else { return }
+        if let grant = audioHandoff {
+            // A pending seek or native Play action must pass through the
+            // same authorization and route checks as an OS callback.
+            if !interruption.active,grant.authorizedAt != nil { resumeAudioHandoff(grant) }
+            return
+        }
         receiverHandoff = nil
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
@@ -6985,7 +7225,7 @@ private final class StereoTap {
             return
         }
         invalidateFoldPause()
-        let reactivating = restoringAudio || interruption.active
+        let reactivating = restoringAudio != nil || interruption.active
         let session = AVAudioSession.sharedInstance()
         do {
             // The preference may have changed during a call. Re-read it
@@ -7000,14 +7240,24 @@ private final class StereoTap {
         if reactivating {
             interruption = PlaybackInterruption()
             updateRoute(session)
+            // Activation itself may have changed the output. Never revive
+            // a headset grant on a newly selected speaker.
+            if let restoringAudio,restoringAudio != Self.policyForOutput(session) || audioHandoffOwner == nil {
+                pause()
+                return
+            }
             syncToPicture()
         }
         inheritMute()
         clearSleepPrompt()
+        sleepPausedPlayer = nil
         if remoteSession == nil { configureRemote() }
         if bluetoothResume.pending,library?.privacy.locked != false { pause(); return }
         requestedPlay = true
         resumeBluetoothIfNeeded()
+        if restoringAudio?.output == .bluetooth,let target = bluetoothTarget {
+            beginBluetoothFade(target:target,source:.call)
+        }
         if restartAtEnd,!live,duration > 0,clock >= duration - min(0.2,duration * 0.2) {
             movePlayhead(0,automatic:false,replay:true)
         }
@@ -7022,6 +7272,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        castReturnIntent &+= 1
         receiverHandoff = nil
         portraitEndIntent = false
         clearScreenMove()
@@ -7033,6 +7284,7 @@ private final class StereoTap {
         vibration.pause()
         invalidateFoldPause()
         interruption.cancelResume()
+        cancelAudioHandoff()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
         requestedPlay = false
@@ -7049,7 +7301,7 @@ private final class StereoTap {
         save()
     }
     var toggleWillPause:Bool {
-        PlayerTap.shouldPause(intended:tapPlaybackIntent,playing:playing,buffering:buffering)
+        audioHandoff != nil || PlayerTap.shouldPause(intended:tapPlaybackIntent,playing:playing,buffering:buffering)
     }
     func toggle() {
         if let state = issueSample { playbackIssues.record(toggleWillPause ? .pause : .play,sample:state) }
@@ -7712,6 +7964,10 @@ private final class StereoTap {
         lastSaved = Int(clock)
     }
     private func ended() {
+        // A late AVPlayer notification (or a sponsor seek completion) may
+        // arrive after the alarm already paused this item. Never step the
+        // listening queue or replay a loop from that same completion.
+        guard sleepPausedPlayer != iteration,!expireSleepTimer() else { return }
         clearScreenMove()
         if previewOwner != nil {
             pendingSeek = nil
@@ -7731,6 +7987,10 @@ private final class StereoTap {
         if waiting || story != nil { storyPresentation.didEnd(visible:storyPrompt?.id) }
         let portraitIntent = portraitPager && tapPlaybackIntent
         pause()
+        if let sleepTarget,sleepTarget == SleepTimer.Target(source) {
+            finishSleepTimer(atEnd:true)
+            return
+        }
         portraitEndIntent = portraitIntent
         if keepCountdown { promptPauseVersion = storyPauseVersion }
         if story != nil { updateStory() }
@@ -7741,6 +8001,7 @@ private final class StereoTap {
         completeAfterStory()
     }
     private func completeAfterStory() {
+        guard sleepPausedPlayer != iteration,!expireSleepTimer() else { return }
         if let sleepTarget {
             if sleepTarget == SleepTimer.Target(source) { finishSleepTimer(atEnd:true); return }
             setTimer(0)
@@ -7905,6 +8166,8 @@ private final class StereoTap {
         inactiveToken = nil
         resumptionToken = nil
         interruption = PlaybackInterruption()
+        cancelAudioHandoff()
+        mediaBeforeCall = nil
         runner?.cancel()
         runner = nil
         clearFailureObservers()
@@ -8283,14 +8546,15 @@ private final class StereoTap {
         let waiting = buffering || status == .waitingToPlayAtSpecifiedRate
         switch event {
         case .play,.pause,.toggle:
-            let shouldPause = event == .pause || (event == .toggle && (requestedPlay || moving || waiting))
+            let shouldPause = event == .pause || (event == .toggle && (requestedPlay || moving || waiting || audioHandoff != nil))
             if shouldPause {
                 // A system Pause can arrive when both tracks are already at
                 // rest because we suspended them. It still revokes resume.
                 if portraitPager {
                     portraitRemotePause &+= 1
-                    if !interruption.active,!requestedPlay,!moving,!waiting { return true }
+                    if !interruption.active,audioHandoff == nil,!bluetoothResume.pending,!requestedPlay,!moving,!waiting { return true }
                 }
+                if audioHandoff != nil || bluetoothResume.pending { pause(); return true }
                 if windowPause.pending { discardWindowPause(); return true }
                 guard interruption.active || !PlaybackRemoteIntent.pauseIsNoop(requested:requestedPlay,
                     playing:moving,buffering:waiting) else { return false }
@@ -8402,7 +8666,7 @@ private final class StereoTap {
                 guard !self.interruption.active else { return false }
                 return await self.dlna.play(id)
             case .pause: return await self.dlna.pause(id)
-            case .stop: return await self.dlna.stop(id)
+            case .stop: return await self.stopTelevision(id)
             case .toggle: return false // resolved before dispatch
             }
         }

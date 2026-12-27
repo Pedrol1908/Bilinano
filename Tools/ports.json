@@ -3702,5 +3702,29 @@
     "app/src/main/java/com/android/purebilibili/feature/comment/dualengine/DualEngineOrtLoader.kt",
     "app/src/main/java/com/android/purebilibili/feature/comment/dualengine/DualEngineLocalOnnx.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/dualengine/DualEngineFilterTest.kt"
+  ],
+  "PlayerCastContinuationPolicy.swift PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerDLNAController.swift PlayerDLNAPanel.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/cast/SsdpCastClient.kt",
+    "app/src/test/java/com/android/purebilibili/feature/cast/SsdpCastClientTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayCastPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/dlna/DlnaCastRoutePolicyTest.kt"
+  ],
+  "PlayerRouteAudioPolicy.swift Recovery.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
+  ],
+  "SleepTimerPolicy.swift PlaybackUI.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SleepTimerWindDownComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerBackgroundPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerSettings.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/player/SleepTimerFadePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerSleepTimerPolicyTest.kt"
   ]
 }

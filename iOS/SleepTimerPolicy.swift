@@ -9,6 +9,56 @@ enum SleepTimer {
     static let step = 0.2
     static let quickExtendMinutes = 15
 
+    // PlayerSleepTimerSettings permits 0...24 hours and 0...59 minutes.
+    static func custom(hours:Int,minutes:Int) -> Int? {
+        guard (0...24).contains(hours),(0...59).contains(minutes) else { return nil }
+        return hours * 60 + minutes
+    }
+    static func choices(_ presets:[Int],including minutes:Int?) -> [Int] {
+        var result = Set(presets)
+        if let minutes,minutes > 0 { result.insert(minutes) }
+        return result.sorted()
+    }
+
+    // SystemClock.elapsedRealtime includes sleep. Keep this instant through
+    // video-to-listener handoff and source replacement; Date is for UI only.
+    struct Countdown:Equatable,Sendable {
+        let minutes:Int
+        let end:ContinuousClock.Instant
+        init?(minutes:Int,now:ContinuousClock.Instant = ContinuousClock().now) {
+            guard (1...1499).contains(minutes) else { return nil }
+            self.minutes = minutes
+            end = now.advanced(by:.seconds(minutes * 60))
+        }
+        func remaining(at now:ContinuousClock.Instant = ContinuousClock().now) -> Double {
+            let parts = now.duration(to:end).components
+            return max(0,Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
+        }
+        func gain(enabled:Bool,configured:Int,at now:ContinuousClock.Instant = ContinuousClock().now) -> Float {
+            let left = remaining(at:now)
+            guard left > 0 else { return 0 }
+            // The window must not shrink with every tick. Otherwise elapsed
+            // is always zero and the last seconds stay at full volume.
+            let window = SleepTimer.fadeWindow(remaining:Double(minutes * 60),
+                                               enabled:enabled,configured:configured)
+            guard window > 0,left < window else { return 1 }
+            return SleepTimer.fadeFactor(elapsed:window-left,total:window)
+        }
+    }
+    struct ListenerTransfer:Sendable {
+        let previous:UUID
+        let scope:HistoryScope
+        let key:String
+        let play:Bool
+        let countdown:Countdown?
+        let target:Target?
+        func accepts(player:UUID,scope current:HistoryScope,item:Media?) -> Bool {
+            guard player != previous,current == scope,let item,item.key == key,
+                  item.kind == .video,item.cid > 0 else { return false }
+            return target == nil || target == Target(item)
+        }
+    }
+
     // PlaybackCompletionPolicy compares both identities. Keep a pending
     // target during metadata resolution, but never stop a different part.
     struct Target:Equatable,Sendable {

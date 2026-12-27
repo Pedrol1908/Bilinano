@@ -37,6 +37,7 @@ enum PlayerDLNAProtocol {
     }
     struct Reply:Sendable {
         var state:String?
+        var failed = false
         var duration:Double?
         var position:Double?
         var trackURI:String?
@@ -253,15 +254,49 @@ enum PlayerDLNAProtocol {
         request.httpShouldHandleCookies = false
         return request
     }
+    // SsdpCastClient surfaces a rejected SOAP exchange. Keep only the
+    // numeric protocol error, never arbitrary receiver text or the media URI.
+    struct Rejection:Error,Equatable,Sendable {
+        let code:Int
+        func message(for action:Action) -> String {
+            let operation:String
+            switch action {
+            case .setURL:operation = "载入视频"
+            case .play:operation = "播放"
+            case .pause:operation = "暂停"
+            case .stop:operation = "停止"
+            case .seek:operation = "定位"
+            case .position,.transport:operation = "读取状态"
+            }
+            return "电视拒绝\(operation)（设备错误 \(code)）"
+        }
+    }
+    static func rejection(_ data:Data) -> Rejection? {
+        guard let envelope = Tree().read(data),envelope.tag == "envelope",
+              envelope.children.filter({ $0.tag == "body" }).count == 1,
+              let body = envelope.child("body"),body.children.count == 1,
+              let fault = body.child("fault"),let detail = fault.child("detail"),detail.children.count == 1,
+              let error = detail.child("upnperror"),
+              error.space.isEmpty || error.space == "urn:schemas-upnp-org:control-1-0",
+              error.children.filter({ $0.tag == "errorcode" }).count == 1,
+              let raw = error.value("errorCode"),raw.utf8.count == 3,
+              raw.utf8.allSatisfy({ (48...57).contains($0) }),let code = Int(raw),code >= 100 else { return nil }
+        return Rejection(code:code)
+    }
     static func response(_ data:Data,action:Action,device:PlayerDLNADevice) throws -> Reply {
         guard let envelope = Tree().read(data),envelope.tag == "envelope",
               let body = envelope.child("body"),body.children.count == 1,
               let message = body.children.first,message.tag == (action.name + "Response").lowercased(),
               message.space.isEmpty || message.space.caseInsensitiveCompare(device.serviceType) == .orderedSame
-              else { throw URLError(.cannotParseResponse) }
+              else {
+                  if let fault = rejection(data) { throw fault }
+                  throw URLError(.cannotParseResponse)
+              }
         var reply = Reply()
         switch action {
-        case .transport:reply.state = message.value("CurrentTransportState")?.uppercased()
+        case .transport:
+            reply.state = message.value("CurrentTransportState")?.uppercased()
+            reply.failed = message.value("CurrentTransportStatus")?.uppercased() == "ERROR_OCCURRED"
         case .position:
             reply.duration = seconds(message.value("TrackDuration"))
             reply.position = seconds(message.value("RelTime")) ?? seconds(message.value("AbsTime"))

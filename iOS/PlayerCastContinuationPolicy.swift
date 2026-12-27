@@ -99,6 +99,47 @@ enum PlayerCastContinuationPolicy {
         }
     }
 
+    // The selection is captured before the confirmation dialog. A late
+    // approval cannot turn an ordinary cast into a swap, or vice versa.
+    struct Selection:Equatable,Sendable {
+        enum Purpose:Equatable,Sendable { case connect,move,reload }
+        let owner:Handoff.Owner
+        let previous:Context?
+        let command:UUID
+        let purpose:Purpose
+
+        func accepts(_ next:PlayerDLNADevice) -> Bool {
+            switch purpose {
+            case .connect:return previous == nil
+            case .reload:return previous?.device == next
+            case .move:
+                guard let old = previous?.device,old.googleRoute == nil,next.googleRoute == nil else { return false }
+                return old.controlURL != next.controlURL && old.location != next.location
+            }
+        }
+        func start(local:Double,total:Double,remote:Double?,sameVideo:Bool) -> Double {
+            let candidate = previous == nil ? local : (sameVideo ? remote ?? local : local)
+            guard candidate.isFinite,candidate >= 0,candidate <= 31_536_000 else { return 0 }
+            return total.isFinite && total > 0 && candidate >= total - 0.2 ? 0 : candidate
+        }
+    }
+
+    struct Stop:Equatable,Sendable {
+        let session:UUID
+        let position:Double?
+    }
+    struct Return:Equatable,Sendable {
+        let session:UUID
+        let owner:Handoff.Owner
+        let intent:UInt
+        func destination(_ stop:Stop?,current:Handoff.Owner?,intent:UInt,localActive:Bool,
+                         receiverActive:Bool,duration:Double) -> Double? {
+            guard current == owner,self.intent == intent,!localActive,!receiverActive,
+                  let stop,stop.session == session,let value = stop.position,
+                  duration.isFinite,duration > 0,value.isFinite,value >= 0,value < duration else { return nil }
+            return value
+        }
+    }
     enum Action:Equatable,Sendable {
         case ignore
         case update

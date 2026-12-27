@@ -148,7 +148,8 @@ enum PlayerDLNALocalHTTP {
                 guard let http = response as? HTTPURLResponse, http.url == url else {
                     throw PlayerDLNADiscoveryError.invalidResponse
                 }
-                guard (200..<300).contains(http.statusCode) else {
+                let soapFailure = request.httpMethod == "POST" && http.statusCode == 500
+                guard soapFailure || (200..<300).contains(http.statusCode) else {
                     throw PlayerDLNADiscoveryError.status(http.statusCode)
                 }
                 guard http.expectedContentLength <= Int64(limit) else {
@@ -161,6 +162,10 @@ enum PlayerDLNALocalHTTP {
                     data.append(byte)
                 }
                 try Task.checkCancellation()
+                if soapFailure {
+                    if let failure = PlayerDLNAProtocol.rejection(data) { throw failure }
+                    throw PlayerDLNADiscoveryError.status(http.statusCode)
+                }
                 return data
             } onCancel: {
                 session.invalidateAndCancel()

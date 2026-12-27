@@ -489,6 +489,9 @@ ports["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.
 ports["ChapterPolicy.swift ChapterControls.swift PlayerSurface.swift PlaybackUI.swift SubtitleUI.swift CaptionPlacementPolicy.swift Transport.swift Preferences.swift"] = "ViewPointSegmentBar ViewPointSegmentBarPolicy VideoPlayerOverlay VideoPlayerProgressContent VideoPlayerSection VideoPlayerSectionPolicy PortraitSubtitleOverlay SettingsModels SettingsManager"
 ports["Discussion.swift LocatedDiscussion.swift ReplyThreadView.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "SubReplyDetailComponents SubReplySortPolicy VideoCommentViewModel CommentSearchSheet"
 ports["CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift"] = "HeuristicScorer CommentFilterEngine DualEngineReplyDetector DualEngineFilterConfig DualEngineAiStore DualEngineModelPack DualEngineModelStore DualEngineOrtLoader DualEngineLocalOnnx"
+ports["PlayerCastContinuationPolicy.swift PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerDLNAController.swift PlayerDLNAPanel.swift Transport.swift"] = "SsdpCastClient DlnaCastPlugin CastPluginApi VideoPlayerOverlay"
+ports["PlayerRouteAudioPolicy.swift Recovery.swift Transport.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager"
+ports["SleepTimerPolicy.swift PlaybackUI.swift Transport.swift"] = "SleepTimerFadePolicy PlayerSleepTimerPolicy PlayerSleepTimerSettings SleepTimerWindDownComponents MiniPlayerManager PlayerBackgroundPlaybackSession"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -496,6 +499,9 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SleepTimerPolicy.swift PlaybackUI.swift Transport.swift": ["SleepTimerFadePolicyTest", "PlayerSleepTimerPolicyTest"],
+    "PlayerRouteAudioPolicy.swift Recovery.swift Transport.swift": ["BluetoothAudioExperiencePolicyTest"],
+    "PlayerCastContinuationPolicy.swift PlayerDLNAProtocolPolicy.swift PlayerDLNADiscovery.swift PlayerDLNAController.swift PlayerDLNAPanel.swift Transport.swift": ["SsdpCastClientTest", "VideoPlayerOverlayCastPolicyTest", "DlnaCastRoutePolicyTest"],
     "CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift": ["DualEngineFilterTest"],
     "Discussion.swift LocatedDiscussion.swift ReplyThreadView.swift VideoCommentPolicy.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["SubReplyDetailPresentationPolicyTest", "SubReplySortPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift PlayerSurface.swift PlaybackUI.swift SubtitleUI.swift CaptionPlacementPolicy.swift Transport.swift Preferences.swift": ["ViewPointSegmentBarPolicyTest", "VideoPlayerSectionPolicyTest"],

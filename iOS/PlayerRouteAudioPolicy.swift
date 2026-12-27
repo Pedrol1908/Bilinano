@@ -25,6 +25,22 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
     var syncKey:String? { profile.map { "piliDeviceOffset." + $0 } }
     var headphone:Bool { output == .bluetooth || output == .wired || output == .usb }
 
+    // BluetoothAudioExperiencePolicy: a hands-free profile switch is not
+    // a noisy disconnect. Actual removal to local output must still pause.
+    static func callTransition(from previous:BluetoothPlaybackResume.Route,
+                               to current:BluetoothPlaybackResume.Route) -> Bool {
+        (previous == .media && current == .call) || (previous == .call && current == .media)
+    }
+    enum Return:Equatable { case wait, cancel, resume, fade }
+    func afterCall(on current:Self) -> Return {
+        if current.output == .call || (current.output == .unknown && output != .unknown) { return .wait }
+        // A call may temporarily conceal the media device. Never use an
+        // automatic recommendation to transfer headphones to the speaker.
+        if headphone && self != current { return .cancel }
+        if output == .call && current.output != .bluetooth { return .cancel }
+        return current.output == .bluetooth ? .fade : .resume
+    }
+
     func request(_ base:Int,enabled:Bool) -> Int {
         guard enabled else { return base }
         if headphone && base == Pai.autoAudio { return 30251 }

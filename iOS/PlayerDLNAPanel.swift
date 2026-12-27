@@ -14,13 +14,45 @@ struct PlayerDLNAPanel:View {
     @State private var retryLocation:URL?
     @State private var retryTask:Task<Void,Never>?
     @State private var search:UUID?
-    @State private var selected:PlayerDLNADevice?
+    private typealias Selection = PlayerCastContinuationPolicy.Selection
+    private struct Choice {
+        let device:PlayerDLNADevice
+        let selection:Selection
+        let label:String
+        var button:String {
+            switch selection.purpose {
+            case .connect:return "投送并播放"
+            case .move:return "切换电视"
+            case .reload:return "重新投送"
+            }
+        }
+        var message:String {
+            var text = "将《\(label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。"
+            switch selection.purpose {
+            case .connect:text += "在本页切换清晰度或分集时，电视会跟随切换。"
+            case .move:text += "沿用电视进度和播放状态。新电视确认后，会尝试暂停原电视并关闭原中转。"
+            case .reload:text += "将用本页视频替换电视上的内容。暂停时保留暂停状态，电视报错时会重试播放。"
+            }
+            return text + "如需手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。"
+        }
+    }
+    @State private var selected:Choice?
+    @State private var switching:Selection?
     @State private var issue:String?
     @State private var submission:Task<Void,Never>?
     @State private var requestID:UUID?
     private var cast:PlayerDLNAController { engine.dlna }
     private var available:Bool {
-        phase == .active && !library.privacy.locked && engine.canStartDLNA && !pending && !otherBusy
+        guard phase == .active,!library.privacy.locked,!pending,!otherBusy else { return false }
+        if let switching { return engine.televisionSelection(.move) == switching }
+        return engine.televisionSelection(.connect) != nil
+    }
+    private func offer(_ device:PlayerDLNADevice,reload:Bool = false) {
+        let purpose:Selection.Purpose = reload ? .reload : switching == nil ? .connect : .move
+        guard selected == nil,!pending,!otherBusy,phase == .active,!library.privacy.locked,
+              let selection = engine.televisionSelection(purpose),selection.accepts(device),
+              purpose != .move || selection == switching else { return }
+        selected = Choice(device:device,selection:selection,label:engine.label)
     }
     private func cancelSearch(clear:Bool) {
         retryID = nil
@@ -31,6 +63,7 @@ struct PlayerDLNAPanel:View {
         if clear { selected = nil; devices = []; receivers = []; googleSearch = false; issue = nil }
     }
     private func cancelRequest() {
+        switching = nil
         requestID = nil
         submission?.cancel()
         submission = nil
@@ -62,10 +95,18 @@ struct PlayerDLNAPanel:View {
             issue = error.localizedDescription
         }
     }
-    private func send(to device:PlayerDLNADevice) {
-        guard available,retryID == nil,let key = engine.source?.key else { return }
+    private func send(_ choice:Choice) {
+        let device = choice.device
+        guard phase == .active,!library.privacy.locked,retryID == nil,!pending,!otherBusy,
+              choice.selection == engine.televisionSelection(choice.selection.purpose),
+              choice.selection.accepts(device) else {
+            issue = "投屏设备或播放内容已变化，请重新选择"
+            return
+        }
         let valid:Bool
-        if device.googleRoute != nil {
+        if choice.selection.purpose == .reload {
+            valid = cast.device == device
+        } else if device.googleRoute != nil {
             valid = googleSearch && receivers.contains(device)
         } else {
             valid = devices.first(where:{ $0.device == device })?.current == true
@@ -82,10 +123,10 @@ struct PlayerDLNAPanel:View {
         search = nil
         submission = Task { @MainActor in
             defer {
-                if requestID == id { pending = false; submission = nil; requestID = nil }
+                if requestID == id { switching = nil; pending = false; submission = nil; requestID = nil }
             }
             do {
-                try await engine.sendDLNA(device,key:key)
+                try await engine.sendDLNA(device,selection:choice.selection)
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled,requestID == id else { return }
@@ -106,7 +147,7 @@ struct PlayerDLNAPanel:View {
         // change the target shown in the confirmation dialog.
         search = nil
         issue = nil
-        if let device = active.device { selected = device; return }
+        if let device = active.device { offer(device); return }
         guard let key = engine.source?.key else { return }
         let ticket = UUID(),scope = library.historyScope
         retryID = ticket
@@ -137,7 +178,7 @@ struct PlayerDLNAPanel:View {
                 devices[index] = resolved
                 // A retry is a profile lookup, never implicit consent to cast.
                 // Only the existing confirmation dialog can invoke send(to:).
-                selected = device
+                offer(device)
             } catch {
                 guard !Task.isCancelled,retryID == ticket,available,scope == library.historyScope,
                       key == engine.source?.key else { return }
@@ -188,7 +229,7 @@ struct PlayerDLNAPanel:View {
                 } label: {
                     Label(devices.isEmpty ? "搜索 DLNA 电视" : "重新搜索 DLNA 电视",systemImage:"tv.and.mediabox")
                 }.disabled(!available).accessibilityIdentifier("pai-dlna-search")
-                if PlayerGoogleCast.linked {
+                if switching == nil,PlayerGoogleCast.linked {
                     Button {
                         guard available else { return }
                         cancelSearch(clear:true)
@@ -199,17 +240,22 @@ struct PlayerDLNAPanel:View {
                     }.disabled(!available).accessibilityIdentifier("pai-google-cast-search")
                 }
             }
-            if !engine.canStartDLNA {
+            if !available && switching == nil {
                 Text("请在普通视频或番剧播放就绪后使用。请先关闭 AirPlay、画中画或其他专用线路。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(devices) { row in candidate(row) }
+            ForEach(devices) { row in
+                if let switching {
+                    if row.id != switching.previous?.device.location,
+                       row.device.map({ switching.accepts($0) }) != false { candidate(row) }
+                } else { candidate(row) }
+            }
             ForEach(receivers) { row in
                 Button {
                     guard available,selected == nil,receivers.contains(row) else { return }
                     search = nil
                     issue = nil
-                    selected = row
+                    offer(row)
                 } label: {
                     VStack(alignment:.leading,spacing:3) {
                         Text(verbatim:row.name).lineLimit(1)
@@ -226,7 +272,30 @@ struct PlayerDLNAPanel:View {
     var body:some View {
         Section {
             if let id = cast.sessionID,let device = cast.device {
-                PlayerDLNAControls(engine:engine,id:id,device:device).id(id)
+                if switching != nil {
+                    Button("返回原电视控制") { switching = nil; cancelSearch(clear:true) }
+                        .disabled(pending)
+                    targets
+                } else {
+                    PlayerDLNAControls(engine:engine,id:id,device:device).id(id).disabled(pending || otherBusy)
+                    if pending {
+                        ProgressView("正在取得投屏线路…")
+                    } else {
+                        if let selection = engine.televisionSelection(.move) {
+                            Button("切换到其他 DLNA 电视",systemImage:"tv.and.mediabox") {
+                                guard phase == .active,!otherBusy,selection == engine.televisionSelection(.move) else { return }
+                                cancelSearch(clear:true)
+                                switching = selection
+                                search = UUID()
+                            }.accessibilityIdentifier("pai-dlna-switch")
+                        }
+                        if engine.televisionSelection(.reload) != nil {
+                            Button("将本页视频重新投送到电视",systemImage:"arrow.clockwise") { offer(device,reload:true) }
+                                .accessibilityIdentifier("pai-dlna-reload")
+                        }
+                        if let issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                }
             } else { targets }
         } header: {
             Label(PlayerGoogleCast.linked ? "DLNA 与 Google Cast" : "DLNA",systemImage:"tv")
@@ -241,19 +310,22 @@ struct PlayerDLNAPanel:View {
         }
         .task(id:search) { if let search { await discover(search) } }
         .confirmationDialog("确认投屏",isPresented:Binding(get:{ selected != nil },set:{ if !$0 { selected = nil } }),
-                            titleVisibility:.visible,presenting:selected) { device in
-            Button("投送并播放") { send(to:device) }
+                            titleVisibility:.visible,presenting:selected) { choice in
+            Button(choice.button) { send(choice) }
             Button("取消",role:.cancel) {}
-        } message: { device in
-            Text("将《\(engine.label)》的临时播放地址、标题和作者发给 \(device.name)（\(device.location.host ?? "")）。投屏期间在本页切换清晰度或分集时，电视会跟随切换。如果需要手机中转，将临时开放仅限这台电视的播放地址。局域网传输可能未加密，请只选择可信电视。")
+        } message: { choice in
+            Text(verbatim:choice.message)
+        }
+        .onChange(of:cast.sessionID) { switching = nil; cancelSearch(clear:true) }
+        .onChange(of:engine.televisionSelection(.move)) { _,next in
+            if !pending,let switching,switching != next { self.switching = nil; cancelSearch(clear:true) }
         }
         .onChange(of:engine.source?.key) { cancelSearch(clear:true); cancelRequest() }
         .onChange(of:otherBusy) { if otherBusy { cancelSearch(clear:true) } }
         .onChange(of:phase) {
-            if phase != .active { cancelSearch(clear:true) }
+            if phase != .active { switching = nil; cancelSearch(clear:true) }
             if phase == .background { cancelRequest() }
         }
-        .onChange(of:cast.active) { if cast.active { cancelSearch(clear:true) } }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { cancelSearch(clear:true); cancelRequest() } }
         .onChange(of:library.historyScope) { cancelSearch(clear:true); cancelRequest() }
         .onDisappear { cancelSearch(clear:true); cancelRequest() }
@@ -323,6 +395,7 @@ private struct PlayerDLNAControls:View {
             Text(verbatim:device.name).font(.headline)
             Text(verbatim:cast.title).lineLimit(2)
             if cast.busy { ProgressView("等待电视响应") }
+            else if cast.failedAtReceiver { Label("电视报告播放错误",systemImage:"exclamationmark.triangle") }
             else if cast.isBuffering { Text("电视正在缓冲") }
             else { Text(cast.isPlaying ? "电视正在播放" : "电视未在播放") }
             progress
@@ -336,14 +409,47 @@ private struct PlayerDLNAControls:View {
             }
             if let issue = cast.issue { Text(verbatim:issue).font(.footnote).foregroundStyle(.secondary) }
         }
+        if let selection = engine.televisionQualitySelection,selection.previous?.session == id {
+            Menu {
+                ForEach(engine.qualityMenu.filter { $0.id > 0 }) { row in
+                    Button {
+                        guard current,!dragging else { return }
+                        engine.selectTelevisionQuality(row,selection:selection)
+                    } label: {
+                        if row.id == selection.owner.quality { Label(row.title,systemImage:"checkmark") }
+                        else { Text(verbatim:row.title) }
+                    }.disabled(!row.available || row.id == selection.owner.quality)
+                }
+            } label: {
+                HStack {
+                    Text("投屏清晰度")
+                    Spacer()
+                    Text(verbatim:engine.qualityTitle(selection.owner.quality))
+                }
+            }.disabled(!current || dragging).accessibilityIdentifier("pai-dlna-quality")
+        }
+        if let q = engine.televisionQuality {
+            Text(verbatim:"电视线路 · " + (Pai.quality[q] ?? String(q)))
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if let position = cast.pendingPosition,cast.canSeek,position < cast.duration {
+            Button("重试定位到 \(Format.clock(Int(position)))") {
+                guard current,cast.pendingPosition == position else { return }
+                jump(position)
+            }.disabled(!current).accessibilityIdentifier("pai-dlna-retry-seek")
+        }
+        if engine.canReturnFromTelevision {
+            Button("停止电视并在本机继续播放",systemImage:"iphone") {
+                Task { @MainActor in
+                    guard current else { return }
+                    await engine.stopTelevision(id,resume:true)
+                }
+            }.disabled(!current).accessibilityIdentifier("pai-dlna-return")
+        }
         Button("停止电视播放",role:.destructive) {
             Task { @MainActor in
                 guard current else { return }
-                let time = cast.position,key = engine.source?.key
-                if await cast.stop(id),cast.sessionID == nil,key == engine.source?.key,
-                   engine.ready,engine.seat.ownsDetail,!engine.playing,time > 0,time < engine.duration {
-                    engine.seek(time)
-                }
+                await engine.stopTelevision(id)
             }
         }.disabled(!current)
         Button(cast.relaying ? "断开控制并关闭中转" : "仅断开控制") { askDisconnect = true }.disabled(!current)

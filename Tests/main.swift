@@ -18069,5 +18069,156 @@ private func checkCommentHeuristic701() {
 }
 checkCommentHeuristic701()
 
+private func checkReceiverTransfer701() {
+    typealias C = PlayerCastContinuationPolicy
+    typealias P = PlayerDLNAProtocol
+    func receiver(_ n:Int) -> PlayerDLNADevice {
+        PlayerDLNADevice(name:"TV \(n)",model:nil,location:URL(string:"http://192.168.10.\(n)/root.xml")!,
+            controlURL:URL(string:"http://192.168.10.\(n)/go")!,serviceType:"urn:schemas-upnp-org:service:AVTransport:1")
+    }
+    let first = receiver(8),next = receiver(9)
+    var other = receiver(10)
+    other.googleRoute = "route"
+    func fault(_ text:String) -> Data {
+        Data(("<Envelope><Body><Fault><detail><UPnPError>" + text +
+              "<errorDescription>private URL</errorDescription></UPnPError></detail></Fault></Body></Envelope>").utf8)
+    }
+    let error = fault("<errorCode>714</errorCode>")
+    let reason = P.rejection(error)
+    check(reason?.code == 714 && reason?.message(for:.play).contains("private") == false,
+          "TV failure reveals only the numeric rejection")
+    check(P.rejection(fault("<errorCode>706</errorCode><errorCode>714</errorCode>")) == nil &&
+          P.rejection(fault("<errorCode>7b4</errorCode>")) == nil &&
+          P.rejection(fault("<errorCode>7140</errorCode>")) == nil,"malformed or ambiguous TV codes")
+    do {
+        _ = try P.response(error,action:.play,device:first)
+        check(false,"a SOAP fault cannot acknowledge Play")
+    } catch let rejected as P.Rejection {
+        check(rejected.code == 714,"typed receiver error")
+    } catch { check(false,"unexpected TV error") }
+    let status = "<Envelope><Body><GetTransportInfoResponse><CurrentTransportState>STOPPED</CurrentTransportState><CurrentTransportStatus>ERROR_OCCURRED</CurrentTransportStatus></GetTransportInfoResponse></Body></Envelope>"
+    check((try? P.response(Data(status.utf8),action:.transport,device:first))?.failed == true,
+          "receiver error is distinct from a completed video")
+    final class Local {}
+    let player = Local(),item = Local(),scope = HistoryScope(primary:32)
+    let detail = UUID(),session = UUID(),command = UUID(),iteration = UUID(),pair = UUID(),route = UUID()
+    func owner(_ account:HistoryScope? = nil,part:Int = 7,seek:UInt = 2,output:UUID? = nil) -> C.Handoff.Owner {
+        .init(scope:account ?? scope,detail:detail,iteration:iteration,pair:pair,route:output ?? route,
+              player:ObjectIdentifier(player),item:ObjectIdentifier(item),audio:nil,key:"video",aid:3,
+              cid:part,episode:0,quality:80,seek:seek)
+    }
+    let context = C.Context(scope:scope,detail:detail,session:session,device:first)
+    let move = C.Selection(owner:owner(),previous:context,command:command,purpose:.move)
+    let reload = C.Selection(owner:owner(),previous:context,command:command,purpose:.reload)
+    check(move.accepts(next) && !move.accepts(first) && !move.accepts(other),"move between distinct DLNA receivers only")
+    check(reload.accepts(first) && !reload.accepts(next) && !reload.accepts(other),"retry targets the same device")
+    check(move != C.Selection(owner:owner(),previous:context,command:UUID(),purpose:.move),
+          "a new receiver command invalidates an open selection")
+    check(move.start(local:9,total:70,remote:51,sameVideo:true) == 51 &&
+          reload.start(local:9,total:70,remote:51,sameVideo:false) == 9,
+          "retrying another part cannot inherit an unrelated receiver clock")
+    check(move.start(local:9,total:70,remote:0,sameVideo:true) == 0 &&
+          move.start(local:9,total:70,remote:70,sameVideo:true) == 0 &&
+          move.start(local:9,total:70,remote:.nan,sameVideo:true) == 0,"invalid or finished clocks restart at zero")
+    let handoff = C.Return(session:session,owner:owner(),intent:12)
+    func position(_ value:Double?,id:UUID? = nil,current:C.Handoff.Owner? = nil,intent:UInt = 12,
+                  local:Bool = false,receiver:Bool = false) -> Double? {
+        handoff.destination(.init(session:id ?? session,position:value),current:current ?? owner(),intent:intent,
+                            localActive:local,receiverActive:receiver,duration:70)
+    }
+    check(position(51) == 51 && position(0) == 0 && position(nil) == nil && position(.infinity) == nil &&
+          position(-1) == nil && position(70) == nil,"only in-range confirmed stops transfer time")
+    check(position(51,id:UUID()) == nil && position(51,current:owner(HistoryScope(primary:33))) == nil &&
+          position(51,current:owner(part:8)) == nil && position(51,current:owner(seek:3)) == nil &&
+          position(51,current:owner(output:UUID())) == nil,"stale Stop cannot seek a new account, part, seek or output")
+    check(position(51,intent:13) == nil && position(51,local:true) == nil && position(51,receiver:true) == nil,
+          "explicit pause, local play or a new TV wins over a late Stop")
+}
+checkReceiverTransfer701()
+
+do {
+    typealias Handoff = PlaybackAudioHandoff
+    typealias Output = PlayerRouteAudioPolicy
+    let scope = HistoryScope(primary:19)
+    let session = UUID(),pair = UUID()
+    let first = Handoff.Owner(scope:scope,session:session,listening:false,media:"video#1",pair:pair)
+    let listener = Handoff.Owner(scope:scope,session:session,listening:true,media:"video#1",pair:pair)
+    let early = Handoff.Owner(scope:scope,session:session,listening:false,media:nil,pair:nil)
+    let headphones = Output(.bluetooth,uid:"media-a")
+    let other = Output(.bluetooth,uid:"media-b")
+    let speaker = Output(.speaker)
+    check(Output.callTransition(from:.media,to:.call) && Output.callTransition(from:.call,to:.media) &&
+          !Output.callTransition(from:.media,to:.other) && !Output.callTransition(from:.call,to:.other),
+          "Bluetooth HFP transitions do not masquerade as a physical unplug")
+    check(early.matches(first) && !first.matches(early) && !first.matches(listener) && !first.matches(nil),
+          "only initial resolution can acquire the first pair, never an audio-only handoff")
+    var grant = Handoff(owner:first,output:headphones)
+    check(grant.decision(owner:first,output:headphones,valid:true,now:5) == .cancel,
+          "returning to A2DP alone never resumes an interrupted player")
+    grant.authorize(now:5)
+    check(grant.decision(owner:first,output:Output(.call),valid:true,now:5.1) == .wait &&
+          grant.decision(owner:first,output:Output(.unknown),valid:true,now:5.2) == .wait &&
+          grant.decision(owner:first,output:headphones,valid:true,now:5.4) == .fade,
+          "recommendation may precede the return to the same media device")
+    check(grant.decision(owner:first,output:speaker,valid:true,now:5.3) == .cancel &&
+          grant.decision(owner:first,output:other,valid:true,now:5.3) == .cancel &&
+          grant.decision(owner:first,output:headphones,valid:false,now:5.3) == .cancel,
+          "speaker fallback, different headset or withdrawn background permission vetoes recovery")
+    grant.authorize(now:6.9)
+    check(grant.decision(owner:first,output:headphones,valid:true,now:7.1) == .cancel &&
+          grant.decision(owner:first,output:headphones,valid:true,now:4.9) == .cancel,
+          "duplicate advice cannot renew the original two-second route window")
+    for replaced in [listener,
+        Handoff.Owner(scope:scope,session:UUID(),listening:false,media:"video#1",pair:pair),
+        Handoff.Owner(scope:scope,session:session,listening:false,media:"video#2",pair:pair),
+        Handoff.Owner(scope:scope,session:session,listening:false,media:"video#1",pair:UUID()),
+        Handoff.Owner(scope:HistoryScope(primary:19),session:session,listening:false,media:"video#1",pair:pair)] {
+        check(grant.decision(owner:replaced,output:headphones,valid:true,now:5.6) == .cancel,
+              "listener switch, new session, part, audio pair and re-login revoke old audio advice")
+    }
+    var ordinary = Handoff(owner:listener,output:speaker)
+    ordinary.authorize(now:1)
+    check(ordinary.decision(owner:listener,output:speaker,valid:true,now:1.1) == .resume,
+          "matching authorized listener resumes through the current local output")
+    var paused = PlaybackInterruption()
+    paused.begin(playing:true,requested:true)
+    paused.cancelResume()
+    check(!paused.end(allowed:true),"manual pause suppresses an otherwise positive recommendation")
+}
+
+do {
+    let start = ContinuousClock().now
+    check(SleepTimer.custom(hours:0,minutes:0) == 0 && SleepTimer.custom(hours:24,minutes:59) == 1499 &&
+          SleepTimer.custom(hours:25,minutes:0) == nil && SleepTimer.custom(hours:0,minutes:60) == nil,
+          "custom timer supports the upstream hour and minute range")
+    check(SleepTimer.choices([0,15,30,45,60],including:23) == [0,15,23,30,45,60] &&
+          SleepTimer.choices([0,15,30],including:15) == [0,15,30],
+          "current custom duration joins the menu only once")
+    if let clock = SleepTimer.Countdown(minutes:1,now:start),
+       var item = Media(Wire(["bvid":"BV1234567890","cid":11] as [String:Any])) {
+        func gain(_ seconds:Int,_ fade:Int = 12,_ enabled:Bool = true) -> Float {
+            clock.gain(enabled:enabled,configured:fade,at:start.advanced(by:.seconds(seconds)))
+        }
+        check(gain(48) == 1 && abs(gain(54) - 0.25) < 0.001 && gain(59) < gain(54) && gain(60) == 0,
+              "countdown uses a fixed fade window and reaches silence at the deadline")
+        check(abs(gain(30,120) - 0.25) < 0.001 && gain(59,12,false) == 1 && gain(61,12,false) == 0,
+              "long fades fit short timers and disabling fade never disables expiry")
+        let previous = UUID(),active = UUID(),scope = HistoryScope(primary:33)
+        let paused = SleepTimer.ListenerTransfer(previous:previous,scope:scope,key:item.key,play:false,
+                                                 countdown:clock,target:nil)
+        check(paused.accepts(player:active,scope:scope,item:item) && !paused.play &&
+              paused.countdown?.remaining(at:start.advanced(by:.seconds(53))) == 7,
+              "the listening handoff preserves a manual pause and the original deadline")
+        check(!paused.accepts(player:previous,scope:scope,item:item) &&
+              !paused.accepts(player:active,scope:HistoryScope(primary:33),item:item),
+              "stale listener and repeated login cannot inherit an earlier timer")
+        let ending = SleepTimer.ListenerTransfer(previous:previous,scope:scope,key:item.key,play:true,
+                                                 countdown:nil,target:SleepTimer.Target(item))
+        check(ending.accepts(player:active,scope:scope,item:item),"after-current follows only the exact handoff")
+        item.cid += 1
+        check(!ending.accepts(player:active,scope:scope,item:item),"new part does not inherit after-current")
+    } else { check(false,"sleep timer and listener handoff fixtures") }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
