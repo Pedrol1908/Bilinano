@@ -215,17 +215,70 @@ enum SponsorResolution {
     }
 }
 
+// PluginPollingPolicy and SponsorBlockPlaybackSession. All times in seconds.
+// Use uptime for the retry window and media time for boundaries and rewinds.
+struct SponsorPlaybackClock {
+    private var lastSample:Double?
+    private var lastUpdate:Double?
+    private var moving:Bool?
+    private var protectedUntil:Double?
+    private var anchor:Double?
+    private var nextBoundary = Double.infinity
+    mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {
+        self = SponsorPlaybackClock()
+        anchor = position
+        if let now { protectedUntil = now + 3 }
+    }
+    mutating func invalidateRows() { lastUpdate = nil }
+    mutating func observe(_ position:Double,now:Double,moving playing:Bool) -> (dispatch:Bool,rearm:Bool) {
+        guard position.isFinite,position >= 0,now.isFinite else { return (false,false) }
+        let protected = protectedUntil.map { now < $0 } ?? false
+        let expired = protectedUntil != nil && !protected
+        if expired { protectedUntil = nil }
+        let before = anchor ?? position
+        let rewind = !protected && position < before - 2
+        if !protected || position > before { anchor = position }
+        let backward = lastSample.map { position < $0 } ?? false
+        let periodic = playing && (lastUpdate.map { now >= $0 + 0.75 } ?? true)
+            && (lastSample.map { position >= $0 + 0.4 } ?? true)
+        // Leaving a mute or reaching a short segment must not wait for a poll.
+        guard lastUpdate == nil || moving != playing || backward || rewind || expired ||
+                position >= nextBoundary || periodic || (!playing && lastSample != position)
+        else { return (false,false) }
+        lastUpdate = now
+        lastSample = position
+        moving = playing
+        return (true,rewind)
+    }
+    mutating func setNextBoundary(_ value:Double) { nextBoundary = value }
+}
+
 struct SponsorCursor {
+    private var playback = SponsorPlaybackClock()
+    mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {
+        playback.relocate(position,afterAutomaticSkipAt:now)
+    }
+    mutating func online(_ time:Double,now:Double,rows:[SponsorSegment],config:SponsorBlockConfig,
+                         advancing:Bool) -> (skip:SponsorSegment?,marker:SponsorSegment?)? {
+        let sample = playback.observe(time,now:now,moving:advancing)
+        guard sample.dispatch else { return nil }
+        if sample.rearm {
+            for row in rows where time <= row.end { consumed.remove(row.identity) }
+        }
+        return update(time,rows:rows,config:config,advancing:advancing)
+    }
     private var consumed = Set<String>()
     private var once = Set<String>()
     private(set) var muted = Set<String>()
     mutating func endMute() { muted.removeAll() }
     var shouldMute:Bool { !muted.isEmpty }
     mutating func seek(_ time:Double,rows:[SponsorSegment]) {
+        playback.relocate(time)
         for row in rows where time <= row.end { consumed.remove(row.identity) }
         retainMutes(at:time,rows:rows)
     }
     mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
+        playback.invalidateRows()
         muted = muted.filter { id in rows.contains { $0.action == "mute" && $0.identity == id && time >= $0.start && time < $0.end } }
     }
     mutating func consume(_ row:SponsorSegment,behavior:SponsorBehavior) {
@@ -235,7 +288,13 @@ struct SponsorCursor {
     mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
         var skip:SponsorSegment?, marker:SponsorSegment?
-        for row in rows where row.coversRange && row.start <= time && time < row.end {
+        var boundary = Double.infinity
+        for row in rows where row.coversRange && time < row.end {
+            if row.start > time {
+                boundary = min(boundary,row.start)
+                continue
+            }
+            boundary = min(boundary,row.end)
             let id = row.identity
             let behavior = config.behavior(row)
             guard behavior != .disabled, behavior != .marker, row.end-row.start >= config.minimum else { continue }
@@ -256,6 +315,7 @@ struct SponsorCursor {
                 consume(row,behavior:behavior)
             }
         }
+        playback.setNextBoundary(boundary)
         muted = active
         return (skip, skip == nil ? marker : nil)
     }

@@ -1451,6 +1451,7 @@ private final class StereoTap {
     func undoSponsorSkip() {
         guard let lastSponsorSkip,sponsorSegments.contains(lastSponsorSkip) else { return }
         // A normal seek re-arms automatic skips. Consume this one until the next user seek.
+        sponsorCursor.relocate(lastSponsorSkip.start)
         movePlayhead(lastSponsorSkip.start,automatic:true)
         sponsorCursor.consume(lastSponsorSkip,behavior:sponsorConfig.behavior(lastSponsorSkip))
         dismissSponsorSkip()
@@ -2626,8 +2627,9 @@ private final class StereoTap {
         guard ready,!live,error == nil,player.status != .failed,
               let position = PlayerRestart.sample(player.currentTime().seconds,
                   playable:player.currentItem?.status == .readyToPlay,seeking:pendingSeek != nil) else { return }
-        // AVKit can also seek outside the SwiftUI timeline.
-        if position < clock - 0.5 && !sponsorSegments.isEmpty {
+        // Online AVKit jumps are classified by SponsorPlaybackClock. Local
+        // playback keeps its own immediate rewind rule.
+        if offline,position < clock - 0.5 && !sponsorSegments.isEmpty {
             sponsorCursor.seek(position,rows:sponsorSegments)
             applySponsorMute()
         }
@@ -4679,13 +4681,19 @@ private final class StereoTap {
             seek(Double(start) / 1000)
         }
         if previewOwner == nil && !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
-            let step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,
-                                            advancing:player.timeControlStatus == .playing && player.rate > 0)
-            applySponsorMute()
-            if let row = step.skip {
-                seekPastSponsor(row)
+            let advancing = player.timeControlStatus == .playing && player.rate > 0
+            let step:(skip:SponsorSegment?,marker:SponsorSegment?)?
+            if offline {
+                step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
+            } else {
+                step = sponsorCursor.online(clock,now:ProcessInfo.processInfo.systemUptime,
+                    rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
             }
-            if sponsorMarker != step.marker { sponsorMarker = step.marker }
+            if let step {
+                applySponsorMute()
+                if let row = step.skip { seekPastSponsor(row) }
+                if sponsorMarker != step.marker { sponsorMarker = step.marker }
+            }
         }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
@@ -6009,6 +6017,8 @@ private final class StereoTap {
     }
     private func seekPastSponsor(_ marker:SponsorSegment) {
         sponsorMarker = nil
+        let automatic = sponsorConfig.behavior(marker) == .automatic
+        sponsorCursor.relocate(marker.end,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
         movePlayhead(marker.end,automatic:true)
         dismissSponsorSkip()
         guard sponsorConfig.skipToast != false else { return }

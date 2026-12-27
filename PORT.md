@@ -155,6 +155,8 @@
 
 - 按 `PlaybackOrderSelectionSheetPolicy` 和 `PlaybackOrderDisplayPolicy` 接入自绘及系统全屏菜单，保持已有存储值，播放完成与预加载使用相同开关。稍后再看不再强制把自动模式改成顺序播放。定时结束和当前互动优先。未编译或实测。
 
+- 移植 `PluginPollingPolicy` 与 `SponsorBlockPlaybackSession`。在线正常播放以 750 毫秒和 400 毫秒进度差过滤重复采样，进入或离开区间、暂停恢复和用户定位优先。自动跳过后 3 秒内保留进度，随后检测超过 2 秒的回拉。撤销保留本次消费记录，单次跳过和离线逻辑独立。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

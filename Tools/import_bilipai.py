@@ -393,6 +393,7 @@ ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.s
 ports["SponsorPreviewPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "SponsorContributionEditorState VideoPlaybackViewModel VideoPlayerSectionHosts VideoPlaybackPolicies SponsorBlockPlaybackSession"
 ports["VideoPartOrderPolicy.swift Transport.swift NextWatchPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift FullscreenTools.swift"] = "PiliPlaybackOrder NextWatchSuggestion PiliCollectionMenuSession VideoPlaybackViewModel"
 ports["ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift"] = "PlaybackOrderDisplayPolicy PlaybackOrderSelectionSheetPolicy PlaybackOrderSelectionSheet VideoPlayerMenuEntries PlaybackCompletionBehaviorSyncPolicy VideoPlaybackViewModel PortraitVideoPager SettingsModels"
+ports["SponsorLibraryPolicy.swift Transport.swift"] = "PluginPollingPolicy SponsorBlockPlaybackSession SponsorBlockPlugin VideoPlaybackViewModel"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -400,6 +401,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorLibraryPolicy.swift Transport.swift": ["PluginPollingPolicyTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest"],
     "ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift": ["PlaybackOrderDisplayPolicyTest", "PlaybackOrderSelectionSheetPolicyTest", "PlaybackCompletionBehaviorSyncPolicyTest", "PlaybackCompletionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],
     "VideoPartOrderPolicy.swift Transport.swift NextWatchPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift FullscreenTools.swift": ["NextWatchSuggestionTest", "PlayInOrderNextPolicyTest"],
     "SponsorPreviewPolicy.swift SponsorBlockSettings.swift Transport.swift": ["SponsorContributionDraftMemoryTest", "SponsorBlockPlaybackSessionTest"],

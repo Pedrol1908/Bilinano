@@ -13608,5 +13608,44 @@ func checkCompletionChoice927() {
 }
 checkCompletionChoice927()
 
+
+
+func checkSponsorClock928() {
+    var clock = SponsorPlaybackClock()
+    check(clock.observe(2,now:0,moving:true).dispatch,"initial playback")
+    check(!clock.observe(2.5,now:0.6,moving:true).dispatch,"wait for poll")
+    check(clock.observe(2.6,now:0.75,moving:true).dispatch,"poll at 750ms")
+    check(!clock.observe(2.8,now:1.6,moving:true).dispatch,"slow media below 400ms")
+    check(clock.observe(2.5,now:1.7,moving:true).dispatch,"backward samples are immediate")
+    check(clock.observe(2.5,now:1.8,moving:false).dispatch,"pause refresh")
+    check(!clock.observe(2.5,now:3,moving:false).dispatch,"no idle poll")
+    clock.relocate(18,afterAutomaticSkipAt:10)
+    check(!clock.observe(12,now:12.99,moving:true).rearm,"stale position after automatic jump")
+    check(clock.observe(12,now:13,moving:true).rearm,"persistent retreat after grace")
+    check(!clock.observe(10,now:14,moving:true).rearm,"exactly two seconds")
+    check(clock.observe(7.99,now:14.1,moving:true).rearm,"larger rewind")
+    let rows = [SponsorSegment(start:10,end:16,category:"sponsor",action:"skip",uuid:"online"),
+                SponsorSegment(start:16.1,end:16.4,category:"sponsor",action:"mute",uuid:"mute")]
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.minimumSeconds = 0
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    var cursor = SponsorCursor()
+    func visit(_ t:Double,_ now:Double) -> SponsorSegment? {
+        cursor.online(t,now:now,rows:rows,config:config,advancing:true)?.skip
+    }
+    check(visit(10,0) == rows[0],"first automatic skip")
+    cursor.relocate(16,afterAutomaticSkipAt:0)
+    check(visit(11,0.15) == nil,"no duplicate jump")
+    _ = visit(16,0.3)
+    _ = visit(16.15,0.45)
+    check(cursor.shouldMute,"short mute reached between polls")
+    _ = visit(16.45,0.75)
+    check(!cursor.shouldMute,"volume restored at boundary")
+    cursor.seek(11,rows:rows)
+    check(visit(11,1) == rows[0],"explicit seek ends grace immediately")
+}
+checkSponsorClock928()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
