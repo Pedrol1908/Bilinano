@@ -2692,5 +2692,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionEditorState.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionDraftMemoryTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
+  ],
+  "VideoPartOrderPolicy.swift Transport.swift NextWatchPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestion.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/next/PiliPlaybackOrder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliCollectionMenuSession.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlayInOrderNextPolicyTest.kt"
   ]
 }

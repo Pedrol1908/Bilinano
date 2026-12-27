@@ -459,13 +459,15 @@ struct EpisodeGuide:Sendable {
 
     // For a center swipe, traverse valid parts first. Never wrap, borrow
     // another list or silently open the first unrelated recommendation.
-    func swipeTarget(current:Media,forward:Bool,reverseSeason:Bool) -> Row? {
+    func swipeTarget(current:Media,forward:Bool,reverseSeason:Bool,reverseParts:Bool = false) -> Row? {
         guard current.kind == .video,current.episode == 0,!current.bv.isEmpty,
               current.interactive != true else { return nil }
         let step = forward ? 1 : -1
         if let pages = groups.first(where:{ $0.id == -1 })?.rows,pages.count > 1 {
             guard let index = pages.firstIndex(where:{ $0.item.key == current.key }) else { return nil }
-            if pages.indices.contains(index + step) { return pages[index + step] }
+            if let next = VideoPartOrderPolicy.next(index,count:pages.count,forward:forward,reversed:reverseParts) {
+                return pages[next]
+            }
         }
         guard let index = published.firstIndex(where:{ $0.item.id == current.id }) else { return nil }
         let neighbor = index + (reverseSeason ? -step : step)
@@ -520,8 +522,8 @@ struct EpisodeGuide:Sendable {
             return copy
         }
     }
-    func menuGroups(reverseSeason:Bool,recent:Bool = false,current:Row? = nil) -> [Group] {
-        visible(collection:false,query:"",reversed:false) +
+    func menuGroups(reverseSeason:Bool,recent:Bool = false,current:Row? = nil,reverseParts:Bool = false) -> [Group] {
+        visible(collection:false,query:"",reversed:reverseParts) +
             visible(collection:true,query:"",reversed:reverseSeason,recent:recent,current:current)
     }
 

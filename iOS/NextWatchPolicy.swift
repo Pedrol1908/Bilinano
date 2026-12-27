@@ -38,19 +38,20 @@ struct NextWatchPolicy:Equatable {
     // Upper-corner hints are explicit choices. They neither require nor
     // enable autoplay. An adopted external queue owns cross-video ordering.
     static func hint(source:Media,mode:CompletionChoice,parts:[Part],entries:[Media],
-                     external:Bool,queued:Media?,related:[Media]) -> Target? {
+                     external:Bool,queued:Media?,related:[Media],reverseParts:Bool = false) -> Target? {
         guard mode != .repeatOne,VideoUpNext.eligible(source),source.cid > 0 else { return nil }
-        if let index = parts.firstIndex(where:{ $0.id == source.cid }),parts.indices.contains(index+1) {
-            let part = parts[index+1]
+        if let index = parts.firstIndex(where:{ $0.id == source.cid }),
+           let destination = VideoPartOrderPolicy.next(index,count:parts.count,forward:true,reversed:reverseParts) {
+            let part = parts[destination]
             guard part.id > 0,part.id != source.cid else { return nil }
             var item = source
             item.cid = part.id
-            item.title = part.title.isEmpty ? "第 \(index+2) P" : part.title
+            item.title = part.title.isEmpty ? "第 \(destination+1) P" : part.title
             item.cover = part.cover.isEmpty ? source.cover : part.cover
             item.duration = part.duration
             item.progress = 0
             item.viewedAt = 0
-            return Target(kind:.part(index+1),item:item)
+            return Target(kind:.part(destination),item:item)
         }
         if external || !entries.isEmpty {
             guard let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:external),

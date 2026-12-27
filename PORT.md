@@ -151,6 +151,8 @@
 
 - 对照 `VideoPlaybackViewModel.previewSponsorContribution` 和 `VideoPlaybackPolicies`，已校验的 skip 草稿可在原播放器预览。预览期间暂停自动片段与 AB 循环干预，定位最多等待 8 秒，跳转后展示 1.25 秒，原本暂停则重新暂停，片尾避免自动重播。切换账号、曲目、手动暂停或拖动后不再调度旧请求。没有调用投稿或验证播放。
 
+- 按 `PiliPlaybackOrder`、`NextWatchSuggestion` 和 `PlayInOrderNextPolicyTest` 分开管理 BV 方向与合集显示顺序。本次播放按 BV 记住最多 128 项，切换账号或结束会话时清除。保留合集按发布时间续播，未把切换方向应用于离线、竖屏、听视频、稍后再看专属模式。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

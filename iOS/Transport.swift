@@ -1271,6 +1271,22 @@ private final class StereoTap {
         return CollectionSubscription.Target(episodeGuide,source:source,scope:historyScope,offline:offline)
     }
     private var reversedCollections:[String] = []
+    private var partOrder = VideoPartOrderPolicy()
+    var canReverseParts:Bool {
+        guard let source,let library,!library.privacy.locked,historyScope == library.historyScope,
+              owner == library.account?.id,regularEpisodes,!watchLater,!offline,!usingProjection,
+              parts.count > 1,source.interactive != true,!source.bv.isEmpty else { return false }
+        return parts.contains { $0.id == source.cid }
+    }
+    var reversedParts:Bool { canReverseParts && partOrder.contains(source?.bv ?? "") }
+    var playbackParts:[Part] { reversedParts ? Array(parts.reversed()) : parts }
+    func flipParts() {
+        guard let source,canReverseParts,!busy,ready else { return }
+        partOrder.flip(source.bv)
+        nextWatch = NextWatchPolicy()
+        cancelPreheat()
+        updateNowPlaying()
+    }
     private var seasonKey:String? {
         guard let source,episodeGuide.published.count > 1 else { return nil }
         let id = episodeGuide.collectionID
@@ -1949,9 +1965,10 @@ private final class StereoTap {
         // end-of-video continuation, the preview card and preheating.
         let entries = playlist.isEmpty && !watchLater ? episodeGuide.continuation(source) : playlist
         let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
-        let action = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:index,count:entries.count,
+        let orderedParts = playbackParts
+        let action = mode.next(current:source.cid,parts:watchLater ? [] : orderedParts.map(\.id),index:index,count:entries.count,
             autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:"continueList"))
-        let queueEligible = canShowDrawer && entries.isEmpty && (parts.isEmpty || parts.last?.id == source.cid)
+        let queueEligible = canShowDrawer && entries.isEmpty && (orderedParts.isEmpty || orderedParts.last?.id == source.cid)
         let queued = queueEligible && upcoming.queued(after:source,mode:mode) != nil ? nextSuggestion : nil
         let plan = NextContinuation.planned(action,queued:queued)
         guard let target = NextContinuation.target(source:source,action:plan,entries:entries,queued:queued),
@@ -2087,7 +2104,7 @@ private final class StereoTap {
             mids:HomeNotInterested.mids(defaults.string(forKey:"homeHiddenMids") ?? ""),
             keywords:HomeNotInterested.values(defaults.string(forKey:"homeHiddenKeywords") ?? ""))
         return NextWatchPolicy.hint(source:source,mode:mode,parts:parts,entries:entries,external:external,
-                                    queued:queued,related:related)
+                                    queued:queued,related:related,reverseParts:reversedParts)
     }
     func watchSample(style:Int,allowed:Bool) -> NextWatchPolicy.Sample {
         let visit = NextWatchPolicy.Visit(token:iteration,key:source?.key ?? "",style:style)
@@ -2142,7 +2159,7 @@ private final class StereoTap {
         guard canShowDrawer,let source,!afterCurrent,!interacting,!abLoop.isActive else { return nil }
         let prefs = UserDefaults.standard
         let mode = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
-        let lastPart = parts.isEmpty || parts.last?.id == source.cid
+        let lastPart = parts.isEmpty || (reversedParts ? parts.first?.id : parts.last?.id) == source.cid
         return upcoming.next(current:source,related:recommendations,mode:mode,
             allowRelated:prefs.bool(forKey:"continueRelated"),hasNextPart:!lastPart,
             inCollection:!episodeGuide.continuation(source).isEmpty)
@@ -3130,6 +3147,7 @@ private final class StereoTap {
         guard let library,let selected = source else { return true }
         if historyScope != library.historyScope || owner != library.account?.id {
             reversedCollections = []
+            partOrder = VideoPartOrderPolicy()
             queueRevision = nil; previousQueueKey = nil
             recommendations = []
         }
@@ -6155,7 +6173,7 @@ private final class StereoTap {
             ? episodeGuide.continuation(source) : playlist
         let current = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let advance = source.episode > 0 ? "continueParts" : "continueList"
-        let next = mode.next(current:source.cid,parts:watchLater ? [] : parts.map(\.id),index:current,count:entries.count,
+        let next = mode.next(current:source.cid,parts:watchLater ? [] : playbackParts.map(\.id),index:current,count:entries.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:prefs.bool(forKey:advance),
                              interacting:interacting)
         if let candidate = nextSuggestion,
@@ -6202,6 +6220,7 @@ private final class StereoTap {
         missingMedia = MissingMediaFiles()
         backgroundChoices.clear()
         reversedCollections = []
+        partOrder = VideoPartOrderPolicy()
         if library?.activeVideo === self { library?.activeVideo = nil }
         if let current = library?.mini,current.engine === self {
             _ = seat.take(current.id,detail:nil)
@@ -6443,7 +6462,7 @@ private final class StereoTap {
                 let forward = slot == .next
                 guard let source,source.interactive != true,
                       let index = PlayerRemoteSession.adjacent(current:parts.firstIndex(where:{ $0.id == source.cid }),
-                                                               count:parts.count,next:forward,wrap:false),
+                                                               count:parts.count,next:forward != reversedParts,wrap:false),
                       let row = episodeGuide.groups.flatMap(\.rows).first(where:{
                           $0.part && $0.item.bv == source.bv && $0.item.cid == parts[index].id
                       }) else {
@@ -6515,7 +6534,7 @@ private final class StereoTap {
         // A part precedes the playlist. Explicit remote actions can step even
         // with auto-advance disabled, but never play an unsolicited suggestion.
         if !watchLater,let i = PlayerRemoteSession.adjacent(current:parts.firstIndex { $0.id == source.cid },
-                                                          count:parts.count,next:next,wrap:false) {
+                                                          count:parts.count,next:next != reversedParts,wrap:false) {
             let cid = parts[i].id
             if cid > 0,cid != source.cid,
                !offline || library.stored.contains(where:{ $0.item.bv == source.bv && $0.item.cid == cid }) {

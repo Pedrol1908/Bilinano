@@ -644,6 +644,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayPositionPolicy.kt": "bb92a294d35d869b9e01957e94702aa7c687701da63ded5883c21eb78ff87271",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicy.kt": "caa07d026df1481f350f9ca56eb5a9912e235723054eb93e5b2f573a51564cee",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/NextWatchOverlay.kt": "cac82e1db27adebe42e6741a90094f3bd99812b32ba951a611b80aa2b5ed8252",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliCollectionMenuSession.kt": "89010409e584df7294ce8386391404db3b333c7a5295b8b23caba84c5f94c270",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliEpisodeNavigation.kt": "43dfe9c3da8860ddf23e76a992c6c356f500fd4df758a8dee900def1bec11570",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlaybackInformationDialog.kt": "32233e2b7edb7cec6d1d1f8cb88a654a81b6fdaa278bb8ebbe5b6c62f1a17c87",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicy.kt": "c35620c9decbfe1779e46302db374f6442a7ea31fb4fff859345bcbae25f563e",

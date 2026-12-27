@@ -17,7 +17,7 @@ import SwiftUI
     private var mode:ScreenDrag? {
         didSet { levelFeedback = PlayerGestureLevel() }
     }
-    private var episodeStart:(id:UUID,size:CGSize,reversed:Bool)?
+    private var episodeStart:(id:UUID,size:CGSize,reversed:Bool,parts:Bool)?
     private var episodeCover:UIView?
     private var previewRow:String?
     private var thresholdReached = false
@@ -246,7 +246,11 @@ import SwiftUI
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
         if let source = engine.source,engine.episodeGuide.available {
             let current = engine.episodeGuide.current(source,collection:true)
-            let sections = engine.episodeGuide.menuGroups(reverseSeason:engine.reversedSeason,recent:engine.recentSeason,current:current)
+            if engine.canReverseParts {
+                result.append(action("分 P 倒序播放",checked:engine.reversedParts) { $0.flipParts() })
+            }
+            let sections = engine.episodeGuide.menuGroups(reverseSeason:engine.reversedSeason,
+                recent:engine.recentSeason,current:current,reverseParts:engine.reversedParts)
             let groups:[UIMenuElement] = sections.map { section in
                 let active = engine.episodeGuide.current(source,collection:section.id >= 0)?.id
                 let rows:[UIMenuElement] = section.cards(nested:engine.regularEpisodes).map { card in
@@ -343,7 +347,7 @@ import SwiftUI
             case .shade: anchor = 1 - dim.alpha
             case .episode:
                 guard let id = engine.episodeSwipeID else { self.mode = nil; return }
-                episodeStart = (id,view.bounds.size,engine.reversedSeason)
+                episodeStart = (id,view.bounds.size,engine.reversedSeason,engine.reversedParts)
             }
         }
         guard dragReceiver == engine.dlna.sessionID,key == engine.source?.key,engine.ready,engine.storyPrompt == nil else {
@@ -394,13 +398,13 @@ import SwiftUI
     }
     private func moveEpisode(_ view:UIView,drag:CGFloat,ended:Bool) {
         guard let start = episodeStart,start.id == engine.episodeSwipeID,
-              start.size == view.bounds.size,start.reversed == engine.reversedSeason,
+              start.size == view.bounds.size,start.reversed == engine.reversedSeason,start.parts == engine.reversedParts,
               let source = engine.source,swipeKey == source.key,drag.isFinite else {
             cancelEpisode()
             return
         }
         let up = drag < 0
-        let row = engine.episodeGuide.swipeTarget(current:source,forward:up,reverseSeason:start.reversed)
+        let row = engine.episodeGuide.swipeTarget(current:source,forward:up,reverseSeason:start.reversed,reverseParts:start.parts)
         let motion = EpisodeSwipeMotion(drag:Double(drag),height:Double(start.size.height),hasTarget:row != nil)
         if ended {
             cancelEpisode()

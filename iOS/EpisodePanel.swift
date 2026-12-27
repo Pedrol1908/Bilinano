@@ -126,13 +126,17 @@ struct EpisodePanel:View {
         if nested { temporaryRecent = value == .recent }
         guard value != .recent,reversed != (value == .descending) else { return }
         if rearrangesSeason { engine.reverseSeason() }
+        else if !collection && engine.canReverseParts { engine.flipParts() }
         else { reverseDisplay.toggle() }
     }
     @State private var reverseDisplay = false
     private var rearrangesSeason:Bool {
         collection && (engine.episodeGuide.published.count > 1 || (nested && engine.episodeGuide.collectionID > 0))
     }
-    private var reversed:Bool { rearrangesSeason ? engine.reversedSeason : reverseDisplay }
+    private var reversed:Bool {
+        if !collection && engine.canReverseParts { return engine.reversedParts }
+        return rearrangesSeason ? engine.reversedSeason : reverseDisplay
+    }
     @State private var collection:Bool
     @AppStorage("privateMode") private var privateMode = false
     init(engine:Transport,collection:Bool = false,panelDismiss:(() -> Void)? = nil) {
@@ -218,7 +222,9 @@ struct EpisodePanel:View {
                             .accessibilityIdentifier("episode-order")
                         } else {
                             Button { selectOrder(reversed ? .ascending : .descending) } label: {
-                                Label(reversed ? "恢复正序" : "倒序显示",systemImage:reversed ? "arrow.up" : "arrow.down")
+                                let follows = !collection && engine.canReverseParts
+                                Label(reversed ? "恢复正序" : (follows ? "倒序播放" : "倒序显示"),
+                                      systemImage:reversed ? "arrow.up" : "arrow.down")
                             }
                         }
                     }

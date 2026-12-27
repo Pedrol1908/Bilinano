@@ -5172,7 +5172,7 @@ struct DetailPlayer: View {
         if engine.parts.count > 1 {
             ScrollView(.horizontal) {
                 LazyHStack {
-                    ForEach(engine.parts) { part in
+                    ForEach(engine.playbackParts) { part in
                         Button(part.title) {
                             if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,cacheOnly:engine.offline,selectedEpisode:true) }
                         }.disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)

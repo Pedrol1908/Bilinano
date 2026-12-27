@@ -13566,5 +13566,26 @@ func checkSponsorPreview925() {
 }
 checkSponsorPreview925()
 
+
+
+func checkPartOrder926() {
+    typealias Order = VideoPartOrderPolicy
+    var direction = Order()
+    direction.flip("BV-one")
+    check(direction.contains("BV-one") && !direction.contains("BV-two"),"a BV owns its direction")
+    check(Order.next(1,count:3,forward:true,reversed:true) == 0 &&
+          Order.next(1,count:3,forward:false,reversed:true) == 2,"reverse only same-video steps")
+    check(Order.next(0,count:3,forward:true,reversed:true) == nil,"leave the queue boundary to its owner")
+    direction.flip("BV-one")
+    check(!direction.contains("BV-one"),"regular order clears the override")
+    for i in 0...128 { direction.flip("BV-\(i)") }
+    check(!direction.contains("BV-0") && direction.contains("BV-128"),"bounded BV direction memory")
+    let step = CompletionChoice.ordered.next(current:20,parts:[30,20,10],index:0,count:2,autoParts:false,autoList:false)
+    check(step == .part(10),"finish reversed parts first")
+    let cross = CompletionChoice.ordered.next(current:10,parts:[30,20,10],index:0,count:2,autoParts:false,autoList:false)
+    check(cross == .entry(1),"reversing a BV never reverses the external queue")
+}
+checkPartOrder926()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
