@@ -8,6 +8,8 @@ struct DanmakuPackView:View {
     @Binding var words:String
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
+    @AppStorage(BpxLocalTrackStore.revisionKey) private var extensionRevision = ""
+    @AppStorage("privateMode") private var privateMode = false
     @State private var importing = false
     @State private var saving = false
     @State private var packs:[Policy.Pack] = []
@@ -146,7 +148,7 @@ struct DanmakuPackView:View {
                         Button("导出 XML") { export(.xml) }
                         Button("导出 ASS 字幕") { export(.ass) }
                     } header: { Text("当前分 P") } footer: {
-                        Text("仅导出已加载的普通弹幕，含被本地规则过滤的内容。XML 包含发送者哈希和弹幕编号，分享前请留意。")
+                        Text("导出当前已加载的普通弹幕，包括被本地规则过滤的内容和有效扩展提供的普通弹幕。XML 含发送者哈希和弹幕编号，扩展弹幕不含真实发送者和服务器编号。")
                     }.disabled(!available || engine?.danmakuExportSource == nil)
                 }
                 Section {
@@ -193,6 +195,8 @@ struct DanmakuPackView:View {
                 Button("取消",role:.cancel) {}
             }
             .onChange(of:engine?.danmakuExportSource) { reset() }
+            .onChange(of:extensionRevision) { reset() }
+            .onChange(of:privateMode) { reset() }
             .onChange(of:library.historyScope) { reset(); packs = [] }
             .onChange(of:library.privacy.locked) { if library.privacy.locked { reset(); packs = []; close() } }
             .onDisappear { reset() }

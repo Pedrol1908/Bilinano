@@ -7,6 +7,15 @@ enum DanmakuPackPolicy {
         let source:BulletWindow.Source
         let title,bv:String
         let rows:[Bullet]
+        init(source:BulletWindow.Source,title:String,bv:String,rows:[Bullet],extensions:[Bullet] = []) {
+            self.source = source
+            self.title = title
+            self.bv = bv
+            // DanmakuManager builds its standard source from the active
+            // segments, supplemental standard rows and the complete BPX track.
+            // The render window alone excludes out-of-window BPX rows.
+            self.rows = source.offline ? rows : rows + extensions.filter { $0.id.hasPrefix("bpx-") }
+        }
     }
     struct Document:Sendable {
         let name:String

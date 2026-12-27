@@ -5341,7 +5341,10 @@ private final class StereoTap {
     }
     func danmakuExportSnapshot() -> DanmakuPackPolicy.Snapshot? {
         guard let identity = danmakuExportSource,let item = source,item.cid == identity.cid else { return nil }
-        return .init(source:identity,title:item.title,bv:item.bv,rows:bulletWindow.rows)
+        let allowed = !identity.offline && !UserDefaults.standard.bool(forKey:"privateMode") &&
+            extensionTrackRevision == BpxLocalTrackStore.revision
+        let extra = allowed ? (extensionResult?.bullets ?? []) : []
+        return .init(source:identity,title:item.title,bv:item.bv,rows:bulletWindow.rows,extensions:extra)
     }
     var hotDanmakuVotes:[String:DanmakuVote] {
         guard let identity = activeBulletSource,identity == bulletWindow.source,!identity.offline else { return [:] }
@@ -5721,6 +5724,7 @@ private final class StereoTap {
         notice = String(name.prefix(32)) + " · " + action.message.or(fallback)
     }
     @ObservationIgnored private var extensionResult:BpxPlayerTrackPolicy?
+    @ObservationIgnored private var extensionTrackRevision:String?
     @ObservationIgnored private var captionFallback = false
 
     private func clearPlayerExtensions() {
@@ -5729,6 +5733,7 @@ private final class StereoTap {
         extensionJob = nil
         extensionRequest = UUID()
         extensionResult = nil
+        extensionTrackRevision = nil
         officialChapters = []
         captionFallback = false
     }
@@ -5794,6 +5799,7 @@ private final class StereoTap {
         let policy = BpxPlayerTrackPolicy(rows)
         guard !policy.isEmpty else { return }
         extensionResult = policy
+        extensionTrackRevision = BpxLocalTrackStore.revision
         chapters = policy.chapters(official:officialChapters,duration:duration)
         refreshHighlights()
         if subtitles.initialized || captionFallback {

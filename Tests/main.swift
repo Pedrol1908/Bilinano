@@ -14058,5 +14058,25 @@ func checkBpxForm946() {
 }
 checkBpxForm946()
 
+
+
+func checkExtensionExport947() {
+    let source = BulletWindow.Source(session:UUID(),key:"online",cid:15,offline:false)
+    let local = BulletWindow.Source(session:UUID(),key:"local",cid:15,offline:true)
+    let ext = Bullet(start:500,mode:5,color:0x234567,text:"外部轨道",id:"bpx-7")
+    let native = Bullet(start:1,text:"普通",id:"321")
+    let snapshot = DanmakuPackPolicy.Snapshot(source:source,title:"示例",bv:"BV1234567890",rows:[native],extensions:[ext])
+    let video = DanmakuPackPolicy.Snapshot(source:local,title:"缓存",bv:"BV1234567890",rows:[native],extensions:[ext])
+    check(video.rows == [native],"never add online extension rows to cached playback")
+    do {
+        let xml = try DanmakuPackPolicy.encode(snapshot,as:.xml)
+        let ass = try DanmakuPackPolicy.encode(snapshot,as:.ass)
+        let data = String(decoding:xml.contents,as:UTF8.self)
+        check(xml.count == 2 && data.contains("外部轨道") && !data.contains("bpx-") && data.contains(",0,0,0,0\""),"export with no server identity")
+        check(ass.count == 2 && String(decoding:ass.contents,as:UTF8.self).contains("外部轨道"),"ASS includes the entire loaded extension track")
+    } catch { check(false,"extension standard snapshot") }
+}
+checkExtensionExport947()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
