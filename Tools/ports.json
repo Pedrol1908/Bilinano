@@ -3782,5 +3782,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialog.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSameSendConfirmation.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicyTest.kt"
+  ],
+  "VideoQualityStandby.swift AdaptiveVideoPolicy.swift Transport.swift Recovery.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/AdaptiveDashTrackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt"
   ]
 }

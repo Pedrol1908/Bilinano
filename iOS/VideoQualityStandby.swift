@@ -1,0 +1,71 @@
+// GPL-3.0 · VideoPlaybackUseCase and AdaptiveDashTrackPolicy.
+// AVFoundation needs a separate muted owner to prepare an unselected item.
+import AVFoundation
+
+@MainActor final class VideoQualityStandby {
+    private enum Phase { case loading,seeking,sought,prerolling,ready,failed,closed }
+    private var phase = Phase.loading
+    private let player = AVPlayer()
+    private let item:AVPlayerItem
+    private let originalBuffer:TimeInterval
+    init(_ item:AVPlayerItem) {
+        self.item = item
+        originalBuffer = item.preferredForwardBufferDuration
+        item.preferredForwardBufferDuration = 3
+        player.isMuted = true
+        player.volume = 0
+        player.allowsExternalPlayback = false
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        player.audiovisualBackgroundPlaybackPolicy = .pauses
+        player.actionAtItemEnd = .pause
+        player.replaceCurrentItem(with:item)
+    }
+
+    var failed:Bool {
+        phase == .closed || phase == .failed || player.currentItem !== item || player.rate != 0 ||
+        player.status == .failed || item.status == .failed || player.error != nil || item.error != nil
+    }
+    func prepared(near position:Double,rate:Float) -> Bool {
+        guard !failed,position.isFinite,position >= 0,player.status == .readyToPlay,
+              item.status == .readyToPlay,player.timeControlStatus == .paused else { return false }
+        switch phase {
+        case .loading:
+            phase = .seeking
+            player.seek(to:CMTime(seconds:position,preferredTimescale:600),
+                        toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] finished in
+                Task { @MainActor [weak self] in
+                    guard let self,self.phase == .seeking else { return }
+                    self.phase = finished ? .sought : .failed
+                }
+            }
+        case .sought:
+            phase = .prerolling
+            player.preroll(atRate:rate) { [weak self] finished in
+                Task { @MainActor [weak self] in
+                    guard let self,self.phase == .prerolling else { return }
+                    self.phase = finished ? .ready : .failed
+                }
+            }
+        case .ready:
+            // A loaded opening range does not cover the current playhead.
+            let target = CMTime(seconds:position,preferredTimescale:600)
+            return item.loadedTimeRanges.contains { CMTimeRangeContainsTime($0.timeRangeValue,time:target) }
+        default:break
+        }
+        return false
+    }
+    func take() -> AVPlayerItem? {
+        guard !failed,!Task.isCancelled else { stop(); return nil }
+        stop()
+        return item.status == .failed ? nil : item
+    }
+    func stop() {
+        guard phase != .closed else { return }
+        phase = .closed
+        player.pause()
+        player.cancelPendingPrerolls()
+        item.cancelPendingSeeks()
+        player.replaceCurrentItem(with:nil)
+        item.preferredForwardBufferDuration = originalBuffer
+    }
+}

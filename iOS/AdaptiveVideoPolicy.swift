@@ -14,6 +14,36 @@ struct AdaptiveVideoPolicy:Sendable {
         return active.filter { eligible.contains($0) && previous.track.urls.contains($0) &&
             PlaybackCDN.allowed($0,now:now) }
     }
+    // The visible player keeps its own clock during preparation. A native
+    // AVKit scrub may not issue a Transport seek, so also bound clock drift.
+    struct Upgrade:Sendable {
+        enum Action:Equatable { case wait,take,discard,failed }
+        let start:Double
+        let time:TimeInterval
+        let rate:Float
+        let explicit:Bool
+        init?(position:Double,time:TimeInterval,rate:Float,buffer:Double,explicit:Bool) {
+            guard position.isFinite,position >= 0,time.isFinite,time >= 0,
+                  rate.isFinite,(0.1...3).contains(rate),buffer.isFinite,
+                  buffer >= 4 * Double(rate) else { return nil }
+            start = position
+            self.time = time
+            self.rate = rate
+            self.explicit = explicit
+        }
+        func action(now:TimeInterval,position:Double,ready:Bool,failed:Bool) -> Action {
+            let elapsed = now - time
+            guard elapsed.isFinite,elapsed >= 0,elapsed <= 2.5,position.isFinite,position >= 0,
+                  abs(position - (start + elapsed * Double(rate))) < 0.55 else { return .discard }
+            if failed { return .failed }
+            if ready { return .take }
+            // A manual selection can proceed through ordinary installation.
+            // An unready automatic upgrade must never stall the old stream.
+            if elapsed >= 1.5 { return explicit ? .take : .discard }
+            return .wait
+        }
+    }
+
     // AVPlayer changes item identity before it presents the replacement.
     // A menu opened on the previous item may still be on screen. Accept
     // its explicit quality tap only for this one pending automatic move.

@@ -18666,5 +18666,32 @@ private func checkRetainedSound701() {
 }
 checkRetainedSound701()
 
+private func checkVideoUpgrade701() {
+    typealias Upgrade = AdaptiveVideoPolicy.Upgrade
+    guard let chosen = Upgrade(position:90,time:40,rate:1.5,buffer:8,explicit:true),
+          let adaptive = Upgrade(position:90,time:40,rate:1.5,buffer:8,explicit:false) else {
+        check(false,"quality preparation fixture"); return
+    }
+    check(Upgrade(position:90,time:40,rate:2,buffer:7,explicit:true) == nil &&
+          Upgrade(position:.nan,time:40,rate:1,buffer:8,explicit:true) == nil &&
+          Upgrade(position:90,time:40,rate:0,buffer:8,explicit:true) == nil,
+          "never delay a starved, paused or invalid source to prepare an upgrade")
+    check(chosen.action(now:40.5,position:90.75,ready:false,failed:false) == .wait &&
+          chosen.action(now:40.6,position:90.9,ready:true,failed:false) == .take,
+          "a prepared video follows current playback rather than the menu clock")
+    check(chosen.action(now:41.6,position:92.4,ready:false,failed:false) == .take &&
+          adaptive.action(now:41.6,position:92.4,ready:false,failed:false) == .discard,
+          "timeout lets the user switch normally but never forces an unready auto upgrade")
+    check(adaptive.action(now:40.5,position:90.75,ready:true,failed:true) == .failed &&
+          chosen.action(now:40.5,position:90.75,ready:true,failed:true) == .failed,
+          "failed candidates never replace a playing item")
+    check(adaptive.action(now:40.5,position:29,ready:true,failed:false) == .discard &&
+          chosen.action(now:40.5,position:245,ready:true,failed:false) == .discard &&
+          chosen.action(now:39,position:90,ready:true,failed:false) == .discard &&
+          chosen.action(now:44,position:96,ready:true,failed:false) == .discard,
+          "native scrubs, clock regression and suspension invalidate pending upgrades")
+}
+checkVideoUpgrade701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
