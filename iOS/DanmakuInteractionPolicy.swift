@@ -59,6 +59,14 @@ final class BulletHitMap:@unchecked Sendable {
         func contains(_ point:CGPoint,at time:Double) -> Bool {
             time >= start && time < end && rect.contains(point)
         }
+        // A visible background alone must not activate a destination
+        // whose label is covered by a caption. Use the clipped ink box.
+        func exposed(in size:CGSize,under captions:CaptionPlacementPolicy.Hit?) -> Bool {
+            guard let label else { return true }
+            let visible = label.intersection(rect).intersection(CGRect(origin:.zero,size:size))
+            guard !visible.isEmpty,visible.midX.isFinite,visible.midY.isFinite else { return false }
+            return captions?.covers(CGPoint(x:visible.midX,y:visible.midY)) != true
+        }
     }
     struct Press:Sendable {
         let origin:CGPoint
@@ -66,8 +74,9 @@ final class BulletHitMap:@unchecked Sendable {
         fileprivate let owner:UUID
         fileprivate let revision:UUID
         fileprivate let size:CGSize
-        func accepts(_ point:CGPoint) -> Bool {
-            abs(point.x-origin.x) <= 8 && abs(point.y-origin.y) <= 8
+        func accepts(_ point:CGPoint,captions:CaptionPlacementPolicy.Hit? = nil) -> Bool {
+            DanmakuInteractionPolicy.acceptsAction(origin:origin,point:point,size:size,captions:captions) &&
+                target.exposed(in:size,under:captions)
         }
     }
     private struct ButtonFrame {
@@ -82,6 +91,9 @@ final class BulletHitMap:@unchecked Sendable {
         let origin:CGPoint
         fileprivate let owner,revision:UUID
         fileprivate let size:CGSize
+        func accepts(_ point:CGPoint,captions:CaptionPlacementPolicy.Hit? = nil) -> Bool {
+            DanmakuInteractionPolicy.acceptsAction(origin:origin,point:point,size:size,captions:captions)
+        }
     }
     private struct HotFrame {
         let hits:[HotDanmakuPolicy.Hit]
@@ -102,7 +114,8 @@ final class BulletHitMap:@unchecked Sendable {
     private func hotLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> HotDanmakuPolicy.Hit? {
         guard selection?.confirmed != true,let frame = hotFrame,frame.revision == revision,
               frame.size == size,CGRect(origin:.zero,size:size).contains(point),
-              abs(frame.media-media) < 0.4 else { return nil }
+              abs(frame.media-media) < 0.4,
+              buttonSurfaceLocked(point,at:media,revision:revision,size:size) == nil else { return nil }
         return frame.hits.first { $0.rect.contains(point) }
     }
     func captureHot(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> HotPress? {
@@ -114,7 +127,7 @@ final class BulletHitMap:@unchecked Sendable {
     func confirmHot(_ press:HotPress,_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Bool {
         lock.withLock {
             guard owner == press.owner,press.revision == revision,press.size == size,
-                  abs(point.x-press.origin.x) <= 8,abs(point.y-press.origin.y) <= 8,
+                  press.accepts(point),
                   let item = hotLocked(point,at:media,revision:revision,size:size) else { return false }
             return item == press.item
         }
@@ -128,21 +141,25 @@ final class BulletHitMap:@unchecked Sendable {
             buttons = ButtonFrame(rows:safe,media:media,issued:issued,revision:revision,size:size)
         }
     }
-    private func buttonLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Button? {
+    private func buttonSurfaceLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Button? {
         guard selection?.confirmed != true,let frame = buttons,frame.revision == revision,frame.size == size,
               abs(frame.media-media) < 0.4,CGRect(origin:.zero,size:size).contains(point) else { return nil }
+        return frame.rows.last(where:{ $0.contains(point,at:media) })
+    }
+    private func buttonLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize,
+                              captions:CaptionPlacementPolicy.Hit?) -> Button? {
         // A non-navigating button can cover a seek button. Find the top
         // painted surface first, then check whether the label is visible.
-        guard let hit = frame.rows.last(where:{ $0.contains(point,at:media) }),
+        guard captions?.covers(point) != true,
+              let hit = buttonSurfaceLocked(point,at:media,revision:revision,size:size),
+              hit.exposed(in:size,under:captions),
               (hit.milliseconds != nil) != (hit.link != nil) else { return nil }
-        if let label = hit.label,label.intersection(hit.rect).intersection(CGRect(origin:.zero,size:size)).isEmpty {
-            return nil
-        }
         return hit
     }
-    func captureButton(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Press? {
+    func captureButton(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize,
+                       captions:CaptionPlacementPolicy.Hit? = nil) -> Press? {
         lock.withLock {
-            guard let owner,let hit = buttonLocked(point,at:media,revision:revision,size:size) else { return nil }
+            guard let owner,let hit = buttonLocked(point,at:media,revision:revision,size:size,captions:captions) else { return nil }
             return Press(origin:point,target:hit,owner:owner,revision:revision,size:size)
         }
     }
@@ -150,10 +167,11 @@ final class BulletHitMap:@unchecked Sendable {
         case seek(Double)
         case ask(BasNavigation)
     }
-    func confirmButton(_ press:Press,point:CGPoint,at media:Double,revision:UUID,size:CGSize,duration:Double) -> Action? {
+    func confirmButton(_ press:Press,point:CGPoint,at media:Double,revision:UUID,size:CGSize,duration:Double,
+                       captions:CaptionPlacementPolicy.Hit? = nil) -> Action? {
         lock.withLock {
-            guard press.owner == owner,press.revision == revision,press.size == size,press.accepts(point),
-                  let hit = buttonLocked(point,at:media,revision:revision,size:size),
+            guard press.owner == owner,press.revision == revision,press.size == size,press.accepts(point,captions:captions),
+                  let hit = buttonLocked(point,at:media,revision:revision,size:size,captions:captions),
                   hit.scene == press.target.scene,hit.node == press.target.node,hit.start == press.target.start,
                   hit.link == press.target.link,hit.milliseconds == press.target.milliseconds,
                   duration.isFinite,duration > 0 else { return nil }
@@ -198,11 +216,14 @@ final class BulletHitMap:@unchecked Sendable {
         owner = nil
         visibleItemCount = 0
     }
-    func replaceWindow(visibleItemCount:Int,hotAllowed:Bool = false) -> UUID? {
+    func replaceWindow(visibleItemCount:Int,hotAllowed:Bool = false,buttonsAllowed:Bool = false) -> UUID? {
         lock.withLock {
             resetLocked()
             self.visibleItemCount = visibleItemCount
-            guard hotAllowed || DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return nil }
+            // BAS already publishes at most 24 buttons and hot actions at
+            // most six. Neither searches the standard scrolling timeline.
+            guard visibleItemCount >= 0,hotAllowed || buttonsAllowed ||
+                  DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return nil }
             let token = UUID()
             owner = token
             return token
@@ -230,11 +251,17 @@ final class BulletHitMap:@unchecked Sendable {
             self.size = size
         }
     }
-    func capture(_ point:CGPoint,at time:Double,revision:UUID,size:CGSize) -> UUID? {
+    func capture(_ point:CGPoint,at time:Double,revision:UUID,size:CGSize,overlayTime:Double? = nil) -> UUID? {
         lock.withLock {
             guard DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount),
                   selection?.confirmed != true else { return nil }
             selection = nil
+            // Standard rows can have a configured time offset. Their clock
+            // must not be used to query the BAS or hot layer above them.
+            if let overlayTime {
+                guard buttonSurfaceLocked(point,at:overlayTime,revision:revision,size:size) == nil,
+                      hotLocked(point,at:overlayTime,revision:revision,size:size) == nil else { return nil }
+            }
             guard self.revision == revision,self.size == size,abs(self.time-time) < 0.4,
                   CGRect(origin:.zero,size:size).contains(point),visibility?.allows(point) != false,
                   let hit = hits.last(where:{ $0.rect.contains(point) }) else { return nil }
@@ -269,6 +296,14 @@ final class BulletHitMap:@unchecked Sendable {
 }
 
 enum DanmakuInteractionPolicy {
+    static func acceptsAction(origin:CGPoint,point:CGPoint,size:CGSize,
+                              captions:CaptionPlacementPolicy.Hit?) -> Bool {
+        guard size.width.isFinite,size.height.isFinite,size.width > 0,size.height > 0 else { return false }
+        let bounds = CGRect(origin:.zero,size:size)
+        return bounds.contains(origin) && bounds.contains(point) &&
+            abs(point.x-origin.x) <= 8 && abs(point.y-origin.y) <= 8 &&
+            captions?.covers(origin) != true && captions?.covers(point) != true
+    }
     // PlayerGestureHandler.detectPlayerTapGestures and waitForPlayerTapRelease.
     // Strict slop applies only to captured text. A hot-bar or BAS button has
     // its own release rule. The system double-tap wait comes after lift.

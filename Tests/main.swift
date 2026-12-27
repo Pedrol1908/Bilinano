@@ -22820,5 +22820,80 @@ private func checkLongReplyLocation701() throws {
 }
 try checkLongReplyLocation701()
 
+// BasDanmakuOverlay, DanmakuClickPolicyTest and DanmakuClickCaptureTest.
+private func checkBasHitLayers701() {
+    typealias Map = BulletHitMap
+    typealias Captions = CaptionPlacementPolicy
+    let size = CGSize(width:320,height:180)
+    let revision = UUID(),map = Map()
+    let button = Map.Button(scene:UUID(),node:1,rect:CGRect(x:34,y:24,width:124,height:44),
+                            start:1,end:6,milliseconds:12_500,label:CGRect(x:54,y:34,width:84,height:24))
+    let point = CGPoint(x:43,y:45)
+    let text = Bullet(start:4,text:"普通弹幕",id:"101")
+    let hot = HotDanmakuPolicy.Hit(rect:button.rect,row:text,action:.like)
+    let owner = Captions.Owner(mount:UUID(),session:UUID(),size:size,portrait:false,full:true,top:false,
+                              locked:true,mode:3,primary:"zh",secondary:"en")
+    let captions = Captions.Hit(owner:owner,box:CGRect(x:110,y:5,width:86,height:16),
+                               second:CGRect(x:78,y:35,width:41,height:25))
+    check(map.replaceWindow(visibleItemCount:8_001) == nil &&
+          map.replaceWindow(visibleItemCount:-1,buttonsAllowed:true) == nil,
+          "invalid or dense ordinary windows cannot enable unbounded item scans")
+    guard let dense = map.replaceWindow(visibleItemCount:8_001,buttonsAllowed:true) else {
+        check(false,"a bounded BAS scene must survive a dense scrolling timeline")
+        return
+    }
+    map.publish([.init(rect:button.rect,row:text)],at:4,revision:revision,size:size,owner:dense)
+    map.publishButtons([button],media:2,issued:1,revision:revision,size:size,owner:dense)
+    check(map.capture(point,at:4,revision:revision,size:size) == nil,
+          "enabling the independent BAS map does not re-enable ordinary rows above 8000 items")
+    guard let pressed = map.captureButton(point,at:2,revision:revision,size:size) else {
+        check(false,"visible BAS button should be targetable in a bounded scene")
+        return
+    }
+    check(map.confirmButton(pressed,point:point,at:2,revision:revision,size:size,duration:30) == .seek(12.5),
+          "BAS uses the unshifted media position and preserves the authored destination")
+    check(!captions.covers(point) &&
+          map.captureButton(point,at:2,revision:revision,size:size,captions:captions) == nil,
+          "a locked second subtitle line hides the button label even when the padding remains exposed")
+    check(map.confirmButton(pressed,point:point,at:2,revision:revision,size:size,duration:30,captions:captions) == nil,
+          "a subtitle covering the label only on release cancels navigation")
+    let edge = Captions.Hit(owner:owner,box:CGRect(x:48,y:40,width:8,height:12))
+    check(pressed.accepts(point,captions:edge) && !pressed.accepts(CGPoint(x:49,y:45),captions:edge),
+          "an intermediate touch entering a caption is rejected even within tap slop")
+    check(pressed.accepts(CGPoint(x:51,y:53)) && !pressed.accepts(CGPoint(x:52,y:45)),
+          "BAS checks each axis against the eight-point limit")
+    map.publishButtons(Array(repeating:button,count:25),media:2,issued:2,revision:revision,size:size,owner:dense)
+    check(map.captureButton(point,at:2,revision:revision,size:size) == nil,
+          "a supersized publisher cannot exceed the 24-button budget")
+    guard let token = map.replaceWindow(visibleItemCount:3,hotAllowed:true,buttonsAllowed:true) else {
+        check(false,"construct three-layer canvas")
+        return
+    }
+    map.publish([.init(rect:button.rect,row:text)],at:4,revision:revision,size:size,owner:token)
+    map.publishHot([hot],at:2,revision:revision,size:size,owner:token,issued:3)
+    guard let like = map.captureHot(point,at:2,revision:revision,size:size) else {
+        check(false,"the hot control begins exposed")
+        return
+    }
+    check(map.capture(point,at:4,revision:revision,size:size,overlayTime:2) == nil,
+          "a hot control suppresses the ordinary row underneath despite different playback offsets")
+    check(!like.accepts(CGPoint(x:52,y:45)) && !like.accepts(CGPoint(x:49,y:45),captions:edge),
+          "hot actions observe both intermediate slop and subtitle coverage")
+    map.publishButtons([button],media:2,issued:4,revision:revision,size:size,owner:token)
+    check(map.captureHot(point,at:2,revision:revision,size:size) == nil &&
+          !map.confirmHot(like,point,at:2,revision:revision,size:size) &&
+          map.capture(point,at:4,revision:revision,size:size,overlayTime:2) == nil,
+          "BAS takes precedence over the underlying hot button and scrolling text at down and up")
+    map.publishHot([],at:2,revision:revision,size:size,owner:token,issued:5)
+    check(map.capture(point,at:4,revision:revision,size:size,overlayTime:2) == nil,
+          "removing the hot row leaves the button as the only target")
+    map.publishButtons([],media:2,issued:6,revision:revision,size:size,owner:token)
+    check(map.capture(point,at:4,revision:revision,size:size,overlayTime:2) != nil,
+          "the underlying ordinary item becomes targetable once both upper layers clear")
+    check(map.confirmButton(pressed,point:point,at:2,revision:revision,size:size,duration:30) == nil,
+          "a replacement window invalidates the old BAS press even for the same video")
+}
+checkBasHitLayers701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

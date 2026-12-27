@@ -4519,5 +4519,20 @@
     "app/src/test/java/com/android/purebilibili/feature/comment/SubReplyPagingSourceTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/SubReplyPageRequestTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt"
+  ],
+  "DanmakuInteractionPolicy.swift AdvancedDanmakuView.swift PlaybackUI.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/AdvancedDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasScenePainter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicyTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuClickCaptureTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasTimelineTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParserTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSeekGesturePolicyTest.kt"
   ]
 }

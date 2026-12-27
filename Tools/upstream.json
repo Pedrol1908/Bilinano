@@ -1223,6 +1223,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt": "fa1298ec83077208d1852533e27cf451189a2a42f4527f485dd658d7b5ceacaa",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerDanmakuLoadPolicyTest.kt": "fbc473838e4b6111fd97f0ac9a2eafd97242530c8f72648a8fecf3bdb17b75fc",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt": "cb6f1a2741905dc737526096836ead8665de5a9940bd6ff3863ab27b425d0f78",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSeekGesturePolicyTest.kt": "4720986987cad1bf29bbbfe5959d0446179570172c12bfb959a0e1ff15fee0a3",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfacePolicyTest.kt": "0ebe2bf8e15c30c958e553a66248e02cf61eff0ee15fe14f3c057628dd5e27a8",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoTriplePressPolicyTest.kt": "889c41fb758cf2bf38ff164279191a55064e283945facd71d92217fab70c79fc",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt": "931142931cd5666b847b8c779b6497936d44d45ab58e7756a172184e11af9aa9",

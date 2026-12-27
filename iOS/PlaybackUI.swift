@@ -1534,6 +1534,7 @@ struct BulletOverlay: View {
         let options:BulletOptions
         let paint:Bool
         let hot:Bool
+        let acceptsTap:Bool
         let hitMap:ObjectIdentifier?
     }
     private func releaseHits() {
@@ -1549,8 +1550,9 @@ struct BulletOverlay: View {
             merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight)
         let showHot = hotBar && hotVotes != nil && opacity > 0
         let animateCounts = paint && showHot && !hotReduceMotion && !hotQuiet
-        let key = Key(revision:snapshot.revision,options:options,paint:paint,hot:showHot,
-                      hitMap:(tap || showHot) ? hits.map { ObjectIdentifier($0) } : nil)
+        let acceptsTap = tap && opacity > 0
+        let key = Key(revision:snapshot.revision,options:options,paint:paint,hot:showHot,acceptsTap:acceptsTap,
+                      hitMap:(acceptsTap || showHot) ? hits.map { ObjectIdentifier($0) } : nil)
         let clock = playback ?? DanmakuPlaybackTime(media:time)
         let matching = paint && time.isFinite && prepared?.options == options
         let current = matching && prepared?.revision == key.revision
@@ -1561,7 +1563,8 @@ struct BulletOverlay: View {
         // callback would accidentally publish with the new window's owner.
         let currentOwner = current && hitWindow?.map === hits ? hitWindow?.owner : nil
         let budget = (prepared?.standard.count ?? 0) + (prepared?.advanced.count ?? 0)
-        let owner = tap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
+        let owner = acceptsTap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
+        let buttonOwner = acceptsTap && advanced ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
             revision:hotVoteRevision,canSend:hotCanSend,counts:animateCounts ? hotCounts : nil) : nil
         let videoTimeline = current || rolling ? prepared : nil
@@ -1592,9 +1595,9 @@ struct BulletOverlay: View {
         }
         .onChange(of:animateCounts) { if !animateCounts { hotCounts.clear() } }
         .overlay {
-            if let timeline,let special,!special.items.isEmpty || (owner != nil && timeline.advanced.count > 0) {
+            if let timeline,let special,!special.items.isEmpty || (buttonOwner != nil && timeline.advanced.count > 0) {
                 AdvancedBulletCanvas(rows:special.items,revision:timeline.revision,options:options,
-                    media:media,videoBounds:videoBounds,hits:hits,owner:owner,issued:issued,
+                    media:media,videoBounds:videoBounds,hits:hits,owner:buttonOwner,issued:issued,
                     showButtons:opacity > 0,scale:scale,typeWeight:face).equatable()
             }
         }
@@ -1611,9 +1614,9 @@ struct BulletOverlay: View {
                 prepared?.advanced.trimCache()
                 prepared = next
             }
-            if tap || showHot,let hits,let prepared,
+            if acceptsTap || showHot,let hits,let prepared,
                let token = hits.replaceWindow(visibleItemCount:prepared.standard.count + prepared.advanced.count,
-                                              hotAllowed:showHot) {
+                    hotAllowed:showHot,buttonsAllowed:acceptsTap && advanced && prepared.advanced.count > 0) {
                 hitWindow = (hits,token)
             }
         }
