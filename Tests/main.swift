@@ -15308,5 +15308,32 @@ func checkDanmakuAdaptiveContrast() {
 }
 checkDanmakuAdaptiveContrast()
 
+
+private func checkSongLyrics974() {
+    let timeline = SongLyricTimeline("[ar:演唱者]\n[00:03.500][00:01.00]甲\n[00:01.00]甲\n[00:01]乙\n[00:64]无效\n未标时")
+    check(timeline.lines.map(\.id) == [1000,3500] && timeline.lines.map(\.text) == ["甲\n乙","甲"],
+          "multiple LRC starts, stable simultaneous deduplication, metadata and invalid seconds")
+    check(timeline.active(at:999) == nil && timeline.active(at:1000) == 1000 &&
+          timeline.active(at:3499) == 1000 && timeline.active(at:3500) == 3500 &&
+          timeline.active(at:13500) == nil,"half-open intervals and ten second final line")
+    let timed = SongLyricTimeline("[00:01.0]Your <00:01.40>voice <00:02.00>shines<00:02.60>\n[00:04.123456]Next")
+    guard let line = timed.lines.first,line.runs.count == 3 else { check(false,"word parsing"); return }
+    check(line.text == "Your voice shines" && line.end == 2600 && line.runs.map(\.start) == [1000,1400,2000] &&
+          line.runs.map(\.end) == [1400,2000,2600],"word timestamps preserve spaces and explicit end")
+    check(line.runs[1].progress(at:1350) == 0 && line.runs[1].progress(at:1700) == 0.5 &&
+          line.runs[1].progress(at:2200) == 1,"word sweep clamps before and after the active span")
+    check(timed.active(at:2600) == nil && timed.active(at:4123) == 4123 && timed.active(at:1200) == 1000,
+          "interlude, microsecond fraction truncation and seek backward")
+    let overlap = SongLyricTimeline("[00:01]first<00:06>\n[00:02]second<00:03>\n[00:07]third")
+    check(overlap.active(at:2500) == 2000 && overlap.active(at:3100) == 1000 &&
+          overlap.active(at:6000) == nil,"return to a longer overlapping line after explicit end")
+    let shifted = SongLyricTimeline("[offset:500]\n[00:01]a\n[00:04]b")
+    check(shifted.time(1.5) == 1000 && shifted.destination(shifted.lines[0],duration:10) == 1.5 &&
+          shifted.destination(shifted.lines[1],duration:4) == 4,"display and lyric tap use inverse offset and bounded seek")
+    check(shifted.time(.nan) == nil && shifted.time(.infinity) == nil && shifted.time(-1) == nil &&
+          SongLyricTimeline("plain text").lines.isEmpty,"invalid clock and untimed lyrics stay readable")
+}
+checkSongLyrics974()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

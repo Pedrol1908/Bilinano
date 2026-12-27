@@ -3453,11 +3453,17 @@ private final class StereoTap {
         guard audioOnly,library?.listener === self,original != nil else { return nil }
         return iteration
     }
-    var audioBarPoint:AudioBarPolicy.Moment? {
+    // Navigation only needs to know that there is a usable item. The
+    // timestamp is sampled by the visible title and on explicit handoff.
+    var audioBarMedia:Media? {
         guard audioBarID != nil,let source,let library,historyScope == library.historyScope,
               owner == library.account?.id,ready,error == nil,!busy,!offline,!live,!usingProjection,
-              !inPictureInPicture,!requestingPicture,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive
-        else { return nil }
+              !inPictureInPicture,!requestingPicture,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
+              VideoUpNext.eligible(source),source.cid > 0 else { return nil }
+        return source
+    }
+    var audioBarPoint:AudioBarPolicy.Moment? {
+        guard let source = audioBarMedia else { return nil }
         return .init(source,clock:clock,duration:duration,online:onlineRequested,playing:toggleWillPause)
     }
     func audioBarOnExit(seat token:UUID,navigating:Bool) -> AudioBarPolicy.Session? {

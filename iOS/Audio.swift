@@ -38,6 +38,7 @@ struct SongPage: View {
     @Environment(Library.self) private var library
     @State private var player = AVPlayer()
     @State private var lyrics = ""
+    @State private var timeline = SongLyricTimeline("")
     @State private var message: String?
     @State private var working = false
     var body: some View {
@@ -57,7 +58,14 @@ struct SongPage: View {
                     Button("播放音频") { Task { await start() } }.buttonStyle(.borderedProminent).disabled(working)
                 }
                 if let message { Text(message).foregroundStyle(.secondary) }
-                if !lyrics.isEmpty { Text(lyrics).font(.callout).lineSpacing(7).textSelection(.enabled) }
+                if timeline.lines.isEmpty {
+                    if !lyrics.isEmpty { Text(lyrics).font(.callout).lineSpacing(7).textSelection(.enabled) }
+                } else {
+                    SongLyricPanel(timeline:timeline,player:player,item:player.currentItem).id(id)
+                    DisclosureGroup("歌词原文") {
+                        Text(lyrics).font(.callout).lineSpacing(7).textSelection(.enabled)
+                    }
+                }
                 if let url = URL(string:"https://www.bilibili.com/audio/au\(id)") { Link("打开官方音频页",destination:url) }
                 Discussion(subject:Subject(id:String(id),type:14))
             }.padding().frame(maxWidth:680)
@@ -65,12 +73,20 @@ struct SongPage: View {
             .avoidAudioBar()
             .onDisappear { player.pause() }
             .task(id:id) {
+                lyrics = ""
+                timeline = SongLyricTimeline("")
                 guard let raw = try? await Service.shared.request(.getSongLyric,["sid":String(id)]).text else { return }
+                let text:String
                 if let url = raw.secureURL {
                     guard let host = url.host, host.hasSuffix(".hdslb.com") || host.hasSuffix(".bilibili.com"),
                           let (bytes,_) = try? await URLSession.shared.data(from:url),bytes.count < 512000 else { return }
-                    lyrics = String(decoding:bytes,as:UTF8.self)
-                } else { lyrics = raw }
+                    text = String(decoding:bytes,as:UTF8.self)
+                } else { text = raw }
+                guard !Task.isCancelled else { return }
+                let result = await Task.detached(priority:.userInitiated) { SongLyricTimeline(text) }.value
+                guard !Task.isCancelled else { return }
+                lyrics = text
+                if result.lines.contains(where:{ !$0.text.isEmpty }) { timeline = result }
             }
     }
     private func start() async {
@@ -85,6 +101,175 @@ struct SongPage: View {
             player.replaceCurrentItem(with:AVPlayerItem(url:url))
             player.play(); message = nil
         } catch { message = error.localizedDescription }
+    }
+}
+
+// PlayerMiniActiveKaraokeLine and AppleMusicLyricsView. Only an active
+// glyph run observes milliseconds. Siblings observe the line transition.
+@MainActor @Observable private final class SongLyricClock {
+    private(set) var active:Int?
+    private(set) var milliseconds = 0
+    @ObservationIgnored private weak var owner:AVPlayer?
+    @ObservationIgnored private var observer:Any?
+    @ObservationIgnored private var generation = UUID()
+
+    func stop() {
+        generation = UUID()
+        if let observer { owner?.removeTimeObserver(observer) }
+        observer = nil
+        owner = nil
+        active = nil
+    }
+    func follow(_ player:AVPlayer,item:AVPlayerItem?,timeline:SongLyricTimeline) {
+        stop()
+        guard let item,player.currentItem === item else { return }
+        owner = player
+        let token = generation
+        let identity = ObjectIdentifier(item)
+        sample(player.currentTime().seconds,timeline:timeline)
+        observer = player.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:30),queue:.main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,self.generation == token,let owner = self.owner,
+                      let current = owner.currentItem,ObjectIdentifier(current) == identity else { return }
+                // Read the current player clock after a seek, never an older
+                // callback's timestamp or an assumed 1x wall-clock delta.
+                self.sample(owner.currentTime().seconds,timeline:timeline)
+            }
+        }
+    }
+    private func sample(_ seconds:Double,timeline:SongLyricTimeline) {
+        guard let ms = timeline.time(seconds) else { active = nil; return }
+        let next = timeline.active(at:ms)
+        if next != active { active = next }
+        if next != nil,milliseconds != ms { milliseconds = ms }
+    }
+}
+
+private struct ActiveSongLyric:View {
+    let line:SongLyricTimeline.Line
+    let clock:SongLyricClock
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage("reduceMotion") private var steady = false
+    private func highlight(_ ms:Int) -> AttributedString {
+        var value = AttributedString()
+        func append(_ text:Substring,alpha:Double) {
+            guard !text.isEmpty else { return }
+            var part = AttributedString(String(text))
+            part.foregroundColor = Color.accentColor.opacity(alpha)
+            value.append(part)
+        }
+        for run in line.runs {
+            let ratio = run.progress(at:ms)
+            if ratio <= 0 || ratio >= 1 { append(run.text[...],alpha:ratio <= 0 ? 0.38 : 1); continue }
+            // At most three ranges per span. Split on grapheme boundaries.
+            let progress = ratio*Double(run.text.count)
+            let count = Int(progress)
+            let edge = run.text.index(run.text.startIndex,offsetBy:count)
+            append(run.text[..<edge],alpha:1)
+            if edge < run.text.endIndex {
+                let rest = run.text.index(after:edge)
+                append(run.text[edge..<rest],alpha:0.38+0.62*(progress-Double(count)))
+                append(run.text[rest...],alpha:0.38)
+            }
+        }
+        return value
+    }
+    var body:some View {
+        if reduce || steady || contrast == .increased || line.text.utf8.count > 4096 {
+            Text(line.text).foregroundStyle(Color.accentColor)
+        } else {
+            Text(highlight(clock.milliseconds))
+        }
+    }
+}
+
+private struct SongLyricPanel:View {
+    let timeline:SongLyricTimeline
+    let player:AVPlayer
+    let item:AVPlayerItem?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @AppStorage("reduceMotion") private var steady = false
+    @State private var clock = SongLyricClock()
+    @State private var manual = false
+    @State private var recenter:Task<Void,Never>?
+
+    private func center(_ proxy:ScrollViewProxy) {
+        guard !manual,!voiceOver,let current = clock.active else { return }
+        withAnimation(steady || reduce ? nil : .easeOut(duration:0.25)) {
+            proxy.scrollTo(current,anchor:UnitPoint(x:0.5,y:0.30))
+        }
+    }
+    private func seek(_ line:SongLyricTimeline.Line) {
+        guard phase == .active,let item,player.currentItem === item,item.status == .readyToPlay else { return }
+        recenter?.cancel()
+        manual = false
+        let destination = timeline.destination(line,duration:item.duration.seconds)
+        player.seek(to:CMTime(seconds:destination,preferredTimescale:1000),toleranceBefore:.zero,toleranceAfter:.zero)
+    }
+    private func observe() {
+        if phase == .active { clock.follow(player,item:item,timeline:timeline) }
+        else { stop() }
+    }
+    private func stop() {
+        recenter?.cancel()
+        recenter = nil
+        manual = false
+        clock.stop()
+    }
+    var body:some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:2) {
+                    ForEach(timeline.lines) { line in
+                        if !line.text.isEmpty {
+                            let active = line.id == clock.active
+                            Button { seek(line) } label: {
+                                Group {
+                                    if active { ActiveSongLyric(line:line,clock:clock) }
+                                    else { Text(line.text).foregroundStyle(.secondary) }
+                                }
+                                .font(.body.weight(active ? .semibold : .regular))
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).disabled(item == nil)
+                            .accessibilityLabel(line.text)
+                            .accessibilityValue(Format.clock(Int(timeline.destination(line,duration:0))))
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .id(line.id)
+                        }
+                    }
+                }
+                .padding(.horizontal,14).padding(.vertical,28)
+            }
+            .frame(height:280)
+            .background(Color.secondary.opacity(0.08),in:.rect(cornerRadius:14))
+            .onChange(of:clock.active) { center(proxy) }
+            .onScrollPhaseChange { _,next in
+                switch next {
+                case .tracking,.interacting,.decelerating:
+                    recenter?.cancel()
+                    manual = true
+                case .idle where manual:
+                    recenter?.cancel()
+                    recenter = Task { @MainActor in
+                        do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                        guard !Task.isCancelled else { return }
+                        manual = false
+                        center(proxy)
+                    }
+                default: break
+                }
+            }
+            .onAppear { observe() }
+            .onChange(of:item.map { ObjectIdentifier($0) }) { observe() }
+            .onChange(of:phase) { observe() }
+            .onDisappear { stop() }
+        }
     }
 }
 

@@ -81,12 +81,16 @@ private struct Shelf: Codable {
               mini == nil,pictureOwner == nil else { return }
         audioBarSession = entry
     }
-    func canUseAudioBar(_ entry:AudioBarPolicy.Session) -> Bool {
+    func canShowAudioBar(_ entry:AudioBarPolicy.Session) -> Bool {
         guard audioBarAllowed,!showLogin,activeVideo == nil,mini == nil,pictureOwner == nil,
               resumedVideo == nil,sleepFinished == nil,let current = audioBarSession,
               current.accepts(id:entry.id,scope:historyScope,user:account?.id,locked:privacy.locked)
         else { return false }
-        return current.bookmark != nil || (listener.audioBarID == current.id && listener.audioBarPoint != nil)
+        return current.bookmark != nil || (listener.audioBarID == current.id && listener.audioBarMedia != nil)
+    }
+    func canUseAudioBar(_ entry:AudioBarPolicy.Session) -> Bool {
+        guard canShowAudioBar(entry) else { return false }
+        return audioBarSession?.bookmark != nil || listener.audioBarPoint != nil
     }
     func dismissAudioBar(_ entry:AudioBarPolicy.Session) {
         guard canUseAudioBar(entry) else { return }

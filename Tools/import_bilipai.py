@@ -441,6 +441,7 @@ ports["DashPolicy.swift Transport.swift Account.swift ShortVideo.swift Preferenc
 ports["CachePolicy.swift CacheTransfer.swift Library.swift Transport.swift"] = "PlaybackHttpDataSourceFactory PlaybackMediaCache VideoPlaybackPolicies VideoPlaybackViewModel VideoPlayerState"
 ports["AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift"] = "AudioNowPlayingBar AppNavigationBottomChrome AudioNowPlayingVisibilityPolicy BottomBarScrollHidePolicy SettingsPageScaffold"
 ports["DanmakuColorPolicy.swift Preferences.swift PlayerTools.swift ShortVideo.swift DanmakuRenderView.swift PlaybackUI.swift"] = "DanmakuAdaptiveContrastPolicy TextDrawItem DanmakuSettingsStore DanmakuSettingsPanel DanmakuSettingsPolicy DanmakuConfig DanmakuManager PortraitVideoPager VideoPlayerSectionHosts"
+ports["PlaybackUI.swift AudioBar.swift Library.swift Transport.swift Audio.swift PlaybackSessionPolicy.swift"] = "AudioModeScreen MusicPlayerContent AppNavigationBottomChrome AudioNowPlayingVisibilityPolicy AudioNowPlayingBar AudioNowPlayingSession LyricsParser LyricsTimelinePolicy LyricsHighlightPolicy LyricsModels AppleMusicLyricsView AppleMusicKaraokeText PlayerMiniLyrics"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -448,6 +449,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackUI.swift AudioBar.swift Library.swift Transport.swift Audio.swift PlaybackSessionPolicy.swift": ["LyricsParserTest", "LyricsTimelinePolicyTest", "LyricsHighlightPolicyTest", "LyricPlaybackClockTest", "AudioNowPlayingVisibilityPolicyTest"],
     "DanmakuColorPolicy.swift Preferences.swift PlayerTools.swift ShortVideo.swift DanmakuRenderView.swift PlaybackUI.swift": ["DanmakuAdaptiveContrastPolicyTest", "TextDrawItemStrokeColorTest", "DanmakuSettingsMappingPolicyTest"],
     "AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift": ["AudioNowPlayingVisibilityPolicyTest", "AudioNowPlayingBarMotionPolicyTest", "BottomBarScrollHidePolicyTest"],
     "CachePolicy.swift CacheTransfer.swift Library.swift Transport.swift": ["PlaybackHttpDataSourcePolicyTest", "PlaybackMediaCacheRepairTest"],

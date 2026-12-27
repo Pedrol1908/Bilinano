@@ -66,12 +66,12 @@ struct AudioBarHost:ViewModifier {
 
     private var session:AudioBarPolicy.Session? {
         guard let value = library.audioBarSession,phase == .active,!privacy,
-              AudioBarPolicy.visible(enabled:enabled,active:library.canUseAudioBar(value),
+              AudioBarPolicy.visible(enabled:enabled,active:library.canShowAudioBar(value),
                 listenerPage:library.tab == 3,window:library.mini != nil || library.pictureOwner != nil,
                 otherPlayer:library.activeVideo != nil || library.resumedVideo != nil || destination != nil,
                 landscape:vertical == .compact,tablet:UIDevice.current.userInterfaceIdiom == .pad,
                 conflict:conflict || keyboard || library.showLogin || library.sleepFinished != nil),
-              value.bookmark != nil || library.listener.audioBarPoint != nil else { return nil }
+              value.bookmark != nil || library.listener.audioBarMedia != nil else { return nil }
         return value
     }
     private func expand(_ value:AudioBarPolicy.Session) {
@@ -174,7 +174,8 @@ private struct AudioEdgeBall:View {
         dock.place(side,height:box.clamp(dock.lift)+amount,in:box)
     }
     var body:some View {
-        if let point = session.bookmark ?? library.listener.audioBarPoint,let side = dock.side {
+        if let item = session.bookmark?.item ?? library.listener.audioBarMedia,let side = dock.side {
+            let playing = session.bookmark?.playing ?? library.listener.toggleWillPause
             GeometryReader { proxy in
                 let safe = proxy.safeAreaInsets
                 let box = AudioBarPolicy.Dock.Box(size:proxy.size,top:safe.top,bottomInset:safe.bottom,
@@ -186,17 +187,17 @@ private struct AudioEdgeBall:View {
                 Button {
                     if active { dock.restore() }
                 } label: {
-                    Cover(point.item.cover,symbol:"music.note")
+                    Cover(item.cover,symbol:"music.note")
                         .frame(width:48,height:48).background(Color.secondary.opacity(0.2))
                         .clipShape(Circle())
-                        .overlay { Circle().strokeBorder(Color.accentColor.opacity(point.playing ? 0.75 : 0.35),lineWidth:1.5) }
+                        .overlay { Circle().strokeBorder(Color.accentColor.opacity(playing ? 0.75 : 0.35),lineWidth:1.5) }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain).contentShape(Circle())
                 .shadow(color:.black.opacity(0.23),radius:6,y:2)
                 .highPriorityGesture(gesture(box))
-                .accessibilityLabel("展开听视频条，" + point.item.title)
-                .accessibilityValue(point.playing ? "正在收听" : "已暂停")
+                .accessibilityLabel("展开听视频条，" + item.title)
+                .accessibilityValue(playing ? "正在收听" : "已暂停")
                 .accessibilityIdentifier("audio-bar-edge")
                 .accessibilityAction(named:"移到另一侧") { move(side == .right ? .left : .right,by:0,in:box) }
                 .accessibilityAction(named:"上移") { move(side,by:64,in:box) }
@@ -204,6 +205,32 @@ private struct AudioEdgeBall:View {
                 .position(center)
                 .id(box)
             }
+        }
+    }
+}
+
+private struct AudioBarTitle:View {
+    let session:AudioBarPolicy.Session
+    let inline:Bool
+    let open:() -> Void
+    @Environment(Library.self) private var library
+    var body:some View {
+        if let point = session.bookmark ?? library.listener.audioBarPoint {
+            Button(action:open) {
+                HStack(spacing:8) {
+                    Cover(point.item.cover).frame(width:34,height:34).clipShape(.rect(cornerRadius:8))
+                    if !inline {
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(point.item.title).font(.subheadline.weight(.medium))
+                            Text((point.playing ? "正在收听" : "已暂停") + " · " + Format.clock(point.position))
+                                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        }.lineLimit(1)
+                    }
+                    Spacer(minLength:0)
+                }.contentShape(Rectangle())
+            }
+            .accessibilityLabel(point.item.title + "，" + Format.clock(point.position))
+            .accessibilityIdentifier("audio-bar-open")
         }
     }
 }
@@ -254,34 +281,19 @@ private struct AudioBarRow:View {
             .disabled(!library.canStepListen(offset))
     }
     var body:some View {
-        if let point = session.bookmark ?? library.listener.audioBarPoint {
+        if library.canShowAudioBar(session) {
+            let playing = session.bookmark?.playing ?? library.listener.toggleWillPause
             HStack(spacing:2) {
-                Button {
-                    if active { expand() }
-                } label: {
-                    HStack(spacing:8) {
-                        Cover(point.item.cover).frame(width:34,height:34).clipShape(.rect(cornerRadius:8))
-                        if !inline {
-                            VStack(alignment:.leading,spacing:2) {
-                                Text(point.item.title).font(.subheadline.weight(.medium))
-                                Text((point.playing ? "正在收听" : "已暂停") + " · " + Format.clock(point.position))
-                                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            }.lineLimit(1)
-                        }
-                        Spacer(minLength:0)
-                    }.contentShape(Rectangle())
-                }
-                .accessibilityLabel(point.item.title + "，" + Format.clock(point.position))
-                .accessibilityIdentifier("audio-bar-open")
+                AudioBarTitle(session:session,inline:inline) { if active { expand() } }
                 if !inline,session.bookmark == nil { skip(-1) }
                 Button {
                     guard active else { return }
                     if session.bookmark != nil { library.enterAudioBar(session,play:true) }
                     else { library.listener.toggle() }
                 } label: {
-                    Image(systemName:point.playing ? "pause.fill" : "play.fill").frame(width:40,height:40)
+                    Image(systemName:playing ? "pause.fill" : "play.fill").frame(width:40,height:40)
                 }
-                .accessibilityLabel(point.playing ? "暂停" : "继续收听")
+                .accessibilityLabel(playing ? "暂停" : "继续收听")
                 .accessibilityIdentifier("audio-bar-toggle")
                 if !inline,session.bookmark == nil { skip(1) }
                 if !inline,closeButton {

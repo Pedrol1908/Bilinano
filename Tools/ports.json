@@ -3185,5 +3185,25 @@
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuAdaptiveContrastPolicyTest.kt",
     "danmaku-engine/src/test/java/com/bytedance/danmaku/render/engine/render/draw/text/TextDrawItemStrokeColorTest.kt",
     "app/src/test/java/com/android/purebilibili/core/store/DanmakuSettingsMappingPolicyTest.kt"
+  ],
+  "PlaybackUI.swift AudioBar.swift Library.swift Transport.swift Audio.swift PlaybackSessionPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicPlayerContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/AudioNowPlayingSession.kt",
+    "app/src/main/java/com/android/purebilibili/navigation/AppNavigationBottomChrome.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/AudioModeScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/LyricsParser.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/LyricsTimelinePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/LyricsHighlightPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/LyricsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/halcyon/AppleMusicLyricsView.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/halcyon/AppleMusicKaraokeText.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/lyrics/halcyon/PlayerMiniLyrics.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/lyrics/LyricsParserTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/lyrics/LyricsTimelinePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/lyrics/LyricsHighlightPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/lyrics/halcyon/LyricPlaybackClockTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicyTest.kt"
   ]
 }

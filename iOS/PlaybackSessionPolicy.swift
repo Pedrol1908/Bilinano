@@ -177,6 +177,126 @@ struct PlaybackHeartbeat:Sendable {
     }
 }
 
+// LyricsParser, LyricsTimelinePolicy and LyricsHighlightPolicy.
+// Resolve LRC timestamps once. A backward seek never depends on the last
+// highlighted row. Prefix maxima also cover overlapping explicit endings.
+struct SongLyricTimeline:Sendable {
+    struct Run:Sendable {
+        let text:String
+        let start,end:Int
+        func progress(at ms:Int) -> Double {
+            guard end > start else { return ms >= start ? 1 : 0 }
+            return max(0,min(1,(Double(ms)-Double(start))/Double(end-start)))
+        }
+    }
+    struct Line:Identifiable,Sendable {
+        let id,end:Int
+        let text:String
+        let runs:[Run]
+    }
+    private struct Group {
+        var texts:[String] = []
+        var known = Set<String>()
+        var spans:[Run] = []
+        var explicitEnd:Int?
+        mutating func append(_ raw:Substring,at start:Int) {
+            let pieces = raw.split(separator:"<",omittingEmptySubsequences:false)
+            var current = start
+            var pending = pieces.first.map(String.init) ?? ""
+            var runs:[Run] = []
+            for piece in pieces.dropFirst() {
+                guard let close = piece.firstIndex(of:">"),let tag = SongLyricTimeline.timestamp(piece[..<close]) else {
+                    pending += "<" + String(piece)
+                    continue
+                }
+                if !pending.isEmpty { runs.append(Run(text:pending,start:current,end:max(current,tag))) }
+                current = max(current,tag)
+                pending = String(piece[piece.index(after:close)...])
+            }
+            if !pending.isEmpty { runs.append(Run(text:pending,start:current,end:0)) }
+            else if pieces.count > 1 { explicitEnd = max(explicitEnd ?? current,current) }
+            let text = runs.map(\.text).joined()
+            guard known.insert(text).inserted else { return }
+            texts.append(text)
+            spans = texts.count == 1 ? runs : []
+        }
+    }
+    private static func timestamp(_ input:Substring) -> Int? {
+        let parts = input.split(separator:":",omittingEmptySubsequences:false)
+        guard parts.count == 2 else { return nil }
+        let minutes = parts[0].hasPrefix("-") ? parts[0].dropFirst() : parts[0]
+        let rest = parts[1].split(separator:".",omittingEmptySubsequences:false)
+        guard (1...3).contains(minutes.count),minutes.utf8.allSatisfy({ (48...57).contains($0) }),
+              let m = Int(parts[0]),(1...2).contains(rest.count),(1...2).contains(rest[0].count),
+              rest[0].utf8.allSatisfy({ (48...57).contains($0) }),let s = Int(rest[0]),s < 60 else { return nil }
+        var ms = 0
+        if rest.count == 2 {
+            guard (1...6).contains(rest[1].count),rest[1].utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            ms = Int((String(rest[1]) + "000").prefix(3)) ?? 0
+        }
+        return m*60_000 + s*1_000 + ms
+    }
+    private(set) var lines:[Line] = []
+    private var ends:[Int] = []
+    private(set) var offset = 0
+    init(_ raw:String) {
+        guard raw.utf8.count <= 512_000 else { return }
+        var groups:[Int:Group] = [:]
+        var budget = 1_024_000
+        for row in raw.split(whereSeparator:\.isNewline) {
+            var head = row.trimmingCharacters(in:.whitespacesAndNewlines)[...]
+            if head.hasPrefix("[offset:"),head.hasSuffix("]"),let value = Int(head.dropFirst(8).dropLast()) {
+                offset = max(-10_000,min(10_000,value))
+                continue
+            }
+            var starts = Set<Int>()
+            while head.first == "[",let close = head.firstIndex(of:"]"),
+                  let ms = Self.timestamp(head[head.index(after:head.startIndex)..<close]) {
+                starts.insert(ms)
+                head = head[head.index(after:close)...]
+            }
+            // Bound repeated-timestamp expansion independently of raw size.
+            budget -= starts.count * max(16,head.utf8.count)
+            guard budget >= 0 else { return }
+            for start in starts { groups[start,default:Group()].append(head,at:start) }
+        }
+        let starts = groups.keys.sorted()
+        for (index,start) in starts.enumerated() {
+            guard let group = groups[start] else { continue }
+            let next = index+1 < starts.count ? starts[index+1] : start+10_000
+            let end = max(start,group.explicitEnd ?? next)
+            let text = group.texts.joined(separator:"\n")
+            var runs = group.spans.compactMap { run -> Run? in
+                guard run.start < end else { return nil }
+                return Run(text:run.text,start:run.start,end:run.end > run.start ? min(run.end,end) : end)
+            }
+            if runs.map(\.text).joined() != text { runs = [Run(text:text,start:start,end:end)] }
+            lines.append(Line(id:start,end:end,text:text,runs:runs))
+            ends.append(max(ends.last ?? end,end))
+        }
+    }
+    func active(at ms:Int) -> Int? {
+        var low = 0,high = lines.count
+        while low < high {
+            let middle = (low+high)/2
+            if lines[middle].id <= ms { low = middle+1 } else { high = middle }
+        }
+        while low > 0 && ends[low-1] > ms {
+            low -= 1
+            if lines[low].end > ms { return lines[low].text.isEmpty ? nil : lines[low].id }
+        }
+        return nil
+    }
+    func time(_ seconds:Double) -> Int? {
+        guard seconds.isFinite,seconds >= 0,seconds <= Double(Int.max/2000) else { return nil }
+        return Int((seconds*1000).rounded())-offset
+    }
+    func destination(_ line:Line,duration:Double) -> Double {
+        let target = max(0,Double(line.id+offset)/1000)
+        return duration.isFinite && duration > 0 ? min(duration,target) : target
+    }
+}
+
 // Keep an index only. The item must still be in both this account's queue
 // and the selected history, so clearing either revokes automatic playback.
 struct ListenBookmark:Codable,Equatable,Sendable {

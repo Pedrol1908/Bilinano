@@ -5464,6 +5464,22 @@ struct DetailPlayer: View {
     }
 }
 
+private struct ListenProgress:View {
+    let engine:Transport
+    var body:some View {
+        let total = engine.duration.isFinite ? max(0,engine.duration) : 0
+        let limit = max(1,total)
+        let current = engine.clock.isFinite ? max(0,engine.clock) : 0
+        Slider(value:Binding(get:{ min(current,limit) },set:engine.seek),in:0...limit)
+            .accessibilityLabel("收听进度").disabled(!engine.ready)
+        HStack {
+            Text(Format.clock(Int(exactly:current.rounded(.down)) ?? 0))
+            Spacer()
+            Text(Format.clock(Int(exactly:total.rounded(.down)) ?? 0))
+        }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }
+}
+
 struct Listen: View {
     @Environment(Library.self) private var library
     private var engine: Transport { library.listener }
@@ -5495,11 +5511,7 @@ struct Listen: View {
                             if !engine.audioOptions.isEmpty || !engine.languages.isEmpty {
                                 Menu("音质与配音") { TrackControls(engine:engine) }
                             }
-                            Slider(value: Binding(get: { min(engine.clock, max(1,engine.duration)) }, set: engine.seek), in: 0...max(1,engine.duration))
-                                .disabled(!engine.ready)
-                            HStack {
-                                Text(Format.clock(Int(engine.clock))); Spacer(); Text(Format.clock(Int(engine.duration)))
-                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            ListenProgress(engine:engine)
                             HStack(spacing: 24) {
                                 RateAction(engine: engine)
                                 Button { library.next(-1) } label: { Image(systemName: "backward.end.fill") }.accessibilityLabel("上一首")
