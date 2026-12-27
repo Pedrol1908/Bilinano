@@ -14361,5 +14361,48 @@ do {
           Account(Wire(["mid":42,"isLogin":1]))?.activeVIP == nil,"navigation membership is tri-state")
 } catch { check(false,"quality menu fixture \(error)") }
 
+
+
+func checkPortraitBackground957() {
+    typealias Pager = PortraitSwitchPolicy
+    check(Pager.allowsPlayback(current:true,resumed:true,background:false),"active portrait tab can play")
+    check(!Pager.allowsPlayback(current:false,resumed:true,background:true),"hidden tab cannot own audio")
+    check(!Pager.allowsPlayback(current:false,resumed:false,background:true),"background setting cannot revive discarded tab")
+    check(Pager.allowsPlayback(current:true,resumed:false,background:true),"current tab keeps permitted background audio")
+    check(!Pager.allowsPlayback(current:true,resumed:false,background:false),"background disabled pauses portrait")
+    let rows = ["BV1#1","BV1#2","BV1#3"]
+    var pager = Pager()
+    _ = pager.seed(keys:rows)
+    pager.remember(key:rows[0],position:54,play:true)
+    pager.remember(key:rows[1],position:21,play:false)
+    check(!pager.commitBackground(from:rows[0],to:rows[1],keys:rows),"no spontaneous transfer without completion")
+    let move = pager.finish(key:rows[0],keys:rows,scrolling:false,active:true,mode:.automatic,automatic:true)
+    check(move == .entry(1),"background completion targets the next part")
+    check(!pager.commitBackground(from:rows[0],to:rows[2],keys:rows),"reject different target")
+    check(!pager.commitBackground(from:rows[0],to:rows[1],keys:[rows[0]]),"reject vanished page")
+    check(pager.commitBackground(from:rows[0],to:rows[1],keys:rows),"first background transfer")
+    check(pager.restore(key:rows[1]) == nil,"old pause and position cannot leak into automatic continuation")
+    check(!pager.commitBackground(from:rows[0],to:rows[1],keys:rows),"duplicate end cannot claim playback")
+    check(pager.handoff(from:rows[1],to:rows[2],keys:rows,completed:true),"series can advance again before foreground")
+    check(pager.commitBackground(from:rows[1],to:rows[2],keys:rows),"second background transfer")
+    check(pager.pendingPresentation == rows[2] && pager.committed == rows[2],"foreground follows the last player slot")
+    check(pager.cross(0,keys:rows) == nil,"old scroll window cannot take over")
+    _ = pager.settle(candidate:rows[0],keys:rows,scrolling:false,offset:0,height:500)
+    check(pager.committed == rows[2] && pager.pendingPresentation == rows[2],"stale geometry cannot restart old item")
+    _ = pager.settle(candidate:rows[2],keys:rows,scrolling:false,offset:940,height:500)
+    check(pager.pendingPresentation == rows[2],"wait for centered page")
+    _ = pager.settle(candidate:rows[2],keys:rows,scrolling:false,offset:1000,height:500)
+    check(pager.pendingPresentation == nil,"aligned presentation releases the pending slot")
+    check(pager.resume(key:rows[2]) == nil,"foreground must not force playback after a remote pause")
+    let loop = pager.finish(key:rows[2],keys:rows,scrolling:false,active:true,mode:.loop,automatic:false)
+    check(loop == .entry(0),"background loop wraps")
+    check(pager.commitBackground(from:rows[2],to:rows[0],keys:rows),"wrap selects original slot")
+    pager.userBeganScrolling()
+    check(pager.pendingPresentation == nil && pager.cross(1,keys:rows) == rows[1],"manual swipe supersedes return alignment")
+    pager.suspend(key:rows[1],play:false)
+    check(!pager.handoff(from:rows[1],to:rows[2],keys:rows,completed:true),"paused non-background session cannot advance")
+}
+checkPortraitBackground957()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

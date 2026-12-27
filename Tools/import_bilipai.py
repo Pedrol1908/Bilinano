@@ -423,6 +423,7 @@ ports["SponsorBlockPolicy.swift SponsorBlockSettings.swift Transport.swift"] = "
 ports["MiniPlayer.swift MiniPlayerPolicy.swift"] = "MiniPlayerManager MiniPlayerOverlay MiniPlayerOverlayLayoutPolicy MiniPlayerOverlayPositionPolicy AppMotionEasing"
 ports["RemotePlaybackPolicy.swift PlayerRouteAudioPolicy.swift Transport.swift"] = "BluetoothAudioExperiencePolicy BackgroundAudioService MiniPlayerManager PlayerVolumeFadeController"
 ports["DashPolicy.swift Models.swift Transport.swift PlayerSurface.swift PlaybackUI.swift PortraitChrome.swift FullscreenTools.swift"] = "VideoPlaybackUseCase QualitySelectionPolicy"
+ports["PortraitSwitchPolicy.swift ShortVideo.swift Transport.swift"] = "PortraitVideoPager PortraitPlaybackAdvancePolicy PortraitCollectionPolicy PortraitPagerSwitchPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -430,6 +431,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitSwitchPolicy.swift ShortVideo.swift Transport.swift": ["PortraitVideoPagerPolicyTest", "PortraitPlaybackAdvancePolicyTest", "PortraitCollectionPolicyTest", "PortraitPagerSwitchPolicyTest"],
     "DashPolicy.swift Models.swift Transport.swift PlayerSurface.swift PlaybackUI.swift PortraitChrome.swift FullscreenTools.swift": ["VideoPlaybackUseCaseQualitySwitchTest", "QualitySelectionPolicyTest"],
     "RemotePlaybackPolicy.swift PlayerRouteAudioPolicy.swift Transport.swift": ["BluetoothAudioExperiencePolicyTest"],
     "MiniPlayer.swift MiniPlayerPolicy.swift": ["MiniPlayerOverlayPositionPolicyTest", "MiniPlayerOverlayLayoutPolicyTest"],

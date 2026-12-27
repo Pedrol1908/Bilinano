@@ -219,6 +219,31 @@ struct PortraitSwitchPolicy {
     private var order:[String] = []
     private var advanceTarget:String?
     private var advancedFrom:String?
+    private(set) var pendingPresentation:String?
+
+    // PortraitVideoPager.shouldAllowPortraitPlayback. A background setting
+    // never authorizes a previous tab or an already dismissed presentation.
+    static func allowsPlayback(current:Bool,resumed:Bool,background:Bool) -> Bool {
+        current && (resumed || background)
+    }
+
+    // A completion can cross several pages while the visible scroll view is
+    // asleep. Resolve an existing handoff by identity, never by a saved index.
+    mutating func commitBackground(from old:String,to key:String,keys:[String]) -> Bool {
+        guard committed == old,suspended == nil,advanceTarget == key,
+              key != old,!key.isEmpty,keys.contains(old),keys.contains(key) else { return false }
+        forget(old)
+        forget(key)
+        advancedFrom = nil
+        advanceTarget = nil
+        committed = key
+        pendingPresentation = key
+        return true
+    }
+    mutating func userBeganScrolling() {
+        pendingPresentation = nil
+        cancelHandoff()
+    }
 
     mutating func seed(keys:[String]) -> String? {
         guard committed == nil,let first = keys.first,!first.isEmpty else { return nil }
@@ -229,7 +254,7 @@ struct PortraitSwitchPolicy {
     // Commit once per crossed midpoint. A reversal may return to the
     // previous key. Programmatic handoffs still wait for their final frame.
     mutating func cross(_ page:Int,keys:[String]) -> String? {
-        guard advanceTarget == nil,keys.indices.contains(page),!keys[page].isEmpty,
+        guard pendingPresentation == nil,advanceTarget == nil,keys.indices.contains(page),!keys[page].isEmpty,
               keys[page] != committed else { return nil }
         committed = keys[page]
         suspended = nil
@@ -247,6 +272,11 @@ struct PortraitSwitchPolicy {
         guard nearest >= 0,nearest < Double(keys.count),abs(page - nearest) < 0.5 else { return nil }
         let key = keys[Int(nearest)]
         guard !key.isEmpty,candidate == key || abs(offset - nearest * height) <= min(1,height / 4) else { return nil }
+        if let pendingPresentation {
+            guard key == pendingPresentation,key == committed,
+                  abs(offset - nearest * height) <= min(1,height / 4) else { return nil }
+            self.pendingPresentation = nil
+        }
         guard key != committed else {
             if candidate == committed { advanceTarget = nil }
             return nil

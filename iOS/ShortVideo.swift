@@ -202,8 +202,9 @@ struct StoryFeed: View {
         guard let row = deck.rows.first(where:{ $0.key == key }) else { return false }
         return ownsSlot(row)
     }
-    private var series:PortraitSeries? {
-        guard active,player.ready,!player.busy,player.error == nil,!player.offline,
+    private var series:PortraitSeries? { active ? playbackSeries : nil }
+    private var playbackSeries:PortraitSeries? {
+        guard player.ready,!player.busy,player.error == nil,!player.offline,
               !library.privacy.locked,library.activeVideo === player,
               let slot = currentSlot,ownsSlot(slot),
               let source = player.source,source.bv == slot.bv,
@@ -240,9 +241,21 @@ struct StoryFeed: View {
         let scope:HistoryScope
         var fromBas = false
     }
-    private var active:Bool {
-        visible && library.ready && phase == .active && detail == nil && shownDetail == nil &&
+    private var currentStory:Bool {
+        visible && library.ready && detail == nil && shownDetail == nil &&
             scope == library.historyScope && ownsPlayer && (!borrowed || (mainVisit?.finished == false && !library.privacy.locked))
+    }
+    private var active:Bool {
+        PortraitSwitchPolicy.allowsPlayback(current:currentStory,resumed:phase == .active,background:false)
+    }
+    private var keepsPortraitAudio:Bool {
+        guard currentStory,pendingDetail == nil,mainVisit?.finished != true,
+              !library.privacy.locked,!library.showLogin,library.mini == nil,library.pictureOwner == nil,
+              library.activeVideo === player,player.portraitPager,player.ownsVideoEnhancement,
+              let slot = currentSlot,ownsSlot(slot),let source = player.source,
+              source.bv == slot.bv,deck.cid(slot).map({ $0 == source.cid }) ?? true else { return false }
+        return PortraitSwitchPolicy.allowsPlayback(current:currentStory,resumed:false,
+            background:player.sessionExit(.read()).background)
     }
     private var keys:[String] { deck.rows.map(\.key) }
     private var fixture:[Media]? {
@@ -290,7 +303,10 @@ struct StoryFeed: View {
             #if DEBUG && targetEnvironment(simulator)
             if now == .interacting && old != .interacting { drags += 1 }
             #endif
-            if now == .interacting { cancelFocus() }
+            if now == .interacting {
+                focus = nil
+                pager.userBeganScrolling()
+            }
             // Touch tracking alone must not cancel taps, horizontal seeks,
             // pinch or long press before the scroll view chooses an axis.
             scrolling = now != .idle && now != .tracking
@@ -400,8 +416,10 @@ struct StoryFeed: View {
         }
         .onDisappear { leave() }
         .onChange(of:phase) {
-            if phase == .active { refreshID = UUID() }
-            else { suspend() }
+            if phase == .active {
+                synchronizePortraitPage()
+                refreshID = UUID()
+            } else { suspend() }
         }
         .onChange(of:library.ready) { if library.ready { prepare() } }
         .onChange(of:library.historyScope) {
@@ -412,10 +430,14 @@ struct StoryFeed: View {
         }
         .onChange(of:onlyVertical) { prepare() }
         .onChange(of:ratio) { if onlyVertical { prepare() } }
+        .onReceive(player.portraitDidEnd) { event in
+            if phase != .active || UIApplication.shared.applicationState == .background {
+                receivePortraitEnd(event)
+            }
+        }
         .onChange(of:player.portraitEnd) {
-            guard ownsPlayer,let event = player.portraitEnd else { deferredBasEnd = nil; return }
-            if basWaiting { deferredBasEnd = event }
-            else { finish() }
+            guard let event = player.portraitEnd else { deferredBasEnd = nil; return }
+            receivePortraitEnd(event)
         }
         .onChange(of:ownsPlayer) {
             guard borrowed,!ownsPlayer,let mainVisit,!mainVisit.finished else { return }
@@ -442,6 +464,10 @@ struct StoryFeed: View {
             guard !Task.isCancelled,active else { return }
             pendingDetail = nil
             detailSeries = nil
+            if pager.pendingPresentation != nil {
+                synchronizePortraitPage()
+                return
+            }
             if let target = returnedKey {
                 returnedKey = nil
                 if target != pager.committed,keys.contains(target) {
@@ -488,6 +514,9 @@ struct StoryFeed: View {
                 chromeVisible = !player.portraitClean
                 if player.portraitClean { player.invalidateBulletTouch() }
             }.disabled(!acceptsPortrait || voiceOver)
+            if active,ownsPlayer,let slot = currentSlot,ownsSlot(slot) {
+                SessionBackgroundControls(engine:player)
+            }
             Toggle("只看竖屏视频",isOn:$onlyVertical)
             if onlyVertical {
                 Picker("最低高宽比",selection:$ratio) {
@@ -988,7 +1017,7 @@ struct StoryFeed: View {
         } else { request = UUID() }
     }
     private func activate(explicit:Bool = false,early:Bool = false) {
-        guard active,(!scrolling || early),focus == nil,let key = pager.committed,
+        guard active,pager.pendingPresentation == nil,(!scrolling || early),focus == nil,let key = pager.committed,
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
         if ownsSlot(row) {
@@ -1053,7 +1082,14 @@ struct StoryFeed: View {
         player.releaseSpeed(force:true)
         player.dragPreview = nil
         cancelFocus()
-        guard visible,!player.inPictureInPicture,let key = pager.committed,owns(key) else { return }
+        guard visible,!player.inPictureInPicture,!player.requestingPicture,
+              let key = pager.committed,owns(key) else { return }
+        if keepsPortraitAudio {
+            // Do not record an automatic resume. A lock-screen pause while
+            // the app is away must still be a pause when this scene returns.
+            if phase == .background { player.flushPortraitHistory() }
+            return
+        }
         pager.suspend(key:key,play:player.relatedPlaybackIntent)
         player.pause()
     }
@@ -1084,7 +1120,7 @@ struct StoryFeed: View {
         }
     }
     private func enrich() {
-        guard !scrolling,focus == nil,!choosing,!player.inPictureInPicture,!player.requestingPicture,
+        guard pager.pendingPresentation == nil,!scrolling,focus == nil,!choosing,!player.inPictureInPicture,!player.requestingPicture,
               let slot = currentSlot,let current = series else { return }
         let before = deck.expand(current,at:slot,enabled:expandCollections,reverse:library.descending(current.season.collectionID))
         if before > 0 {
@@ -1161,7 +1197,78 @@ struct StoryFeed: View {
         cancelFocus()
         if let settled { settle(settled) }
     }
+    @State private var lastPortraitEnd:UUID?
+    private func receivePortraitEnd(_ event:UUID) {
+        guard ownsPlayer,player.portraitEnd == event,lastPortraitEnd != event else { return }
+        lastPortraitEnd = event
+        if basWaiting { deferredBasEnd = event }
+        else { finish() }
+    }
+    private func synchronizePortraitPage() {
+        guard active,let key = pager.pendingPresentation,pager.committed == key,
+              library.activeVideo === player,owns(key),keys.contains(key),focus?.key != key else { return }
+        scrolling = false
+        // A complete loop can already be on the correct visible slot. A
+        // scrollTo of that same page need not trigger any geometry callbacks.
+        if selected == key,let settled {
+            settle(settled)
+            if pager.pendingPresentation == nil { return }
+        }
+        // The prior frame can still describe the original page. Until the
+        // new key settles, neither geometry nor a preload may reload it.
+        settled = nil
+        focus = Focus(key:key)
+    }
+    private func finishPortraitInBackground() {
+        guard keepsPortraitAudio,!portraitBlocked,!scrolling,!scrubbing,!manipulating,
+              focus == nil,!player.inFullScreen,let slot = currentSlot,
+              player.canAdvancePortraitInBackground() else { return }
+        let mode = CompletionChoice.current()
+        let automatic = UserDefaults.standard.bool(forKey:"continueParts")
+        var pages = deck
+        var next = pager
+        let current = playbackSeries
+        let action:PortraitSeries.End
+        if let current,current.available {
+            action = current.end(mode:mode,autoParts:automatic,autoList:automatic)
+        } else { action = .feed }
+        let key:String
+        switch action {
+        case .stop:return
+        case .replay:player.replayPortrait(); return
+        case .target(let target):
+            guard let current else { return }
+            pages.confirm(current.source,slot:slot)
+            guard let destination = pages.select(target,from:slot.key,series:current),
+                  next.handoff(from:slot.key,to:destination,keys:pages.rows.map(\.key),completed:true) else { return }
+            key = destination
+        case .feed:
+            switch next.finish(key:slot.key,keys:keys,scrolling:false,active:true,mode:mode,automatic:automatic) {
+            case .entry(let index):key = pages.rows[index].key
+            case .repeatCurrent:player.replayPortrait(); return
+            case .stop,.part:return
+            }
+        }
+        // Stage the series expansion and handoff together. A disallowed
+        // destination cannot insert an episode or strand the current page.
+        guard let row = pages.rows.first(where:{ $0.key == key }),row.kind == .video,
+              !row.bv.isEmpty,row.episode == 0,row.interactive != true,row.episodeRestriction == nil,
+              player.permitsPortraitBackgroundTarget(row),
+              next.commitBackground(from:slot.key,to:key,keys:pages.rows.map(\.key)) else { return }
+        let part = pages.cid(row)
+        deck = pages
+        pager = next
+        player.start(row,library:library,jump:0,part:part,continuing:true,forcedPlay:true)
+        if let mainVisit,mainVisit.scope == library.historyScope {
+            mainVisit.select(row,part:part,position:0,play:player.relatedPlaybackIntent)
+        }
+        feed.visit(row.id)
+    }
     private func finish() {
+        if phase != .active || UIApplication.shared.applicationState == .background {
+            finishPortraitInBackground()
+            return
+        }
         guard let key = pager.committed,owns(key),!player.inFullScreen,!player.inPictureInPicture,
               !player.requestingPicture,canAdvancePortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
         let mode = CompletionChoice(rawValue:completion) ?? .automatic

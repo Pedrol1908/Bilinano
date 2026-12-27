@@ -2351,6 +2351,32 @@ private final class StereoTap {
         return true
     }
     private(set) var portraitEnd:UUID?
+    // SwiftUI may defer a rendered frame until foreground. Publish directly
+    // to the owning pager from the main-actor item completion as well.
+    let portraitDidEnd = PassthroughSubject<UUID,Never>()
+    @ObservationIgnored private var portraitEndIntent = false
+    func flushPortraitHistory() {
+        guard portraitPager,ownsVideoEnhancement,ready,error == nil else { return }
+        samplePosition()
+        updateHeartbeat(flush:true)
+        save()
+    }
+    func canAdvancePortraitInBackground() -> Bool {
+        guard portraitPager,portraitEndIntent,ownsVideoEnhancement,ready,!busy,error == nil,
+              !interruption.active,!bluetoothResume.pending,displacedIntent == nil,
+              !interacting,pendingSeek == nil,!requestedPlay,!playing,
+              !inPictureInPicture,!requestingPicture,!usingProjection,
+              !dlna.busy,!dlna.active,!player.isExternalPlaybackActive,
+              !storySwitching,storyPrompt == nil,library?.sleepFinished == nil,
+              sessionExit(.read()).background else { return false }
+        return !expireSleepTimer()
+    }
+    func permitsPortraitBackgroundTarget(_ row:Media) -> Bool {
+        guard let target = PlayerBackgroundChoices.Target(row,scope:historyScope) else { return false }
+        // A per-video opt-in covers other parts of the same BV only. Respect
+        // any explicit opt-out from an earlier visit to the next item too.
+        return backgroundChoices.selection(for:target) ?? PlaybackExitBehavior.read().background
+    }
     func replayPortrait() {
         guard portraitPager,ready,!interruption.active,error == nil else { return }
         consumedCuts = []
@@ -6088,6 +6114,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        portraitEndIntent = false
         clearScreenMove()
         previewOwner = nil
         discardWindowPause()
@@ -6780,7 +6807,9 @@ private final class StereoTap {
         let waiting = source?.interactive == true && !audioOnly && !offline && !portraitPager
         let keepCountdown = storyPrompt != nil && promptPauseVersion == storyPauseVersion
         if waiting || story != nil { storyPresentation.didEnd(visible:storyPrompt?.id) }
+        let portraitIntent = portraitPager && tapPlaybackIntent
         pause()
+        portraitEndIntent = portraitIntent
         if keepCountdown { promptPauseVersion = storyPauseVersion }
         if story != nil { updateStory() }
         if storyPrompt != nil || storySwitching { return }
@@ -6825,7 +6854,9 @@ private final class StereoTap {
         let mode = CompletionChoice.current(prefs)
         if portraitPager {
             if !interacting,historyScope == library.historyScope,library.activeVideo === self {
-                portraitEnd = UUID()
+                let event = UUID()
+                portraitEnd = event
+                portraitDidEnd.send(event)
             }
             return
         }
