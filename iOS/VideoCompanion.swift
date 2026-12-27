@@ -16,12 +16,27 @@ import AVFoundation
         var answer = ""
         var status:Status = .pending
         var appended = false
+        var usedSkillName:String?
     }
     private(set) var visit:Visit?
     private(set) var turns:[Turn] = []
     private(set) var destination:CompanionModel.Destination?
     var attachInfo = true
     var attachSubtitles = true
+    private(set) var skillConfig:CompanionSkillPolicy?
+    var pinnedSkillID:String?
+
+    func useSkills(_ config:CompanionSkillPolicy?) {
+        skillConfig = config
+        pinnedSkillID = config?.pinned(pinnedSkillID)?.id
+    }
+    func reloadSkillsIfChanged() -> Bool {
+        guard let visit else { return true }
+        let updated = CompanionSkillStore.read(visit.scope)
+        guard updated != skillConfig else { return false }
+        useSkills(updated)
+        return true
+    }
     var question = ""
     var photos:[CompanionImage] = []
     var message:String?
@@ -34,6 +49,7 @@ import AVFoundation
             prior.scope != next.scope || prior.seat != next.seat { forget() }
         visit = next
         self.position = position
+        useSkills(CompanionSkillStore.read(next.scope))
         refreshModel()
     }
     func refreshModel() {
@@ -69,6 +85,7 @@ import AVFoundation
         position = 0
         attachInfo = true
         attachSubtitles = true
+        useSkills(nil)
     }
     func markAppended(_ id:UUID) {
         guard let index = turns.firstIndex(where:{ $0.id == id }) else { return }
@@ -86,8 +103,14 @@ import AVFoundation
             guard turn.status == .complete else { return nil }
             return .init(question:turn.question,answer:turn.answer)
         }
+        guard !reloadSkillsIfChanged() else {
+            message = "伴读技能有变更，请确认后重新发送。"
+            return
+        }
+        let activeSkill = skillConfig?.select(question:text,pin:pinnedSkillID)
         let messages = Policy.messages(question:text,history:valid,title:item.title,description:item.details,
-            part:part,position:position,duration:duration,cues:cues,attachInfo:attachInfo,attachSubtitles:attachSubtitles)
+            part:part,position:position,duration:duration,cues:cues,attachInfo:attachInfo,attachSubtitles:attachSubtitles,
+            activeSkill:activeSkill)
         guard !messages.isEmpty else {
             message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
             return
@@ -101,7 +124,7 @@ import AVFoundation
                                   images:index == messages.count - 1 ? photos : [])
         }
         photos.removeAll()
-        let turn = Turn(question:text,position:position)
+        let turn = Turn(question:text,position:position,usedSkillName:activeSkill?.name)
         turns.append(turn)
         currentTurn = turn.id
         question = ""
@@ -258,6 +281,7 @@ struct VideoCompanionSheet:View {
                     }.buttonStyle(.borderless)
                 }.font(.subheadline)
             }
+            CompanionSkillControls(chat:chat,authorized:{ current })
             Toggle("附上视频信息",isOn:$chat.attachInfo)
             Toggle("附上字幕片段",isOn:$chat.attachSubtitles)
             if chat.attachSubtitles {
@@ -292,6 +316,9 @@ struct VideoCompanionSheet:View {
                 Text(turn.question).fontWeight(.semibold).textSelection(.enabled)
                 Spacer()
                 Text(VideoNote.stamp(turn.position)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            if let name = turn.usedSkillName {
+                Label(name,systemImage:"wand.and.stars").font(.caption).foregroundStyle(.secondary)
             }
             switch turn.status {
             case .pending: ProgressView("正在生成回答")

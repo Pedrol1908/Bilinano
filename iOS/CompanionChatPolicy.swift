@@ -119,7 +119,7 @@ enum CompanionChatPolicy {
     static func messages(
         question: String, history: [Turn], title: String, description: String, part: String,
         position: Int, duration: Int, cues: [Cue], attachInfo: Bool, attachSubtitles: Bool,
-        customSystemPrompt: String = ""
+        customSystemPrompt: String = "", activeSkill: CompanionSkillPolicy.Skill? = nil
     ) -> [Message] {
         let trimmed = limited(question, to: questionLimit).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -130,6 +130,12 @@ enum CompanionChatPolicy {
         """
         let custom = customSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { system += "\n\n用户自定义指令：\n" + limited(custom, to: questionLimit) }
+        if let skill = activeSkill, skill.enabled {
+            guard skill.name.utf16.count <= 48,
+                  skill.instructions.utf16.count <= CompanionSkillPolicy.instructionLimit else { return [] }
+            system += "\n\n已激活 Skill「\(skill.name)」：\n" + skill.instructions
+            system += "\n仅以文字回答。不要执行工具、读取设备配置或声称已更改任何设置。"
+        }
         var result: [Message] = [("system", system)]
         let recent = history.reversed().lazy.filter {
             !$0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

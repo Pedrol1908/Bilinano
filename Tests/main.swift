@@ -15680,5 +15680,65 @@ private func checkCompanionImagePolicy() {
 }
 checkCompanionImagePolicy()
 
+
+
+func checkCompanionSkills98x() {
+    typealias Skills = CompanionSkillPolicy
+    var config = Skills()
+    let markdown = """
+    ---
+    id: Code_review
+    name: 代码审查专家
+    description: 检查程序
+    triggers: [bug, 审查，代码、bug; "代码"]
+    ---
+    先指出最严重的逻辑或并发风险。
+    """
+    guard let entry = Skills.parse(markdown) else { check(false,"伴读技能标准 Markdown"); return }
+    check(entry.id == "code_review" && entry.triggers == ["bug","审查","代码"] && entry.instructions.hasSuffix("并发风险。"),"伴读技能名称与触发词")
+    check(Skills.parse("# 读书笔记\n按段总结")?.summary == "按段总结","伴读技能标题回退")
+    check(Skills.parse("---\r\ntitle: 样例\r\ntags: 示例\r\n---\r\n内容")?.name == "样例","伴读技能换行兼容")
+    check(Skills.parse("没有名称") == nil && Skills.parse("---\nname: 缺正文\n---") == nil,"伴读技能必填字段")
+    check(Skills.parse("---\nname: 示例\n---\nSESSDATA=fixture") == nil,"伴读技能拦截凭据")
+    check(config.skills.count == 6 && config.save(entry),"伴读内置与自定义技能")
+    check(config.select(question:"帮我审查代码 BUG",pin:nil)?.id == "code_review","伴读不区分大小写匹配")
+    check(config.select(question:"夜间 截图",pin:nil)?.id == "night-comfort","伴读得分相同按顺序优先")
+    check(config.select(question:"截图 夜间 护眼",pin:nil)?.id == "night-comfort","伴读命中多个触发词")
+    check(config.select(question:"截图 夜间 护眼 代码审查专家",pin:nil)?.id == "code_review","伴读名称命中加三分")
+    check(config.select(question:"烫",pin:nil) == nil,"伴读忽略单字触发词")
+    check(config.select(question:"画面 识别图",pin:entry.id)?.id == entry.id,"伴读指定技能优先")
+    config.setEnabled(false,id:entry.id)
+    check(config.pinned(entry.id) == nil && config.select(question:"画面",pin:entry.id)?.id == "visual-deep-dive","伴读停用取消指定")
+    check(config.save(entry) && config.custom.count == 1 && config.custom.first?.enabled == false,"伴读更新不恢复停用项")
+    config.setEnabled(false,id:"night-comfort")
+    check(config.select(question:"夜间护眼",pin:nil) == nil && config.select(question:"BUG",pin:nil) == nil,"伴读停用不参与自动匹配")
+    let encoded = try? JSONEncoder().encode(config)
+    check(encoded != nil && Skills.decode(encoded) == config && Skills.decode(Data([1,2,3])) == nil,"伴读技能本地序列化和损坏保护")
+    config.remove("night-comfort")
+    check(config.skills.count == 7 && !config.save(Skills.builtin[0]),"伴读禁止覆盖或删除内置技能")
+    config.remove(entry.id)
+    check(config.custom.isEmpty,"伴读删除自定义技能")
+    for i in 0...Skills.customLimit {
+        guard let item = Skills.parse("---\nid: test-\(i)\nname: 测试\n---\n提炼要点") else { check(false,"技能容量样本"); return }
+        let saved = config.save(item)
+        check(saved == (i < Skills.customLimit),"伴读自定义技能数量限制")
+    }
+    func make(_ skill:Skills.Skill) -> [CompanionChatPolicy.Message] {
+        CompanionChatPolicy.messages(question:"测试",history:[],title:"",description:"",part:"",position:0,
+            duration:0,cues:[],attachInfo:false,attachSubtitles:false,customSystemPrompt:"简短",activeSkill:skill)
+    }
+    let system = make(entry).first?.content ?? ""
+    check(system.contains("简短") && system.contains("代码审查专家") && system.contains("并发风险") &&
+          !system.contains("检查程序") && !system.contains("night-comfort"),"伴读只附加所选技能名称和指令")
+    var disabled = entry
+    disabled.enabled = false
+    check(make(disabled).first?.content.contains(entry.name) == false,"伴读停用技能不注入")
+    let unsafe = Skills.Skill(id:"test",name:"样例",summary:"",triggers:[],instructions:"cookie=fixture")
+    check(make(unsafe).isEmpty,"伴读发送前检查已选指令")
+    let long = Skills.parse("# 标题\n" + String(repeating:"文",count:5000))
+    check(long?.instructions.utf16.count == 4000 && long.map { make($0).first?.content.contains($0.instructions) == true } == true,"伴读技能独立字数上限")
+}
+checkCompanionSkills98x()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
