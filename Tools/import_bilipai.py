@@ -495,6 +495,7 @@ ports["SleepTimerPolicy.swift PlaybackUI.swift Transport.swift"] = "SleepTimerFa
 ports["CommentAnchor.swift LocatedDiscussion.swift Discussion.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Social.swift MobileCommentPolicy.swift CommentListRPCPolicy.swift Network.swift"] = "CommentThreadLocation CommentRepository CommentGrpcRepository SentCommentReplyStore VideoCommentViewModel SubReplyThreadRows SubReplyDetailComponents"
 ports["BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift"] = "BpxComposerPolicy BpxPolicy BpxModels BpxSandboxRuntime CommentInputDialog BpxComposerPanelContent BpxInstallAuditSheet BpxVideoDetailSlots FormatUtils"
 ports["Discussion.swift LandscapeCommentsPolicy.swift CommentLayoutPolicy.swift"] = "VideoCommentScrollPositionEffects VideoDetailScreenStateHolder VideoCommentSheetHost CommentScrollMemory"
+ports["DashPolicy.swift AdaptiveVideoPolicy.swift Transport.swift"] = "NetworkUtils VideoPlaybackPolicies VideoPlaybackUseCase PlaybackQualityMode AdaptiveDashTrackPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -502,6 +503,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DashPolicy.swift AdaptiveVideoPolicy.swift Transport.swift": ["PlaybackQualityModeTest", "PlaybackDefaultQualityPolicyTest", "VideoPlaybackUseCaseAdaptiveSourceTest"],
     "Discussion.swift LandscapeCommentsPolicy.swift CommentLayoutPolicy.swift": ["VideoCommentLayoutSwitchUiTest", "CommentScrollMemoryTest"],
     "BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift": ["BpxComposerPolicyTest"],
     "CommentAnchor.swift LocatedDiscussion.swift Discussion.swift VideoCommentSearch.swift ReplyThreadPolicy.swift Social.swift MobileCommentPolicy.swift CommentListRPCPolicy.swift Network.swift": ["CommentThreadLocationTest", "CommentTargetRecoveryTest", "SubReplyThreadRowsTest"],

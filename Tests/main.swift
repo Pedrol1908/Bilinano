@@ -18510,5 +18510,36 @@ private func checkSavedBookmarkDetail701() throws {
 }
 try checkSavedBookmarkDetail701()
 
+private func checkChangingPlaybackPath701() {
+    typealias Link = PlaybackQualityMode.Connection
+    let wifi = Link(wifi:true,cellular:false)
+    let constrained = Link(wifi:true,cellular:false,constrained:true)
+    let costly = Link(wifi:true,cellular:false,expensive:true)
+    let mobile = Link(wifi:false,cellular:true,expensive:true)
+    check(wifi != constrained && wifi != costly && costly != mobile,
+          "new data constraints and costs invalidate old video measurements")
+    check(wifi.canReusePreheat && !costly.canReusePreheat && !constrained.canReusePreheat &&
+          !mobile.canReusePreheat && !Link.unknown.canReusePreheat,"do not install a Wi-Fi-only standby item on another path")
+    check(mobile.saving(.mobile) && !wifi.saving(.mobile) && constrained.saving(.off) &&
+          !costly.saving(.off) && wifi.saving(.always),"expensive Wi-Fi is not cellular or Low Data Mode")
+    let suite = "BiliPai.playback.connection." + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:suite) else { check(false,"playback settings fixture"); return }
+    defer { prefs.removePersistentDomain(forName:suite) }
+    prefs.set(80,forKey:"quality")
+    prefs.set(64,forKey:PlaybackQualityMode.mobileKey)
+    prefs.set(PlaybackQualityMode.Saver.off.rawValue,forKey:PlaybackQualityMode.saverKey)
+    prefs.set(false,forKey:PlaybackQualityMode.autoKey)
+    check(wifi.initial(prefs,portrait:false,video:true).request == 80 &&
+          mobile.initial(prefs,portrait:false,video:true).request == 64 &&
+          constrained.initial(prefs,portrait:false,video:true).request == 32,
+          "select the last path's startup tier when metadata or history completes")
+    prefs.set(true,forKey:PlaybackQualityMode.autoKey)
+    check(wifi.initial(prefs,portrait:false,video:true).key == 0 &&
+          constrained.initial(prefs,portrait:false,video:true).key == 32 &&
+          !constrained.initial(prefs,portrait:false,video:false).saving,
+          "temporary low data mode affects video only")
+}
+checkChangingPlaybackPath701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

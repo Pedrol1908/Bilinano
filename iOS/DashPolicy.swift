@@ -43,9 +43,20 @@ struct PlaybackQualityMode:Equatable,Sendable {
     static let segmentKey = "dash_segment_requests_enabled"
     static let saverKey = "dataSaverMode"
     static let mobileKey = "mobile_default_quality"
-    struct Connection:Sendable {
+    struct Connection:Equatable,Sendable {
         let wifi,cellular:Bool
+        var constrained = false
+        var expensive = false
         static let unknown = Self(wifi:false,cellular:false)
+        var canReusePreheat:Bool { wifi && !cellular && !constrained && !expensive }
+        func saving(_ preference:Saver) -> Bool {
+            constrained || preference.active(cellular:cellular)
+        }
+        func initial(_ defaults:UserDefaults,portrait:Bool,video:Bool) -> PlaybackQualityMode {
+            let mode = PlaybackQualityMode.read(defaults,portrait:portrait,cellular:cellular,video:video,wifi:wifi)
+            return PlaybackQualityMode(preferred:mode.preferred,automatic:mode.automatic,
+                                       saving:video && (mode.saving || constrained))
+        }
     }
     // NetworkUtils.getDefaultQualityId. An existing low quality preset
     // should not start using more mobile data after a settings upgrade.
