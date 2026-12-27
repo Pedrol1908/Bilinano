@@ -86,6 +86,8 @@ struct CardPoster:View {
 }
 
 struct FeedPosterPreload:ViewModifier {
+    @Environment(Library.self) private var library
+    @State private var feedID = UUID()
     let items:[Media]
     let columns:Int
     let width:Int
@@ -128,8 +130,17 @@ struct FeedPosterPreload:ViewModifier {
             if let last = CoverWindow.range(visible:visible,ids:keys),let current = CoverWindow.range(visible:next,ids:keys),
                last.lowerBound != current.lowerBound { backwards = current.lowerBound < last.lowerBound }
             visible = next
+            library.playbackRelease.activity()
         }
-        .onScrollPhaseChange { _,phase in moving = phase.isScrolling }
+        .onAppear { library.playbackRelease.activity() }
+        .onScrollPhaseChange { _,phase in
+            moving = phase.isScrolling
+            library.playbackRelease.scrolling(feedID,active:moving)
+        }
+        .onDisappear {
+            moving = false
+            library.playbackRelease.scrolling(feedID,active:false)
+        }
         .task(id:request,priority:.utility) {
             guard let request else { return }
             do { try await Task.sleep(for:.milliseconds(140)) } catch { return }

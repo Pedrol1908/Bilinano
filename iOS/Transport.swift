@@ -6077,7 +6077,20 @@ private final class StereoTap {
             start(nextItem,library:library,jump:0,part:nextItem.cid > 0 ? nextItem.cid : nil,continuing:true)
         }
     }
-    func stop() {
+    func stopAfterLeavingDetail() {
+        // Called only after the detail seat has been relinquished. Exclude
+        // every output which can survive disappearance of the detail page.
+        guard let library,seat.detail == nil,seat.floating == nil,portraitLoan == nil,!portraitPager,
+              !audioOnly,!live,!offline,!usingProjection,!inPictureInPicture,!requestingPicture,
+              !player.isExternalPlaybackActive,library.pictureOwner?.delegate.engine !== self,
+              library.mini?.engine !== self,library.listener !== self,!library.privacy.locked,
+              UIApplication.shared.applicationState == .active,
+              !UserDefaults.standard.bool(forKey:"privateMode"),player.currentItem != nil
+        else { stop(); return }
+        stop(retiringWith:library.playbackRelease)
+    }
+    func stop() { stop(retiringWith:nil) }
+    private func stop(retiringWith release:PlaybackRelease?) {
         if audioOnly,let library,library.listener === self {
             if library.audioBarSession?.id == iteration { library.clearAudioBar() }
             library.resetListenOrder()
@@ -6092,7 +6105,7 @@ private final class StereoTap {
             _ = seat.take(current.id,detail:nil)
             library?.mini = nil
         }
-        resetPlayback()
+        resetPlayback(retiringWith:release)
         #if DEBUG && targetEnvironment(simulator)
         if miniProof == "again",library?.mini == nil,library?.activeVideo == nil,
            player.currentItem == nil,sound.currentItem == nil,player.rate == 0,sound.rate == 0,
@@ -6104,7 +6117,8 @@ private final class StereoTap {
         proofAudio = nil
         #endif
     }
-    private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false) {
+    private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false,
+                               retiringWith release:PlaybackRelease? = nil) {
         discardWindowPause()
         // A new committed page uses the ordinary firstFrame gate. Its loan
         // survives start(), and is retired only by reclaim, discard or stop.
@@ -6182,7 +6196,17 @@ private final class StereoTap {
             old.currentItem?.cancelPendingSeeks()
             old.cancelPendingPrerolls()
             // Retain the paused image until install replaces it directly.
-            if !keepingPicture || old !== player { old.replaceCurrentItem(with:nil) }
+            if release == nil && (!keepingPicture || old !== player) { old.replaceCurrentItem(with:nil) }
+        }
+        if let release {
+            let retired = [player,sound]
+            if display?.player === player { display?.player = nil }
+            for old in retired { old.isMuted = true }
+            player = AVPlayer()
+            sound = AVPlayer()
+            player.defaultRate = rate
+            adjustVolume(0)
+            release.take(retired)
         }
         consumedCuts = []
         localCopy = nil

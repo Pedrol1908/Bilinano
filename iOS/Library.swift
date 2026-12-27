@@ -54,6 +54,7 @@ private struct Shelf: Codable {
 
 @MainActor @Observable final class Library {
     let privacy = PrivacySession()
+    let playbackRelease = PlaybackRelease()
     @ObservationIgnored var pictureOwner:Transport.PictureSession?
     var sleepFinished:SleepTimer.Finished?
     @ObservationIgnored var playbackMute = PlayerMuteSession()
@@ -297,6 +298,7 @@ private struct Shelf: Codable {
         pictureOwner?.delegate.engine.subtitles.forgetDocument()
     }
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
+        playbackRelease.flush()
         if scope != historyScope {
             clearAudioBar()
             if let active = activeVideo,active.inPictureInPicture || active.requestingPicture { active.stop() }

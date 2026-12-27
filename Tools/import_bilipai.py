@@ -388,6 +388,7 @@ ports["CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift Subt
 ports["PlayerSurfacePolicy.swift PlayerSurface.swift"] = "VideoPlayerOverlayVisualPolicy VideoPlayerOverlay TopControlBar OnlineCountPolling LandscapeUpInfo CenterPlaybackControl"
 ports["PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift"] = "PortraitDetailSheet PortraitDetailVideoListPolicy PortraitVideoPager PortraitCollectionPolicy VideoOwnerLiveBadge"
 ports["PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift"] = "PlaybackSeekController VideoPlayerSection PortraitVideoPager"
+ports["PlaybackReleasePolicy.swift PlaybackRelease.swift App.swift Library.swift Transport.swift CardPosters.swift PlaybackUI.swift"] = "PlaybackReleaseScheduler VideoPlayerState HomeFeedCoverPreload"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -395,6 +396,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackReleasePolicy.swift PlaybackRelease.swift App.swift Library.swift Transport.swift CardPosters.swift PlaybackUI.swift": ["PlaybackReleaseSchedulerPolicyTest"],
     "PlaybackSeekPolicy.swift PlayerSurface.swift Transport.swift ChapterControls.swift ShortVideo.swift PlaybackUI.swift": ["PlaybackSeekControllerTest"],
     "PortraitDetailPolicy.swift PortraitDetailSheet.swift PortraitSwitchPolicy.swift PortraitChrome.swift ShortVideo.swift": ["PortraitDetailVideoListPolicyTest", "PortraitCollectionPolicyTest", "PortraitCollectionContextPolicyTest"],
     "PlayerSurfacePolicy.swift PlayerSurface.swift": ["VideoPlayerOverlayChromeModePolicyTest", "TopControlBarLayoutPolicyTest", "OnlineCountPollingTest"],

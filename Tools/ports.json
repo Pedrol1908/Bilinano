@@ -2667,5 +2667,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekController.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt"
+  ],
+  "PlaybackReleasePolicy.swift PlaybackRelease.swift App.swift Library.swift Transport.swift CardPosters.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/home/HomeFeedCoverPreload.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackReleaseScheduler.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackReleaseSchedulerPolicyTest.kt"
   ]
 }

@@ -13507,5 +13507,18 @@ func checkOnlineSeekWindow() {
 }
 checkOnlineSeekWindow()
 
+
+
+func checkReleaseBudget923() {
+    typealias P = PlaybackReleasePolicy
+    check(P.delay(elapsed:150,sinceDraw:30,interacting:false) == 90,"wait for a quiet destination")
+    check(P.delay(elapsed:200,sinceDraw:120,interacting:false) == 0,"quiet window permits release")
+    check(P.delay(elapsed:590,sinceDraw:0,interacting:false) == 10,"idle cap")
+    check(P.delay(elapsed:700,sinceDraw:300,interacting:true) == 120,"scrolling keeps a busy budget")
+    check(P.delay(elapsed:700,sinceDraw:0,interacting:false) == 0,"release once scrolling stops")
+    check(P.delay(elapsed:1500,sinceDraw:0,interacting:true) == 0,"hard cap even during a fling")
+}
+checkReleaseBudget923()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

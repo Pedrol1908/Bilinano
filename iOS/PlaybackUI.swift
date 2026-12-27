@@ -3494,7 +3494,7 @@ struct DetailPlayer: View {
         guard handoff == .stop,!handOffToMini(),engine.seat.leave(token,to:nil) else { return }
         rememberDeparture()
         departure.cancel()
-        engine.stop()
+        engine.stopAfterLeavingDetail()
         if let pending { library.retainAudioBar(pending) }
     }
 

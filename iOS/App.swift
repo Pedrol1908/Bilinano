@@ -84,15 +84,23 @@ struct BiliPaiApp: App {
                 .transaction { if reduceMotion { $0.disablesAnimations = true } }
                 .tint(skin ? Color.sakura("bottomBarSelectedTint") : Color(pai:tint))
                 .preferredColorScheme(style == 1 ? .light : style == 2 ? .dark : nil)
-                .onChange(of:phase) { if phase == .background { library.privacy.lock() } }
+                .onChange(of:phase) {
+                    if phase != .active { library.playbackRelease.flush() }
+                    if phase == .background { library.privacy.lock() }
+                }
                 .onChange(of:privateMode) {
+                    library.playbackRelease.flush()
                     library.resetTemporaryQueue()
                     library.discardCaptionShelf()
                 }
                 .onChange(of:library.privacy.locked) {
-                    if library.privacy.locked { library.discardCaptionShelf() }
+                    if library.privacy.locked {
+                        library.playbackRelease.flush()
+                        library.discardCaptionShelf()
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    library.playbackRelease.flush()
                     library.discardCaptionShelf()
                 }
                 .task {
