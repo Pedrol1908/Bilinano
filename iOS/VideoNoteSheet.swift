@@ -398,9 +398,18 @@ struct VideoNoteSheet: View {
         for index in line.indices where editor.blocks.indices.contains(index) {
             switch editor.blocks[index] {
             case .text(let text):
-                output.append(NoteSelectionEditor.preview(text))
+                let first = line.id == index
+                if !first,text.segments.first?.formats.contains(.list) == true {
+                    // A cloud bullet can live on the last fragment even
+                    // though the visual marker belongs at the line start.
+                    let start = output.characters.lastIndex(where:{ $0.isNewline }).map {
+                        output.characters.index(after:$0)
+                    } ?? output.startIndex
+                    output.insert(AttributedString("• "),at:start)
+                }
+                output.append(NoteSelectionEditor.preview(text,lineStart:first))
             case .stamp(let stamp):
-                var marker = AttributedString("[" + stampTitle(stamp) + "]")
+                var marker = AttributedString(stampTitle(stamp))
                 marker.foregroundColor = Color.accentColor
                 if links { marker.link = URL(string:"#note-stamp-\(index)") }
                 output.append(marker)
@@ -864,10 +873,11 @@ private struct NoteSelectionEditor:View {
     @State private var warning:String?
     @State private var composing = false
     @State private var keyboard = NoteSelectionKeyboard()
+    @State private var typing = VideoNoteSelection.Typing()
 
-    static func preview(_ row:VideoNoteText) -> AttributedString {
+    static func preview(_ row:VideoNoteText,lineStart initial:Bool = true) -> AttributedString {
         var result = AttributedString()
-        var lineStart = true
+        var lineStart = initial
         for part in row.segments {
             let flags = part.formats
             var string = ""
@@ -893,6 +903,7 @@ private struct NoteSelectionEditor:View {
     }
     private func restore(redo:Bool) {
         guard active(),!composing,let prior = history.restore(&editor,draft:&draft,redo:redo) else { return }
+        typing = .init()
         warning = nil
         range = prior
     }
@@ -911,18 +922,92 @@ private struct NoteSelectionEditor:View {
     }
     private func replace(_ edit:VideoNoteSelection.Edit,_ shown:VideoNoteSelection) -> VideoNoteSelection.Replacement? {
         guard active(),editor.blocks == shown.source else { return nil }
-        guard let result = history.replace(edit,shown:shown,editor:&editor,draft:&draft) else {
+        guard let result = history.replace(edit,shown:shown,editor:&editor,draft:&draft,typing:typing) else {
             warning = edit.text.contains("\u{fffc}") ? "请粘贴文字，笔记正文不支持附件。" :
                 "这里的引用或时间点是独立片段，请在段落编辑中修改。"
             return nil
         }
+        typing = .init()
         range = result.cursor
         warning = result.protected ? "已替换选中的正文，保留了引用和时间点。" : nil
         return result
     }
+    private func format(_ style:VideoNoteStyles.Format,in shown:VideoNoteSelection) {
+        guard active(),!composing,shown.source == editor.blocks else { return }
+        warning = nil
+        if range.length == 0,style != .list || shown.listed(range) == nil {
+            typing.toggle(style,at:range,in:shown)
+        } else if history.toggle(style,range:range,shown:shown,editor:&editor) {
+            typing.paragraphChanged(range,from:shown,to:VideoNoteSelection(editor))
+        }
+    }
+    private func timestampName(_ stamp:VideoNoteStamp) -> String {
+        let prefix = stamp.cidCount > 1 && (0..<stamp.cidCount).contains(stamp.index)
+            ? "P\(stamp.index+1) · " : ""
+        let time = VideoNote.stamp(stamp.seconds)
+        return prefix + (stamp.label == time ? time : stamp.label + " · " + time)
+    }
+    private func change(_ marker:VideoNoteSelection.Marker,in shown:VideoNoteSelection,remove:Bool) {
+        guard active(),!composing,shown.source == editor.blocks,shown.marker(at:range) == marker else { return }
+        let position:VideoNoteStamp?
+        if remove { position = nil }
+        else {
+            guard let now = currentTime() else { warning = "暂时无法读取当前播放位置。"; return }
+            guard now.cid == marker.stamp.cid else {
+                warning = "此时间点属于其他分 P。请切到对应分 P 后再更新。"
+                return
+            }
+            guard now.seconds != marker.stamp.seconds else { warning = "时间点与当前进度相同。"; return }
+            position = now
+        }
+        guard let next = history.changeMarker(marker,current:position,shown:shown,editor:&editor,draft:&draft) else { return }
+        typing = .init()
+        range = next
+        warning = remove ? "已移除时间点，可撤销。" : nil
+    }
+    @ViewBuilder private func markerMenu(_ shown:VideoNoteSelection) -> some View {
+        let markers = shown.markers
+        if !markers.isEmpty {
+            Menu {
+                ForEach(Array(markers.enumerated()),id:\.element.id) { index,marker in
+                    Button("\(index+1) · " + timestampName(marker.stamp)) {
+                        guard active(),!composing,editor.blocks == shown.source else { return }
+                        warning = nil
+                        typing = .init()
+                        range = marker.range
+                    }
+                }
+            } label: { Image(systemName:"clock.arrow.circlepath").frame(minWidth:36,minHeight:40) }
+            .disabled(composing)
+            .accessibilityLabel("在正文中定位时间点")
+            .accessibilityIdentifier("note-marker-index")
+        }
+    }
+    @ViewBuilder private func timestampActions(_ shown:VideoNoteSelection) -> some View {
+        if let marker = shown.marker(at:range) {
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:14) {
+                    Text(timestampName(marker.stamp)).font(.footnote.monospacedDigit())
+                    Button("改为当前进度",systemImage:"clock.arrow.2.circlepath") {
+                        change(marker,in:shown,remove:false)
+                    }.accessibilityIdentifier("note-marker-update")
+                    Button("移除时间点",systemImage:"trash",role:.destructive) {
+                        change(marker,in:shown,remove:true)
+                    }.accessibilityIdentifier("note-marker-remove")
+                }.frame(minHeight:40)
+            }.padding(.horizontal).disabled(composing)
+        } else {
+            Button(range.length == 0 ? "在光标处插入当前时间点" : "在选区末尾插入当前时间点",
+                   systemImage:"clock.badge.plus") { insert(shown) }
+                .disabled(composing)
+                .padding(.horizontal)
+                .accessibilityIdentifier("note-range-timestamp")
+        }
+    }
     var body:some View {
         let shown = VideoNoteSelection(editor)
-        let enabled = shown.active(range)
+        let enabled = range.length == 0 ? typing.current(range,in:shown) : shown.active(range)
+        let listed = shown.listed(range)
         let count = shown.ranges(range).count
         return NavigationStack {
             VStack(alignment:.leading,spacing:10) {
@@ -930,6 +1015,7 @@ private struct NoteSelectionEditor:View {
                     Text(count == 0 ? "轻点输入，长按选择或粘贴" : "已选中 \(count) 个正文片段")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Spacer()
+                    markerMenu(shown)
                     Button("全选") {
                         guard active(),!composing else { return }
                         range = NSRange(location:0,length:shown.string.utf16.count)
@@ -938,24 +1024,21 @@ private struct NoteSelectionEditor:View {
                         .labelStyle(.iconOnly)
                 }.padding(.horizontal)
                 NoteSelectionSurface(shown:shown,selection:$range,composing:$composing,keyboard:keyboard,
-                                     active:active,commit:replace)
+                                     typing:range.length == 0 ? enabled : nil,active:active,commit:replace)
                     .accessibilityIdentifier("note-selectable-body")
+                    .onChange(of:range) { _,next in typing.retain(next) }
                 if let warning {
                     Text(warning).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
                 }
-                Button(range.length == 0 ? "在光标处插入当前时间点" : "在选区末尾插入当前时间点",
-                       systemImage:"clock.badge.plus") { insert(shown) }
-                    .disabled(composing)
-                    .padding(.horizontal)
-                    .accessibilityIdentifier("note-range-timestamp")
+                timestampActions(shown)
                 Divider()
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:4) {
                         ForEach(VideoNoteStyles.Format.allCases,id:\.self) { format in
-                            let selected = enabled?.contains(format) == true
+                            let selected = format == .list ? (listed ?? (enabled?.contains(.list) == true)) :
+                                enabled?.contains(format) == true
                             Button {
-                                guard active(),!composing else { return }
-                                history.toggle(format,range:range,shown:shown,editor:&editor)
+                                self.format(format,in:shown)
                             } label: {
                                 Image(systemName:format.icon).frame(width:44,height:44)
                                     .background(selected ? Color.accentColor.opacity(0.18) : Color.clear,
@@ -968,7 +1051,7 @@ private struct NoteSelectionEditor:View {
                         }
                     }
                 }.padding(.horizontal)
-                Text("粘贴采用当前位置的样式。跨段替换保留引用和时间点。")
+                Text(range.length == 0 ? "先选格式再输入，或长按选中文字后改格式。" : "跨段替换保留引用和时间点。")
                     .font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal).padding(.bottom,8)
             }
@@ -995,6 +1078,7 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     @Binding var selection:NSRange
     @Binding var composing:Bool
     let keyboard:NoteSelectionKeyboard
+    let typing:Set<VideoNoteStyles.Format>?
     let active:() -> Bool
     let commit:(VideoNoteSelection.Edit,VideoNoteSelection) -> VideoNoteSelection.Replacement?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1075,6 +1159,11 @@ private struct NoteSelectionSurface:UIViewRepresentable {
                view.selectedRange != selection {
                 view.selectedRange = selection
                 view.scrollRangeToVisible(selection)
+            }
+            if selection.length == 0,owner.selection == selection,let flags = owner.typing {
+                let run = VideoNoteText.Run(text:" ",formats:flags)
+                let sample = VideoNoteSelection(.init(title:"",blocks:[.text(run.row(" ",bullet:true))]))
+                view.typingAttributes = NoteSelectionSurface.rendered(sample).attributes(at:0,effectiveRange:nil)
             }
         }
     }

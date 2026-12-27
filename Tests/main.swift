@@ -24436,5 +24436,121 @@ private func checkSponsorOverlapUndoE5() {
 }
 checkSponsorOverlapUndoE5()
 
+// VideoNoteEditorToolbar.currentSpanStyle, VideoNoteTimestampRoundTripTest,
+// VideoNoteContentCodecTest, VideoNoteTagPolicyTest and VideoNoteEditorStatePolicyTest (701).
+private func checkNoteCaretE5() throws {
+    typealias Surface = VideoNoteSelection
+    typealias Edit = VideoNoteSelection.Edit
+    let initial = VideoNoteDocument(title:"输入样式",blocks:[
+        .text(.init(text:"甲\n",bold:true)),.text(.init(text:"乙丙",italic:true))
+    ])
+    var editor = initial
+    var draft = VideoNoteDraftState(editor,savedCount:2)
+    var history = Surface.History()
+    var typing = Surface.Typing()
+    let start = Surface(initial)
+    let caret = NSRange(location:2,length:0)
+    check(start.typing(at:caret) == [.italic] && start.active(caret) == nil &&
+          start.typing(at:NSRange(location:NSNotFound,length:0)) == nil,
+          "a caret after a paragraph break inherits the next row's style without selecting text")
+    typing.toggle(.italic,at:caret,in:start)
+    typing.toggle(.highlight,at:caret,in:start)
+    typing.toggle(.underline,at:caret,in:start)
+    check(typing.current(caret,in:start) == [.highlight,.underline] && editor == initial &&
+          !history.canUndo(editor),"changing typing preferences alone does not mutate the draft")
+    let input = Edit(range:caret,text:"输入👋")
+    guard let changed = history.replace(input,shown:start,editor:&editor,draft:&draft,typing:typing),
+          case .text(let row) = editor.blocks[1] else { throw Failure("无法应用光标输入样式") }
+    check(editor.blocks[0] == initial.blocks[0] && draft.origins == [0,1] &&
+          row.segments.map(\.text) == ["输入👋","乙丙"] &&
+          row.segments.first?.formats == [.highlight,.underline] && row.segments.last?.formats == [.italic],
+          "the first committed candidate takes the caret format without changing either neighbouring row")
+    check(changed.surface.typing(at:changed.cursor) == [.highlight,.underline] &&
+          typing.overrideFor(input,in:changed.surface) == nil,
+          "continued typing inherits the committed run and an old override cannot leak across documents")
+    let undo = history.restore(&editor,draft:&draft,redo:false)
+    check(undo == caret && editor == initial,"one undo removes the formatted candidate and restores the original caret")
+    typing.retain(NSRange(location:1,length:0))
+    check(typing.current(caret,in:start) == [.italic] && typing.overrideFor(input,in:start) == nil,
+          "moving the caret clears even a pending explicit style removal")
+    var blank = VideoNoteDocument(title:"输入",blocks:[.text(.init(text:""))])
+    var blankDraft = VideoNoteDraftState(blank)
+    var fresh = Surface.History()
+    let empty = Surface(blank),zero = NSRange(location:0,length:0)
+    typing.toggle(.strike,at:zero,in:empty)
+    _ = fresh.replace(.init(range:zero,text:"第一句"),shown:empty,editor:&blank,draft:&blankDraft,typing:typing)
+    check(blank.blocks == [.text(.init(text:"第一句",strike:true))],"a style can be chosen before entering the first character")
+    var paragraph = VideoNoteDocument(title:"项目符号",blocks:[
+        .text(.init(text:"甲",italic:true)),.text(.init(text:"乙",bold:true)),
+        .text(.init(text:"丙\n")),.text(.init(text:"丁\n"))
+    ])
+    var list = Surface.History()
+    let line = Surface(paragraph)
+    guard list.toggle(.list,range:NSRange(location:1,length:0),shown:line,editor:&paragraph) else {
+        throw Failure("无法切换当前行项目符号")
+    }
+    let styled = Surface(paragraph)
+    check(styled.listed(zero) == true && styled.listed(NSRange(location:4,length:1)) == false &&
+          paragraph.blocks[2] == .text(.init(text:"丙\n",list:true)) &&
+          paragraph.blocks[0] == line.source[0] && paragraph.blocks[1] == line.source[1],
+          "a bullet at a collapsed caret belongs to the terminating operation of just its logical line")
+    let listWire = VideoNoteCodec.encode(paragraph)
+    check(VideoNoteCodec.decode(title:paragraph.title,content:listWire.content) == paragraph,
+          "inline style boundaries cannot generate additional list newlines")
+
+    let raw = #"""
+    [{"insert":"甲"},
+     {"insert":{"tag":{"cid":101,"index":0,"cidCount":2,"title":"00:30","seconds":30,"status":3,"key":"keep","extra":{"x":7}},"extra":"inside"},"outer":"tag"},
+     {"insert":{"tag":{"cid":202,"index":1,"cidCount":2,"title":"00:30","seconds":30,"key":"second"}}},
+     {"insert":"末尾"}]
+    """#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"定位","content":raw]),id:"707",aid:7)
+    guard var note = base.saved else { throw Failure("时间点选区缺少原笔记") }
+    var state = VideoNoteDraftState(note,savedCount:4)
+    var changes = Surface.History()
+    let shown = Surface(note)
+    guard let first = shown.markers.first,let second = shown.markers.last else { throw Failure("时间点样本缺失") }
+    let touch = NSRange(location:first.range.location+1,length:0)
+    check(shown.marker(at:touch) == first && shown.marker(at:second.range) == second &&
+          shown.typing(at:touch) == nil && shown.marker(at:NSRange(location:0,length:shown.string.utf16.count)) == nil,
+          "a caret in a marker can select it while a larger text selection cannot remove it accidentally")
+    let foreign = changes.changeMarker(first,current:second.stamp,shown:shown,editor:&note,draft:&state)
+    check(foreign == nil && note == base.saved && !changes.canUndo(note),
+          "an identical display label does not permit a retime in a different part")
+    let now = VideoNoteStamp(seconds:6050,cid:101,index:3,cidCount:9,label:"current")
+    guard let moved = changes.changeMarker(first,current:now,shown:shown,editor:&note,draft:&state),
+          let current = Surface(note).marker(at:moved) else { throw Failure("时间点未更新") }
+    check(current.stamp.seconds == 6050 && current.stamp.index == 0 && current.stamp.cidCount == 2 &&
+          current.stamp.label == VideoNote.stamp(6050) && current.range.length > first.range.length &&
+          note.blocks[2] == .stamp(second.stamp),"retiming preserves the source CID, part order and adjacent equal-time marker")
+    let encoded = try base.encode(note,origins:state.origins)
+    guard let records = try JSONSerialization.jsonObject(with:Data(encoded.content.utf8)) as? [[String:Any]],
+          let insert = records[1]["insert"] as? [String:Any],let tag = insert["tag"] as? [String:Any],
+          let tags = try JSONSerialization.jsonObject(with:Data(encoded.tags.utf8)) as? [[String:Any]] else {
+        throw Failure("时间点未能保留原始记录")
+    }
+    check(records[1]["outer"] as? String == "tag" && insert["extra"] as? String == "inside" &&
+          (tag["extra"] as? [String:Any])?["x"] as? Int == 7 && tag["key"] as? String == "keep" &&
+          tag["status"] as? Int == 3 && tag["seconds"] as? Int == 6050 && tags.first?["seconds"] as? Int == 6050,
+          "only time and generated title change in the cloud tag, with the tag index updated in sync")
+    let stale = changes.changeMarker(first,current:nil,shown:shown,editor:&note,draft:&state)
+    check(stale == nil && state.origins == [0,1,2,3],"an old selection cannot remove a newly retimed marker")
+    let retimed = note
+    let deleted = changes.changeMarker(current,current:nil,shown:Surface(note),editor:&note,draft:&state)
+    check(deleted?.length == 0 && state.origins == [0,2,3] && Surface(note).markers.map(\.stamp) == [second.stamp],
+          "removing one timestamp leaves the correct equal-time part and source mapping")
+    let restored = changes.restore(&note,draft:&state,redo:false)
+    check(restored == moved && note == retimed && state.origins == [0,1,2,3],
+          "deletion undo restores the marker, selection and original source row")
+    _ = changes.restore(&note,draft:&state,redo:false)
+    check(note == base.saved,"the previous undo restores the original timestamp")
+    _ = changes.restore(&note,draft:&state,redo:true)
+    check(note == retimed,"redo applies the recorded position without reading a newer player time")
+    var custom = first.stamp
+    custom.label = "保留自定义标题"
+    check(custom.updated(from:now)?.label == custom.label,"a custom title survives retiming")
+}
+try checkNoteCaretE5()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

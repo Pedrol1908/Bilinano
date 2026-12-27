@@ -126,7 +126,8 @@ struct VideoNoteText: Equatable, Sendable {
     // A native change carries an exact UTF-16 range, even when several
     // identical words have different styles. Splice at that range instead
     // of looking for a matching string in the paragraph.
-    func replacing(_ range:NSRange,with replacement:String) -> VideoNoteText? {
+    func replacing(_ range:NSRange,with replacement:String,
+                   typing pending:Set<VideoNoteStyles.Format>? = nil) -> VideoNoteText? {
         guard range.location >= 0,range.length >= 0,range.location <= text.utf16.count,
               range.length <= text.utf16.count-range.location,Range(range,in:text) != nil else { return nil }
         let lower = range.location,upper = NSMaxRange(range)
@@ -147,8 +148,8 @@ struct VideoNoteText: Equatable, Sendable {
         }
         if !replacement.isEmpty {
             let nearby = prefix.last?.formats ?? suffix.first?.formats
-            let typing:Set<VideoNoteStyles.Format> = selected ?? nearby ?? segments.first?.formats ?? []
-            prefix.append(.init(text:replacement,formats:typing))
+            let inherited:Set<VideoNoteStyles.Format> = selected ?? nearby ?? segments.first?.formats ?? []
+            prefix.append(.init(text:replacement,formats:pending ?? inherited))
         }
         var result = self
         result.setSegments(prefix+suffix)
@@ -166,6 +167,15 @@ struct VideoNoteStamp: Equatable, Sendable {
     var index:Int
     var cidCount:Int
     var label:String
+    // Moving a marker to another part would silently change the identity
+    // of a cloud tag. A retime keeps its owner, custom title and part index.
+    func updated(from current:Self) -> Self? {
+        guard cid > 0,current.cid == cid,current.seconds >= 0,current.seconds != seconds else { return nil }
+        var result = self
+        result.seconds = current.seconds
+        if label.isEmpty || label == VideoNote.stamp(seconds) { result.label = VideoNote.stamp(current.seconds) }
+        return result
+    }
 }
 
 enum VideoNoteBlock: Equatable, Sendable {

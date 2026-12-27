@@ -571,6 +571,8 @@
 
 - 空降助手按上游显式回拖和「仅跳一次」区分重置。撤销后在返回片段终点前不自动跳过重叠片段，跳过次数按实际执行计。撤销与手动提示分开，回拖撤销旧按钮。保护重叠区和双提示为 iOS 交互适配。
 
+- 对照 VideoNoteSection 的 currentSpanStyle、VideoNoteTimestampList 和 VideoNoteContentCodec。空选区格式应用于后续输入，项目符号按整行修改，时间点索引支持更新与撤销。仅同 CID 用当前进度替换，原始时间点的未知字段和自定义标题保留。跨分 P 只定位或移除。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

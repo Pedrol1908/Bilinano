@@ -370,17 +370,33 @@ struct VideoNoteSelection {
         self.parts = parts
     }
     func ranges(_ selection:NSRange,paragraphs:Bool = false) -> [Int:NSRange] {
-        guard selection.location >= 0,selection.length > 0,selection.location < string.utf16.count,
+        guard selection.location >= 0,selection.length >= 0,selection.length > 0 || paragraphs,
+              selection.location <= string.utf16.count,
               selection.length <= string.utf16.count-selection.location else { return [:] }
+        let body = string as NSString
+        let covered = paragraphs ? body.paragraphRange(for:selection) : selection
+        guard covered.length > 0 else { return [:] }
         var result:[Int:NSRange] = [:]
-        for part in parts {
+        var nextText:Int?
+        for part in parts.reversed() {
             guard case .text(let row) = source[part.index] else { continue }
-            let hit = NSIntersectionRange(selection,part.range)
+            var hit = NSIntersectionRange(covered,part.range)
             guard hit.length > 0 else { continue }
+            if paragraphs {
+                // A split Quill line has exactly one terminating operation.
+                // Marking every inline fragment as a bullet would insert an
+                // extra newline at each style boundary during serialization.
+                let lastLine = body.paragraphRange(for:NSRange(location:NSMaxRange(hit)-1,length:1))
+                if let nextText,nextText < NSMaxRange(lastLine) {
+                    hit.length = max(0,lastLine.location-hit.location)
+                }
+                nextText = hit.location
+                if hit.length == 0 { continue }
+            }
             let local = NSRange(location:hit.location-part.range.location,length:hit.length)
             let value = row.text as NSString
             let safe = value.rangeOfComposedCharacterSequences(for:local)
-            result[part.index] = paragraphs ? value.paragraphRange(for:safe) : safe
+            result[part.index] = safe
         }
         return result
     }
@@ -400,6 +416,90 @@ struct VideoNoteSelection {
         return result
     }
     func active(_ selection:NSRange) -> Set<Format>? { common(ranges(selection)) }
+    func listed(_ selection:NSRange) -> Bool? {
+        common(ranges(selection,paragraphs:true))?.contains(.list)
+    }
+    private func textHost(at point:Int) -> Part? {
+        var trailing:Part?
+        for part in parts where point >= part.range.location && point <= NSMaxRange(part.range) {
+            guard case .text(let row) = source[part.index] else { continue }
+            if point == NSMaxRange(part.range),row.text.hasSuffix("\n") {
+                // A caret after the line break belongs to the next row
+                // when that row exists, not to the previous row's style.
+                trailing = part
+            } else { return part }
+        }
+        return trailing
+    }
+    // currentSpanStyle follows the caret. A pending typing preference is
+    // scoped to this exact caret and document, not the next selection.
+    func typing(at range:NSRange) -> Set<Format>? {
+        let point = range.location
+        guard range.length == 0,point >= 0,point <= string.utf16.count,Range(range,in:string) != nil else { return nil }
+        if let part = textHost(at:point),case .text(let row) = source[part.index] {
+            let index = max(0,point-part.range.location-1)
+            var start = 0
+            for run in row.segments {
+                start += run.text.utf16.count
+                if index < start { return run.formats }
+            }
+        }
+        if parts.contains(where:{ point > $0.range.location && point < NSMaxRange($0.range) }) { return nil }
+        if parts.isEmpty {
+            for case .text(let row) in source { return row.segments.first?.formats ?? [] }
+        }
+        return []
+    }
+    struct Typing {
+        private var source:[VideoNoteBlock]?
+        private var caret:NSRange?
+        private var formats = Set<Format>()
+        mutating func retain(_ range:NSRange) {
+            if range != caret { self = Self() }
+        }
+        mutating func paragraphChanged(_ range:NSRange,from old:VideoNoteSelection,to new:VideoNoteSelection) {
+            guard caret == range,source == old.source,let current = new.typing(at:range) else { self = Self(); return }
+            source = new.source
+            if current.contains(.list) { formats.insert(.list) } else { formats.remove(.list) }
+        }
+        func current(_ range:NSRange,in shown:VideoNoteSelection) -> Set<Format>? {
+            if range == caret,source == shown.source { return formats }
+            return shown.typing(at:range)
+        }
+        mutating func toggle(_ format:Format,at range:NSRange,in shown:VideoNoteSelection) {
+            guard let prior = current(range,in:shown) else { return }
+            caret = range
+            source = shown.source
+            formats = prior
+            if !formats.insert(format).inserted { formats.remove(format) }
+        }
+        func overrideFor(_ edit:Edit,in shown:VideoNoteSelection) -> Set<Format>? {
+            guard !edit.text.isEmpty,edit.range.length == 0,caret == edit.range,
+                  source == shown.source else { return nil }
+            return formats
+        }
+    }
+    struct Marker:Equatable,Identifiable {
+        let id:Int
+        let range:NSRange
+        let stamp:VideoNoteStamp
+    }
+    var markers:[Marker] {
+        parts.compactMap { part in
+            guard case .stamp(let stamp) = source[part.index] else { return nil }
+            return Marker(id:part.index,range:part.range,stamp:stamp)
+        }
+    }
+    func marker(at selection:NSRange) -> Marker? {
+        guard selection.location >= 0,selection.length >= 0,selection.location <= string.utf16.count,
+              selection.length <= string.utf16.count-selection.location else { return nil }
+        return markers.first { item in
+            if selection.length == 0 {
+                return selection.location > item.range.location && selection.location < NSMaxRange(item.range)
+            }
+            return selection.location >= item.range.location && NSMaxRange(selection) <= NSMaxRange(item.range)
+        }
+    }
     func toggled(_ format:Format,selection:NSRange) -> [VideoNoteBlock]? {
         let selected = ranges(selection,paragraphs:format == .list)
         guard let shared = common(selected) else { return nil }
@@ -578,8 +678,34 @@ struct VideoNoteSelection {
             editor.blocks = change.before
             return change.range
         }
+        mutating func changeMarker(_ marker:Marker,current:VideoNoteStamp?,shown:VideoNoteSelection,
+                                   editor:inout VideoNoteDocument,draft:inout VideoNoteDraftState) -> NSRange? {
+            guard shown.source == editor.blocks,draft.origins.count == editor.blocks.count,
+                  shown.marker(at:marker.range) == marker else { return nil }
+            var output = editor,state = draft
+            let cursor:NSRange
+            if let current {
+                guard let updated = marker.stamp.updated(from:current) else { return nil }
+                output.blocks[marker.id] = .stamp(updated)
+                guard let item = VideoNoteSelection(output).markers.first(where:{ $0.id == marker.id }) else { return nil }
+                cursor = item.range
+            } else {
+                output.blocks.remove(at:marker.id)
+                state.removeRow(marker.id)
+                let length = VideoNoteSelection(output).string.utf16.count
+                cursor = NSRange(location:min(length,marker.range.location),length:0)
+            }
+            if !canUndo(editor) { past.removeAll() }
+            future.removeAll()
+            past.append(.init(before:editor.blocks,after:output.blocks,range:marker.range,
+                insertion:.init(before:draft,after:state,cursor:cursor)))
+            if past.count > 40 { past.removeFirst() }
+            editor = output
+            draft = state
+            return cursor
+        }
         mutating func replace(_ edit:Edit,shown:VideoNoteSelection,editor:inout VideoNoteDocument,
-                              draft:inout VideoNoteDraftState) -> Replacement? {
+                              draft:inout VideoNoteDraftState,typing:Typing? = nil) -> Replacement? {
             guard editor.blocks == shown.source,draft.origins.count == editor.blocks.count,
                   edit.valid(in:shown.string),!edit.text.contains("\u{fffc}"),!edit.text.contains("\0") else { return nil }
             let text = edit.text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
@@ -616,13 +742,11 @@ struct VideoNoteSelection {
             } else {
                 guard !text.isEmpty else { return nil }
                 let point = edit.range.location
-                let host = shown.parts.first { item in
-                    guard case .text = shown.source[item.index] else { return false }
-                    return point >= item.range.location && point <= NSMaxRange(item.range)
-                }
+                let pending = typing?.overrideFor(edit,in:shown)
+                let host = shown.textHost(at:point)
                 if let host,case .text(let row) = shown.source[host.index] {
                     let offset = point-host.range.location
-                    guard let changed = row.replacing(NSRange(location:offset,length:0),with:text) else { return nil }
+                    guard let changed = row.replacing(NSRange(location:offset,length:0),with:text,typing:pending) else { return nil }
                     output.blocks[host.index] = .text(changed)
                     anchor = host.index
                     localOffset = offset+text.utf16.count
@@ -630,7 +754,7 @@ struct VideoNoteSelection {
                     if case .text = $0 { return true }
                     return false
                 }),case .text(let row) = shown.source[index] {
-                    guard let changed = row.replacing(NSRange(location:0,length:0),with:text) else { return nil }
+                    guard let changed = row.replacing(NSRange(location:0,length:0),with:text,typing:pending) else { return nil }
                     output.blocks[index] = .text(changed)
                     anchor = index
                     localOffset = text.utf16.count
@@ -639,7 +763,8 @@ struct VideoNoteSelection {
                         point > $0.range.location && point < NSMaxRange($0.range)
                     }) else { return nil }
                     let index = shown.parts.first(where:{ $0.range.location >= point })?.index ?? output.blocks.count
-                    output.blocks.insert(.text(.init(text:text)),at:index)
+                    let run = VideoNoteText.Run(text:text,formats:pending ?? [])
+                    output.blocks.insert(.text(run.row(text,bullet:true)),at:index)
                     state.insertLocal(at:index,count:1)
                     anchor = index
                     localOffset = text.utf16.count

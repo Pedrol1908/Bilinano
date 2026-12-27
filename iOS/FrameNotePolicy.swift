@@ -135,6 +135,18 @@ enum FrameNotePolicy {
                 let encodedRow = result[index]
                 result[index] = original[origin]
                 guard before != after else { continue }
+                if case .stamp(let old) = before,case .stamp(let updated) = after {
+                    guard old.updated(from:updated) == updated,
+                          var insert = original[origin]["insert"] as? [String:Any],
+                          var tag = insert["tag"] as? [String:Any] else {
+                        throw Failure("时间点来源或分 P 已变化，未覆盖原笔记")
+                    }
+                    tag["seconds"] = updated.seconds
+                    if old.label != updated.label { tag["title"] = updated.label }
+                    insert["tag"] = tag
+                    result[index]["insert"] = insert
+                    continue
+                }
                 guard original[origin]["insert"] is String,let text = encodedRow["insert"] as? String else {
                     throw Failure("原笔记结构已变化，请重新打开")
                 }
