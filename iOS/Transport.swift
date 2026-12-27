@@ -1694,7 +1694,7 @@ private final class StereoTap {
         !offline && !live && source != nil && stage != "start" && stage != "view" &&
             historyScope == library?.historyScope && owner == library?.account?.id
     }
-    @ObservationIgnored var playlist:[Media] = []
+    var playlist:[Media] = []
     @ObservationIgnored private var queueRevision:UUID?
     @ObservationIgnored private var previousQueueKey:String?
     @ObservationIgnored private var queuePartOrigin:String?
@@ -1719,6 +1719,24 @@ private final class StereoTap {
         return !portraitPager && !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
             !library.privacy.locked && historyScope == library.historyScope && owner == library.account?.id &&
             source.episode == 0 && source.interactive != true && story == nil && storyPrompt == nil && !storySwitching
+    }
+    // External playlists belong to the route, never to the editable VideoUpNext.
+    var externalDrawerSession:UUID? {
+        guard !playlist.isEmpty,!portraitPager,!audioOnly,!offline,!live,!usingProjection,
+              !dlna.active,!dlna.busy,!inPictureInPicture,!requestingPicture,!storySwitching,
+              story == nil,storyPrompt == nil,let source,source.kind == .video,
+              source.episode == 0,source.interactive != true,let library,!library.privacy.locked,
+              !library.showLogin,historyScope == library.historyScope,owner == library.account?.id,
+              library.activeVideo === self else { return nil }
+        return iteration
+    }
+    var externalDrawerTitle:String { watchLater ? "稍后再看" : "播放列表" }
+    func selectExternal(_ video:Media,at index:Int,session:UUID) -> Bool {
+        guard session == externalDrawerSession,let source,let library,ready,!busy,!controlsLocked,
+              !interruption.active,error == nil,
+              ExternalQueueSelection.accepts(video,at:index,in:playlist,current:source) else { return false }
+        start(video,library:library,jump:0,part:video.cid > 0 ? video.cid : nil,continuing:true)
+        return true
     }
     private struct WarmContinuation {
         let key:NextContinuation.Key
@@ -2226,7 +2244,7 @@ private final class StereoTap {
         previousQueueKey = nil
         queueRevision = nil
     }
-    @ObservationIgnored var watchLater = false
+    var watchLater = false
     @ObservationIgnored var interacting = false
     // The standalone vertical pager owns its queue. Never dispatch a page
     // completion to the detail player's playlist or related-video drawer.

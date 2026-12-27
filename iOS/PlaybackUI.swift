@@ -3671,7 +3671,8 @@ struct DetailPlayer: View {
             confirmation = nil
         }
         .onChange(of:expanded) { if !expanded { drawerOpen = false } }
-        .onChange(of:engine.canShowDrawer) { if !engine.canShowDrawer { drawerOpen = false } }
+        // PlayerDrawer reacts to all visible tabs, including chapters and external playlists.
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { drawerOpen = false } }
         .onChange(of:drawerUnavailable) {
             drawerOpen = false
         }
@@ -5000,7 +5001,9 @@ struct DetailPlayer: View {
                     }
                     Toggle("BiliPai 播放控件",isOn:$useSurface).disabled(engine.inPictureInPicture)
                 }
-                if engine.canShowDrawer,!engine.upcoming.items.isEmpty || !related.isEmpty {
+                if engine.externalDrawerSession != nil {
+                    Button { drawerOpen = true } label: { Label(engine.externalDrawerTitle,systemImage:"list.bullet") }
+                } else if engine.canShowDrawer,!engine.upcoming.items.isEmpty || (showRelated && !related.isEmpty) {
                     Button { drawerOpen = true } label: {
                         Label(showRelated ? "相关推荐与待播队列" : "待播队列",systemImage:"list.bullet")
                     }

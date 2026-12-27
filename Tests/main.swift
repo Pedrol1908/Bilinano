@@ -13924,5 +13924,21 @@ func checkRelatedVisibility940() {
 }
 checkRelatedVisibility940()
 
+
+
+func checkExternalSelection941() {
+    let current = Media(Wire(["bvid":"BV1234567890","cid":11,"title":"当前"]))!
+    let next = Media(Wire(["bvid":"BV1234567890","cid":12,"title":"下一分P"]))!
+    let other = Media(Wire(["bvid":"BV1234567891","cid":13,"title":"另一视频"]))!
+    let list = [current,next,other]
+    check(ExternalQueueSelection.accepts(next,at:1,in:list,current:current),"same video different CID")
+    check(!ExternalQueueSelection.accepts(current,at:0,in:list,current:current),"no restart")
+    check(!ExternalQueueSelection.accepts(next,at:1,in:[current,other],current:current),"stale index")
+    check(!ExternalQueueSelection.accepts(next,at:-1,in:list,current:current),"invalid index")
+    check(!ExternalQueueSelection.accepts(other,at:2,in:[current],current:current),"list shrank")
+    check(RelatedVisibility.tabs(false,available:false,queue:true,external:true,chapters:true) == [1,2],"external playlist plus chapters")
+}
+checkExternalSelection941()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

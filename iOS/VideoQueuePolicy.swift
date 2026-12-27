@@ -70,6 +70,12 @@ enum RelatedVisibility {
     }
 }
 
+enum ExternalQueueSelection {
+    static func accepts(_ item:Media,at index:Int,in list:[Media],current:Media) -> Bool {
+        list.indices.contains(index) && list[index] == item && VideoUpNext.valid(item,current:current)
+    }
+}
+
 struct VideoUpNext:Sendable {
     private(set) var lineup:[Media] = []
     private(set) var selected:String?

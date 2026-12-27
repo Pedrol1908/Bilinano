@@ -49,10 +49,13 @@ struct PlayerDrawer:View {
         guard showRelated,engine.canShowDrawer,let source = engine.source else { return [] }
         return engine.recommendations.filter { VideoUpNext.valid($0,current:source) }
     }
-    private var queue:[Media] { engine.canShowDrawer ? engine.upcoming.items : [] }
+    @Environment(\.scenePhase) private var phase
+    private var external:Bool { engine.externalDrawerSession != nil }
+    private var queue:[Media] { external ? engine.playlist : engine.upcoming.items }
+    private var queueTitle:String { (external ? engine.externalDrawerTitle : "待播") + " \(queue.count)" }
     private var tabs:[Int] {
         RelatedVisibility.tabs(showRelated,available:engine.canShowDrawer,queue:!queue.isEmpty,
-                               external:false,chapters:!engine.chapters.isEmpty)
+                               external:external,chapters:!engine.chapters.isEmpty)
     }
     private var current:Int { tabs.contains(selected) ? selected : (tabs.first ?? 2) }
     var body:some View {
@@ -63,7 +66,7 @@ struct PlayerDrawer:View {
                     HStack(spacing:14) {
                         ForEach(tabs,id:\.self) { tab in
                             Button { selected = tab } label: {
-                                Text(["相关推荐","待播 \(queue.count)","章节 \(engine.chapters.count)"][tab])
+                                Text(["相关推荐",queueTitle,"章节 \(engine.chapters.count)"][tab])
                                     .lineLimit(1).minimumScaleFactor(0.7)
                                     .font(.subheadline.weight(.semibold)).frame(height:44)
                                     .foregroundStyle(current == tab ? Color.white : .white.opacity(0.55))
@@ -80,7 +83,9 @@ struct PlayerDrawer:View {
                     }.padding(.horizontal,16)
                     Divider().overlay(.white.opacity(0.14))
                     if current == 2 { chapterList }
-                    else { videos(current == 1 ? queue : related) }
+                    else if current == 1,let session = engine.externalDrawerSession,let source = engine.source {
+                        externalList(engine.playlist,source:source,session:session)
+                    } else { videos(current == 1 ? queue : related) }
                 }
                 .foregroundStyle(.white).buttonStyle(.plain)
                 .frame(width:min(392,geo.size.width),height:geo.size.height)
@@ -96,6 +101,40 @@ struct PlayerDrawer:View {
             if available.isEmpty { open = false }
             else if !available.contains(selected) { selected = available[0] }
         }
+    }
+    private func externalList(_ rows:[Media],source:Media,session:UUID) -> some View {
+        let active = EpisodeGuide.playbackIndex(of:source,in:rows,external:true)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing:6) {
+                    ForEach(Array(rows.enumerated()),id:\.offset) { index,video in
+                        let playing = active == index
+                        let available = VideoUpNext.valid(video,current:source)
+                        Button {
+                            guard phase == .active,engine.source?.key == source.key else { return }
+                            if engine.selectExternal(video,at:index,session:session) { open = false }
+                        } label: {
+                            HStack(spacing:10) {
+                                Cover(video.cover).frame(width:92,height:54).clipShape(.rect(cornerRadius:7))
+                                VStack(alignment:.leading,spacing:6) {
+                                    Text(video.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                                    if playing {
+                                        Label("正在播放",systemImage:"waveform").font(.caption.bold()).foregroundStyle(.tint)
+                                    } else if !available {
+                                        Text(video.episodeRestriction ?? "无法切换到此项").font(.caption).foregroundStyle(.secondary)
+                                    } else {
+                                        Text(video.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }.frame(maxWidth:.infinity,alignment:.leading)
+                            }.padding(10).contentShape(Rectangle())
+                            .background(playing ? Color.accentColor.opacity(0.17) : .clear,in:.rect(cornerRadius:12))
+                        }.id(index).disabled(!available || playing || engine.busy || !engine.ready)
+                            .accessibilityAddTraits(playing ? .isSelected : [])
+                            .accessibilityIdentifier("drawer-external-\(index)")
+                    }
+                }.padding(10)
+            }.onAppear { if let active { proxy.scrollTo(active,anchor:.center) } }
+        }.id(session)
     }
     private var chapterList:some View {
         let active = ChapterBar.current(at:engine.clock,chapters:engine.chapters)?.id

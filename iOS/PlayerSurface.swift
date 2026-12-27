@@ -543,6 +543,7 @@ private struct FullPlayerHeader:View {
         case .favorite where actions.reactions?.favorite == true: return ("管理收藏","star.fill")
         case .pip: return (preferPicture ? "桌面画中画" : "应用内小窗","pip.enter")
         case .comment: return ("全屏评论","text.bubble")
+        case .related where engine.externalDrawerSession != nil: return (engine.externalDrawerTitle,"list.bullet.rectangle")
         case .related where !engine.canShowDrawer: return ("章节","list.bullet.rectangle")
         case .related where !relatedEnabled: return ("章节和待播队列","list.bullet.rectangle")
         case .bullets: return bullets ? ("关闭弹幕","text.bubble.fill") : ("开启弹幕","text.bubble")
@@ -637,8 +638,8 @@ private struct FullPlayerHeader:View {
             ForEach(layout.menu,id:\.self) { slot in control(slot) }
         case .chapters:
             if !engine.dlna.active,!layout.row.contains(.related),!layout.menu.contains(.related),
-               !engine.chapters.isEmpty || (engine.canShowDrawer && !engine.upcoming.items.isEmpty) {
-                Button { reveal(); actions.perform(.related) } label: { Label("章节和待播队列",systemImage:"list.bullet") }
+               hasPanel {
+                Button { reveal(); actions.perform(.related) } label: { Label(label(.related).0,systemImage:"list.bullet") }
             }
         case .volume:
             if !engine.dlna.active {
@@ -750,7 +751,7 @@ struct PlayerSurface: View {
     @AppStorage("nextVideoPrompt") private var prompt = 2
     @State private var hintVisible = true
     private var hasPanel:Bool {
-        expanded && !engine.dlna.active && (!engine.chapters.isEmpty ||
+        expanded && !engine.dlna.active && (engine.externalDrawerSession != nil || !engine.chapters.isEmpty ||
             (engine.canShowDrawer && (!engine.upcoming.items.isEmpty || (showRelated && !engine.recommendations.isEmpty))))
     }
     let close: () -> Void

@@ -2836,5 +2836,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/DetailRelatedVisibilityTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibilityPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt"
+  ],
+  "VideoQueuePolicy.swift Transport.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerUpNextAndDrawerOverlays.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibility.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibilityPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistUiStatePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/ExternalPlaylistSyncPolicyTest.kt"
   ]
 }
