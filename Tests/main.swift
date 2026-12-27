@@ -13962,5 +13962,24 @@ func checkFullscreenProgress942() {
 }
 checkFullscreenProgress942()
 
+
+
+func checkPluginStartup943() {
+    let plan = PlaybackPostLoad(now:0)
+    var cursor = SponsorPlaybackClock()
+    func sample(_ time:Double,_ now:Double) -> Bool {
+        cursor.observe(time,now:now,moving:true,polling:plan.remaining(.polling,now:now) == 0).dispatch
+    }
+    check(sample(0,0),"bind immediately for first mute")
+    check(!sample(0.8,0.8),"no periodic polling before startup deadline")
+    check(sample(1.2,1.2),"first periodic poll at 1200 ms")
+    cursor.relocate(5)
+    check(sample(5,0.1),"explicit seek is immediate")
+    cursor.setNextBoundary(5.2)
+    check(sample(5.2,0.3),"short segment boundary is immediate")
+    check(sample(4,0.4),"native backwards seek remains immediate")
+}
+checkPluginStartup943()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

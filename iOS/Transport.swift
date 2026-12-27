@@ -4841,8 +4841,9 @@ private final class StereoTap {
             if offline {
                 step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
             } else {
-                step = sponsorCursor.online(clock,now:ProcessInfo.processInfo.systemUptime,
-                    rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
+                let now = ProcessInfo.processInfo.systemUptime
+                step = sponsorCursor.online(clock,now:now,rows:sponsorSegments,config:sponsorConfig,
+                    advancing:advancing,polling:postLoad.remaining(.polling,now:now) == 0)
             }
             if let step {
                 applySponsorMute()

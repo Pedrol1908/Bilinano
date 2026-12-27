@@ -253,7 +253,8 @@ struct SponsorPlaybackClock {
         if let now { protectedUntil = now + 3 }
     }
     mutating func invalidateRows() { lastUpdate = nil }
-    mutating func observe(_ position:Double,now:Double,moving playing:Bool) -> (dispatch:Bool,rearm:Bool) {
+    mutating func observe(_ position:Double,now:Double,moving playing:Bool,
+                          polling:Bool = true) -> (dispatch:Bool,rearm:Bool) {
         guard position.isFinite,position >= 0,now.isFinite else { return (false,false) }
         let protected = protectedUntil.map { now < $0 } ?? false
         let expired = protectedUntil != nil && !protected
@@ -262,7 +263,9 @@ struct SponsorPlaybackClock {
         let rewind = !protected && position < before - 2
         if !protected || position > before { anchor = position }
         let backward = lastSample.map { position < $0 } ?? false
-        let periodic = playing && (lastUpdate.map { now >= $0 + 0.75 } ?? true)
+        // START_PLUGIN_CHECK applies only to ordinary periodic work. The
+        // initial binding, changed rows, seeks and exact boundaries are events.
+        let periodic = polling && playing && (lastUpdate.map { now >= $0 + 0.75 } ?? true)
             && (lastSample.map { position >= $0 + 0.4 } ?? true)
         // Leaving a mute or reaching a short segment must not wait for a poll.
         guard lastUpdate == nil || moving != playing || backward || rewind || expired ||
@@ -282,8 +285,8 @@ struct SponsorCursor {
         playback.relocate(position,afterAutomaticSkipAt:now)
     }
     mutating func online(_ time:Double,now:Double,rows:[SponsorSegment],config:SponsorBlockConfig,
-                         advancing:Bool) -> (skip:SponsorSegment?,marker:SponsorSegment?)? {
-        let sample = playback.observe(time,now:now,moving:advancing)
+                         advancing:Bool,polling:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?)? {
+        let sample = playback.observe(time,now:now,moving:advancing,polling:polling)
         guard sample.dispatch else { return nil }
         if sample.rearm {
             for row in rows where time <= row.end { consumed.remove(row.identity) }

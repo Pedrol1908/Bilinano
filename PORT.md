@@ -185,6 +185,8 @@
 
 - 同步 `VideoDetailPlatformPolicy` 和 `VideoDetailScreenStateHolder` 的切屏进度策略。只在播放或带播放意图的缓冲时记录正进度，三秒内复用原时钟、同一视频与宿主恢复一次。系统控件的时间跳变使旧记录失效。未编译或实测。
 
+- 对照 `PlaybackPostLoadPlan` 和 `PluginPollingPolicy`，仅推迟在线常规轮询，首条数据、更新、回退和片段边界不等待轮询窗口。离线仍沿用本地采样。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
