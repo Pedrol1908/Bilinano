@@ -3669,5 +3669,18 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentSearchLoaderTest.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferences.kt"
+  ],
+  "ChapterPolicy.swift ChapterControls.swift PlayerSurface.swift PlaybackUI.swift SubtitleUI.swift CaptionPlacementPolicy.swift Transport.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerProgressContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ]
 }

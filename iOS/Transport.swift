@@ -1919,6 +1919,12 @@ private final class StereoTap {
         startPlaying(restartAtEnd:false)
     }
     var bulletChrome = BulletChrome()
+    var chapterReservation:ChapterBar.Reservation?
+    func reservedChapterHeight(_ side:ChapterBar.Edge) -> CGFloat {
+        guard !portraitPager,!live,!audioOnly,!inPictureInPicture,!requestingPicture,
+              !dlna.active,!usingProjection,!chapters.isEmpty else { return 0 }
+        return chapterReservation?.inset(side,key:source?.key,full:inFullScreen) ?? 0
+    }
     private(set) var bulletHits = BulletHitMap()
     var selectedBullet:BulletSelection? {
         didSet {

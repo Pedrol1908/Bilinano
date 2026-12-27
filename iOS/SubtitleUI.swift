@@ -408,7 +408,7 @@ private struct CaptionColorEditor:View {
     var dragging:Bool { preview != nil }
     func measure(_ sample:Policy.Hit) {
         if sample.owner != hit?.owner || sample.box.isEmpty { cancel() }
-        hit = !sample.owner.locked && !sample.box.isEmpty ? sample : nil
+        hit = !sample.box.isEmpty ? sample : nil
     }
     func detach(_ mount:UUID) {
         guard hit?.owner.mount == mount else { return }
@@ -452,6 +452,7 @@ struct CaptionOverlay: View {
     let placement:CaptionPlacementTouch
     let fullScreen,portrait,portraitControls,portraitComments:Bool
     let chrome:BulletChrome
+    let reservedTop,reservedBottom:CGFloat
     @State private var mounted = UUID()
     @State private var textHeight:CGFloat = 0
     @AppStorage(CaptionPlacementPolicy.lockKey) private var locked = true
@@ -481,10 +482,11 @@ struct CaptionOverlay: View {
             let bottomBase = portrait
                 ? CaptionPlacementPolicy.portraitBottom(controls:portraitControls,locked:locked,comments:portraitComments)
                 : CaptionPlacementPolicy.bottom(full:fullScreen,controls:chrome.top > 0 || chrome.bottom > 0,
-                      locked:locked,safe:geo.safeAreaInsets.bottom,bar:CGFloat(chrome.bottom))
+                      locked:locked,safe:geo.safeAreaInsets.bottom,bar:CGFloat(chrome.bottom),persistent:reservedBottom)
             let offset = placement.offset(owner:owner,saved:portrait ? portraitOffset : ordinaryOffset)
             let edge = CaptionPlacementPolicy.edge(top:top,margin:bottom,
-                base:top ? geo.safeAreaInsets.top : bottomBase,offset:offset,height:viewport.height,lines:textHeight)
+                base:top ? geo.safeAreaInsets.top + (reservedTop > 0 ? reservedTop + 8 : 0) : bottomBase,
+                offset:offset,height:viewport.height,lines:textHeight)
             VStack(spacing:3) {
                 if session.mode.first { line(session.primary,first:true,width:viewport.width) }
                 if session.mode.second { line(session.secondary,first:false,width:viewport.width) }

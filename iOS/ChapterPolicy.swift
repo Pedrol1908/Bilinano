@@ -81,6 +81,33 @@ struct NativeChapterList {
 
 // Two short, same-side two-finger taps on a single part, with a centre dead zone.
 enum ChapterBar {
+    // ViewPointSegmentBarPolicy, VideoPlayerProgressContent.
+    static let persistentKey = "playerChapterPersistent"
+    enum Edge:Equatable,Sendable { case top,bottom }
+    struct Reservation:Equatable,Sendable {
+        let mount:UUID
+        let media:String
+        let edge:Edge
+        let full:Bool
+        let height:CGFloat
+        func inset(_ side:Edge,key:String?,full:Bool) -> CGFloat {
+            guard media == key,self.full == full,edge == side,height.isFinite else { return 0 }
+            return max(0,height)
+        }
+    }
+    static func persistent(_ preference:Int,enabled:Bool,chapters:Bool,full:Bool,landscape:Bool,
+                           controls:Bool,locked:Bool,composing:Bool,occupied:Bool) -> Edge? {
+        guard enabled,chapters,!composing,!full || landscape else { return nil }
+        switch preference {
+        case 2:return controls || occupied ? nil : .top
+        case 1:return controls && !locked ? nil : .bottom
+        default:return nil
+        }
+    }
+    static func target(x:CGFloat,width:CGFloat,duration:Double,chapters:[Chapter]) -> Chapter? {
+        guard width.isFinite,width > 0,x.isFinite,x >= 0,x <= width,duration.isFinite,duration > 0 else { return nil }
+        return Chapter.at(Double(x/width)*duration,in:chapters)
+    }
     static func buttonWidth(width:CGFloat,choice:Int,hasChapters:Bool,large:Bool) -> CGFloat {
         guard width.isFinite,width >= 232,hasChapters,choice == 1 || choice == 2 else { return 0 }
         return width < 450 || large ? 40 : min(156,width * 0.22)

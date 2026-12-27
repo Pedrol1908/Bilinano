@@ -914,6 +914,7 @@ struct PlayerSurface: View {
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
     @AppStorage("chapterPosition") private var position = 1
+    @AppStorage(ChapterBar.persistentKey) private var persistentChapters = false
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("hideCenterPlayback") private var hideCenter = true
     @AppStorage("bottomProgressBehavior") private var bottomProgress = PlayerSurfacePolicy.BottomProgress.hidden.rawValue
@@ -1238,19 +1239,32 @@ struct PlayerSurface: View {
         guard fine,!fineGuideVisible,FineScrubGuide.claim() else { return }
         fineGuideVisible = true
     }
-    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat) -> some View {
+    private var canShowChapters:Bool {
+        !remote && !engine.live && !engine.audioOnly && engine.ready && !engine.busy && !engine.requestingPicture &&
+            !engine.player.isExternalPlaybackActive && !engine.usingProjection && !engine.storySwitching &&
+            engine.source?.key == item.key && !engine.chapters.isEmpty && engine.duration.isFinite &&
+            engine.duration > 0 && position != 0 && !watchCovered && !drawerOpen &&
+            !controlType.isAccessibilitySize && phase == .active
+    }
+    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat,strip:Bool) -> some View {
         VStack(spacing:0) {
             VStack(spacing:-6) {
                 if expanded { Color.clear.frame(height:40).allowsHitTesting(false) }
                 else { header(width:width) }
-                if position == 2 { timeline(true,width:width) }
+                if position == 2 {
+                    timeline(true,width:width)
+                    if strip { ChapterStripe(engine:engine,segments:engine.chapters).padding(.top,6) }
+                }
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
                 engine.bulletChrome.top = height
             }
             Spacer(minLength:0)
             VStack(spacing:-6) {
-                if position != 2 { timeline(true,width:width) }
+                if position != 2 {
+                    if strip { ChapterStripe(engine:engine,segments:engine.chapters).padding(.bottom,6) }
+                    timeline(true,width:width)
+                }
                 bottom(placement,width:width).padding(.leading,placement == .bottom ? 3 : 13).padding(.trailing,3)
             }
             .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { height in
@@ -1275,6 +1289,11 @@ struct PlayerSurface: View {
             compact:!expanded || size.height < 320,videoPortrait:engine.verticalVideo)
         let sample = engine.watchSample(style:prompt,allowed:canShowWatch(size))
         let card = engine.nextWatch.visible(sample)
+        let available = canShowChapters && preview == nil && size.width >= 180 && size.height >= 100
+        let edge = ChapterBar.persistent(position,enabled:persistentChapters,chapters:available,
+            full:expanded,landscape:size.width > size.height,controls:showing,locked:false,
+            composing:watchCovered,occupied:card != nil || engine.feedback != nil || engine.weakOffer != nil ||
+                PlayerZoom.zoomed(engine.zoomScale))
         let placement = PlayerSurfacePolicy.playButton(ready:remote || engine.ready,
             loading:loading,
             preview:preview != nil,feedback:!remote && engine.feedback != nil,expanded:expanded,hideCenter:hideCenter,
@@ -1282,11 +1301,16 @@ struct PlayerSurface: View {
         return ZStack {
             if showing {
                 PlayerOverlayFades(metrics:metrics,full:expanded)
-                chrome(placement,width:size.width).onDisappear { engine.bulletChrome = BulletChrome() }
+                chrome(placement,width:size.width,strip:available && size.height >= 220 && size.width >= 232)
+                    .onDisappear { engine.bulletChrome = BulletChrome() }
                 if let preview { bubble(preview,size:size).offset(y:position == 2 ? 12 : -12) }
                 else if placement == .center {
                     transportRow(centered:true,diameter:CGFloat(metrics.diameter))
                         .offset(y:position == 2 ? 10 : -10)
+                }
+            } else if let edge,card == nil || prompt == 1 {
+                ChapterStripe(engine:engine,segments:engine.chapters,persistent:edge) {
+                    fullActions.openChapters()
                 }
             } else if PlayerSurfacePolicy.BottomProgress.visible(bottomProgress,expanded:expanded,controls:showing) {
                 VStack(spacing:0) {

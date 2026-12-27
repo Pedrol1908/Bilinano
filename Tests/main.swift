@@ -17909,5 +17909,41 @@ private func checkVideoBookmarkEditors701() throws {
 }
 try checkVideoBookmarkEditors701()
 
+private func checkChapterStripe701() {
+    func edge(_ position:Int,full:Bool = true,wide:Bool = true,controls:Bool = false,
+              locked:Bool = false,composer:Bool = false,banner:Bool = false) -> ChapterBar.Edge? {
+        ChapterBar.persistent(position,enabled:true,chapters:true,full:full,landscape:wide,
+            controls:controls,locked:locked,composing:composer,occupied:banner)
+    }
+    check(edge(1) == .bottom && edge(2) == .top && edge(0) == nil,"chapter position and visibility")
+    check(edge(1,wide:false) == nil && edge(2,wide:false) == nil && edge(2,full:false,wide:false) == .top,
+          "portrait fullscreen hides a persistent bar without changing an inline preference")
+    check(edge(1,controls:true) == nil && edge(1,controls:true,locked:true) == .bottom &&
+          edge(2,controls:true,locked:true) == nil && edge(2,banner:true) == nil,
+          "persistent bar follows lock and top banner priority")
+    check(edge(1,composer:true) == nil && edge(2,composer:true) == nil,"hide persistent bars during composition")
+    let rows = [Chapter(start:2,end:12,seek:2,text:"第一章",image:""),
+                Chapter(start:16,end:20,seek:14,text:"第二章",image:"")]
+    func chapter(_ x:CGFloat) -> Chapter? { ChapterBar.target(x:x,width:240,duration:24,chapters:rows) }
+    check(chapter(0) == nil && chapter(30) == rows[0] && chapter(120) == nil && chapter(150) == nil,
+          "empty space in a proportional chapter strip stays inert")
+    check(chapter(160)?.seek == 14 && chapter(240) == rows[1] && chapter(241) == nil && chapter(.nan) == nil,
+          "cropped chapters retain original seek time and the last chapter reaches the end")
+    let bar = ChapterBar.Reservation(mount:UUID(),media:"p1",edge:.bottom,full:true,height:36)
+    check(bar.inset(.bottom,key:"p1",full:true) == 36 && bar.inset(.top,key:"p1",full:true) == 0 &&
+          bar.inset(.bottom,key:"p2",full:true) == 0 && bar.inset(.bottom,key:"p1",full:false) == 0,
+          "subtitle reservation is local to the current chapter strip")
+    let session = UUID(), size = CGSize(width:320,height:180)
+    let owner = CaptionPlacementPolicy.Owner(mount:UUID(),session:session,size:size,portrait:false,full:true,
+        top:false,locked:true,mode:1,primary:"zh",secondary:nil)
+    let hit = CaptionPlacementPolicy.Hit(owner:owner,box:CGRect(x:70,y:105,width:170,height:20))
+    let p = CGPoint(x:86,y:116)
+    check(hit.covers(p) && !hit.contains(p) && !hit.covers(CGPoint(x:69,y:116)) &&
+          owner.matches(session:session,size:size,portrait:false,full:true,mode:1,primary:"zh",secondary:nil) &&
+          !owner.matches(session:UUID(),size:size,portrait:false,full:true,mode:1,primary:"zh",secondary:nil),
+          "a locked subtitle obscures the painted row only during its own presentation")
+}
+checkChapterStripe701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -28,6 +28,7 @@ extension LoopTrack {
 
 struct ChapterPlacementMenu:View {
     @AppStorage("chapterPosition") private var position = 1
+    @AppStorage(ChapterBar.persistentKey) private var persistentChapters = false
     var body:some View {
         Menu {
             Picker("章节进度条",selection:$position) {
@@ -35,6 +36,7 @@ struct ChapterPlacementMenu:View {
                 Text("底部").tag(1)
                 Text("隐藏章节标记").tag(0)
             }
+            Toggle("收起控件后常驻",isOn:$persistentChapters).disabled(position == 0)
         } label: {
             Label("章节进度条",systemImage:"rectangle.arrowtriangle.2.outward")
                 .labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
@@ -65,6 +67,125 @@ struct ChapterPlacementMenu:View {
                   chapter.seek < engine.surfaceDuration else { return }
             engine.surfaceSeek(chapter.seek,session:session)
         } else { engine.jumpChapter(chapter) }
+    }
+}
+
+// ViewPointSegmentBar. Draw the duration-proportional text strip with
+// independent fills so rewinding recomputes every chapter immediately.
+struct ChapterStripe:View {
+    let engine:Transport
+    let segments:[Chapter]
+    var persistent:ChapterBar.Edge? = nil
+    var open:(() -> Void)? = nil
+    @State private var mount = UUID()
+    @AppStorage("sakura") private var skin = false
+    @Environment(\.scenePhase) private var phase
+    private func strip(_ time:Double,total:Double) -> some View {
+        let accent:Color = skin ? .sakura("seekbarAccent") : .accentColor
+        let current = Chapter.at(time,in:segments)?.id
+        return Canvas { context,size in
+            let width = size.width,h = size.height
+            guard width > 0,h > 0,total.isFinite,total > 0 else { return }
+            let bounds = CGRect(origin:.zero,size:size)
+            context.fill(Path(bounds),with:.color(Color(white:0.46).opacity(0.45)))
+            var previous:CGFloat = 0
+            for row in segments {
+                guard row.start.isFinite,row.end.isFinite,row.end > row.start else { continue }
+                let left = max(previous,width*CGFloat(max(0,row.start/total)))
+                let right = min(width,width*CGFloat(row.end/total))
+                guard right > left else { continue }
+                previous = right + 2
+                let length = right-left
+                let active = row.id == current
+                let filled = length * CGFloat(row.fraction(time))
+                if active {
+                    context.fill(Path(CGRect(x:left,y:0,width:length,height:h)),with:.color(accent.opacity(0.22)))
+                }
+                if filled > 0 {
+                    context.fill(Path(CGRect(x:left,y:0,width:filled,height:h)),with:.color(accent.opacity(active ? 0.74 : 0.48)))
+                    if active,filled < length {
+                        let x = min(max(left,left+filled-0.75),max(left,right-1.5))
+                        context.fill(Path(CGRect(x:x,y:0,width:min(1.5,length),height:h)),with:.color(.white.opacity(0.92)))
+                    }
+                }
+                if right < width {
+                    context.fill(Path(CGRect(x:right+0.5,y:0,width:1,height:h)),with:.color(.white.opacity(0.60)))
+                }
+                let label = context.resolve(Text(verbatim:row.text).font(.system(size:10))
+                    .foregroundColor(.white.opacity(active || filled >= length ? 1 : 0.8)))
+                let measured = label.measure(in:CGSize(width:CGFloat.greatestFiniteMagnitude,height:h))
+                guard measured.width > 0,measured.height > 0 else { continue }
+                let scale = min(1,length/measured.width,h/measured.height)
+                var text = context
+                text.translateBy(x:left+length/2,y:h/2)
+                text.scaleBy(x:scale,y:scale)
+                text.draw(label,at:.zero,anchor:.center)
+            }
+        }
+        .frame(height:15)
+    }
+    private func release() {
+        if engine.chapterReservation?.mount == mount { engine.chapterReservation = nil }
+    }
+    private func reserve(_ value:ChapterBar.Reservation) {
+        guard engine.source?.key == value.media,engine.inFullScreen == value.full else { release(); return }
+        engine.chapterReservation = value
+    }
+    var body:some View {
+        let visit = ChapterSurfaceVisit(engine)
+        let time = engine.surfaceClock
+        let total = engine.surfaceDuration
+        let label = Chapter.at(time,in:segments)?.text ?? "章节间隙"
+        let full = engine.inFullScreen
+        let owner = mount
+        if let persistent,let key = visit.key {
+            Button {
+                guard phase == .active,visit.current(engine),engine.inFullScreen == full,
+                      engine.ready,!engine.controlsLocked,!engine.requestingPicture,!engine.inPictureInPicture,
+                      segments == engine.chapters else { return }
+                open?()
+            } label: {
+                strip(time,total:total)
+                    .frame(height:36,alignment:persistent == .top ? .top : .bottom)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开章节列表")
+            .accessibilityValue(Text(label))
+            .accessibilityIdentifier("pai-persistent-chapters")
+            .allowsHitTesting(open != nil && !engine.controlsLocked)
+            .accessibilityHidden(open == nil || engine.controlsLocked)
+            .onGeometryChange(for:ChapterBar.Reservation.self) { proxy in
+                ChapterBar.Reservation(mount:owner,media:key,edge:persistent,full:full,height:proxy.size.height)
+            } action: { value in reserve(value) }
+            .onDisappear { release() }
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:persistent == .top ? .top : .bottom)
+        } else {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                strip(time,total:total).contentShape(Rectangle())
+                    .onTapGesture { point in
+                        guard phase == .active,visit.current(engine),engine.inFullScreen == full,
+                              engine.ready,!engine.controlsLocked,!engine.requestingPicture,!engine.inPictureInPicture,
+                              segments == engine.chapters,total == engine.surfaceDuration,
+                              let target = ChapterBar.target(x:point.x,width:width,duration:total,chapters:segments)
+                        else { return }
+                        if target != Chapter.at(engine.surfaceClock,in:segments) {
+                            UIImpactFeedbackGenerator(style:.light).impactOccurred()
+                        }
+                        visit.jump(target,engine:engine)
+                    }
+            }
+            .frame(height:15)
+            .accessibilityElement()
+            .accessibilityLabel("分段章节")
+            .accessibilityValue(Text(label))
+            .accessibilityAdjustableAction { direction in
+                guard visit.current(engine),engine.ready,!engine.controlsLocked,segments == engine.chapters,
+                      let target = Chapter.adjacent(engine.surfaceClock,in:segments,forward:direction == .increment) else { return }
+                visit.jump(target,engine:engine)
+            }
+        }
     }
 }
 
@@ -372,6 +493,7 @@ struct PlayerChromeSettings:View {
 struct PlaybackGestures: View {
     @State private var editMoreMenu = false
     @AppStorage("chapterPosition") private var position = 1
+    @AppStorage(ChapterBar.persistentKey) private var persistentChapters = false
     @AppStorage("paiSurface") private var custom = true
     @AppStorage("playerGlass") private var glassFeedback = true
     @AppStorage("playerControlsTimeout") private var timeout = 0
@@ -529,6 +651,9 @@ struct PlaybackGestures: View {
             Section {
                 Picker("章节进度条",selection:$position) {
                     Text("隐藏").tag(0); Text("底部").tag(1); Text("顶部").tag(2)
+                }
+                if custom && position != 0 {
+                    Toggle("收起控件后常驻章节条",isOn:$persistentChapters)
                 }
                 Toggle("双指双击切章节",isOn:$twoFingerChapter)
                 Toggle("大屏分栏显示详情",isOn:$side)
@@ -954,7 +1079,8 @@ private struct PlaybackLayers:View {
                 CaptionPlaybackClock(engine:engine) { seconds in
                     CaptionOverlay(session:engine.subtitles,clock:seconds,landscape:landscape || engine.inFullScreen,
                         placement:placement,fullScreen:engine.inFullScreen,portrait:engine.portraitPager,
-                        portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome)
+                        portraitControls:captionControls,portraitComments:captionComments,chrome:engine.bulletChrome,
+                        reservedTop:engine.reservedChapterHeight(.top),reservedBottom:engine.reservedChapterHeight(.bottom))
                 }
             }
             if nativeFeedback { PlayerFeedbackLayer(engine:engine) }
@@ -1556,6 +1682,14 @@ struct NativePlayer: UIViewControllerRepresentable {
                 portrait:engine.portraitPager,full:engine.inFullScreen,mode:subtitles.mode.rawValue,
                 primary:subtitles.primary?.id,secondary:subtitles.secondary?.id) else { return nil }
             return owner
+        }
+        private func subtitleCovers(_ touch:UITouch) -> Bool {
+            guard let layer = layers,touch.window === layer.window,let hit = placement.hit,
+                  hit.covers(touch.location(in:layer)) else { return false }
+            let subtitles = engine.subtitles
+            return hit.owner.matches(session:subtitles.identity,size:layer.bounds.size,
+                portrait:engine.portraitPager,full:engine.inFullScreen,mode:subtitles.mode.rawValue,
+                primary:subtitles.primary?.id,secondary:subtitles.secondary?.id)
         }
         private func captionAt(_ touch:UITouch) -> CaptionPlacementPolicy.Owner? {
             guard let layer = layers,touch.window === layer.window,let owner = captionOwner,
@@ -2316,7 +2450,7 @@ struct NativePlayer: UIViewControllerRepresentable {
                 node = view.superview
             }
             if observingCanvas {
-                guard nativeCanvas,let layer = layers,captionAt(touch) == nil else { return false }
+                guard nativeCanvas,let layer = layers,!subtitleCovers(touch) else { return false }
                 if gestureRecognizer === canvasDouble { return true }
                 return canvasTap.capture(touch,in:layer,engine:engine,hot:canTapHot,rows:canSelectBullet,buttons:nativeButtons)
             }
@@ -2360,12 +2494,12 @@ struct NativePlayer: UIViewControllerRepresentable {
                 return inlineKey != nil
             }
             if gestureRecognizer === hotTap {
-                guard viewport != nil || !full,canTapHot,let layer = layers,layer.window != nil else { return false }
+                guard viewport != nil || !full,canTapHot,let layer = layers,layer.window != nil,!subtitleCovers(touch) else { return false }
                 return hotTap.capture(touch,in:layer,engine:engine)
             }
             if gestureRecognizer === tap {
                 tap.cancelCapture()
-                if canSelectBullet,let layer = layers,layer.window != nil {
+                if canSelectBullet,let layer = layers,layer.window != nil,!subtitleCovers(touch) {
                     tap.capture(touch,layer:layer,engine:engine,allowButton:canSeekButton)
                 }
             }

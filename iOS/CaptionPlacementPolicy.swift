@@ -42,7 +42,14 @@ enum CaptionPlacementPolicy {
         let primary,secondary:String?
         func accepts(session:UUID,size:CGSize,portrait:Bool,full:Bool,mode:Int,
                      primary:String?,secondary:String?) -> Bool {
-            !locked && self.session == session && self.portrait == portrait && self.full == full &&
+            !locked && matches(session:session,size:size,portrait:portrait,full:full,mode:mode,
+                               primary:primary,secondary:secondary)
+        }
+        // A position lock only disables dragging. A visible line can still
+        // hide a danmaku row or a button painted on the video behind it.
+        func matches(session:UUID,size:CGSize,portrait:Bool,full:Bool,mode:Int,
+                     primary:String?,secondary:String?) -> Bool {
+            self.session == session && self.portrait == portrait && self.full == full &&
                 mode != 0 && self.mode == mode && self.primary == primary && self.secondary == secondary &&
                 self.size.width.isFinite && self.size.height.isFinite &&
                 self.size.width > 1 && self.size.height > 1 &&
@@ -53,7 +60,10 @@ enum CaptionPlacementPolicy {
         let owner:Owner
         let box:CGRect
         func contains(_ point:CGPoint) -> Bool {
-            guard !owner.locked,!box.isEmpty,box.width.isFinite,box.height.isFinite else { return false }
+            !owner.locked && covers(point)
+        }
+        func covers(_ point:CGPoint) -> Bool {
+            guard !box.isEmpty,box.width.isFinite,box.height.isFinite else { return false }
             return CGRect(origin:.zero,size:owner.size).contains(point) && box.contains(point)
         }
     }

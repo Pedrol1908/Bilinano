@@ -2795,6 +2795,7 @@ struct DetailPlayer: View {
     @State private var playerHostBounds = CGRect.zero
     private var playerHostSize:CGSize { playerHostBounds.size }
     @AppStorage("chapterPosition") private var chapterPosition = 1
+    @AppStorage(ChapterBar.persistentKey) private var persistentChapters = false
     @AppStorage("activeRules") private var activeRules = ""
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
     @AppStorage("homeHiddenMids") private var hiddenMids = ""
@@ -4485,6 +4486,20 @@ struct DetailPlayer: View {
                             portraitPending?.shared == true || engine.awaitingPortraitOutput || showingBas)
                         .id(entry.key)
                 }
+            }
+            if custom,engine.controlsLocked,engine.ready,!engine.busy,engine.error == nil,!covered,
+               !engine.live,!engine.audioOnly,!engine.dlna.active,!engine.usingProjection,!engine.player.isExternalPlaybackActive,
+               !engine.inPictureInPicture,!engine.requestingPicture,!engine.storySwitching,engine.storyPrompt == nil,
+               engine.source?.key == entry.key,engine.duration.isFinite,engine.duration > 0,
+               !returningVideo,!leavingDetail,phase == .active,!drawerOpen,!detailModal,portraitPending == nil {
+                GeometryReader { proxy in
+                    if let edge = ChapterBar.persistent(chapterPosition,enabled:persistentChapters,
+                        chapters:!engine.chapters.isEmpty,full:expanded,landscape:proxy.size.width > proxy.size.height,
+                        controls:false,locked:true,composing:inlineDM != nil,occupied:engine.feedback != nil) {
+                        ChapterStripe(engine:engine,segments:engine.chapters,persistent:edge)
+                    }
+                }
+                .allowsHitTesting(false)
             }
             if !covered,!engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil {
                 commandOverlay
