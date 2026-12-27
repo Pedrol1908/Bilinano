@@ -25,16 +25,27 @@ struct ProgressHeat:Sendable {
             HeatPoint(position:min(duration,Double(index)*Double(step)),intensity:max(0,min(1,value/peak)))
         }
     }
+    // PbpProgressPolicy.buildPbpRidgeSamples maps the original bucket index
+    // against the latest player duration. The first duration can be a short
+    // metadata hint. Never use its clipped tail as the new sample timeline.
+    private func timeline(_ duration:Double) -> [HeatPoint] {
+        guard let last = points.last,last.position != min(duration,Double(points.count-1)*Double(step))
+        else { return points }
+        return points.enumerated().map { index,sample in
+            HeatPoint(position:min(duration,Double(index)*Double(step)),intensity:sample.intensity)
+        }
+    }
     func peaks(duration:Double,chapters:[Chapter]) -> [Double] {
-        guard duration > 0,points.count > 2 else { return [] }
+        guard duration.isFinite,duration > 0,points.count > 2 else { return [] }
+        let samples = timeline(duration)
         var result = [Double]()
         let starts = chapters.map(\.start).filter { $0 > 0 && $0 < duration }
         let gap = (duration * 15).rounded()/1000
-        for i in 1..<(points.count-1) {
-            let sample = points[i]
+        for i in 1..<(samples.count-1) {
+            let sample = samples[i]
             guard sample.intensity >= 0.72,
-                  sample.intensity >= points[i-1].intensity,
-                  sample.intensity >= points[i+1].intensity,
+                  sample.intensity >= samples[i-1].intensity,
+                  sample.intensity >= samples[i+1].intensity,
                   sample.position > 0,sample.position < duration else { continue }
             if let last = result.last,sample.position-last < duration * 0.05 { continue }
             guard !starts.contains(where:{ abs(sample.position - $0) < gap }) else { continue }
@@ -46,10 +57,11 @@ struct ProgressHeat:Sendable {
     func trace(width:Double,duration:Double) -> [HeatPoint] {
         guard width.isFinite,width > 0,duration.isFinite,duration > 0 else { return [] }
         let columns = max(1,min(4096,width.rounded(.up)))
-        if points.count <= Int(columns) { return points }
+        let samples = timeline(duration)
+        if samples.count <= Int(columns) { return samples }
         var last = -1
         var result = [HeatPoint]()
-        for sample in points {
+        for sample in samples {
             let index = Int(min(1,sample.position/duration)*columns)
             if last != index { result.append(sample); last = index }
             else if let prev = result.last,prev.intensity < sample.intensity { result[result.count-1] = sample }

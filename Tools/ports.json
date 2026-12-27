@@ -3994,5 +3994,16 @@
     "app/src/test/java/com/android/purebilibili/data/repository/VideoLoadPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt"
+  ],
+  "ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SeekPreviewBubble.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt"
   ]
 }

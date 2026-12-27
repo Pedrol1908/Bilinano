@@ -120,6 +120,31 @@ enum PortraitProgressPolicy {
         guard width.isFinite,x.isFinite,bubble.isFinite,bubble > 0,width > bubble else { return 0 }
         return min(width-bubble,max(0,x-bubble/2)).rounded()
     }
+    // PortraitVideoPager places whole-screen swipe previews above the home
+    // indicator. Its anchor spans the entire viewport instead of the bar.
+    static func swipeOrigin(target:Double,duration:Double,viewport:CGSize,bubble:Preview) -> CGPoint? {
+        let width = Double(viewport.width),height = Double(viewport.height)
+        guard width.isFinite,height.isFinite,target.isFinite,duration.isFinite,duration > 0,
+              bubble.width.isFinite,bubble.width > 0,bubble.width <= width,
+              bubble.height.isFinite,bubble.height > 0,bubble.height <= height else { return nil }
+        let center = width*fraction(target,duration:duration)
+        return CGPoint(x:left(x:center,width:width,bubble:bubble.width),
+                       y:max(0,height-(height < 320 ? 64 : 120)-bubble.height))
+    }
+    // VideoProgressScrubbingPolicy.resolveActiveChapterLabelAtPosition.
+    // Use the original chapter starts. Only the scrub bubble carries the
+    // preceding label across a gap. The playing chapter still ends on time.
+    static func previewChapter(_ chapters:[Chapter],at seconds:Double) -> String? {
+        guard seconds.isFinite else { return nil }
+        let time = max(0,seconds)
+        var last:String?
+        for chapter in chapters where chapter.seek <= time {
+            last = chapter.text
+            if chapter.end > chapter.seek,time <= chapter.end { break }
+        }
+        guard let title = last?.trimmed,!title.isEmpty else { return nil }
+        return title
+    }
     static func tilt(velocity:Double) -> Double {
         guard velocity.isFinite else { return 0 }
         return 3.5*(velocity/(abs(velocity)+900))

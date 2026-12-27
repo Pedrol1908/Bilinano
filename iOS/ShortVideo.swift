@@ -1045,6 +1045,13 @@ struct StoryFeed: View {
             !player.controlsLocked && !player.storySwitching && player.storyPrompt == nil &&
             !player.dlna.busy && player.surfaceSeekable && player.chapters == visit.chapters
     }
+    private func openChapterList(_ page:PortraitPageOwner,_ chapters:[Chapter]) {
+        guard acceptsPortrait,showChrome,page == supplementOwner,chapters == player.chapters else { return }
+        let list = NativeChapterList(chapters,duration:player.surfaceDuration)
+        let visit = PortraitChapterVisit(page:page,chapters:chapters,list:list)
+        guard !list.rows.isEmpty,ownsChapters(visit) else { return }
+        chapterVisit = visit
+    }
     @ViewBuilder private func chapterMenuEntry(_ identifier:String) -> some View {
         if let page = supplementOwner,!player.chapters.isEmpty {
             let list = NativeChapterList(player.chapters,duration:player.surfaceDuration)
@@ -1063,10 +1070,12 @@ struct StoryFeed: View {
         let page:PortraitPageOwner
         let key:String
         let enabled:Bool
+        let durationMS:Int
     }
     private var portraitHeatRequest:HeatRequest? {
-        guard let page = supplementOwner,!player.heatKey.isEmpty else { return nil }
-        return HeatRequest(page:page,key:player.heatKey,enabled:playerHeat)
+        guard let page = supplementOwner,!player.heatKey.isEmpty,
+              let milliseconds = Int(exactly:(player.duration*1000).rounded()),milliseconds > 0 else { return nil }
+        return HeatRequest(page:page,key:player.heatKey,enabled:playerHeat,durationMS:playerHeat ? milliseconds : 0)
     }
     private var portraitHeatPart:PortraitProgressPolicy.HeatPart? {
         guard let request = portraitHeatRequest else { return nil }
@@ -1106,14 +1115,29 @@ struct StoryFeed: View {
             request == portraitHeatRequest
         })
     }
+    // Screen drags belong to the gesture recognizer on NativePlayer. The
+    // progress overlay only mirrors its target; it must never seek on release.
+    private var portraitSwipeTarget:Double? {
+        guard manipulating,!scrubbing,acceptsPortrait,!player.portraitClean,
+              player.ready,player.surfaceSeekable,!player.controlsLocked,!player.storySwitching,
+              player.storyPrompt == nil,player.duration.isFinite,player.duration > 0,
+              player.duration < Double(Int.max),let value = player.dragPreview,value.isFinite,
+              supplementOwner != nil else { return nil }
+        return value
+    }
+    private var replacingSwipeClock:Bool {
+        guard case .message(_,"clock")? = player.feedback else { return false }
+        return portraitSwipeTarget != nil
+    }
     @ViewBuilder private var portraitProgress:some View {
         if let row = currentSlot,active,comments == nil,authorPreview == nil,!player.portraitClean,!player.inFullScreen {
             let page = supplementOwner
+            let swipe = portraitSwipeTarget
             PortraitProgressBar(engine:player,row:row,
-                enabled:acceptsPortrait && !manipulating,page:page,currentPage:{
-                    guard acceptsPortrait,!manipulating else { return nil }
+                enabled:acceptsPortrait && (!manipulating || swipe != nil),page:page,currentPage:{
+                    guard acceptsPortrait,!manipulating || portraitSwipeTarget != nil else { return nil }
                     return supplementOwner
-                },heat:visiblePortraitHeat,
+                },heat:visiblePortraitHeat,swipeTarget:swipe,
                 interaction:$progressScrub)
                 .id(row.key)
         }
@@ -1199,7 +1223,7 @@ struct StoryFeed: View {
             }) { follow,dislike in
             PortraitChrome(engine:player,item:row,visible:$chromeVisible,modalID:$chromeModalID,
                 portraitComposer:$portraitComposer,
-                enabled:eligible,supplement:{ supplementOwner },presentedPage:{ presentedPage },
+                enabled:eligible,supplement:{ supplementOwner },presentedPage:{ presentedPage },openChapters:openChapterList,
                 episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
                     guard acceptsPortrait,pager.committed == row.key else { return }
                     if !ownsSlot(row) { activate(explicit:true) }
@@ -1308,8 +1332,10 @@ struct StoryFeed: View {
                             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).padding(.top,68)
                     }
                 }
-                PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
-                    .allowsHitTesting(false)
+                if !replacingSwipeClock {
+                    PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .allowsHitTesting(false)
+                }
                 if !player.inFullScreen,!chromeModal,!engagementModal,!scrubbing,ownsSlot(row) {
                     SpeedGuideLayer(engine:player)
                 }

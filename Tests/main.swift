@@ -19812,5 +19812,41 @@ private func checkPartRoute701() {
 }
 checkPartRoute701()
 
+private func checkPortraitHeatAndSwipe701() {
+    typealias Policy = PortraitProgressPolicy
+    guard let heat = ProgressHeat(step:10,values:[1,2,3,10,1],duration:15) else {
+        check(false,"701 无法创建竖屏热度样本"); return
+    }
+    check(heat.trace(width:390,duration:15).map(\.position) == [0,10,15,15,15] &&
+          heat.trace(width:390,duration:45).map(\.position) == [0,10,20,30,40] &&
+          heat.trace(width:390,duration:8).map(\.position) == [0,8,8,8,8],
+          "701 时长变化时重新按原始采样步长定位，恢复被初始时长截断的后半段")
+    check(heat.peaks(duration:45,chapters:[]) == [30] && heat.peaks(duration:15,chapters:[]).isEmpty &&
+          heat.trace(width:2,duration:45).contains { $0.position == 30 && $0.intensity == 1 } &&
+          heat.trace(width:390,duration:.nan).isEmpty,
+          "701 高能定位和缩窄进度条都使用当前真实时长")
+    let screen = CGSize(width:390,height:844)
+    let compact = Policy.Preview(width:144,height:81,offset:-124)
+    check(Policy.swipeOrigin(target:0,duration:100,viewport:screen,bubble:compact) == CGPoint(x:0,y:643) &&
+          Policy.swipeOrigin(target:50,duration:100,viewport:screen,bubble:compact) == CGPoint(x:123,y:643) &&
+          Policy.swipeOrigin(target:100,duration:100,viewport:screen,bubble:compact) == CGPoint(x:246,y:643),
+          "701 横划缩略图按完整视口跟随目标，两端不越界，预留底部 120 点")
+    check(Policy.swipeOrigin(target:50,duration:100,viewport:CGSize(width:390,height:300),bubble:compact) ==
+              CGPoint(x:123,y:155) &&
+          Policy.swipeOrigin(target:.nan,duration:100,viewport:screen,bubble:compact) == nil &&
+          Policy.swipeOrigin(target:1,duration:0,viewport:screen,bubble:compact) == nil &&
+          Policy.swipeOrigin(target:1,duration:1,viewport:.zero,bubble:compact) == nil,
+          "701 矮窗口预留 64 点，不使用异常时间和零尺寸")
+    let chapters = [Chapter(start:5,end:10,seek:5,text:"开头",image:""),
+                    Chapter(start:10,end:18,seek:9,text:"正文",image:""),
+                    Chapter(start:23,end:35,seek:23,text:"结尾",image:"")]
+    check(Policy.previewChapter(chapters,at:4) == nil && Policy.previewChapter(chapters,at:10) == "开头" &&
+          Policy.previewChapter(chapters,at:10.01) == "正文" && Policy.previewChapter(chapters,at:21) == "正文" &&
+          Policy.previewChapter(chapters,at:23) == "结尾" && Policy.previewChapter(chapters,at:.nan) == nil &&
+          ChapterBar.current(at:21,chapters:chapters) == nil,
+          "701 预览采用上游包含结束点和跨空档延用上章的规则，当前播放标签不延用")
+}
+checkPortraitHeatAndSwipe701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

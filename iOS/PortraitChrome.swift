@@ -66,6 +66,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     let enabled:Bool
     let supplement:() -> PortraitPageOwner?
     let presentedPage:() -> PortraitPageOwner?
+    let openChapters:(PortraitPageOwner,[Chapter]) -> Void
     let episodeLabel:String?
     let playbackValue:String
     let toggle:() -> Void
@@ -83,6 +84,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("reduceMotion") private var steady = false
     @AppStorage("danmaku") private var bullets = true
+    @AppStorage("chapterPosition") private var chapterPosition = 1
     @AppStorage("rateOptions") private var rates = ""
     @State private var openPanel:Panel?
     @State private var presentation:Panel?
@@ -529,9 +531,24 @@ struct PortraitChrome<ProgressEntries:View>:View {
     }
     private var tools:some View {
         let page = captionPage
+        let chapters = engine.chapters
         let subtitleOn = page != nil && engine.subtitles.mode != .off && !engine.subtitles.tracks.isEmpty
         return ScrollView(.horizontal) {
             HStack(spacing:1) {
+                if chapterPosition != 0,let page,let chapter = ChapterBar.current(at:engine.surfaceClock,chapters:chapters) {
+                    Button {
+                        guard interactive,page == captionPage else { return }
+                        openChapters(page,chapters)
+                    } label: {
+                        Label { Text(verbatim:chapter.text).lineLimit(1).truncationMode(.tail) }
+                              icon: { Image(systemName:"list.bullet.rectangle") }
+                            .frame(maxWidth:136,minHeight:48).padding(.horizontal,6)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("当前章节，\(chapter.text)")
+                    .accessibilityHint("打开视频章节列表")
+                    .accessibilityIdentifier("portrait-current-chapter")
+                }
                 icon(engine.userMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                      name:engine.userMuted ? "取消静音" : "静音",active:engine.userMuted) {
                     if interactive { engine.setUserMute(!engine.userMuted) }

@@ -523,6 +523,7 @@ ports["BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift"] = 
 ports["PlayerDLNAController.swift PlayerDLNAProtocolPolicy.swift PlayerCastContinuationPolicy.swift Transport.swift"] = "SsdpCastClient DlnaCastPlugin VideoPlayerOverlay"
 ports["Recovery.swift Transport.swift DashPolicy.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel CdnRegionPolicy"
 ports["VideoPartSwitchPolicy.swift AdaptiveVideoPolicy.swift Transport.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoRepository PlaybackQualityMode NetworkUtils"
+ports["ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift"] = "PortraitVideoPager PortraitPageSupplement SeekPreviewBubble PbpProgressPolicy VideoProgressScrubbingPolicy VideoProgressBar"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -530,6 +531,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift": ["PortraitVideoPagerPolicyTest", "PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],
     "VideoPartSwitchPolicy.swift AdaptiveVideoPolicy.swift Transport.swift DashPolicy.swift": ["VideoLoadPolicyTest", "PlaybackQualityModeTest", "VideoLoadRequestPolicyTest"],
     "Recovery.swift Transport.swift DashPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackCdnFallbackPolicyTest"],
     "PlayerDLNAController.swift PlayerDLNAProtocolPolicy.swift PlayerCastContinuationPolicy.swift Transport.swift": ["DlnaCastRoutePolicyTest", "VideoPlayerOverlayCastPolicyTest", "VideoCastPolicyTest"],

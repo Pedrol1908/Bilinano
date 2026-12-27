@@ -104,6 +104,11 @@ private struct PortraitTrackInput:UIViewRepresentable {
 }
 
 private struct PortraitTrackPreview:View {
+    struct Swipe {
+        let viewport:CGSize
+        let position:CGPoint?
+        let delta:String
+    }
     let frame:PlayerShots.Frame?
     let aspect:Double?
     let size:PortraitProgressPolicy.Preview?
@@ -112,6 +117,7 @@ private struct PortraitTrackPreview:View {
     let layout:PortraitProgressPolicy.Layout
     let trackWidth,center,top:Double
     let tilt:Double
+    var swipe:Swipe? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loaded:URL?
     @State private var sheet:UIImage?
@@ -123,10 +129,14 @@ private struct PortraitTrackPreview:View {
     var body:some View {
         let image = picture
         let compact = image != nil && size != nil
-        let width = min(trackWidth,compact ? (size?.width ?? 0) : layout.font*9.5)
-        let x = PortraitProgressPolicy.left(x:center,width:trackWidth,bubble:width)
+        let width = min(trackWidth,compact ? (size?.width ?? 0) : layout.font*(swipe == nil ? 9.5 : 13))
+        let x = swipe.map { value in
+            compact ? Double(value.position?.x ?? 0) : max(0,(Double(value.viewport.width)-width)/2)
+        } ?? PortraitProgressPolicy.left(x:center,width:trackWidth,bubble:width)
         let extra = !compact && chapter != nil ? layout.font : 0
-        let y = compact ? (size?.offset ?? layout.bubbleY) : layout.bubbleY-extra
+        let y = swipe.map { value in
+            compact ? Double(value.position?.y ?? 0) : max(0,(Double(value.viewport.height)-layout.font*4)/2)
+        } ?? max(0,top+(compact ? (size?.offset ?? layout.bubbleY) : layout.bubbleY-extra))
         ZStack(alignment:.bottom) {
             if let image,let size {
                 Image(decorative:image,scale:1).resizable().scaledToFill()
@@ -140,6 +150,11 @@ private struct PortraitTrackPreview:View {
                 Text(verbatim:text)
                     .font(.system(size:compact ? layout.font*0.72 : layout.font,weight:.semibold,design:.rounded))
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                if !compact,let swipe {
+                    Text(verbatim:swipe.delta)
+                        .font(.system(size:layout.font*0.8,weight:.medium,design:.rounded))
+                        .monospacedDigit().lineLimit(1)
+                }
             }
             .padding(.horizontal,compact ? 4 : layout.paddingX).padding(.vertical,layout.paddingY)
             .frame(width:width).foregroundStyle(.white)
@@ -148,7 +163,7 @@ private struct PortraitTrackPreview:View {
         .clipShape(.rect(cornerRadius:layout.bubbleCorner))
         .rotationEffect(.degrees(reduceMotion ? 0 : tilt),anchor:.bottom)
         .animation(reduceMotion ? nil : .spring(duration:0.22,bounce:0.15),value:tilt)
-        .offset(x:x,y:max(0,top+y))
+        .offset(x:x,y:y)
         .allowsHitTesting(false).accessibilityHidden(true)
         .task(id:frame?.url) {
             guard let url = frame?.url,size != nil,loaded != url else { return }
@@ -168,7 +183,8 @@ private struct PortraitHeatRidge:View,Equatable {
     let thickness:Double
 
     nonisolated static func == (lhs:Self,rhs:Self) -> Bool {
-        lhs.duration == rhs.duration && lhs.thickness == rhs.thickness && lhs.heat.points == rhs.heat.points
+        lhs.duration == rhs.duration && lhs.thickness == rhs.thickness &&
+            lhs.heat.step == rhs.heat.step && lhs.heat.points == rhs.heat.points
     }
     var body:some View {
         Canvas { context,size in
@@ -223,6 +239,7 @@ struct PortraitProgressBar:View {
     let page:PortraitPageOwner?
     let currentPage:@MainActor () -> PortraitPageOwner?
     let heat:ProgressHeat?
+    let swipeTarget:Double?
     @Binding var interaction:PortraitProgressPolicy.Scrub
     private var scrubbing:Bool { interaction.active != nil }
     @Environment(Library.self) private var library
@@ -238,6 +255,12 @@ struct PortraitProgressBar:View {
     @State private var owner:PortraitTrackOwner?
     @State private var rendered:PortraitTrackOwner?
     @State private var claim:UUID?
+    private struct Swipe {
+        let id = UUID()
+        let owner:PortraitTrackOwner
+        let start:Double
+    }
+    @State private var swipe:Swipe?
     @State private var shots:PlayerShots?
     @State private var loadedKey:PortraitShotOwner?
     @State private var tilt:Double = 0
@@ -271,6 +294,7 @@ struct PortraitProgressBar:View {
     }
     private var time:Double {
         if let drag { return drag.target }
+        if let swipeTarget { return Policy.clamped(swipeTarget,duration:engine.duration) }
         if let pending,pendingRevision == engine.seekRevision,Policy.holding(pending,clock:engine.clock) { return pending }
         return Policy.clamped(engine.clock,duration:engine.duration)
     }
@@ -328,15 +352,21 @@ struct PortraitProgressBar:View {
         case .cancel: if owner == snapshot { clearDrag() }
         }
     }
+    // Both gestures use the same manifest for a resolved page. Each new
+    // finger gets its own ticket, including a quick swipe away and back.
+    private func ownsShots(_ snapshot:PortraitTrackOwner,_ ticket:UUID) -> Bool {
+        guard !Task.isCancelled,showShots,!engine.offline,current(snapshot) else { return false }
+        if let swipe,swipe.id == ticket {
+            return swipe.owner == snapshot && engine.dragPreview != nil && !scrubbing
+        }
+        return ticket == claim && ticket == interaction.active && owner == snapshot
+    }
     private func loadShots(for snapshot:PortraitTrackOwner?,claim ticket:UUID?) async {
-        guard let snapshot,let ticket,ticket == claim,ticket == interaction.active,
-              loadedKey != snapshot.media,showShots,!engine.offline,
-              !Task.isCancelled,owner == snapshot,current(snapshot),
+        guard let snapshot,let ticket,loadedKey != snapshot.media,ownsShots(snapshot,ticket),
               let source = engine.source,source.bv.hasPrefix("BV"),source.cid > 0 else { return }
         let fields = ["bvid":source.bv,"cid":String(source.cid),"index":"1"]
         guard let data = try? await Service.shared.scopedRequest(.getVideoshot,fields,scope:snapshot.media.page.scope),
-              !Task.isCancelled,ticket == claim,ticket == interaction.active,
-              showShots,owner == snapshot,current(snapshot) else { return }
+              ownsShots(snapshot,ticket) else { return }
         shots = PlayerShots(data,duration:snapshot.duration)
         loadedKey = snapshot.media
     }
@@ -347,13 +377,30 @@ struct PortraitProgressBar:View {
         let metrics = Policy.preview(width:size.width,height:size.height,aspect:aspect)
         let delta = Int((value.target-value.origin).rounded())
         let text = Format.clock(Int(value.target)) + "  " + (delta > 0 ? "+" : "") + String(delta) + " 秒"
-        let chapter = ChapterBar.current(at:value.target,chapters:engine.chapters)?.text
+        let chapter = Policy.previewChapter(engine.chapters,at:value.target)
         return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
                                     trackWidth:value.width,center:x,top:top,tilt:tilt)
     }
+    private func swipePreview(_ gesture:Swipe,target:Double,layout:Policy.Layout) -> some View {
+        let viewport = gesture.owner.frame.viewport
+        let duration = gesture.owner.duration
+        let value = Policy.clamped(target,duration:duration)
+        let frame = showShots && !engine.offline && loadedKey == gesture.owner.media ? shots?.frame(at:value) : nil
+        let natural = frame.map { Double($0.width)/Double($0.height) } ?? 16.0/9
+        let aspect = engine.videoPresentationAspect ?? natural
+        let metrics = Policy.preview(width:viewport.width,height:viewport.height,aspect:aspect)
+        let position = metrics.flatMap { Policy.swipeOrigin(target:value,duration:duration,viewport:viewport,bubble:$0) }
+        let delta = value-gesture.start
+        let change = (delta < 0 ? "−" : "+") + Format.clock(Int(abs(delta)))
+        let text = Format.clock(Int(value)) + " / " + Format.clock(Int(duration))
+        let chapter = Policy.previewChapter(engine.chapters,at:value)
+        return PortraitTrackPreview(frame:frame,aspect:aspect,size:metrics,text:text,chapter:chapter,layout:layout,
+            trackWidth:viewport.width,center:viewport.width/2,top:0,tilt:0,
+            swipe:.init(viewport:viewport,position:position,delta:change))
+    }
     private func track(_ snapshot:PortraitTrackOwner,layout:Policy.Layout) -> some View {
         let width = snapshot.width
-        let bar = drag == nil ? layout.idle : layout.dragging
+        let bar = drag == nil && swipeTarget == nil ? layout.idle : layout.dragging
         let x = width * Policy.fraction(time,duration:snapshot.duration)
         let buffer = width * Policy.fraction(engine.bufferedTo,duration:snapshot.duration)
         let thumb = min(layout.thumb,width)
@@ -379,14 +426,16 @@ struct PortraitProgressBar:View {
                 .frame(width:width,height:bar)
                 .allowsHitTesting(false).accessibilityHidden(true)
             }
-            if drag != nil {
+            if drag != nil || swipeTarget != nil {
                 Circle().fill(.white.opacity(glass ? 0.85 : 1))
                     .frame(width:thumb,height:thumb)
                     .shadow(color:.black.opacity(0.35),radius:2)
                     .offset(x:min(width-thumb,max(0,x-thumb/2)))
             }
-            PortraitTrackInput(owner:snapshot) { event in handle(event,for:snapshot) }
-                .frame(width:width,height:layout.touchHeight)
+            if swipeTarget == nil {
+                PortraitTrackInput(owner:snapshot) { event in handle(event,for:snapshot) }
+                    .frame(width:width,height:layout.touchHeight)
+            }
         }
         .frame(width:width,height:layout.touchHeight)
         .animation(steady || reduceMotion ? nil : .easeOut(duration:0.14),value:drag != nil)
@@ -394,7 +443,7 @@ struct PortraitProgressBar:View {
         .accessibilityLabel("竖屏播放进度")
         .accessibilityValue(Text(verbatim:spoken))
         .accessibilityAdjustableAction { direction in
-            guard !scrubbing else { return }
+            guard !scrubbing,swipeTarget == nil else { return }
             commit(time + (direction == .increment ? 10 : -10),for:snapshot)
         }
         .accessibilityIdentifier("pai-portrait-progress")
@@ -409,7 +458,9 @@ struct PortraitProgressBar:View {
                 if let snapshot {
                     let bounds = snapshot.frame
                     track(snapshot,layout:style).offset(x:bounds.left,y:bounds.top)
-                    if let drag,let claim,interaction.active == claim,owner == snapshot {
+                    if let swipe,let swipeTarget,swipe.owner == snapshot {
+                        swipePreview(swipe,target:swipeTarget,layout:style).id(swipe.id)
+                    } else if let drag,let claim,interaction.active == claim,owner == snapshot {
                         preview(drag,at:bounds.width*Policy.fraction(drag.target,duration:snapshot.duration),
                                 top:bounds.top,size:bounds.viewport,layout:style)
                             .id(claim).offset(x:bounds.left)
@@ -420,11 +471,17 @@ struct PortraitProgressBar:View {
             .onChange(of:snapshot,initial:true) { previous,next in
                 rendered = next
                 if owner != nil,owner != next { clearDrag() }
+                if swipe != nil,swipe?.owner != next { swipe = nil }
                 if next == nil || previous?.media != next?.media || previous?.frame != next?.frame ||
                     pendingRevision != next?.revision { clearPending() }
             }
+            .onChange(of:swipeTarget != nil,initial:true) { _,active in
+                guard active,let snapshot,!scrubbing else { swipe = nil; return }
+                swipe = Swipe(owner:snapshot,start:Policy.clamped(engine.clock,duration:snapshot.duration))
+            }
         }
-        .task(id:showShots ? claim : nil) { [snapshot = owner,ticket = claim] in
+        .allowsHitTesting(swipeTarget == nil)
+        .task(id:showShots ? (swipe?.id ?? claim) : nil) { [snapshot = swipe?.owner ?? owner,ticket = swipe?.id ?? claim] in
             await loadShots(for:snapshot,claim:ticket)
         }
         .onChange(of:interaction.active) { _,next in
@@ -447,6 +504,6 @@ struct PortraitProgressBar:View {
         }
         .onChange(of:engine.source?.key) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
         .onChange(of:library.historyScope) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
-        .onDisappear { rendered = nil; clearDrag(); clearPending(); shots = nil; loadedKey = nil }
+        .onDisappear { rendered = nil; clearDrag(); clearPending(); swipe = nil; shots = nil; loadedKey = nil }
     }
 }
