@@ -463,6 +463,7 @@ ports["BpxSheetFormPolicy.swift BpxSheetForm.swift BpxDocumentPolicy.swift BpxDe
 ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxMenuPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift"] = "BpxActions BpxActionMenus BpxPolicy BpxNetworkGuard BpxSandboxRuntime BpxVideoDetailSlots VideoPlayerOverlay"
 ports["BpxImagePolicy.swift BpxImageRow.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift"] = "BpxModels BpxSheetBlocks BpxOfflineCodec BpxPolicy BpxNetworkGuard BpxVideoDetailSlots"
 ports["BpxRowMenu.swift BpxMenuPolicy.swift BpxDetailPanel.swift Design.swift PlaybackUI.swift RelatedVideoCard.swift Discussion.swift VideoCommentSearch.swift"] = "VideoCard RelatedVideoActionSheet ReplyComponents BpxActionMenus BpxActions"
+ports["BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift"] = "BpxQuickJsEngine BpxSandboxRuntime BpxInstaller BpxLifecycle"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -470,6 +471,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxRowMenu.swift BpxMenuPolicy.swift BpxDetailPanel.swift Design.swift PlaybackUI.swift RelatedVideoCard.swift Discussion.swift VideoCommentSearch.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxImagePolicy.swift BpxImageRow.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift": ["BpxV2CorePolicyTest"],
     "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxMenuPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],

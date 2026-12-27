@@ -3400,5 +3400,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/RelatedVideoActionSheet.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
+  ],
+  "BpxStoragePolicy.swift BpxStorage.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDetailPanel.swift ScriptModule.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycle.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
   ]
 }

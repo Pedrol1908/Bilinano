@@ -102,7 +102,10 @@ struct BpxDetailPanel:View {
     }
     private func invoke(_ input:[String:Any],ticket:BpxCallbackPolicy.Ticket? = nil) async throws -> Wire {
         try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:visit.mount,input:input,
-            budget:visit.mount.timeout,callback:ticket,menu:visit.menu)
+            budget:visit.mount.timeout,callback:ticket,menu:visit.menu,owner:{
+                guard current,ticket.map({ callbacks.isCurrent($0,owner:visit.id) }) ?? true else { return nil }
+                return visit.scope
+            })
     }
     private func present(_ map:[String:Any]) throws {
         if visit.menu != nil {

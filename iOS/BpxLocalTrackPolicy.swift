@@ -122,9 +122,14 @@ private struct TrackManifestReader {
         // Match the upstream forbidden-global preflight. The actual capability
         // boundary is the isolated worker with no host APIs and a denying CSP.
         let handlers = String(decoding:bytes[i...],as:UTF8.self)
-        let blocked = #"\b(eval|XMLHttpRequest|localStorage|sessionStorage|WebSocket|WebTransport|RTCPeerConnection|fetch|importScripts|indexedDB|postMessage|document|window|navigator)\b|\bBiliPai\s*\.\s*(http|ws|storage)\b"#
+        let blocked = #"\b(eval|XMLHttpRequest|localStorage|sessionStorage|WebSocket|WebTransport|RTCPeerConnection|fetch|importScripts|indexedDB|postMessage|document|window|navigator)\b|\bBiliPai\s*\.\s*(http|ws)\b"#
         guard handlers.range(of:blocked,options:.regularExpression) == nil else {
             throw Failure("脚本引用了离线轨道不允许的全局接口。")
+        }
+        if handlers.range(of:#"\bBiliPai\s*\.\s*storage\b"#,options:.regularExpression) != nil {
+            guard let grants = result["permissions"] as? [String:Any],
+                  let flag = grants["storage"] as? NSNumber,CFGetTypeID(flag) == CFBooleanGetTypeID(),flag.boolValue
+            else { throw Failure("此扩展没有声明本机存储权限。") }
         }
         return result
     }
@@ -165,6 +170,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     }
     let actions:[Action]
     let imageDomains:Set<String>
+    let storage:Bool
     let clipboardWrite,openExternalLink,comments,playbackPosition:Bool
     func handler(_ mount:Mount,action:Action? = nil) -> String? {
         switch mount {
@@ -206,7 +212,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     }
     private static func permissions(_ value:Any?) throws -> Bool {
         guard let value else { return false }
-        let denied = Failure("仅允许 player.track 读取公开视频元数据，不允许联网、存储、事件或其他权限。")
+        let denied = Failure("轨道只能读取已授权的公开视频元数据和本机存储。")
         guard let grants = value as? [String:Any] else { throw denied }
         var metadata = false
         for (key,value) in grants {
@@ -307,6 +313,13 @@ struct BpxLocalTrack:Identifiable,Sendable {
         actions = entries
         guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry else { throw unsupported }
         var permissions = manifest["permissions"]
+        var localStorage = false
+        if var values = permissions as? [String:Any],let raw = values.removeValue(forKey:"storage") {
+            guard let value = Self.flag(raw) else { throw unsupported }
+            localStorage = value
+            permissions = values
+        }
+        storage = localStorage
         var domains = Set<String>()
         var copy = false,links = false,canReadComments = false,position = false
         if !entries.isEmpty || companion != nil,var grants = permissions as? [String:Any] {

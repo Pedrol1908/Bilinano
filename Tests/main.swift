@@ -11997,7 +11997,7 @@ func checkBpxOfflineManifest() {
           "BPX video metadata is allowlisted and URLs are built locally")
     let none = try? BpxLocalTrack(source("{}")).context(input)
     check(none?.isEmpty == true,"an extension without metadata scope receives no video details")
-    let forbidden = [#"{networkDomains:["example.com"]}"#,"{storage:true}","{clipboardWrite:true}",
+    let forbidden = [#"{networkDomains:["example.com"]}"#,"{storage:1}","{clipboardWrite:true}",
                      "{externalPlayback:true}","{playerControl:true}","{openExternalLink:true}",
                      "{draftRead:true}",#"{videoContext:["historySummary"]}"#,#"{events:["play"]}"#,
                      "{unknown:false}","{storage:0}","{storage:true,storage:false}"]
@@ -14024,7 +14024,7 @@ func checkControllerManifest945() {
     check(context?["positionMs"] as? Int == 200 && context?["bvid"] == nil && context?["cookie"] == nil,"only granted event fields")
     check((try? script.context(["event":"player.paused"])) == nil,"unsubscribed event")
     check((try? BpxLocalTrack(source("{}")))?.subscription?.canControl == false,"default read only")
-    for unsupported in [#"{events:["account.changed"]}"#,#"{networkDomains:["example.org"]}"#,"{storage:true}","{playerControl:1}"] {
+    for unsupported in [#"{events:["account.changed"]}"#,#"{networkDomains:["example.org"]}"#,"{storage:1}","{playerControl:1}"] {
         check((try? BpxLocalTrack(source(unsupported))) == nil,"reject nonlocal player permissions")
     }
     check((try? BpxLocalTrack(granted.replacingOccurrences(of:"bpxVersion: 2",with:"bpxVersion: 1"))) == nil,"BPX 2 only")
@@ -16007,7 +16007,8 @@ private func checkLocalPlayerDualMount() {
     }
     check(script([track,control],level:1) == nil && script([control,control]) == nil &&
           script([track,track]) == nil && script([track,control,track]) == nil,"拒绝重复挂载和旧协议控制")
-    check(script([control,track],extra:",storage:true") == nil &&
+    check(script([control,track],extra:",storage:true")?.storage == true &&
+          script([control,track],extra:",storage:0") == nil &&
           script([control,track],extra:#",networkDomains:["example.com"]"#) == nil,"双入口仍在离线范围内")
     check(script([control])?.handler(.track) == nil && script([track]) == nil,
           "单个控制挂载没有轨道，单轨道不能申请播放控制权限")
@@ -16177,8 +16178,9 @@ private func checkBpxVideoPanelInput() {
     check(b?["subtitles"] == nil && b?["ownerMid"] == nil && b?["url"] as? String == "https://www.bilibili.com/video/BV1xx411c7mD",
           "BPX 同一文件的轨道不继承面板上下文")
     let silent = try? BpxLocalTrack(source("[]")).context(input,for:.detail)
-    check(silent?.isEmpty == true && (try? BpxLocalTrack(source("[]",extra:",storage:true"))) == nil,
-          "未授权的面板不接收视频信息，离线面板不开放存储")
+    check(silent?.isEmpty == true && (try? BpxLocalTrack(source("[]",extra:",storage:true")))?.storage == true &&
+          (try? BpxLocalTrack(source("[]",extra:",storage:0"))) == nil,
+          "字幕与存储分开授权，存储必须是布尔类型")
 }
 checkBpxVideoPanelInput()
 
@@ -16531,6 +16533,85 @@ private func checkBpxRowSelection() {
     check(!row.matches(.video(changed,target:.related)),"换分 P 停止旧菜单")
 }
 checkBpxRowSelection()
+
+
+
+private func checkBpxStorage701() {
+    typealias Policy = BpxStoragePolicy
+    func encoded(_ text:String) -> String { Data(text.utf8).base64EncodedString() }
+    func apply(_ rows:Any,to values:[String:String] = [:]) -> [String:String]? {
+        try? Policy.applying(rows,to:values)
+    }
+    check((try? Policy.key("v:BV1234567890")) == "v_BV1234567890" &&
+          (try? Policy.key("index_v1")) == "index_v1" &&
+          (try? Policy.key("a/..\\b")) == "a_.._b" &&
+          (try? Policy.key("🔵界")) == "__" &&
+          (try? Policy.key(String(repeating:"a",count:97))) == String(repeating:"a",count:96),
+          "BPX Android key mapping, path punctuation, scalar replacement and 96-character cap")
+    check((try? Policy.key(".")) == nil && (try? Policy.key("..")) == nil &&
+          (try? Policy.key(" \n\t")) == nil,"BPX rejects traversal markers and blank keys")
+    let value = #"{"bvid":"BV1234567890","items":[{"timeSec":4.25,"label":"🔵"}]}"#
+    let pair = [["v_BV1234567890",encoded(value)],["index_v1",encoded("[1]")]]
+    let saved = apply(pair)
+    check(saved?["v_BV1234567890"] == value && saved?["index_v1"] == "[1]",
+          "BPX bookmark record and index survive an atomic JSON-string transaction")
+    check(apply([["v_BV1234567890"],["index_v1",encoded("[]")]],to:saved ?? [:]) == ["index_v1":"[]"] &&
+          apply([["index_v1"],["v_BV1234567890"]],to:saved ?? [:])?.isEmpty == true,
+          "BPX storage remove and clear affect only the opened namespace")
+    check(apply([["__proto__",encoded("literal")],["constructor",encoded("")]]) ==
+          ["__proto__":"literal","constructor":""],"BPX data keys never become JavaScript object prototypes")
+    let exact = String(repeating:"🔵",count:16_384)
+    check(apply([["a",encoded(exact)]])?["a"] == exact &&
+          apply([["a",encoded(exact + "x")]]) == nil,
+          "BPX value quota is 64 KiB of UTF-8 including multi-byte characters")
+    let full = Dictionary(uniqueKeysWithValues:(0..<128).map { ("k\($0)","v") })
+    check(apply([["extra",encoded("n")]],to:full) == nil &&
+          apply([["k0",encoded("new")]],to:full)?["k0"] == "new" &&
+          apply([["k0"],["extra",encoded("n")]],to:full)?.count == 128,
+          "BPX key quota allows replacement and remove-then-add at capacity")
+    let replacement = full.keys.map { [$0] } + (0..<128).map { ["new\($0)",encoded("v")] }
+    check(apply(replacement,to:full)?.count == 128 &&
+          apply(replacement + [["unknown"]],to:full) == nil,
+          "BPX full replacement has no more than 256 distinct changes")
+    check(apply([["a",encoded("one")],["a"]]) == nil &&
+          apply([["../bad",encoded("v")]]) == nil && apply([["bad","/w=="]]) == nil &&
+          apply([["bad","not base64!"]]) == nil && apply([["bad","a","b"]]) == nil &&
+          apply([[42]]) == nil && apply([[]] as [[String]]) == nil,
+          "BPX denies duplicate keys, malformed rows, noncanonical paths and invalid value bytes")
+    let scope = HistoryScope(primary:42,history:9)
+    let id = UUID(),grant = UUID(),generation = UUID()
+    func owner(_ current:HistoryScope,install:UUID = id,script:String = "bookmarks",digest:String = "one",
+               revision:String = "revision",token:UUID = grant,version:UUID = generation) -> Policy.Owner {
+        let partition = Policy.Partition(primary:current.primary,installation:install,scriptID:script,digest:digest)
+        return Policy.Owner(partition:partition,scope:current,revision:revision,grant:token,generation:version)
+    }
+    let first = owner(scope)
+    let stale = [owner(HistoryScope(primary:42,history:9)),owner(HistoryScope(primary:43)),
+                 owner(HistoryScope()),owner(scope,install:UUID()),owner(scope,script:"other"),
+                 owner(scope,digest:"two"),owner(scope,revision:"disabled"),owner(scope,token:UUID()),
+                 owner(scope,version:UUID())]
+    check(first.accepts(owner(scope),permitted:true) && !first.accepts(owner(scope),permitted:false) &&
+          stale.allSatisfy({ !first.accepts($0,permitted:true) }),
+          "BPX store rejects account, login, install, script, revision, revocation and concurrent generation changes")
+    check(first.partition == owner(HistoryScope(primary:42,history:100)).partition &&
+          first.partition != owner(HistoryScope()).partition,
+          "BPX data belongs to the primary account, never a playback history alias or another guest")
+    let largestReply = Policy.maxResultBytes + Policy.maxKeys * (Policy.maxEncodedBytes + 2 * (Policy.maxKeyLength + 12)) + 64
+    check(largestReply <= Policy.envelopeLimit,"BPX full storage changes fit without lifting the 1 MiB result limit")
+}
+checkBpxStorage701()
+private func checkBpxStorageManifest() {
+    let source = """
+    globalThis.BPX = { manifest:{id:"local.menu.store",name:"本机存储",author:{name:"示例"},
+        mounts:[{slot:"action.menu",id:"sample"}],permissions:{storage:true}},
+        handlers:{async onAction(){await BiliPai.storage.set("topic","user");return {toast:"本机"};}}};
+    """
+    check((try? BpxLocalTrack(source))?.storage == true &&
+          (try? BpxLocalTrack(source.replacingOccurrences(of:"storage:true",with:"storage:false"))) == nil &&
+          (try? BpxLocalTrack(source.replacingOccurrences(of:"storage:true",with:""))) == nil,
+          "本机数据接口要求显式授权")
+}
+checkBpxStorageManifest()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

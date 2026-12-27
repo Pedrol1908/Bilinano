@@ -116,7 +116,8 @@ import WebKit
         }
         webView.callAsyncJavaScript(body,arguments:arguments,in:nil,in:.defaultClient) { [weak self] response in
             do {
-                guard let value = try response.get() as? String,value.utf8.count <= 1_048_576 else { throw Failure("脚本结果过大或无效") }
+                let maxBytes = self?.offlineLimit == nil ? 1_048_576 : BpxStoragePolicy.envelopeLimit
+                guard let value = try response.get() as? String,value.utf8.count <= maxBytes else { throw Failure("脚本结果过大或无效") }
                 self?.finish(.success(Data(value.utf8)))
             } catch { self?.finish(.failure(Failure("脚本执行失败，请检查脚本格式与可用权限"))) }
         }
@@ -155,18 +156,29 @@ import WebKit
     }
     static func offlinePlayerTrack(_ script:BpxLocalTrack,mount:BpxLocalTrack.Mount,
                                    input:[String:Any],budget:Double,
-                                   callback:BpxCallbackPolicy.Ticket? = nil,menu:BpxMenuInvocation? = nil) async throws -> Wire {
+                                   callback:BpxCallbackPolicy.Ticket? = nil,menu:BpxMenuInvocation? = nil,
+                                   owner:@MainActor () -> HistoryScope?) async throws -> Wire {
         guard let entry = script.handler(mount,action:menu?.action),(menu != nil) == (mount == .action),
               callback == nil || mount == .detail || mount == .action else { throw CancellationError() }
         guard budget.isFinite,budget > 0,!UserDefaults.standard.bool(forKey:"privateMode"),
               BpxLocalTrackStore.enabled.contains(where:{ $0.digest == script.digest }) else { throw CancellationError() }
         let revision = BpxLocalTrackStore.revision
+        guard let initial = owner(),let row = try BpxLocalTrackStore.installed().first(where:{
+            $0.enabled && $0.script.id == script.id && $0.script.digest == script.digest
+        }) else { throw CancellationError() }
+        let session:BpxStorage.Session?
+        if script.storage {
+            session = try BpxStorage.open(scope:initial,installation:row.installation,script:script,
+                                          revision:revision,permitted:true)
+        } else { session = nil }
         let runner = ScriptRuntime()
         runner.offlineLimit = min(mount.timeout,budget)
         let context:[String:Any]
         if let menu { context = try menu.context(script) }
         else { context = try script.context(input,for:mount) }
         runner.arguments = ["scriptSource":script.source,"entry":entry,
+                            "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
+                            "bpxSeed":session?.seed as Any? ?? NSNull(),
                             "video":callback?.merging(into:context) ?? context,
                             "defaults":try BpxLocalTrackStore.options(for:script)]
         runner.body = #"""
@@ -175,20 +187,9 @@ import WebKit
           'for (const name of ["fetch","XMLHttpRequest","WebSocket","WebTransport","EventSource","Worker","SharedWorker","importScripts","RTCPeerConnection","BroadcastChannel","indexedDB","caches"]) {',
           '  Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});',
           '}',
-          'Object.defineProperty(self,"BiliPai",{value:Object.freeze({log:()=>{}}),writable:false,configurable:false});'
+          bpxPrefix
         ].join("\n");
-        const suffix = [
-          'self.onmessage = async function(event){',
-          '  try {',
-          '    const {entry,video,defaults}=event.data, handlers=globalThis.BPX?.handlers;',
-          '    if(!handlers || !Object.prototype.hasOwnProperty.call(handlers,entry) || typeof handlers[entry]!=="function") throw Error();',
-          '    const result = await handlers[entry](video,defaults);',
-          '    if (!result || typeof result!=="object" || Array.isArray(result)) throw Error();',
-          '    const text=JSON.stringify(result);',
-          '    self.postMessage(text.length<=1048576 ? text : null);',
-          '  } catch { self.postMessage(null); }',
-          '};'
-        ].join("\n");
+        const suffix = bpxSuffix;
         const url=URL.createObjectURL(new Blob([prefix,"\n",scriptSource,"\n",suffix],{type:"text/javascript"}));
         let worker;
         try {
@@ -197,28 +198,41 @@ import WebKit
             worker.onerror=()=>reject(Error("Track failure"));
             worker.onmessageerror=()=>reject(Error("Track failure"));
             worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
-            worker.postMessage({entry,video,defaults});
+            worker.postMessage({entry,video,defaults,bpxSeed});
           });
         } finally {
           worker?.terminate();
           URL.revokeObjectURL(url);
         }
         """#
-        let result = try await runner.runDocument()
+        let envelope = try await runner.runDocument()
         try Task.checkCancellation()
-        guard revision == BpxLocalTrackStore.revision,!UserDefaults.standard.bool(forKey:"privateMode")
-        else { throw CancellationError() }
-        if mount == .detail || mount == .action {
-            guard result.valueMap != nil else { throw Failure("详情面板返回格式错误") }
-            return result
+        guard let active = owner(),active == initial,revision == BpxLocalTrackStore.revision,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        let result = try BpxStorage.result(envelope,session:session)
+        guard let payload = result.valueMap else { throw Failure("扩展未返回有效内容。") }
+        switch mount {
+        case .track:
+            guard ["markers","subtitles","danmaku"].allSatisfy({ payload[$0] == nil || payload[$0] is [Any] })
+            else { throw Failure("播放器轨道返回格式错误") }
+        case .action:
+            if session != nil {
+                _ = try BpxMenuPolicy.decode(payload,clipboardWrite:script.clipboardWrite,openExternalLink:script.openExternalLink) {
+                    try BpxDocumentPolicy.decode($0,imageDomains:script.imageDomains)
+                }
+            }
+        case .detail:
+            if session != nil { _ = try BpxDocumentPolicy.decode(payload,imageDomains:script.imageDomains) }
+        case .control:
+            guard result["action"].text == "none" ||
+                BpxControl.Action(result,canControl:script.subscription?.canControl == true,
+                                  duration:(input["durationSec"] as? NSNumber)?.doubleValue ?? 0) != nil
+            else { throw Failure("播放控制返回格式错误") }
         }
-        if mount == .control {
-            guard result.valueMap != nil else { throw Failure("播放事件返回格式错误") }
-            return result
+        if let session {
+            try BpxStorage.commit(session,changes:envelope.valueMap?["changes"],scope:active,
+                installation:row.installation,script:script,revision:revision,permitted:script.storage)
         }
-        guard let payload = result.valueMap,
-              ["markers","subtitles","danmaku"].allSatisfy({ payload[$0] == nil || payload[$0] is [Any] })
-        else { throw Failure("播放器轨道返回格式错误") }
         return result
     }
     private var offlineLimit:Double?

@@ -73,6 +73,7 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxNetworkGuard.kt": "9f0d24ebeff4e98cd2c14d7386ff19b851db5f6cc545527ad93345d0fb2d2912",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxOfflineCodec.kt": "f00a1b38fb3f6fee2314029e22ebd7ec0a4c5e08535648378bcf4eab5cddfd7a",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt": "e0427eb29523be65838bcb8bdc551530c330125d8a5931bb9f63cd3a7d7cc246",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt": "c777bc7774b99de2619a64b5ecde857aba8773ad349759ede4a18b1a902b2c25",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt": "0a03b09ec386bf87ee4e2050013265bb84bf0387e109c8d5f18de9ab2d66628a",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSettingsPolicy.kt": "e41def1541c66c421bd7d863aeda4ec43d36b47cd2364b7b7b78043bb6f9f96f",
     "app/src/main/java/com/android/purebilibili/core/plugin/js/BiliPaiJsModuleResultCache.kt": "63b22c3c00933b1a2b132713c24f236becdd7018102ad7d37ce50b487c305c9a",

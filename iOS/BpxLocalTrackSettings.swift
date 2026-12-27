@@ -10,11 +10,13 @@ import UniformTypeIdentifiers
         let source,digest:String
         var enabled:Bool
         var values:[String:String]?
+        var installation:UUID?
     }
     struct Installed:Identifiable {
         let script:BpxLocalTrack
         let enabled:Bool
         var values:[String:String] = [:]
+        var installation = UUID()
         var id:String { script.id }
     }
     private static var cache:(revision:String,rows:[Installed])?
@@ -24,13 +26,17 @@ import UniformTypeIdentifiers
         else { cache = (revision,[]); return [] }
         guard let records = LibraryFiles.read([Record].self,name:file) else { throw Failure("本机扩展列表无法读取。") }
         var seen = Set<String>()
+        var namespaces = Set<UUID>()
         let rows = try records.map { record -> Installed in
             let script = try BpxLocalTrack(record.source)
             guard script.digest == record.digest,seen.insert(script.id).inserted else {
                 throw Failure("扩展内容与安装时不一致，已停止加载。")
             }
             let values = script.form.resolved(record.values ?? [:])
-            return Installed(script:script,enabled:record.enabled && script.form.issue(values) == nil,values:values)
+            let space = record.installation ?? UUID()
+            guard namespaces.insert(space).inserted else { throw Failure("本机扩展的数据目录冲突。") }
+            return Installed(script:script,enabled:record.enabled && script.form.issue(values) == nil,
+                             values:values,installation:space)
         }
         cache = (revision,rows)
         return rows
@@ -65,7 +71,7 @@ import UniformTypeIdentifiers
     static var hasEnabled:Bool { enabled.contains { $0.trackEntry != nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
     private static func save(_ rows:[Installed]) throws {
-        let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,values:$0.values) }
+        let persisted = rows.map { Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,values:$0.values,installation:$0.installation) }
         try LibraryFiles.write(persisted,name:file)
         let next = UUID().uuidString
         cache = (next,rows)
@@ -82,17 +88,18 @@ import UniformTypeIdentifiers
         var rows = try installed()
         guard let index = rows.firstIndex(where:{ $0.script.digest == script.digest && $0.id == script.id })
         else { throw Failure("扩展已变化，请重新查看清单。") }
+        let row = rows[index]
         if let enabled {
-            let row = rows[index]
             if enabled,let message = row.script.form.issue(row.values) { throw Failure(message) }
-            rows[index] = Installed(script:row.script,enabled:enabled,values:row.values)
+            rows[index] = Installed(script:row.script,enabled:enabled,values:row.values,installation:row.installation)
         } else { rows.remove(at:index) }
         try save(rows)
+        if enabled != true { try BpxStorage.revoke(installation:row.installation,erase:enabled == nil) }
     }
     static func configure(_ original:Installed,values:[String:String]) throws {
         var rows = try installed()
         guard let index = rows.firstIndex(where:{ $0.script.digest == original.script.digest && $0.id == original.id }),
-              rows[index].values == original.values else { throw Failure("配置已变化，请重新打开设置。") }
+              rows[index].installation == original.installation,rows[index].values == original.values else { throw Failure("配置已变化，请重新打开设置。") }
         let form = rows[index].script.form
         if let message = form.issue(values) { throw Failure(message) }
         rows[index].values = form.resolved(values)
@@ -103,7 +110,7 @@ import UniformTypeIdentifiers
               row.script.form.issue(row.values) == nil else { throw CancellationError() }
         return row.script.form.typed(row.values)
     }
-    static func run(input:[String:Any]) async -> [Wire] {
+    static func run(input:[String:Any],owner:@MainActor () -> HistoryScope?) async -> [Wire] {
         let start = ProcessInfo.processInfo.systemUptime
         let token = revision
         var results:[Wire] = []
@@ -113,7 +120,7 @@ import UniformTypeIdentifiers
             let remaining = 18 - (ProcessInfo.processInfo.systemUptime - start)
             guard remaining > 0 else { break }
             do {
-                let output = try await ScriptRuntime.offlinePlayerTrack(script,mount:.track,input:input,budget:remaining)
+                let output = try await ScriptRuntime.offlinePlayerTrack(script,mount:.track,input:input,budget:remaining,owner:owner)
                 results.append(output)
             } catch is CancellationError { return [] }
             catch { continue }
@@ -261,6 +268,9 @@ struct BpxLocalTrackSettings:View {
             if script.comments { lines.append("允许读取所选评论的编号、署名和文字。") }
             if script.playbackPosition { lines.append("播放器菜单可以读取触发时的播放位置。") }
         }
+        if script.storage {
+            lines.append("在本机按安装和账号分别保存数据。每个账号最多 128 项，每项 64 KiB。停用保留数据，移除时清除。")
+        }
         if !script.imageDomains.isEmpty {
             lines.append("面板显示时，应用可从以下主机获取图片。对方能看到你的网络地址。")
             lines.append(script.imageDomains.sorted().joined(separator:"、"))
@@ -389,7 +399,7 @@ struct BpxLocalTrackSettings:View {
         } message: { script in
             Text(verbatim:script.id + "\n" + capabilities(script) + "请仅启用自己信任的源码。")
         }
-        .confirmationDialog("移除此播放器扩展？",isPresented:Binding(get:{ removing != nil },
+        .confirmationDialog("移除此扩展并清除它在本机所有账号下的数据？",isPresented:Binding(get:{ removing != nil },
             set:{ if !$0 { removing = nil } }),titleVisibility:.visible,presenting:removing) { script in
             Button("确认移除",role:.destructive) { change(script,nil) }
         }
