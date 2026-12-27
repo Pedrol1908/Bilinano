@@ -5259,37 +5259,61 @@ private final class StereoTap {
             if replacePicture || replaceAudio {
                 let imageReport = await Self.mediaStatus(picture.diagnosticItem)
                 let soundReport = await Self.mediaStatus(audio?.diagnosticItem)
-                guard !Task.isCancelled,selected.current(partSelection,at:partOrigin),self.library === library,
-                      await Service.shared.playbackRevision == revision else { throw CancellationError() }
-                let imageError = picture.preparationError,soundError = audio?.preparationError
-                guard SourceRecovery.classify(status:imageReport.code,error:imageError) != .denied,
-                      SourceRecovery.classify(status:soundReport.code,error:soundError) != .denied else {
-                    throw Failure("平台限制了分 P 媒体请求，请检查登录状态或稍后重试")
+                let currentRevision = await Service.shared.playbackRevision
+                guard !Task.isCancelled,currentRevision == revision,
+                      selected.current(partSelection,at:partOrigin),self.library === library else {
+                    throw CancellationError()
                 }
-                // The endpoint deadline can pass while AVKit is fetching
-                // its range. Re-select from the original signed list first.
+                let imageError = picture.preparationError,soundError = audio?.preparationError
                 let wall = Date.now.timeIntervalSince1970
+                if let code = VideoPartSwitchPolicy.Routes.refusal(status:imageReport.code,error:imageError,
+                        url:plan.picture,now:wall) ?? VideoPartSwitchPolicy.Routes.refusal(
+                        status:soundReport.code,error:soundError,url:plan.audio,now:wall) {
+                    throw Failure("平台限制了分 P 媒体请求，请检查登录状态或稍后重试",code)
+                }
+                let updated = probe.currentPath
+                let latest = Self.playbackConnection(updated).initial(defaults,portrait:false,video:true)
+                let mode = inherited?.effectiveRequest(saving:latest.saving) ?? latest
+                let requested = routeAudio.route.choose(TrackPreference.saved(defaults).audio,
+                    enabled:defaults.bool(forKey:PlayerRouteAudioPolicy.key),available:Set(streams.sounds.map(\.id)),
+                    ordinary:streams.ordinary != nil)
+                guard plan.acceptsReport(pathUnchanged:updated.status == .satisfied && updated == path,
+                    sameSelection:mode == policy && requested == request,
+                    output:outputRevision,speed:rate,offset:syncOffset) else {
+                    discardPair()
+                    continue
+                }
                 if !PlaybackCDN.allowed(plan.picture,now:wall) ||
                    plan.audio.map({ !PlaybackCDN.allowed($0,now:wall) }) == true { continue }
-                guard imageReport.code != 403,soundReport.code != 403 else {
-                    throw Failure("所选分 P 的音视频请求被拒绝")
-                }
-                if replacePicture {
+                // The original timeout may have cleared during fetchErrorLog.
+                // Re-sample each track independently, including its target
+                // position and selected media type, before retiring any URL.
+                let sampled = ProcessInfo.processInfo.systemUptime
+                let dropPicture = replacePicture && VideoPartSwitchPolicy.Routes.shouldReplace(
+                    start:pictureStart,now:sampled,
+                    ready:picture.preparedForPart(at:Double(position),rate:rate,requiring:.video),
+                    failed:picture.failed,hasBackup:pictures.count > 1)
+                let dropAudio = replaceAudio && VideoPartSwitchPolicy.Routes.shouldReplace(
+                    start:audioStart,now:sampled,
+                    ready:audio?.preparedForPart(at:targetTime,rate:rate,requiring:.audio) == true,
+                    failed:audio?.failed == true,hasBackup:sounds.count > 1)
+                guard dropPicture || dropAudio else { continue }
+                if dropPicture {
                     guard VideoPartSwitchPolicy.Routes.canRetry(status:imageReport.code,error:imageError,
                               decoder:Self.decoderFailed(imageError),stalled:!picture.failed) else {
                         throw Failure("无法准备所选分 P 的画面")
                     }
                     routes.retire(plan.picture,audio:false)
                 }
-                if replaceAudio,let url = plan.audio {
+                if dropAudio,let url = plan.audio {
                     guard VideoPartSwitchPolicy.Routes.canRetry(status:soundReport.code,error:soundError,
                               decoder:Self.decoderFailed(soundError),stalled:audio?.failed == false) else {
                         throw Failure("无法准备所选分 P 的音轨")
                     }
                     routes.retire(url,audio:true)
                 }
-                if (replacePicture && pictures.count > 1) || (replaceAudio && sounds.count > 1) {
-                    let label = replacePicture && replaceAudio ? "音视频" : (replacePicture ? "视频" : "音频")
+                if (dropPicture && pictures.count > 1) || (dropAudio && sounds.count > 1) {
+                    let label = dropPicture && dropAudio ? "音视频" : (dropPicture ? "视频" : "音频")
                     showFeedback(.message("正在为新分 P 切换" + label + "线路","arrow.triangle.2.circlepath"))
                 }
                 continue

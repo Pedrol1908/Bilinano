@@ -151,6 +151,18 @@ enum VideoPartSwitchPolicy {
             guard !ready,hasBackup,now.isFinite,start.isFinite,start >= 0 else { return false }
             return (now-start)*1000 >= Double(Pai.startTimeoutMS)
         }
+        // Match a 403 to the track that actually returned it. Expiry
+        // of the companion URL cannot authorize another request for it.
+        static func refusal(status:Int,error:NSError?,url:URL?,now:TimeInterval) -> Int? {
+            let reason = SourceRecovery.resolve(status:status,error:error)
+            if reason.fault == .denied { return reason.code }
+            if [-101,-351,-352,-403,-412].contains(status) { return status }
+            guard status == 403 else { return nil }
+            guard let url,PlaybackCDN.allowed(url,now:0),now.isFinite,now > 0,
+                  let ms = Int64(exactly:(now*1000).rounded(.down)),
+                  SourceRecovery.expired(status:status,video:url,audio:nil,nowMS:ms) else { return status }
+            return nil
+        }
         static func canRetry(status:Int,error:NSError?,decoder:Bool,stalled:Bool) -> Bool {
             let fault = SourceRecovery.classify(status:status,error:error)
             guard !decoder,fault != .denied,status != 403,status != -101,
@@ -169,6 +181,13 @@ enum VideoPartSwitchPolicy {
         let offset:Int
         let speed:Float
         let output:UUID
+        // Error logs and playbackRevision cross suspension points.
+        // Retiring a mirror is allowed only for the preparation observed
+        // before the reads. The old player remains audible during this time.
+        func acceptsReport(pathUnchanged:Bool,sameSelection:Bool,output:UUID,speed:Float,offset:Int) -> Bool {
+            pathUnchanged && sameSelection && self.output == output &&
+                self.speed == speed && (audio == nil || self.offset == offset)
+        }
         func keepsPicture(_ other:Self) -> Bool {
             picture == other.picture && position == other.position &&
                 speed == other.speed && output == other.output

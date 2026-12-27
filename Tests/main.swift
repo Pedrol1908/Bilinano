@@ -24609,5 +24609,35 @@ private func checkWindowEntryE5() {
 }
 checkWindowEntryE5()
 
+private func checkPartLog392() {
+    typealias Routes = VideoPartSwitchPolicy.Routes
+    guard let picture = URL(string:"https://a.bilivideo.com/picture.m4s?deadline=160"),
+          let sound = URL(string:"https://a.bilivideo.com/sound.m4s?deadline=115") else {
+        check(false,"分 P 媒体样本初始化"); return
+    }
+    let route = UUID()
+    let pair = VideoPartSwitchPolicy.Preroll(picture:picture,audio:sound,position:15,offset:10,speed:1,output:route)
+    func accepts(_ same:Bool = true,choice:Bool = true,rate:Float = 1,output:UUID? = nil,offset:Int = 10) -> Bool {
+        pair.acceptsReport(pathUnchanged:same,sameSelection:choice,output:output ?? route,speed:rate,offset:offset)
+    }
+    check(accepts() && !accepts(false) && !accepts(choice:false) && !accepts(rate:1.5) &&
+          !accepts(output:UUID()) && !accepts(offset:20),"分 P 诊断只属于原网络、音画配置、速度和声音设备")
+    check(Routes.refusal(status:403,error:nil,url:picture,now:116) == 403 &&
+          Routes.refusal(status:403,error:nil,url:sound,now:116) == nil &&
+          Routes.refusal(status:403,error:nil,url:nil,now:116) == 403,
+          "仅允许当前轨道已经过期的地址进入刷新流程")
+    let rejected = NSError(domain:NSURLErrorDomain,code:NSURLErrorUserAuthenticationRequired)
+    check(Routes.refusal(status:503,error:rejected,url:picture,now:115) == rejected.code &&
+          Routes.refusal(status:-352,error:nil,url:sound,now:120) == -352 &&
+          Routes.refusal(status:429,error:nil,url:sound,now:120) == 429 &&
+          Routes.refusal(status:503,error:nil,url:picture,now:120) == nil,
+          "保留分 P 访问限制的真实状态，普通网络错误另行处理")
+    let time = Double(Pai.startTimeoutMS)/1000 + 0.5
+    check(!Routes.shouldReplace(start:0,now:time,ready:true,failed:false,hasBackup:true) &&
+          Routes.shouldReplace(start:0,now:time,ready:false,failed:false,hasBackup:true),
+          "读日志时已恢复的画面不跟着仍无输出的声音换线")
+}
+checkPartLog392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
