@@ -102,6 +102,7 @@
     "app/src/main/java/com/android/purebilibili/core/ui/components/FollowActionConfirmation.kt": "7be0f869d70baba5ae85e436491efd1be09e916383a6e20536ce9425caf0a414",
     "app/src/main/java/com/android/purebilibili/core/ui/components/PlaybackSpeedPreferenceControl.kt": "1f5090582d110b21edf6fad938dec24dd0e6649170cb244e9037789b49022f5d",
     "app/src/main/java/com/android/purebilibili/core/ui/components/UpBadgeNamePolicy.kt": "dcdc4eab9a52792f84c6887ca3c7290410980b838457633842197aa4c93d3476",
+    "app/src/main/java/com/android/purebilibili/core/ui/components/VideoOnlineCountLabel.kt": "384b0b5b9a1e6fd489a02630f257eed1fee6c85344d7836ba02731db0a88afae",
     "app/src/main/java/com/android/purebilibili/core/util/BilibiliNavigationTargetParser.kt": "a8ad3196aaff7e33ef383563574be23470d3b9c0722ce664daa46bccffc58b04",
     "app/src/main/java/com/android/purebilibili/core/util/HomeCoverReturnPrefetch.kt": "0dbfacd44d5e2a05e93790008908516488ec7971c43a8dc01bf81156d5a4efa9",
     "app/src/main/java/com/android/purebilibili/core/util/LocalizedFormatUtils.kt": "dc0ce6c516d37e2ba4893a67e1b6c7a505d70e281489851118a712354f38c4d0",

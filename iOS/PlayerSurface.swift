@@ -439,59 +439,16 @@ private struct FullPlayerHeading:View {
     @Environment(Library.self) private var library
     @Environment(\.dynamicTypeSize) private var type
     @AppStorage("showOnlineCount") private var enabled = false
-    private struct Visit:Equatable {
-        let media:WatchingNow
-        let scope:HistoryScope
-    }
-    @State private var previous:Visit?
-    @State private var text = ""
-    @State private var lastUpdate:TimeInterval?
-    @State private var refused = false
-    private var request:Visit? {
-        guard active,landscape,!type.isAccessibilitySize,!library.privacy.locked,library.activeVideo === engine,
-              engine.inFullScreen,engine.source?.key == item.key,!engine.sponsorMuted,!engine.inPictureInPicture,
-              let media = WatchingNow(item,enabled:enabled,active:true,ready:engine.ready,offline:engine.offline)
-        else { return nil }
-        return Visit(media:media,scope:library.historyScope)
-    }
-    private func refresh() async {
-        guard let visit = request else { return }
-        if previous != visit {
-            previous = visit
-            text = ""
-            lastUpdate = nil
-            refused = false
-        }
-        while !Task.isCancelled,request == visit,!refused {
-            if let lastUpdate {
-                let left = 30-(ProcessInfo.processInfo.systemUptime-lastUpdate)
-                if left > 0 {
-                    do { try await Task.sleep(for:.seconds(min(30,left))) } catch { return }
-                }
-            }
-            guard !Task.isCancelled,request == visit,previous == visit else { return }
-            do {
-                let params = ["bvid":visit.media.bv,"cid":String(visit.media.cid)]
-                let result = try await Service.shared.request(.getOnlineCount,params)
-                guard !Task.isCancelled,request == visit,previous == visit else { return }
-                if let label = WatchingNow.label(result) { text = label }
-            } catch is CancellationError { return }
-            catch let error as Failure where [401,412,429,451,-352,-412].contains(error.code) {
-                guard !Task.isCancelled,request == visit,previous == visit else { return }
-                refused = true
-                text = ""
-                return
-            } catch { /* Keep the same part's last good count on a transient error. */ }
-            guard !Task.isCancelled,request == visit,previous == visit else { return }
-            lastUpdate = ProcessInfo.processInfo.systemUptime
-        }
+    private var request:WatchingSession.Visit? {
+        engine.audienceVisit(item,active:enabled && active && landscape && !type.isAccessibilitySize &&
+            engine.inFullScreen && !engine.sponsorMuted)
     }
     var body:some View {
         let name = engine.sponsorMuted ? "片段静音" : item.title
         VStack(alignment:.leading,spacing:1) {
             FullPlayerTitleLine(title:name,visible:active && !library.privacy.locked)
                 .id(name)
-            if let visit = request,visit == previous,!text.isEmpty {
+            if let text = engine.audienceText(request) {
                 Label(text,systemImage:"eye").font(.caption2.monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white.opacity(0.92))
                     .accessibilityIdentifier("pai-full-viewers")
@@ -500,7 +457,7 @@ private struct FullPlayerHeading:View {
         .frame(maxWidth:.infinity,alignment:.leading)
         .frame(height:40)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .task(id:request) { await refresh() }
+        .modifier(WatchingVisibility(engine:engine,request:request))
         .allowsHitTesting(false)
     }
 }

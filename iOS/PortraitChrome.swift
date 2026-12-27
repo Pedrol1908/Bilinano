@@ -167,6 +167,11 @@ struct PortraitChrome:View {
     private var name:String { profile.name.trimmed.or(item.name.trimmed) }
     private var face:String { profile.avatar.trimmed.or(item.avatar.trimmed) }
     private var heading:String { item.title.trimmed.or(profile.title.trimmed) }
+    @AppStorage("showOnlineCount") private var showAudience = false
+    private var audience:WatchingSession.Visit? {
+        guard let source else { return nil }
+        return engine.audienceVisit(source,active:showAudience && accessible && visible && !engine.inFullScreen)
+    }
     private var authorLine:some View {
         HStack(spacing:8) {
             Cover(face,symbol:"person.fill").frame(width:32,height:32).clipShape(Circle())
@@ -197,6 +202,12 @@ struct PortraitChrome:View {
             .layoutPriority(1)
             .accessibilityIdentifier("portrait-details")
             more
+        }
+        .modifier(WatchingVisibility(engine:engine,request:audience))
+        if let text = engine.audienceText(audience) {
+            Label(text,systemImage:"person.2").font(.caption.monospacedDigit())
+                .lineLimit(1).foregroundStyle(.white.opacity(0.9))
+                .accessibilityIdentifier("portrait-online-count")
         }
         if !heading.isEmpty {
             PortraitChromeTitle(title:heading).id(item.key + "|" + heading)

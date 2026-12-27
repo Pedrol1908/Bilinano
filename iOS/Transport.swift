@@ -3029,7 +3029,70 @@ private final class StereoTap {
     @ObservationIgnored private var televisionPublication = PlayerTelevisionRemotePolicy()
     @ObservationIgnored private var remotePlaying = false
     @ObservationIgnored private var iteration = UUID()
-    private(set) var postLoad = PlaybackPostLoad()
+    private(set) var postLoad = PlaybackPostLoad() {
+        didSet {
+            audienceTask?.cancel()
+            audienceTask = nil
+            audience = WatchingSession()
+            audienceResult = nil
+        }
+    }
+    @ObservationIgnored private var audience = WatchingSession()
+    @ObservationIgnored private var audienceTask:Task<Void,Never>?
+    private var audienceResult:(visit:WatchingSession.Visit,text:String)?
+    func audienceVisit(_ item:Media,active:Bool) -> WatchingSession.Visit? {
+        guard active,!audioOnly,!live,!inPictureInPicture,!requestingPicture,
+              let library,library.activeVideo === self,!library.privacy.locked,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              source?.cid == item.cid,source?.bv == item.bv,
+              let media = WatchingNow(item,enabled:true,active:true,ready:ready,offline:offline) else { return nil }
+        return .init(media:media,scope:scope,generation:postLoad.id)
+    }
+    func audienceText(_ visit:WatchingSession.Visit?) -> String? {
+        guard let visit,audienceResult?.visit == visit else { return nil }
+        return audienceResult?.text
+    }
+    private func audienceCurrent(_ visit:WatchingSession.Visit) -> Bool {
+        guard let source,let library,library.activeVideo === self,
+              UIApplication.shared.applicationState == .active,
+              UserDefaults.standard.bool(forKey:"showOnlineCount") else { return false }
+        return audienceVisit(source,active:true) == visit
+    }
+    func setAudience(_ owner:UUID,visit:WatchingSession.Visit?) {
+        let prior = audience.active
+        if let visit,let source,audienceVisit(source,active:true) == visit {
+            if visit != audience.visit { audienceResult = nil }
+            audience.attach(owner,to:visit)
+        } else {
+            audience.attach(owner,to:nil)
+        }
+        guard audience.active != prior else { return }
+        audienceTask?.cancel()
+        audienceTask = nil
+        guard let current = audience.active else { return }
+        let plan = postLoad
+        audienceTask = Task { @MainActor [weak self] in
+            func currentPage() -> Bool {
+                !Task.isCancelled && self?.audience.active == current && self?.audienceCurrent(current) == true
+            }
+            do { try await plan.wait(.audience) } catch { return }
+            while currentPage() {
+                do {
+                    let params = ["bvid":current.media.bv,"cid":String(current.media.cid)]
+                    let result = try await Service.shared.scopedRequest(.getOnlineCount,params,scope:current.scope)
+                    guard currentPage() else { return }
+                    if let text = WatchingNow.label(result) { self?.audienceResult = (current,text) }
+                } catch is CancellationError { return }
+                catch let issue as Failure where [401,412,429,451,-352,-412].contains(issue.code) {
+                    guard currentPage() else { return }
+                    self?.audience.refuse(current)
+                    self?.audienceResult = nil
+                    return
+                } catch { /* Keep the last response for this exact visit. */ }
+                do { try await Task.sleep(for:.seconds(30)) } catch { return }
+            }
+        }
+    }
     var qualities: [Int] { streams?.choices.map(\.id).filter { $0 > 0 } ?? [] }
     var live: Bool { source?.kind == .live }
     private(set) var liveQualities:[LiveQuality] = []

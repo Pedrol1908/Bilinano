@@ -551,6 +551,24 @@ struct CreatorTeam:View {
     }
 }
 
+struct WatchingVisibility:ViewModifier {
+    let engine:Transport
+    let request:WatchingSession.Visit?
+    @State private var owner = UUID()
+    @State private var visible = false
+    func body(content:Content) -> some View {
+        content.onAppear {
+            visible = true
+            engine.setAudience(owner,visit:request)
+        }.onChange(of:request) {
+            if visible { engine.setAudience(owner,visit:request) }
+        }.onDisappear {
+            visible = false
+            engine.setAudience(owner,visit:nil)
+        }
+    }
+}
+
 struct PlaybackCounts:View {
     let item:Media
     let engine:Transport
@@ -558,11 +576,8 @@ struct PlaybackCounts:View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("showOnlineCount") private var enabled = false
     @State private var visible = false
-    @State private var observed:WatchingNow?
-    @State private var text = ""
-    private var request:WatchingNow? {
-        WatchingNow(item,enabled:enabled,active:visible && phase == .active && !engine.inFullScreen,
-                    ready:engine.ready,offline:engine.offline)
+    private var request:WatchingSession.Visit? {
+        engine.audienceVisit(item,active:visible && enabled && phase == .active && !engine.inFullScreen && !engine.portraitPager)
     }
     @ViewBuilder private var counters:some View {
         Label(Format.count(item.views),systemImage:"play.circle")
@@ -573,7 +588,9 @@ struct PlaybackCounts:View {
                     .background(.quaternary,in:.rect(cornerRadius:7))
             } else { Text(time.label) }
         } else if publication == nil,item.date > 0 { Text(Format.age(item.date)) }
-        if let request,observed == request,!text.isEmpty { Text(text).foregroundStyle(.tint) }
+        if let text = engine.audienceText(request) {
+            Label(text,systemImage:"person.2").foregroundStyle(.tint)
+        }
     }
     var body:some View {
         Group {
@@ -581,19 +598,6 @@ struct PlaybackCounts:View {
             else { HStack(spacing:12) { counters } }
         }.font(.caption).foregroundStyle(.secondary)
             .onScrollVisibilityChange(threshold:0.1) { visible = $0 }
-            .task(id:request) {
-                guard let key = request else { return }
-                if observed != key { observed = key; text = "" }
-                while !Task.isCancelled {
-                    do {
-                        let data = try await Service.shared.request(.getOnlineCount,["bvid":key.bv,"cid":String(key.cid)])
-                        guard !Task.isCancelled,observed == key,key == request else { return }
-                        if let label = WatchingNow.label(data) { text = label }
-                    } catch is CancellationError { return }
-                    catch let issue as Failure where [401,412,429,451,-352,-412].contains(issue.code) { return }
-                    catch { /* Keep the last known value for this part. */ }
-                    do { try await Task.sleep(for:.seconds(30)) } catch { return }
-                }
-            }
+            .modifier(WatchingVisibility(engine:engine,request:request))
     }
 }

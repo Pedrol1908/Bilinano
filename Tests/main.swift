@@ -13812,5 +13812,36 @@ func checkPlaybackPostLoad935() {
 }
 checkPlaybackPostLoad935()
 
+
+
+func checkWatchingSession936() {
+    let video = Media(Wire(["bvid":"BV1xx411c7mD","cid":1,"aid":1,"title":"示例","duration":100]))!
+    guard let media = WatchingNow(video,enabled:true,active:true,ready:true,offline:false) else {
+        check(false,"online count visit"); return
+    }
+    let scope = HistoryScope()
+    let original = WatchingSession.Visit(media:media,scope:scope,generation:UUID())
+    let next = WatchingSession.Visit(media:media,scope:scope,generation:UUID())
+    var state = WatchingSession()
+    let inline = UUID(),fullscreen = UUID()
+    state.attach(inline,to:original)
+    state.attach(fullscreen,to:original)
+    state.attach(inline,to:nil)
+    check(state.active == original,"one remaining visible consumer")
+    state.attach(fullscreen,to:nil)
+    check(state.active == nil,"hidden cancels observation")
+    state.attach(inline,to:next)
+    state.refuse(original)
+    check(state.active == next,"same video with a new request generation")
+    state.refuse(next)
+    state.attach(fullscreen,to:next)
+    check(state.active == nil,"respect service refusal across surfaces")
+    let login = WatchingSession.Visit(media:media,scope:HistoryScope(primary:7),generation:next.generation)
+    state.attach(fullscreen,to:login)
+    state.attach(inline,to:nil)
+    check(state.active == login,"stale page removal cannot revoke new account observer")
+}
+checkWatchingSession936()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

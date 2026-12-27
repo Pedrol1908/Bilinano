@@ -2789,5 +2789,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlan.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicyTest.kt"
+  ],
+  "EpisodeGuide.swift EpisodePanel.swift PortraitChrome.swift PlayerSurface.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPolling.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoOnlineCountVisibilityEffect.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlan.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/components/VideoOnlineCountLabel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/OnlineCountPollingTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt"
   ]
 }

@@ -671,7 +671,35 @@ struct VideoPublication:Sendable {
     }
 }
 
-struct WatchingNow:Equatable {
+// OnlineCountPolling and VideoOnlineCountVisibilityEffect. One consumer
+// leaving cannot cancel a different consumer of the same playing media.
+struct WatchingSession {
+    struct Visit:Equatable,Sendable {
+        let media:WatchingNow
+        let scope:HistoryScope
+        let generation:UUID
+    }
+    private(set) var visit:Visit?
+    private(set) var consumers = Set<UUID>()
+    private(set) var refused = false
+    var active:Visit? { consumers.isEmpty || refused ? nil : visit }
+    mutating func attach(_ owner:UUID,to next:Visit?) {
+        if let next {
+            if next != visit {
+                visit = next
+                refused = false
+                consumers.removeAll()
+            }
+            consumers.insert(owner)
+        } else { consumers.remove(owner) }
+    }
+    mutating func refuse(_ current:Visit) {
+        guard current == active else { return }
+        refused = true
+    }
+}
+
+struct WatchingNow:Equatable,Sendable {
     let bv:String
     let cid:Int
     init?(_ item:Media,enabled:Bool,active:Bool,ready:Bool,offline:Bool) {
