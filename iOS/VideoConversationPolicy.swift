@@ -69,6 +69,64 @@ enum VideoConversationPolicy {
             if let previous { used.insert(previous) }
         }
     }
+    // VideoCommentViewModel.loadSubReplies / loadConversationReplies (701).
+    // The verified child can outlive its unavailable floor. A stale route's
+    // root hint is never the authority for the DialogList request.
+    struct Partial {
+        let subject:Subject
+        let key:Key
+        let target:Remark
+        init?(route:CommentAnchor,scope:HistoryScope,target:Remark) {
+            let subject = route.subject
+            guard subject.type == 1,target.id == String(route.requested),!target.content.invisible,
+                  target.content.objectID == subject.id,[0,subject.type].contains(target.content.replyType),
+                  let root = Int(target.threadRoot),root > 0,root != route.requested,
+                  Int(target.threadParent) != route.requested,
+                  let key = Key(floor:.init(subject:subject,root:String(root),scope:scope),anchor:target)
+            else { return nil }
+            self.subject = subject
+            self.key = key
+            self.target = target
+        }
+        func available(_ confirmed:CommentWritePolicy) -> Bool {
+            confirmed.matches(subject,key.scope) && !confirmed.deleted(String(key.root)) &&
+                !confirmed.deleted(target.id)
+        }
+        func rows(_ remote:[Remark],confirmed:CommentWritePolicy) -> [Remark] {
+            guard available(confirmed) else { return [] }
+            let root = String(key.root)
+            let known = confirmed.replies([],root:root,includeSends:true)
+            var seen = Set<String>()
+            var result:[Remark] = []
+            // DialogList may omit the verified target on page one. Keep it
+            // outside the cursor data so its real page can take precedence.
+            for row in remote + [target] + known {
+                guard row.canReply,row.id != root,!row.content.invisible,!confirmed.deleted(row.id),
+                      row.content.objectID.isEmpty || row.content.objectID == subject.id,
+                      row.content.replyType == 0 || row.content.replyType == subject.type,
+                      Int(row.threadRoot) == key.root,
+                      Int(row.threadDialog) == key.dialog || Int(row.id) == key.dialog ||
+                        (row.threadParent == target.id && (Int(row.threadDialog) ?? 0) == 0),
+                      seen.insert(row.id).inserted else { continue }
+                result.append(confirmed.reaction(row))
+            }
+            return result
+        }
+        struct Pages {
+            private var offsets = Offsets()
+            private var seen = Set<String>()
+            private(set) var items:[Remark] = []
+            private(set) var next:String?
+            private(set) var count = 0
+            mutating func append(_ page:Page,after requested:String?) throws {
+                guard requested == next,count == 0 || next != nil else { throw CancellationError() }
+                try offsets.accept(page,after:requested)
+                for row in page.items where seen.insert(row.id).inserted { items.append(row) }
+                next = page.next
+                count += 1
+            }
+        }
+    }
     static func confirm(_ fresh:inout Remark,root:String,child:Remark?) {
         fresh.threadRoot = root
         fresh.threadParent = child?.id ?? root

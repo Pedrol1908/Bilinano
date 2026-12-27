@@ -2239,7 +2239,7 @@ struct Discussion: View {
     }
 }
 
-private struct ReplyMessage: View {
+struct ReplyMessage: View {
     let content:String
     let duration:Int
     let seek:((Double)->Void)?

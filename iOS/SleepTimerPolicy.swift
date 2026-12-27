@@ -20,6 +20,21 @@ enum SleepTimer {
         return result.sorted()
     }
 
+    // A timer can finish under the custom-duration picker while the app
+    // sleeps. A stale confirmation must not consume the goodnight prompt or
+    // overwrite a replacement timer, even when the current item is unchanged.
+    struct Edit<Owner:Equatable>:Equatable {
+        let owner:Owner
+        let deadline:Date?
+        let afterCurrent:Bool
+        init?(owner:Owner?,deadline:Date?,afterCurrent:Bool,finished:Bool) {
+            guard let owner,!finished else { return nil }
+            self.owner = owner
+            self.deadline = deadline
+            self.afterCurrent = afterCurrent
+        }
+    }
+
     // SystemClock.elapsedRealtime includes sleep. Keep this instant through
     // video-to-listener handoff and source replacement; Date is for UI only.
     struct Countdown:Equatable,Sendable {
@@ -93,6 +108,9 @@ enum SleepTimer {
             return SleepTimer.quickExtendMinutes
         }
         var label:String { afterCurrent ? "再播一次当前内容" : "再播放 \(repeatSetting) 分钟" }
+        var prompt:String {
+            afterCurrent ? "是否再播一次，播完当前内容后停止？" : "是否按上次定时（\(repeatSetting) 分钟）再重复一次？"
+        }
         func matches(player:UUID,session:UUID,item:String?) -> Bool {
             self.player == player && self.session == session && self.item == item
         }

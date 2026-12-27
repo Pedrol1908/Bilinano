@@ -30,7 +30,8 @@ struct LocatedDiscussion:View {
     }
     private func hidden(_ row:Remark?) -> Bool {
         guard let row else { return false }
-        return parentComments?.confirmed.deleted(row.id) == true || filter?.blocks(row.content) == true
+        return parentComments?.confirmed.deleted(row.id) == true ||
+            parentComments?.confirmed.deleted(row.threadRoot) == true || filter?.blocks(row.content) == true
     }
 
     var body:some View {
@@ -44,6 +45,12 @@ struct LocatedDiscussion:View {
                                    threadStart:result.first,seek:seek,duration:duration,commentCreator:creator,
                                    parentComments:parentComments)
                     }.id(request)
+                } else if let single = result.highlighted,let parentComments,let seek,
+                          let partial = VideoConversationPolicy.Partial(route:anchor,scope:request.scope,target:single) {
+                    LocatedPartialConversation(context:partial,parent:parentComments,creator:creator,duration:duration,
+                        current:{ loaded == request && request.active && !hidden(single) },
+                        refresh:{ attempt += 1 },seek:seek)
+                    .id(request)
                 } else if let single = result.highlighted {
                     ScrollView {
                         VStack(alignment:.leading,spacing:12) {
@@ -89,6 +96,158 @@ struct LocatedDiscussion:View {
                 }
             }
         }
+    }
+}
+
+// SubReplyDetailComponents: when a verified child is the only surviving
+// entry, show a partial conversation. Keep the real floor retry separate
+// from a failed dialog cursor. Never fabricate a root for a reply action.
+private struct LocatedPartialConversation:View {
+    let context:VideoConversationPolicy.Partial
+    let parent:VideoCommentPage
+    let creator,duration:Int
+    let current:() -> Bool
+    let refresh:() -> Void
+    let seek:(Double) -> Void
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacy = false
+    @AppStorage(LocalCommentRules.storage) private var rules = Data()
+    @State private var pages = VideoConversationPolicy.Partial.Pages()
+    @State private var requested = UUID()
+    @State private var finished:UUID?
+    @State private var failure:String?
+    @State private var handled = false
+    @State private var flash:UUID?
+    @State private var worker = CommentProjectionPolicy.Worker()
+    @State private var result:Publication?
+
+    private struct Source:Equatable {
+        let key:VideoConversationPolicy.Key
+        let target:String
+        let page:ObjectIdentifier
+        let revision:UInt
+        let rules:Data
+        let creator,viewer:Int
+    }
+    private struct Input:Equatable {
+        let source:Source
+        let count:Int
+    }
+    private struct Publication {
+        let input:Input
+        let filter:LocalCommentFilter
+        let rows:[Remark]
+    }
+    private var available:Bool {
+        current() && phase == .active && !privacy && !library.privacy.locked && !library.showLogin &&
+            library.historyScope == context.key.scope && context.available(parent.confirmed)
+    }
+    private var demand:UUID? { available && requested != finished ? requested : nil }
+    private var input:Input? {
+        guard available else { return nil }
+        let source = Source(key:context.key,target:context.target.id,page:ObjectIdentifier(parent),
+            revision:parent.confirmed.revision,rules:rules,creator:creator,viewer:library.account?.id ?? 0)
+        return Input(source:source,count:pages.count)
+    }
+    private func load(_ ticket:UUID?) async {
+        guard let ticket,ticket == demand,!Task.isCancelled else { return }
+        let cursor = pages.next
+        do {
+            let page = try await Service.shared.videoConversation(context.key,offset:cursor)
+            guard !Task.isCancelled,demand == ticket else { return }
+            try pages.append(page,after:cursor)
+            failure = nil
+        } catch {
+            guard !Task.isCancelled,demand == ticket else { return }
+            failure = "暂时无法读取关联对话"
+        }
+        finished = ticket
+    }
+    private func project(_ expected:Input?) async {
+        guard let expected,expected == input,!Task.isCancelled,expected != result?.input else { return }
+        let rows = context.rows(pages.items,confirmed:parent.confirmed)
+        var filter = LocalCommentFilter(LocalCommentRules.read(expected.source.rules))
+        let options = filter.rules.detection
+        if options.active {
+            filter.projection = await worker.project(rows.map(\.content),options:options,creator:creator,
+                viewer:expected.source.viewer,session:expected.source.key.scope.session)
+        }
+        guard !Task.isCancelled,expected == input else { return }
+        result = Publication(input:expected,filter:filter,rows:rows.filter { !filter.blocks($0.content) })
+    }
+    private func row(_ item:Remark,in snapshot:Publication) -> some View {
+        let target = item.id == context.target.id
+        let valid = { input?.source == snapshot.input.source && !parent.confirmed.deleted(item.id) }
+        return CommentExcerpt(row:item,parent:nil,filter:snapshot.filter,subject:context.subject,
+                              scope:context.key.scope,recordable:true,current:valid) {
+            VStack(alignment:.leading,spacing:6) {
+                HStack {
+                    Text(item.name).font(.subheadline.bold())
+                    if target { Text("目标回复").font(.caption).foregroundStyle(.tint) }
+                }
+                ReplyMessage(content:item.text,duration:duration,seek:{ seconds in
+                    if valid() { seek(seconds) }
+                })
+                PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
+                Text(item.date).font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .padding(10)
+        .background(target && flash != nil ? Color.accentColor.opacity(0.14) : Color.clear,in:.rect(cornerRadius:12))
+        .accessibilityIdentifier("subreply-partial-"+item.id)
+    }
+    @ViewBuilder private var footer:some View {
+        if demand != nil {
+            ProgressView("正在加载关联对话")
+        } else if let failure {
+            Label(failure,systemImage:"info.circle").font(.footnote).foregroundStyle(.secondary)
+            Button("重试对话") { if available { requested = UUID() } }
+        } else if pages.next != nil {
+            Button("加载更多对话") { if available { requested = UUID() } }
+        }
+    }
+    var body:some View {
+        let ticket = demand
+        let expected = input
+        let snapshot = result?.input.source == expected?.source ? result : nil
+        let arrived = expected != nil && snapshot?.input == expected && pages.count > 0 && !handled
+        LocatedReplyScroll { viewport in
+            LazyVStack(alignment:.leading,spacing:12) {
+                if available {
+                    Label("主评论暂不可用，以下为部分对话",systemImage:"info.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("subreply_detail_partial")
+                    Button("重新载入楼层") { if available { refresh() } }
+                    if let snapshot {
+                        if !snapshot.rows.contains(where:{ $0.id == context.target.id }) {
+                            NavigationLink("目标回复已被本机规则屏蔽，管理规则") { CommentBlockSettings() }
+                        }
+                        ForEach(snapshot.rows) { item in row(item,in:snapshot).id(item.id) }
+                    } else { ProgressView("正在更新评论显示") }
+                    footer
+                }
+            }
+            .scrollTargetLayout()
+            .padding()
+            .onChange(of:viewport.motion.wrappedValue) { handled = true; flash = nil }
+            .task(id:arrived) {
+                guard arrived,let snapshot else { return }
+                await Task.yield()
+                guard !Task.isCancelled,!handled,viewport.motion.wrappedValue == 0,input == snapshot.input else { return }
+                handled = true
+                guard snapshot.rows.contains(where:{ $0.id == context.target.id }) else { return }
+                viewport.reader.scrollTo(context.target.id,anchor:.center)
+                flash = UUID()
+            }
+            .task(id:flash) {
+                guard let id = flash else { return }
+                do { try await Task.sleep(for:.milliseconds(1400)) } catch { return }
+                if !Task.isCancelled,flash == id { flash = nil }
+            }
+        }
+        .task(id:ticket) { await load(ticket) }
+        .task(id:expected) { await project(expected) }
     }
 }
 

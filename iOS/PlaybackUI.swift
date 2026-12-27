@@ -1549,17 +1549,21 @@ struct BulletOverlay: View {
         let animateCounts = paint && showHot && !hotReduceMotion && !hotQuiet
         let key = Key(revision:snapshot.revision,options:options,paint:paint,hot:showHot,
                       hitMap:(tap || showHot) ? hits.map { ObjectIdentifier($0) } : nil)
+        let clock = playback ?? DanmakuPlaybackTime(media:time)
+        let matching = paint && time.isFinite && prepared?.options == options
+        let current = matching && prepared?.revision == key.revision
+        // A forward roll may paint the overlap at the live clock while the
+        // new rows are filtered. It never owns taps on the new snapshot.
+        let rolling = matching && snapshot.canContinue(from:prepared?.revision,time:time,offset:clock.offset)
         // Capture a value in this frame. Reading @State from a late Canvas
         // callback would accidentally publish with the new window's owner.
-        let currentOwner = hitWindow?.map === hits ? hitWindow?.owner : nil
+        let currentOwner = current && hitWindow?.map === hits ? hitWindow?.owner : nil
         let budget = (prepared?.standard.count ?? 0) + (prepared?.advanced.count ?? 0)
         let owner = tap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
             revision:hotVoteRevision,canSend:hotCanSend,counts:animateCounts ? hotCounts : nil) : nil
-        let videoTimeline = paint && time.isFinite && prepared?.revision == key.revision &&
-            prepared?.options == options ? prepared : nil
+        let videoTimeline = current || rolling ? prepared : nil
         let timeline = livePresentation ?? videoTimeline
-        let clock = playback ?? DanmakuPlaybackTime(media:time)
         let media = specialTime ?? clock.media
         let special = timeline?.advanced.sample(at:media)
         // Read the preferences during body evaluation. A slider change while
@@ -1586,8 +1590,8 @@ struct BulletOverlay: View {
         }
         .onChange(of:animateCounts) { if !animateCounts { hotCounts.clear() } }
         .overlay {
-            if let special,!special.items.isEmpty || (owner != nil && (timeline?.advanced.count ?? 0) > 0) {
-                AdvancedBulletCanvas(rows:special.items,revision:key.revision,options:options,
+            if let timeline,let special,!special.items.isEmpty || (owner != nil && timeline.advanced.count > 0) {
+                AdvancedBulletCanvas(rows:special.items,revision:timeline.revision,options:options,
                     media:media,videoBounds:videoBounds,hits:hits,owner:owner,issued:issued,
                     showButtons:opacity > 0,scale:scale,typeWeight:face).equatable()
             }
@@ -1596,12 +1600,13 @@ struct BulletOverlay: View {
             guard !Task.isCancelled,livePresentation == nil else { return }
             releaseHits()
             guard paint else { releaseTimeline(); return }
-            // A tap preference change only needs a new map. On a real window
-            // change release the previous presentation before preparing rows.
+            // Seeks, replays, source changes and filter changes replace the
+            // window immediately. A roll retires the old cache at handoff.
             if prepared?.revision != snapshot.revision || prepared?.options != options {
-                releaseTimeline()
+                if !rolling { releaseTimeline() }
                 let next = await BulletPresentation.make(snapshot,options)
                 guard !Task.isCancelled else { return }
+                prepared?.advanced.trimCache()
                 prepared = next
             }
             if tap || showHot,let hits,let prepared,
@@ -1773,14 +1778,31 @@ struct BulletOverlay: View {
 
 struct TimerAction: View {
     let engine: Transport
+    private typealias Edit = SleepTimer.Edit<Transport.TimerOwner>
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
     @AppStorage("sleepFade") private var fade = SleepTimer.defaultFade
     @AppStorage("sleepFadeOn") private var fadeOn = true
     @State private var editingFade = false
     @State private var fadeText = ""
     @State private var editingMinutes = false
-    @State private var minuteOwner:Transport.TimerOwner?
+    @State private var editing:Edit?
     @State private var hours = 0
     @State private var minutes = 0
+    private var selection:Edit? {
+        Edit(owner:engine.timerOwner,deadline:engine.countdown,afterCurrent:engine.afterCurrent,
+             finished:library.sleepFinished != nil)
+    }
+    private func current(_ edit:Edit?) -> Bool {
+        phase == .active && edit != nil && edit == selection
+    }
+    private func apply(_ minutes:Int,from edit:Edit?) {
+        guard current(edit) else { return }
+        // A foreground tap can arrive before the scene's wake callback.
+        engine.refreshSleepTimerAfterWake()
+        guard current(edit) else { return }
+        engine.selectTimer(minutes,from:edit?.owner)
+    }
     private var customTimer:some View {
         NavigationStack {
             Form {
@@ -1801,53 +1823,57 @@ struct TimerAction: View {
                 ToolbarItem(placement:.confirmationAction) {
                     Button("确认") {
                         guard let value = SleepTimer.custom(hours:hours,minutes:minutes) else { return }
-                        engine.selectTimer(value,from:minuteOwner)
+                        apply(value,from:editing)
                         editingMinutes = false
-                    }.disabled(minuteOwner == nil || minuteOwner != engine.timerOwner)
+                    }.disabled(!current(editing))
                 }
             }
         }
         .presentationDetents([.medium,.large])
     }
     var body: some View {
-        let owner = engine.timerOwner
+        let edit = selection
         let canFinish = !engine.live && (engine.source?.cid ?? 0) > 0
         Menu {
             if canFinish,!engine.afterCurrent,SleepTimer.isLateNightNow() {
-                Button("夜深了，播完本集暂停",systemImage:"moon.zzz") { engine.selectTimer(-1,from:owner) }
+                Button("夜深了，播完本集暂停",systemImage:"moon.zzz") { apply(-1,from:edit) }
             }
             ForEach(SleepTimer.choices(Pai.timers,including:engine.sleepMinutes), id: \.self) { value in
-                Button { engine.selectTimer(value,from:owner) } label: {
+                Button { apply(value,from:edit) } label: {
                     let title = value == 0 ? "关闭定时" : "\(value) 分钟"
                     if !engine.afterCurrent,(engine.sleepMinutes ?? 0) == value { Label(title,systemImage:"checkmark") }
                     else { Text(title) }
                 }
             }
             Button("自定义定时",systemImage:"timer") {
-                guard let owner,owner == engine.timerOwner else { return }
-                let current = engine.sleepMinutes ?? 0
-                hours = current / 60
-                minutes = current % 60
-                minuteOwner = owner
+                guard current(edit) else { return }
+                let duration = engine.sleepMinutes ?? 0
+                hours = duration / 60
+                minutes = duration % 60
+                editing = edit
                 editingMinutes = true
             }.accessibilityIdentifier("sleep-custom")
             if canFinish {
-                Button { engine.selectTimer(engine.afterCurrent ? 0 : -1,from:owner) } label: {
+                Button { apply(edit?.afterCurrent == true ? 0 : -1,from:edit) } label: {
                     if engine.afterCurrent { Label("播完当前内容",systemImage:"checkmark") }
                     else { Text("播完当前内容") }
                 }
             }
             Menu("结束时淡出") {
-                Toggle("启用淡出", isOn: $fadeOn)
+                Toggle("启用淡出",isOn:Binding(get:{ fadeOn },set:{ value in
+                    if current(edit) { fadeOn = value }
+                }))
                 if fadeOn {
                     Button("自定义淡出时间（\(SleepTimer.normalizeFade(fade)) 秒）") {
+                        guard current(edit) else { return }
+                        editing = edit
                         fadeText = String(SleepTimer.normalizeFade(fade))
                         editingFade = true
                     }
                 }
                 ForEach(SleepTimer.presets, id: \.self) { value in
                     Button {
-                        fade = value
+                        if current(edit) { fade = value }
                     } label: {
                         if fade == value { Label("\(value) 秒", systemImage: "checkmark") } else { Text("\(value) 秒") }
                     }
@@ -1860,14 +1886,20 @@ struct TimerAction: View {
                 Label(engine.afterCurrent ? "播完暂停" : "定时", systemImage: "moon.zzz")
             }
         }.accessibilityLabel("定时关闭")
-        .disabled(owner == nil)
+        .disabled(edit == nil)
+        .onChange(of:edit) { _,value in
+            guard editing != value else { return }
+            editingMinutes = false
+            editingFade = false
+            editing = nil
+        }
         .sheet(isPresented:$editingMinutes) { customTimer }
         .alert("淡出时间",isPresented:$editingFade) {
             TextField("秒数",text:$fadeText).keyboardType(.numberPad)
             Button("取消",role:.cancel) {}
             Button("保存") {
-                if let seconds = SleepTimer.parseFade(fadeText) { fade = seconds }
-            }.disabled(SleepTimer.parseFade(fadeText) == nil)
+                if current(editing),fadeOn,let seconds = SleepTimer.parseFade(fadeText) { fade = seconds }
+            }.disabled(!current(editing) || !fadeOn || SleepTimer.parseFade(fadeText) == nil)
         } message: {
             Text("输入 \(SleepTimer.minFade) 至 \(SleepTimer.maxFade) 之间的整数。定时结束前，声音会在这段时间内逐渐变小。")
         }

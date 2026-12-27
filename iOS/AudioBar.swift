@@ -125,7 +125,7 @@ struct AudioBarHost:ViewModifier {
                             if destination?.id == target.id { destination = nil }
                         })
                     }
-                }
+                }.overlay { SleepFinishedPrompt() }
             }
             .onChange(of:library.historyScope) {
                 destination = nil

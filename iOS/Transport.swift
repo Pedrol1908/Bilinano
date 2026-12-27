@@ -7151,8 +7151,10 @@ private final class StereoTap {
                 specialFiles = SpecialDanmakuSource(source:identity,copy:copy)
             }
         }
-        let changed = bulletWindow.move(to:identity,time:bulletTime,duration:bulletDuration,
-                                        requireWeights:wantsCloudWeights,cachedSegments:cachedCount)
+        let clock = bulletClock
+        let changed = bulletWindow.move(to:identity,time:clock.standard,duration:bulletDuration,
+                                        requireWeights:wantsCloudWeights,cachedSegments:cachedCount,
+                                        seekRevision:seekRevision,offset:clock.offset)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
         refreshSpecialFiles(identity)
         if changed || replay {
@@ -7766,6 +7768,12 @@ private final class StereoTap {
     private var sleepDeadlinePassed:Bool {
         if let sleepClock { return sleepClock.remaining() <= 0 }
         return countdown.map { $0 <= .now } ?? false
+    }
+    // Keep the original deadline. Resetting it on a scene callback could
+    // invalidate a paused window or postpone a timer during suspension.
+    func refreshSleepTimerAfterWake() {
+        guard sleepClock != nil,!expireSleepTimer() else { return }
+        adjustVolume(0)
     }
     private func expireSleepTimer() -> Bool {
         guard sleepDeadlinePassed else { return false }

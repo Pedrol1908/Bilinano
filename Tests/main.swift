@@ -19131,5 +19131,164 @@ private func checkVoicePreparation701() {
 }
 checkVoicePreparation701()
 
+do {
+    typealias Edit = SleepTimer.Edit<UUID>
+    let player = UUID(),deadline = Date(timeIntervalSinceReferenceDate:960)
+    let visit = Edit(owner:player,deadline:deadline,afterCurrent:false,finished:false)
+    check(visit != nil && visit == Edit(owner:player,deadline:deadline,afterCurrent:false,finished:false),
+          "the same clock and item retain a custom timer edit on foreground return")
+    check(Edit(owner:nil,deadline:deadline,afterCurrent:false,finished:false) == nil &&
+          Edit(owner:player,deadline:nil,afterCurrent:false,finished:true) == nil,
+          "a lost player or pending goodnight prompt cannot accept a timer confirmation")
+    check(visit != Edit(owner:player,deadline:deadline.addingTimeInterval(1),afterCurrent:false,finished:false) &&
+          visit != Edit(owner:UUID(),deadline:deadline,afterCurrent:false,finished:false),
+          "a rescheduled deadline or new playback session invalidates the old confirmation")
+    check(Edit(owner:player,deadline:nil,afterCurrent:true,finished:false) !=
+          Edit(owner:player,deadline:nil,afterCurrent:false,finished:false),
+          "stop after current and no timer are distinct edit sessions")
+    let start = ContinuousClock().now
+    if let clock = SleepTimer.Countdown(minutes:2,now:start) {
+        check(abs(clock.gain(enabled:true,configured:12,at:start.advanced(by:.seconds(114))) - 0.25) < 0.001,
+              "wake within the final fade restores the elapsed gain rather than starting over")
+        check(clock.remaining(at:start.advanced(by:.seconds(121))) == 0 &&
+              clock.gain(enabled:false,configured:12,at:start.advanced(by:.seconds(121))) == 0,
+              "wake after the deadline is expired even when fade was disabled")
+    } else { check(false,"a two minute sleep timer must be valid") }
+    let event = SleepTimer.Finished(player:player,session:UUID(),item:"BV1#4",listening:false,
+        afterCurrent:false,minutes:28,lateNight:true)
+    check(event.prompt.contains("28") && event.repeatSetting == 28,
+          "the foreground confirmation reflects the original custom duration")
+    let end = SleepTimer.Finished(player:player,session:UUID(),item:"BV1#4",listening:false,
+        afterCurrent:true,minutes:nil,lateNight:false)
+    check(end.prompt.contains("播完") && end.repeatSetting == -1,
+          "after-current confirmation offers replay once rather than a countdown")
+}
+
+private func checkDanmakuRollingWindow701() {
+    let source = BulletWindow.Source(session:UUID(),key:"rolling-701",cid:701,offline:false)
+    let end = Bullet(start:359.7,text:"跨段",id:"701")
+    let anchor = Bullet(start:360.1,text:"下一段",id:"702")
+    let tail = Bullet(start:720.1,text:"第三段",id:"703")
+    var window = BulletWindow()
+    window.move(to:source,time:359.95,duration:1440)
+    guard let first = window.next(now:0) else { check(false,"701 缺少起始段请求"); return }
+    window.accept(first,rows:[end],now:0)
+    guard let neighbor = window.next(now:0) else { check(false,"701 缺少相邻段请求"); return }
+    window.accept(neighbor,rows:[end,anchor],now:0)
+    guard let old = window.snapshot(replacing:BulletSnapshot()) else {
+        check(false,"701 缺少初始弹幕窗口"); return
+    }
+    check(old.rows == [end,anchor],"701 重叠分段中的相同 dmid 只展示一次")
+    var seek = window
+    var shifted = window
+    var changed = window
+    window.move(to:source,time:360,duration:1440)
+    check(window.snapshot(replacing:old) == nil,"701 等待远端邻段时保留旧窗口")
+    guard let pending = window.next(now:1) else { check(false,"701 缺少远端邻段请求"); return }
+    var interrupted = window
+    interrupted.move(to:source,time:385,duration:1440,seekRevision:1)
+    interrupted.accept(pending,rows:[tail],now:2)
+    check(interrupted.snapshot(replacing:old)?.canContinue(from:old.revision,time:385,offset:0) == false,
+          "701 等待邻段时在当前分段内定位也取消绘制衔接")
+    window.move(to:source,time:360.3,duration:1440)
+    window.accept(pending,rows:[anchor,tail],now:2)
+    guard let next = window.snapshot(replacing:old) else { check(false,"701 缺少滚动结果"); return }
+    check(next.rows == [end,anchor,tail] && next.canContinue(from:old.revision,time:360.3,offset:0),
+          "701 正常跨段的上一份画面延续到新窗口就绪")
+    check(!next.canContinue(from:UUID(),time:360.3,offset:0) &&
+          !next.canContinue(from:old.revision,time:359.9,offset:0) &&
+          !next.canContinue(from:old.revision,time:720,offset:0) &&
+          !next.canContinue(from:old.revision,time:361,offset:1) &&
+          !next.canContinue(from:old.revision,time:.nan,offset:0),
+          "701 非同一窗口、回退、再跨段、偏移变化和无效时间不借用旧画面")
+    check(window.snapshot(replacing:next,replay:true)?.canContinue(from:next.revision,time:360.3,offset:0) == false,
+          "701 同窗口回放重新绘制")
+    seek.move(to:source,time:360.3,duration:1440,seekRevision:1)
+    shifted.move(to:source,time:360.3,duration:1440,offset:-1)
+    guard let seekRequest = seek.next(now:1),let offsetRequest = shifted.next(now:1) else {
+        check(false,"701 定位或改偏移后缺少新段请求"); return
+    }
+    seek.accept(seekRequest,rows:[tail],now:2)
+    shifted.accept(offsetRequest,rows:[tail],now:2)
+    check(seek.snapshot(replacing:old)?.canContinue(from:old.revision,time:360.3,offset:0) == false &&
+          shifted.snapshot(replacing:old)?.canContinue(from:old.revision,time:360.3,offset:-1) == false,
+          "701 主动定位和修改时间偏移不得当作连续前进")
+    let other = BulletWindow.Source(session:source.session,key:"other-701",cid:702,offline:false)
+    changed.move(to:other,time:360.3,duration:1440)
+    guard let replacement = changed.next(now:1) else { check(false,"701 切源后缺少锚点请求"); return }
+    changed.accept(replacement,rows:[anchor],now:2)
+    check(changed.snapshot(replacing:old)?.canContinue(from:old.revision,time:360.3,offset:0) == false,
+          "701 同一会话换 CID 不保留上一视频弹幕画面")
+}
+checkDanmakuRollingWindow701()
+
+// VideoCommentViewModel.isTargetOnly, loadConversationReplies and
+// SubReplyDetailComponents.locateFallbackTarget (701).
+private func checkUnavailableFloorDialog701() throws {
+    typealias Policy = VideoConversationPolicy
+    let scope = HistoryScope(primary:17)
+    func row(_ id:Int,oid:Int = 99,root:Int = 25,parent:Int = 27,dialog:Int = 26,
+             invisible:Bool = false,text:String = "目标回复") throws -> Remark {
+        let fields:[String:Any] = ["rpid":id,"oid":oid,"type":1,"root":root,"parent":parent,
+                                  "dialog":dialog,"invisible":invisible ? 1 : 0,
+                                  "content":["message":text]]
+        guard let result = Remark(Wire(fields)) else { throw Failure("关联对话样本回复创建失败") }
+        return result
+    }
+    let target = try row(28)
+    guard let route = CommentAnchor(type:1,oid:99,root:88,target:28),
+          let context = Policy.Partial(route:route,scope:scope,target:target)
+    else { throw Failure("关联对话定位样本创建失败") }
+    check(context.key.root == 25 && context.key.dialog == 26 && context.key.oid == 99 &&
+          context.key.scope == scope,"the verified target determines the dialog, even with a stale root hint")
+    let rejected = try [row(28,oid:92),row(28,root:28),row(28,parent:25),row(28,parent:28),
+                        row(28,dialog:0),row(28,invisible:true),row(29)]
+    check(rejected.allSatisfy { Policy.Partial(route:route,scope:scope,target:$0) == nil },
+          "a foreign, unavailable, top-level or mismatched target cannot start dialog paging")
+    var writes = CommentWritePolicy(subject:route.subject,scope:scope)
+    let foreign = CommentWritePolicy(subject:route.subject,scope:HistoryScope(primary:17))
+    check(context.rows([],confirmed:writes).map(\.id) == ["28"] &&
+          context.rows([],confirmed:foreign).isEmpty,"the verified excerpt is retained only for its own live session")
+    var pages = Policy.Partial.Pages()
+    let parent = try row(27,parent:26)
+    let first = Policy.Page(items:[parent],next:"opaque-1",total:nil,disabled:false)
+    try pages.append(first,after:nil)
+    check(context.rows(pages.items,confirmed:writes).map(\.id) == ["27","28"] &&
+          pages.items.map(\.id) == ["27"] && pages.next == "opaque-1",
+          "a missing first-page target stays visible without entering the server cursor")
+    let sent = try row(41,parent:28,dialog:0)
+    let unrelated = try row(42,parent:24,dialog:24)
+    _ = writes.record(.sent(sent,known:false),under:try row(25,root:0,parent:0,dialog:0))
+    _ = writes.record(.sent(unrelated,known:false),under:try row(25,root:0,parent:0,dialog:0))
+    check(context.rows(pages.items,confirmed:writes).map(\.id) == ["27","28","41"],
+          "a local response to the target can join the dialog without importing unrelated sends")
+    let next = Policy.Page(items:[parent,try row(28,text:"服务端目标"),try row(29)],next:"opaque-2",total:nil,disabled:false)
+    try pages.append(next,after:"opaque-1")
+    let merged = context.rows(pages.items,confirmed:writes)
+    check(merged.map(\.id) == ["27","28","29","41"] && merged[1].text == "服务端目标",
+          "a later real row supersedes the retained excerpt once in dialog order")
+    let repeated = Policy.Page(items:[try row(30)],next:"opaque-1",total:nil,disabled:false)
+    var rejectedOffset = false
+    do { try pages.append(repeated,after:"opaque-2") } catch { rejectedOffset = true }
+    check(rejectedOffset && pages.count == 2 && pages.next == "opaque-2" && pages.items.count == 3,
+          "a cyclic offset cannot overwrite the retry position or partially append its page")
+    let last = Policy.Page(items:[try row(30)],next:nil,total:nil,disabled:false)
+    try pages.append(last,after:"opaque-2")
+    var resumedTerminal = false
+    do { try pages.append(first,after:nil); resumedTerminal = true } catch {}
+    check(!resumedTerminal && pages.count == 3 && pages.next == nil,
+          "a late callback cannot restart a terminal dialog as its first page")
+    _ = writes.record(.removed("27"),under:try row(25,root:0,parent:0,dialog:0))
+    check(context.rows(pages.items,confirmed:writes).map(\.id) == ["28","29","30","41"],
+          "a local deletion suppresses an older dialog row")
+    var removedFloor = writes
+    _ = removedFloor.record(.removed("25"),under:nil)
+    _ = writes.record(.removed("28"),under:try row(25,root:0,parent:0,dialog:0))
+    check(!context.available(removedFloor) && !context.available(writes) &&
+          context.rows(pages.items,confirmed:writes).isEmpty,
+          "removing the actual root or the target retires this partial conversation")
+}
+try checkUnavailableFloorDialog701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -103,9 +103,10 @@ struct SessionBackgroundControls:View {
 
 // SleepTimerFinishedDialogHost. Keep a single pending event while the
 // app is inactive. The resumed detail has a separate presentation window.
-private struct SleepFinishedPrompt:View {
+struct SleepFinishedPrompt:View {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
+    @AppStorage(OfficialVibration.master) private var haptics = true
     var body:some View {
         if let event = library.sleepFinished,event.session == library.historyScope.session,
            phase == .active,!library.privacy.locked,!library.showLogin {
@@ -129,9 +130,17 @@ private struct SleepFinishedPrompt:View {
     }
     private func dialog(_ event:SleepTimer.Finished,player:Transport?) -> some View {
         VStack(spacing:16) {
-            Image(systemName:"moon.zzz.fill").font(.largeTitle).foregroundStyle(.tint)
-            Text(event.message).font(.headline).multilineTextAlignment(.center)
-            Button { player?.repeatSleepTimer(event) } label: {
+            Image(systemName:"moon.zzz.fill").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+            Text("定时关闭时间已到").font(.headline).accessibilityAddTraits(.isHeader)
+            VStack(spacing:8) {
+                Text(event.message)
+                Text(event.prompt).font(.subheadline).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.center)
+            Button {
+                guard phase == .active,let player,player.canRepeatSleepTimer(event) else { return }
+                if haptics { UISelectionFeedbackGenerator().selectionChanged() }
+                player.repeatSleepTimer(event)
+            } label: {
                 Text(event.label).frame(maxWidth:.infinity)
             }.buttonStyle(.borderedProminent).disabled(player?.canRepeatSleepTimer(event) != true)
                 .accessibilityIdentifier("sleep-repeat")
@@ -202,7 +211,14 @@ struct MiniPlayerHost:ViewModifier {
             // Inactive can mean a visible split window or Control Center.
             // Only a real departure from the foreground owns a pause.
             if phase == .active {
-                library.activeVideo?.playbackWindowReturned()
+                // The monotonic alarm may still be queued after suspension.
+                // Expire it before considering a foreground playback request.
+                if let video = library.activeVideo {
+                    video.refreshSleepTimerAfterWake()
+                    video.playbackWindowReturned()
+                } else if library.listener.audioOnly {
+                    library.listener.refreshSleepTimerAfterWake()
+                }
             } else if phase == .background {
                 if library.privacy.enabled { invalidate() }
                 library.activeVideo?.playbackWindowStopped(exitSelection.value)

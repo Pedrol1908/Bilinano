@@ -449,6 +449,7 @@ struct BulletWindow {
     private var supplemental:[Bullet] = []
     mutating func supplement(_ incoming:[Bullet],for identity:Source) -> Bool {
         guard source == identity,!stopped,incoming != supplemental else { return false }
+        roll = nil
         supplemental = incoming
         return true
     }
@@ -468,6 +469,13 @@ struct BulletWindow {
     private var metadataTotal:Int?
     private(set) var stopped = false
     private var displayed:[Int] = []
+    // ByteDanceDanmakuEngine.rollWindowForward retains the overlapping
+    // renderer until the next window is ready. Keep only its identity here,
+    // never an evicted segment or a chain of snapshots.
+    private var displayedRevision:UUID?
+    private var roll:BulletSnapshot.Roll?
+    private var lastSeek:UInt = 0
+    private var lastOffset:Double = 0
 
     private var needsMetadata:Bool {
         guard let source else { return false }
@@ -516,7 +524,7 @@ struct BulletWindow {
     }
 
     @discardableResult mutating func move(to source:Source,time:Double,duration:Double,requireWeights requested:Bool = false,
-                                         cachedSegments:Int? = nil) -> Bool {
+                                         cachedSegments:Int? = nil,seekRevision:UInt = 0,offset:Double = 0) -> Bool {
         let changed = source != self.source
         if changed {
             if retainedSource != source { self = BulletWindow() }
@@ -524,6 +532,11 @@ struct BulletWindow {
             self.source = source
         }
         let switched = changeWeights(requested)
+        let continuous = !changed && !switched && !switching && !stopped &&
+            lastSeek == seekRevision && lastOffset == offset && time.isFinite
+        lastSeek = seekRevision
+        lastOffset = offset
+        if !continuous { roll = nil }
         let current = DanmakuSegmentWindow.index(positionMs:time * 1000)
         let estimated = duration.isFinite && duration > 0 ? (Int(exactly:ceil(duration / 360)) ?? Int.max) : max(3,current)
         let stored = cachedSegments.flatMap { source.offline && (1...240).contains($0) ? $0 : nil }
@@ -532,6 +545,11 @@ struct BulletWindow {
         anchor = min(current,total)
         let window = DanmakuSegmentWindow.window(positionMs:time * 1000,totalSegments:total)
         guard segments != window || previous != anchor else { return changed || switched }
+        roll = nil
+        if continuous,anchor > previous,anchor - previous == 1,displayed == segments,
+           displayed.contains(anchor),loaded[anchor] != nil,let displayedRevision {
+            roll = .init(from:displayedRevision,anchor:anchor,offset:offset)
+        }
         segments = window
         loaded = loaded.filter { window.contains($0.key) }
         cloud = cloud.filter { window.contains($0.key) }
@@ -556,6 +574,7 @@ struct BulletWindow {
                            replay:Bool = false) -> BulletSnapshot? {
         // DanmakuManager.repeat_loop: a loop can land in the very same
         // segment. Rebuild the timeline even if its rows compare equal.
+        if replay || echo || switching || stopped { roll = nil }
         if replay,!stopped,source != nil { displayed.removeAll() }
         if !echo,!stopped,displayed != segments,displayed.contains(anchor),loaded[anchor] != nil,
            segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil }) { return nil }
@@ -572,7 +591,15 @@ struct BulletWindow {
             updated += extensions.filter { segments.contains(DanmakuSegmentWindow.index(positionMs:$0.start*1000)) }
             updated.sort { $0.start < $1.start }
         }
-        return fresh || updated != old.rows ? BulletSnapshot(rows:updated) : nil
+        let transition = roll
+        roll = nil
+        guard fresh || updated != old.rows else { return nil }
+        var result = BulletSnapshot(rows:updated)
+        if transition?.from == old.revision,!updated.isEmpty,!old.isEmpty {
+            result.roll = transition
+        }
+        displayedRevision = result.revision
+        return result
     }
     mutating func next(now:Double) -> Request? {
         guard let source,!stopped,!needsMetadata,pending == nil,(loaded.count < segments.count || !refresh.isEmpty),now.isFinite else { return nil }
@@ -664,6 +691,17 @@ struct BulletSnapshot:Sendable {
     let revision = UUID()
     var rows:[Bullet] = []
     var isEmpty:Bool { rows.isEmpty }
+    init(rows:[Bullet] = []) { self.rows = rows }
+    struct Roll:Sendable {
+        let from:UUID
+        let anchor:Int
+        let offset:Double
+    }
+    fileprivate var roll:Roll? = nil
+    func canContinue(from previous:UUID?,time:Double,offset:Double) -> Bool {
+        guard let roll,roll.from == previous,roll.offset == offset,time.isFinite else { return false }
+        return DanmakuSegmentWindow.index(positionMs:time * 1000) == roll.anchor
+    }
 }
 
 struct BulletOptions:Equatable,Sendable {

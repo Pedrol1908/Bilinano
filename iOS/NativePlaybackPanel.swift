@@ -139,6 +139,8 @@ struct NativePlaybackPanel:View {
                 }.toolbar {
                     ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
                 }
+            }.overlay {
+                if tool.action == .timer { SleepFinishedPrompt() }
             }
         default:EmptyView()
         }
