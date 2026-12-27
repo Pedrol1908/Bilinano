@@ -36,6 +36,71 @@ enum VideoCodec:String,CaseIterable,Sendable {
     }
 }
 
+// Keep automatic selection independent of the qn used for discovery.
+// In particular 127 and 129 remain explicit, selectable preferences.
+struct PlaybackQualityMode:Equatable,Sendable {
+    static let autoKey = "autoHighestQuality"
+    static let saverKey = "dataSaverMode"
+    enum Saver:Int,CaseIterable,Sendable {
+        case off,mobile,always
+        var title:String {
+            switch self {
+            case .off:return "关闭"
+            case .mobile:return "仅移动数据"
+            case .always:return "始终开启"
+            }
+        }
+        func active(cellular:Bool) -> Bool { self == .always || (self == .mobile && cellular) }
+    }
+    let preferred:Int
+    let automatic:Bool
+    let saving:Bool
+    var limited:Bool { saving && (automatic || preferred > 32) }
+    var lockedQuality:Int? {
+        if limited { return 32 }
+        return automatic ? nil : preferred
+    }
+    // 0 is an internal preheat key only. No URL request carries it.
+    var key:Int { lockedQuality ?? 0 }
+    var request:Int { lockedQuality ?? 129 }
+
+    static func saver(_ defaults:UserDefaults = .standard) -> Saver {
+        Saver(rawValue:defaults.integer(forKey:saverKey)) ?? .off
+    }
+    static func read(_ defaults:UserDefaults = .standard,portrait:Bool,cellular:Bool,video:Bool = true) -> Self {
+        let raw = defaults.integer(forKey:"quality")
+        let preferred = portrait ? PortraitPreloadPolicy.quality(raw) : (raw > 0 ? raw : 80)
+        return Self(preferred:preferred,automatic:video && defaults.bool(forKey:autoKey),
+                    saving:video && saver(defaults).active(cellular:cellular))
+    }
+    func warningTarget(actual:Int) -> Int? {
+        guard actual > 0 else { return nil }
+        if limited { return automatic ? 0 : preferred }
+        guard !automatic,preferred >= 80,actual < preferred else { return nil }
+        return preferred
+    }
+
+    // Device filtering for codecs has already happened in Streams.init.
+    // Ignore the advertised menu, login and VIP caches when picking a URL.
+    static func select(_ streams:Streams,key:Int,saving:Bool,codecs:VideoCodecSession,
+                       hdr:Bool,dolby:Bool) -> Streams.Track? {
+        if key > 0 || !streams.isDash {
+            let chosen = codecs.select(streams,key)
+            return chosen
+        }
+        for choice in streams.choices.sorted(by:{ $0.id > $1.id }) {
+            if saving && choice.id > 32 { continue }
+            switch choice.id {
+            case 125,129:if !hdr { continue }
+            case 126:if !dolby { continue }
+            default:break
+            }
+            if let exact = codecs.exact(streams,choice.id) { return exact }
+        }
+        return nil
+    }
+}
+
 struct TrackPreference:Sendable,Codable {
     var first:VideoCodec = .hevc
     var second:VideoCodec = .avc

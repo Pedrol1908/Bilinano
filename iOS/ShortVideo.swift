@@ -184,6 +184,8 @@ struct StoryFeed: View {
     @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("quality") private var preferredQuality = 0
+    @AppStorage(PlaybackQualityMode.autoKey) private var automaticQuality = false
+    @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
     @State private var manipulating = false
     @State private var chromeVisible = true
     @State private var chromeModal = false
@@ -612,6 +614,8 @@ struct StoryFeed: View {
         let rows:[String]
         let position:PortraitPreloadPolicy.Position
         let quality:Int
+        let automaticQuality:Bool
+        let qualitySaver:Int
         let extended,mobile,ready:Bool
         let rate:Float
     }
@@ -621,6 +625,7 @@ struct StoryFeed: View {
               owns(row.key),let index = keys.firstIndex(of:row.key),let source = player.source else { return nil }
         let position = window ?? PortraitPreloadPolicy.Position(anchor:index,candidate:nil,early:nil)
         return .init(scope:scope,source:source.key,rows:keys,position:position,quality:preferredQuality,
+                     automaticQuality:automaticQuality,qualitySaver:qualitySaver,
                      extended:prefetchVideo,mobile:mobileMetadata,ready:player.ready && !player.busy && !player.buffering,
                      rate:player.rate)
     }

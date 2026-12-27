@@ -217,6 +217,8 @@ struct SettingsPage: View {
     @AppStorage("style") private var style = 0
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     @AppStorage("quality") private var quality = 80
+    @AppStorage(PlaybackQualityMode.autoKey) private var automaticQuality = false
+    @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
     @AppStorage("autoplay") private var autoplay = true
     @AppStorage("listenVideoAutoResume") private var listenVideoAutoResume = false
     @AppStorage(ListenOrderPolicy.rememberKey) private var rememberListenOrder = true
@@ -283,9 +285,18 @@ struct SettingsPage: View {
                     }.disabled(hiddenBvids.isEmpty && hiddenMids.isEmpty && hiddenKeywords.isEmpty)
                 }
                 Section("播放") {
+                    Toggle("自动最高画质",isOn:$automaticQuality)
+                        .accessibilityIdentifier("quality-auto-highest")
                     Picker("优先画质", selection: $quality) {
                         ForEach(Pai.quality.keys.sorted(by: >), id: \.self) { Text(Pai.quality[$0] ?? "").tag($0) }
-                    }
+                    }.disabled(automaticQuality)
+                    Picker("省流量模式",selection:$qualitySaver) {
+                        ForEach(PlaybackQualityMode.Saver.allCases,id:\.rawValue) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }.accessibilityIdentifier("quality-data-saver")
+                    Text("自动最高画质从已取得的轨道中选择设备支持的最高档。关闭后恢复优先画质。省流量模式优先请求 480P 或更低画质。如果平台只提供更高档位，将使用最低可用档，流量可能增加。可在播放时手动切换。")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("自动播放", isOn: $autoplay)
                     Toggle("自动跳过番剧片头和片尾",isOn:$skipOpEd)
                     Toggle("记忆播放进度", isOn: $remember)

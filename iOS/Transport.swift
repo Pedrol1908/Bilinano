@@ -527,7 +527,7 @@ private final class StereoTap {
     }
     @ObservationIgnored private var tierWork:Task<Void,Never>?
     @ObservationIgnored private var loadingQualityTiers:UUID?
-    @ObservationIgnored private var initialQualityCheck:(pair:UUID,response:UUID,target:Int)?
+    @ObservationIgnored private var initialQualityCheck:(pair:UUID,response:UUID,target:Int,limited:Bool)?
     var qualityMenu:[Streams.QualityOption] {
         guard let streams,let library,owner == library.account?.id,!library.privacy.locked,
               !offline,!live,!compatible,!usingProjection,!checkingMP4,!audioOnly else { return [] }
@@ -1159,7 +1159,7 @@ private final class StereoTap {
               !player.isExternalPlaybackActive,!storySwitching,error == nil else { return }
         guard let failure = QualitySwitchFailure.initial(pair:check.pair,target:check.target,actual:currentVideo,
             streams:streams,codecs:codecs,loggedIn:library.account != nil,vip:library.account?.activeVIP,
-            awaitingTiers:awaiting) else { return }
+            awaitingTiers:awaiting,dataSaverLimited:check.limited) else { return }
         publishQualityFailure(failure)
     }
     private func publishQualityFailure(_ failure:QualitySwitchFailure) {
@@ -1918,9 +1918,9 @@ private final class StereoTap {
     }
     private func portraitCriteria(_ item:Media,source:String,scope:HistoryScope) -> NextContinuation.Key {
         let prefs = UserDefaults.standard
-        return .init(scope:scope,source:source,target:item.key,
-                     quality:PortraitPreloadPolicy.quality(prefs.integer(forKey:"quality")),
-                     preference:.saved(prefs),speed:RateChoices.preferred())
+        let mode = PlaybackQualityMode.read(prefs,portrait:true,cellular:portraitNetwork() == false)
+        return .init(scope:scope,source:source,target:item.key,quality:mode.key,
+                     preference:.saved(prefs),speed:RateChoices.preferred(),saving:mode.saving)
     }
     private func reconcilePortrait() {
         guard mayWarmPortrait,let scope = historyScope,let source,let position = portraitWindowPosition,
@@ -1966,7 +1966,7 @@ private final class StereoTap {
                     job.prepared = WarmContinuation(key:key,revision:result.revision,created:job.started,
                         detail:result.detail,part:result.part,streams:streams,video:nil,audio:nil)
                     guard wifi else { return }
-                    let track = streams.select(key.quality)
+                    guard let track = Self.startupVideo(streams,key:key.quality,saving:key.saving) else { return }
                     let sound = streams.selection(key.audio,rate:key.speed).sound
                     async let video = Self.warmAsset(track.url)
                     async let audio = Self.warmAsset(sound?.track.url)
@@ -2058,6 +2058,33 @@ private final class StereoTap {
         preheated = nil
     }
 
+    // Resolve mobile-only data saver from the actual path. Do not infer a
+    // cellular connection from expensive Wi-Fi or the system's Low Data Mode.
+    private func startupCellular() async -> Bool {
+        if let path = portraitProbe?.currentPath,path.status == .satisfied {
+            return path.usesInterfaceType(.cellular)
+        }
+        let monitor = NWPathMonitor()
+        let updates = AsyncStream<Bool>.makeStream(bufferingPolicy:.bufferingOldest(1))
+        let output = updates.continuation
+        let queue = DispatchQueue(label:"BiliPai.playback.quality",qos:.userInitiated)
+        monitor.pathUpdateHandler = { path in
+            guard path.status == .satisfied else { return }
+            output.yield(path.usesInterfaceType(.cellular))
+            output.finish()
+        }
+        monitor.start(queue:queue)
+        queue.asyncAfter(deadline:.now() + .milliseconds(300)) { output.finish() }
+        defer { monitor.cancel(); output.finish() }
+        for await cellular in updates.stream { return cellular }
+        return false
+    }
+    private static func startupVideo(_ streams:Streams,key:Int,saving:Bool,
+                                     codecs:VideoCodecSession = VideoCodecSession()) -> Streams.Track? {
+        let hdr = AVPlayer.eligibleForHDRPlayback
+        return PlaybackQualityMode.select(streams,key:key,saving:saving,codecs:codecs,hdr:hdr,
+            dolby:hdr && AVPlayer.availableHDRModes.contains(.dolbyVision) && VideoCodec.available.contains(.dolby))
+    }
     private nonisolated static func canPreheat(_ path:NWPath) -> Bool {
         NextContinuation.allowsNetwork(connected:path.status == .satisfied,wifi:path.usesInterfaceType(.wifi),
             cellular:path.usesInterfaceType(.cellular),expensive:path.isExpensive,constrained:path.isConstrained)
@@ -2090,9 +2117,10 @@ private final class StereoTap {
         let plan = NextContinuation.planned(action,queued:queued)
         guard let target = NextContinuation.target(source:source,action:plan,entries:entries,queued:queued),
               !library.stored.contains(where:{ $0.id == target.key }) else { return nil }
-        let qn = prefs.integer(forKey:"quality")
+        // Ordinary continuation preheating is already Wi-Fi only.
+        let qualityMode = PlaybackQualityMode.read(prefs,portrait:false,cellular:false)
         let key = NextContinuation.Key(scope:scope,source:source.key,target:target.key,
-            quality:qn > 0 ? qn : 80,preference:.saved(prefs),speed:rate)
+            quality:qualityMode.key,preference:.saved(prefs),speed:rate,saving:qualityMode.saving)
         return (key,target)
     }
 
@@ -2172,7 +2200,7 @@ private final class StereoTap {
                 let start = ProcessInfo.processInfo.systemUptime
                 let result = try await Service.shared.warmContinuation(intent.target,key:key)
                 guard self?.preheatStillCurrent(key,token:token) == true else { return }
-                let selected = result.streams.select(key.quality)
+                guard let selected = Self.startupVideo(result.streams,key:key.quality,saving:key.saving) else { return }
                 let sound = result.streams.selection(key.audio,rate:key.speed).sound
                 async let video = Self.warmAsset(selected.url)
                 async let audio = Self.warmAsset(sound?.track.url)
@@ -3630,8 +3658,6 @@ private final class StereoTap {
         let defaults = UserDefaults.standard
         audioRequest = TrackPreference.saved(defaults).audio
         routeAudio.start(audioRequest)
-        let preferred = defaults.integer(forKey: "quality")
-        let target = portraitPager ? PortraitPreloadPolicy.quality(preferred) : (preferred > 0 ? preferred : 80)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func startPosition(_ resolved:Media) -> Int {
             if let jump {
@@ -3668,6 +3694,13 @@ private final class StereoTap {
             return
         }
         guard !cacheOnly else { throw Failure("缓存不可用，请重新选择播放方式") }
+        var cellular = false
+        if !audioOnly,PlaybackQualityMode.saver(defaults) == .mobile {
+            cellular = await startupCellular()
+            try Task.checkCancellation()
+        }
+        let qualityMode = PlaybackQualityMode.read(defaults,portrait:portraitPager,cellular:cellular,video:!audioOnly)
+        let target = qualityMode.request
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
         // Do not install a speculative stream before the server confirms the selected part.
         let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
@@ -3681,7 +3714,7 @@ private final class StereoTap {
            (portraitPager || defaults.bool(forKey:"prefetchVideo")),!defaults.bool(forKey:"privateMode"),
            !ProcessInfo.processInfo.isLowPowerModeEnabled,historyScope.accepts(library.historyScope,loggedIn:library.account?.id) {
             let criteria = NextContinuation.Key(scope:historyScope,source:value.key.source,target:input.key,
-                quality:target,preference:preference,speed:rate)
+                quality:qualityMode.key,preference:preference,speed:rate,saving:qualityMode.saving)
             if value.key.reusable(for:criteria,revision:value.revision,currentRevision:revision,created:value.created,
                                   now:ProcessInfo.processInfo.systemUptime) { preparedNext = value }
         }
@@ -3764,7 +3797,9 @@ private final class StereoTap {
             updateTiers(result,quality:tier,item:item,scope:scope,revision:revision,preference:preference)
         }
         languages = item.episode == 0 ? result.languages : []
-        let track = codecs.select(result,target)
+        guard let track = Self.startupVideo(result,key:qualityMode.key,saving:qualityMode.saving,codecs:codecs) else {
+            throw Failure("本次没有设备支持的画质，请在播放设置中选择其他画质后重试。")
+        }
         audioRequest = routeRequest(result)
         routeAudio.handled()
         let choice = result.selection(audioRequest,rate:rate)
@@ -3818,9 +3853,9 @@ private final class StereoTap {
         install(track:track,streams:result,jump:Double(at),autoplay:requestedPlay,selection:choice,prepared:main,preparedAudio:separate)
         // Select the warning target from the requested preference, not
         // firstQuality. An optional lookup can still add an exact track.
-        if !audioOnly,result.isDash,target >= 80,track.id > 0,track.id < target,
+        if !audioOnly,result.isDash,let warning = qualityMode.warningTarget(actual:track.id),
            !defaults.bool(forKey:"privateMode"),let pair = logPair {
-            initialQualityCheck = (pair,result.response,target)
+            initialQualityCheck = (pair,result.response,warning,qualityMode.limited)
         }
     }
 

@@ -3052,5 +3052,25 @@
     "app/src/test/java/com/android/purebilibili/feature/video/player/BackgroundPlaybackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailPipParamsPolicyTest.kt"
+  ],
+  "DashPolicy.swift PlaybackSessionPolicy.swift Account.swift Preferences.swift ShortVideo.swift Transport.swift PlaybackIssuePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheater.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/controller/QualityManager.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/NetworkUtils.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/util/SelectionUtils.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/util/PlaybackDefaultQualityPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/settings/PlaybackSettingsSelectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheaterTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/util/SelectionUtilsTest.kt"
   ]
 }

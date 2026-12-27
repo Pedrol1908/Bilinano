@@ -22,7 +22,7 @@ struct QualitySwitchFailure:Equatable,Identifiable {
     }
     enum Reason:Equatable {
         case timeout,network,decoder,incomplete
-        case initialLogin,initialVIP,initialGuestVIP,initialCodec,initialListed,initialMissing
+        case initialLogin,initialVIP,initialGuestVIP,initialCodec,initialListed,initialMissing,initialSaver,initialSaverFallback
         var initial:Bool {
             switch self {
             case .timeout,.network,.decoder,.incomplete:return false
@@ -46,6 +46,8 @@ struct QualitySwitchFailure:Equatable,Identifiable {
             case .network:return "未能加载新轨道，请检查网络后重试。"
             case .decoder:return "播放器未能解码新轨道，可以尝试其他编码。"
             case .incomplete:return "已找到目标轨道，但播放器未能完成切换。"
+            case .initialSaverFallback:return "本次没有 480P 或更低画质，已选择最低可用档位，流量可能增加。"
+            case .initialSaver:return "已按省流量模式请求 480P。可以在播放器内手动切换可用画质。"
             case .initialLogin:return "平台标记此画质需要登录，当前未登录。"
             case .initialVIP:return "平台标记此画质需要大会员，当前账号未显示有效大会员权益。"
             case .initialGuestVIP:return "平台标记此画质需要大会员，请先登录后再选择。"
@@ -68,10 +70,14 @@ struct QualitySwitchFailure:Equatable,Identifiable {
     // resolveInitialQualityUnavailableReason. iOS has concrete 8K and
     // HDR Vivid preferences. The high discovery qn is not a user choice.
     static func initial(pair:UUID,target:Int,actual:Streams.Track,streams:Streams,codecs:VideoCodecSession,
-                        loggedIn:Bool,vip:Bool?,awaitingTiers:Bool) -> Self? {
-        guard !awaitingTiers,streams.isDash,target >= 80,actual.id > 0,actual.id < target,
-              Pai.quality[target] != nil || streams.advertised.contains(target),
-              streams.variants.contains(actual),codecs.exact(streams,target) == nil else { return nil }
+                        loggedIn:Bool,vip:Bool?,awaitingTiers:Bool,dataSaverLimited:Bool = false) -> Self? {
+        guard !awaitingTiers,streams.isDash,actual.id > 0,streams.variants.contains(actual) else { return nil }
+        if dataSaverLimited,(target == 0 || target > 32) {
+            return Self(id:UUID(),pair:pair,requested:target,previous:actual.id,targetCodec:nil,
+                        previousCodec:VideoCodec.family(actual.codec),reason:actual.id > 32 ? .initialSaverFallback : .initialSaver)
+        }
+        guard target >= 80,actual.id < target,Pai.quality[target] != nil || streams.advertised.contains(target),
+              codecs.exact(streams,target) == nil else { return nil }
         let reason:Reason
         if streams.receivedQualities.contains(target) {
             reason = .initialCodec
@@ -88,6 +94,8 @@ struct QualitySwitchFailure:Equatable,Identifiable {
                     previousCodec:VideoCodec.family(actual.codec),reason:reason)
     }
     var title:String {
+        if reason == .initialSaverFallback { return "省流量模式未取得低画质" }
+        if reason == .initialSaver { return "省流量模式已限制起始画质" }
         let target = label(requested,targetCodec)
         return reason.initial ? "未能使用 " + target : "切换到 " + target + " 失败"
     }

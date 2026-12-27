@@ -14723,5 +14723,68 @@ do {
           !PictureLaunch.automatic(enabled:true,active:false,playing:true,frame:true,live:false),"live PiP uses its own frame path but honors all session gates")
 }
 
+
+
+func checkPlaybackQualityMode963() throws {
+    typealias Mode = PlaybackQualityMode
+    let domain = "bilinano.quality.mode." + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:domain) else { throw Failure("无法创建画质设置测试") }
+    defer { prefs.removePersistentDomain(forName:domain) }
+    func read(_ mobile:Bool = false,_ portrait:Bool = false,_ video:Bool = true) -> Mode {
+        Mode.read(prefs,portrait:portrait,cellular:mobile,video:video)
+    }
+    check(read().key == 80 && read(false,true).key == 64 && !read(true).saving,"quality mode defaults")
+    prefs.set(127,forKey:"quality")
+    check(read().lockedQuality == 127 && read().warningTarget(actual:80) == 127,"8K stays explicit")
+    prefs.set(129,forKey:"quality")
+    check(read().lockedQuality == 129,"HDR Vivid stays explicit")
+    prefs.set(true,forKey:Mode.autoKey)
+    check(read().lockedQuality == nil && read().key == 0 && read().request == 129 &&
+          read().warningTarget(actual:64) == nil,"auto discovers high without inventing a missing target")
+    check(Streams.initialQuality(read().key) == read().request,"preheat discovery maps auto to the real qn")
+    prefs.set(Mode.Saver.mobile.rawValue,forKey:Mode.saverKey)
+    check(read().key == 0 && read(true).key == 32 && read(true).limited &&
+          read(true).warningTarget(actual:16) == 0,"cellular cap takes priority over automatic")
+    check(read(true,false,false).key == 129 && !read(true,false,false).saving,"audio-only ignores video saver")
+    prefs.set(Mode.Saver.always.rawValue,forKey:Mode.saverKey)
+    check(read().key == 32 && read(false,true).key == 32,"always caps ordinary and portrait")
+    prefs.set(false,forKey:Mode.autoKey)
+    prefs.set(64,forKey:"quality")
+    check(read().limited && read().warningTarget(actual:32) == 64,"720p still gets a saver explanation")
+    prefs.set(16,forKey:"quality")
+    check(read().key == 16 && !read().limited && read().warningTarget(actual:16) == nil,"never raise a lower preference")
+    prefs.set(100,forKey:Mode.saverKey)
+    check(!read(true).saving && read(true).key == 16,"unknown saver value is off")
+    func track(_ id:Int) -> [String:Any] {
+        ["id":id,"baseUrl":"https://video.test/\(id).m4s","codecs":id == 126 ? "dvh1" : "hev1"]
+    }
+    func streams(_ ids:[Int]) throws -> Streams {
+        try Streams(Wire(["accept_quality":[129,127,126,125,120,80],"dash":["video":ids.map(track)]]),
+                    available:[.hevc,.dolby])
+    }
+    let ladder = try streams([129,126,125,120,80,32])
+    func select(_ source:Streams,_ hdr:Bool,_ dolby:Bool,_ key:Int = 0,_ saving:Bool = false) -> Int? {
+        Mode.select(source,key:key,saving:saving,codecs:VideoCodecSession(),hdr:hdr,dolby:dolby)?.id
+    }
+    check(select(ladder,true,true) == 129 && select(ladder,false,false) == 120,"skip unsupported HDR and Dolby tiers")
+    let dolby = try streams([126,125,80])
+    check(select(dolby,true,true) == 126 && select(dolby,true,false) == 125 &&
+          select(dolby,false,false) == 80,"auto uses real tracks and display capability")
+    let normal = try streams([80,64])
+    check(select(normal,true,true) == 80 && select(normal,true,true,32,true) == 64,
+          "nearest higher fallback if no lower tier is supplied")
+    check(select(ladder,true,true,32,true) == 32 && select(ladder,true,true,120) == 120,
+          "locked mode honors concrete targets")
+    let fallback = QualitySwitchFailure.initial(pair:UUID(),target:0,actual:normal.select(32),streams:normal,
+        codecs:VideoCodecSession(),loggedIn:false,vip:nil,awaitingTiers:false,dataSaverLimited:true)
+    check(fallback?.reason == .initialSaverFallback && fallback?.message.contains("流量可能增加") == true,
+          "warn when no track is at or below 480P")
+    let saver = QualitySwitchFailure.initial(pair:UUID(),target:0,actual:ladder.select(32),streams:ladder,
+        codecs:VideoCodecSession(),loggedIn:false,vip:nil,awaitingTiers:false,dataSaverLimited:true)
+    check(saver?.reason == .initialSaver && saver?.message.contains("480P") == true &&
+          saver?.title.contains("HDR") == false,"auto saver prompt avoids invented permission and quality")
+}
+try checkPlaybackQualityMode963()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
