@@ -4626,5 +4626,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt",
     "network-core/src/test/java/com/android/purebilibili/core/network/cdn/CdnUrlClassifierTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicyTest.kt"
+  ],
+  "ContinuationPolicy.swift Transport.swift Recovery.swift DashPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/cache/PlayUrlCachePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/cache/PlayUrlCachePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
   ]
 }

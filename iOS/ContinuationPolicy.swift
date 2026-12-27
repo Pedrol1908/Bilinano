@@ -120,8 +120,10 @@ enum PlaybackHandoff: Equatable, Sendable {
 struct TrackSwitchGate<Value: Equatable> {
     struct Pending { let previous: Value; let target: Value; let position: Double; let autoplay: Bool; let id: UUID }
     private(set) var pending: Pending?
+    private var canRestore = true
     mutating func begin(from: Value, to: Value, position: Double, autoplay: Bool) {
         let origin = pending?.previous ?? from
+        if pending == nil { canRestore = true }
         pending = Pending(previous: origin, target: to, position: position.isFinite ? max(0, position) : 0,
                           autoplay: autoplay, id: UUID())
     }
@@ -136,6 +138,16 @@ struct TrackSwitchGate<Value: Equatable> {
         }
         return true
     }
+    // playurl can renew both signatures during an unconfirmed switch. A
+    // missing old representation can still allow a commit, never a rollback
+    // to the expired manifest, nor a retry of the new target as its own backup.
+    @discardableResult mutating func reissue(previous:Value?,target:Value,for id:UUID) -> Bool {
+        guard let old = pending,old.id == id else { return false }
+        canRestore = previous != nil && previous != target
+        pending = Pending(previous:previous ?? target,target:target,position:old.position,
+                          autoplay:old.autoplay,id:old.id)
+        return true
+    }
     @discardableResult mutating func commit(ifReady ready: Bool, current: Value) -> Bool {
         guard ready, let pending, pending.target == current else { return false }
         self.pending = nil
@@ -144,9 +156,9 @@ struct TrackSwitchGate<Value: Equatable> {
     mutating func rollback(for current: Value? = nil) -> Pending? {
         guard let pending, current == nil || current == pending.target else { return nil }
         self.pending = nil
-        return pending
+        return canRestore ? pending : nil
     }
-    mutating func reset() { pending = nil }
+    mutating func reset() { pending = nil; canRestore = true }
 }
 
 enum PlaybackRemoteIntent {

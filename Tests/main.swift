@@ -23356,5 +23356,34 @@ private func playbackTrackRetryE1() {
 }
 playbackTrackRetryE1()
 
+private func checkReissueE1() throws {
+    var gate = TrackSwitchGate<String>()
+    gate.begin(from:"original",to:"target",position:38,autoplay:false)
+    let id = gate.pending!.id
+    check(!gate.reissue(previous:"foreign",target:"another",for:UUID()),"ignore delayed renewal for another tap")
+    check(gate.reissue(previous:"a2",target:"b2",for:id) && !gate.commit(ifReady:true,current:"target"),
+          "old decoder cannot confirm a renewed URL")
+    let rolled = gate.rollback(for:"b2")
+    check(rolled?.previous == "a2" && rolled?.position == 38 && rolled?.autoplay == false,
+          "rollback uses renewed source and retains a user pause")
+    gate.begin(from:"old",to:"new",position:7,autoplay:true)
+    let next = gate.pending!.id
+    gate.reissue(previous:nil,target:"new2",for:next)
+    check(gate.rollback(for:"new2") == nil && gate.pending == nil,"no attempt to reopen an absent track")
+    gate.begin(from:"a",to:"b",position:12,autoplay:true)
+    let last = gate.pending!.id
+    gate.reissue(previous:nil,target:"b2",for:last)
+    check(gate.commit(ifReady:true,current:"b2"),"missing previous source still permits confirmation")
+    let expired = "https://a.bilivideo.com/v?deadline=101"
+    let renewed = "https://a.bilivideo.com/v?deadline=105"
+    let old = Streams.Track(Wire(["id":80,"codecs":"avc1","baseUrl":expired]))!
+    let fresh = try Streams(Wire(["dash":["video":[["id":80,"codecs":"avc1","baseUrl":renewed]]]]),available:[.avc])
+    check(PlaybackReissue.matching(old,in:fresh,codecs:.init())?.url.absoluteString == renewed,
+          "rollback uses only the authorized response for that quality")
+    check(PlaybackReissue.routes([old.url,fresh.select(80).url],now:101) == [fresh.select(80).url],
+          "a stale first mirror does not hide a current backup")
+}
+try checkReissueE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

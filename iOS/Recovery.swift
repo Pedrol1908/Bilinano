@@ -528,6 +528,23 @@ struct AudioRecovery {
     }
 }
 
+// Refresh resolves *new* authorized representations. A CDN signature is
+// not a track identity. No old URL may be spliced into this response.
+enum PlaybackReissue {
+    static func matching(_ old:Streams.Track,in streams:Streams,codecs:VideoCodecSession) -> Streams.Track? {
+        guard let standard = codecs.exact(streams,old.id) else { return nil }
+        let family = VideoCodec.family(old.codec)
+        if let family,!codecs.failed.contains(family),
+           let same = streams.variants.first(where:{ $0.id == old.id && VideoCodec.family($0.codec) == family }) {
+            return same
+        }
+        return standard
+    }
+    static func routes(_ ordered:[URL],now:TimeInterval) -> [URL] {
+        ordered.filter { PlaybackCDN.allowed($0,now:now) || PlaybackCDN.allowed($0,now:now,trackRetry:true) }
+    }
+}
+
 // VideoPlaybackViewModel.recoverFailedTrack. Compute both sides before
 // spending a backup or recording a failed quality. Keep the exact signed
 // URL supplied for each representation, even when an alias is skipped.
