@@ -13551,5 +13551,20 @@ func checkPlaybackIssues924() {
 }
 checkPlaybackIssues924()
 
+
+
+func checkSponsorPreview925() {
+    let key = SponsorDraftTarget(session:UUID(),bv:"BV1234567890",cid:10)
+    let cut = SponsorSegmentDraft(startMs:8200,endMs:10200,category:"sponsor",actionType:"skip")
+    guard let plan = SponsorPreviewPolicy(cut,duration:10200,target:key) else { check(false,"valid preview"); return }
+    check(plan.end == 10200 && plan.lead == 6200,"two seconds before a skip and real end")
+    check(plan.step(position:9100,pending:true,elapsed:2) == .wait,"ignore the pre-seek playhead")
+    check(plan.step(position:8200,pending:false,elapsed:1) == .jump,"cross the start once")
+    check(plan.step(position:8199,pending:false,elapsed:8) == .timeout,"bounded preview wait")
+    let muted = SponsorSegmentDraft(startMs:0,endMs:1800,category:"sponsor",actionType:"mute")
+    check(SponsorPreviewPolicy(muted,duration:6000,target:key) == nil,"only skip drafts are previewable")
+}
+checkSponsorPreview925()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

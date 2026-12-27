@@ -737,6 +737,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoPublicationGate.kt": "ab8a502ad5215ab39199d38d19464e4177914029ca316d889ad8234259fd7d95",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/ReplyTranslationViewModel.kt": "4a2f4011b14c8ed36cfcd54dabbc5326c8d7ae33bc5b37167572ca1194b9550d",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionDraftMemory.kt": "76464d0381dd4246abc08b840a1c8caf7c7070e2f72dde26a0afb7047c75761f",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SponsorContributionEditorState.kt": "a70702c8c3db2eb46d231d584b603fb6b83adb9c373e405be7925eb58dac399f",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/SubReplySortPolicy.kt": "192e2249adf5831984a0718c57bd1ab795f5dcac5b22959751d65c40440bfe2f",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCodecSessionPolicy.kt": "dcfe20b86ce88417aedeea1c13484d67d07258d21e7168c232dbdfb2111d5406",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentCountPolicy.kt": "e02cad3a20c888a734afaf9160e873d10d68aae2130cf9604f1f0b58de03dae2",

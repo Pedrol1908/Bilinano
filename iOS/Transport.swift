@@ -1357,6 +1357,73 @@ private final class StereoTap {
         remoteSegments += posted
         refreshSponsor()
     }
+    @ObservationIgnored private var previewOwner:UUID?
+    var canPreviewSponsor:Bool {
+        guard ready,firstFrame,!busy,!audioOnly,!live,!storySwitching,storyPrompt == nil,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!player.isExternalPlaybackActive,
+              !interruption.active,displacedIntent == nil,error == nil,let library,library.activeVideo === self,
+              !library.privacy.locked,!library.showLogin,historyScope == library.historyScope,
+              UIApplication.shared.applicationState == .active,player.currentItem?.status == .readyToPlay,
+              draftTarget != nil else { return false }
+        return true
+    }
+    // The editor owns only the current request. Explicit user transport
+    // controls and new media take precedence; finishing never calls play().
+    func previewSponsor(_ plan:SponsorPreviewPolicy) async -> String? {
+        guard !Task.isCancelled,canPreviewSponsor,previewOwner == nil,draftTarget == plan.target,
+              pendingSeek == nil,let length = SponsorBlockContribution.ms(duration),plan.end <= length,
+              let main = player.currentItem else { return "当前播放状态暂时无法预览" }
+        let version = iteration
+        let wasPlaying = requestedPlay || player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        previewOwner = plan.id
+        dismissSponsorSkip()
+        sponsorMarker = nil
+        sponsorCursor.endMute()
+        applySponsorMute()
+        func belongs() -> Bool {
+            previewOwner == plan.id && iteration == version && player.currentItem === main &&
+                draftTarget == plan.target
+        }
+        defer {
+            if previewOwner == plan.id {
+                let same = belongs()
+                previewOwner = nil
+                if same {
+                    samplePosition()
+                    sponsorCursor.seek(clock,rows:sponsorSegments)
+                    if !wasPlaying { pause() }
+                }
+            }
+        }
+        if plan.lead < plan.start {
+            movePlayhead(Double(plan.lead)/1000,automatic:true)
+            if player.rate == 0 && clock < duration-0.2 { play() }
+            let began = ProcessInfo.processInfo.systemUptime
+            waitForStart: while belongs(),canPreviewSponsor,!Task.isCancelled {
+                let position = SponsorBlockContribution.ms(main.currentTime().seconds)
+                switch plan.step(position:position,pending:pendingSeek != nil,
+                                  elapsed:ProcessInfo.processInfo.systemUptime-began) {
+                case .timeout: return "预览等待视频加载超时"
+                case .jump: break waitForStart
+                case .wait:
+                    do { try await Task.sleep(for:.milliseconds(80)) } catch { return nil }
+                }
+            }
+        }
+        guard belongs(),canPreviewSponsor,!Task.isCancelled else { return nil }
+        movePlayhead(Double(plan.end)/1000,automatic:true)
+        // A normal play() at the final frame means replay from zero. Leave
+        // a preview of a tail cut on the true last frame instead.
+        if player.rate == 0 && clock < duration-0.2 { play() }
+        let jumped = ProcessInfo.processInfo.systemUptime
+        while belongs(),canPreviewSponsor,!Task.isCancelled,pendingSeek != nil {
+            if ProcessInfo.processInfo.systemUptime-jumped >= 8 { return "预览等待视频加载超时" }
+            do { try await Task.sleep(for:.milliseconds(80)) } catch { return nil }
+        }
+        guard belongs(),canPreviewSponsor,!Task.isCancelled else { return nil }
+        do { try await Task.sleep(for:.milliseconds(1250)) } catch { return nil }
+        return belongs() ? "预览结束，可继续调整片段" : nil
+    }
     private(set) var sponsorMarker: SponsorSegment?
     private(set) var lastSponsorSkip: SponsorSegment?
     @ObservationIgnored private var sponsorMessage:Task<Void,Never>?
@@ -4576,10 +4643,10 @@ private final class StereoTap {
         } else {
             samplePosition()
         }
-        if abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
+        if previewOwner == nil,abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
             seek(Double(start) / 1000)
         }
-        if !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
+        if previewOwner == nil && !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
             let step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,
                                             advancing:player.timeControlStatus == .playing && player.rate > 0)
             applySponsorMute()
@@ -5624,6 +5691,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        previewOwner = nil
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         if preheated == nil || duration-clock > 1 { cancelPreheat() }
@@ -5920,6 +5988,7 @@ private final class StereoTap {
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool) {
+        if !automatic { previewOwner = nil }
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard !live, value.isFinite else { return }
@@ -6017,6 +6086,12 @@ private final class StereoTap {
         lastSaved = Int(clock)
     }
     private func ended() {
+        if previewOwner != nil {
+            pendingSeek = nil
+            clock = duration
+            pause()
+            return
+        }
         if onlineSeek != nil { pendingSeek = nil }
         vibration.pause()
         #if DEBUG && targetEnvironment(simulator)

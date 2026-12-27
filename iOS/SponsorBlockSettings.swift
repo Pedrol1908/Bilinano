@@ -168,6 +168,13 @@ struct SponsorBlockCompose: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [SponsorFields] = []
     @State private var original: [SponsorFields] = []
+    @State private var preview:SponsorPreviewPolicy?
+    @Environment(\.scenePhase) private var phase
+    private func previewPlan(_ row:SponsorFields) -> SponsorPreviewPolicy? {
+        guard let target,target == engine.draftTarget,let duration = SponsorBlockContribution.ms(engine.duration),
+              let draft = row.draft(defaultEnd:defaultEnd,duration:duration) else { return nil }
+        return SponsorPreviewPolicy(draft,duration:duration,target:target)
+    }
     @State private var restored = false
     @State private var target: SponsorDraftTarget?
     @State private var supplement:UUID?
@@ -233,6 +240,16 @@ struct SponsorBlockCompose: View {
                 ForEach($entries) { $entry in
                     Section {
                         SponsorRowEditor(fields:$entry,engine:engine,defaultEnd:defaultEnd)
+                        if entry.action == "skip" {
+                            let choice = previewPlan(entry)
+                            Button("预览跳过效果",systemImage:"play.rectangle") {
+                                if !busy,phase == .active,preview == nil,engine.canPreviewSponsor {
+                                    message = nil
+                                    preview = choice
+                                }
+                            }.disabled(choice == nil || !engine.canPreviewSponsor || supplement != nil)
+                            .accessibilityIdentifier("sponsor-draft-preview")
+                        }
                         if entries.count > 1 {
                             Button("移除此段",role:.destructive) {
                                 let id = entry.id
@@ -251,14 +268,43 @@ struct SponsorBlockCompose: View {
                     Text("输入秒数、分:秒.毫秒或时:分:秒。普通片段结束必须晚于开始，精彩时刻只填开始。")
                 }
             }
-            .disabled(busy)
+            .disabled(busy || preview != nil)
             .navigationTitle("空降助手").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }
             .confirmationDialog("向 \(config.activeServer) 提交本视频的标注？",isPresented:$confirming,titleVisibility:.visible) {
                 Button("确认提交") { submit() }
             }
         }
-        .interactiveDismissDisabled(busy)
+        .opacity(preview == nil ? 1 : 0)
+        .allowsHitTesting(preview == nil)
+        .accessibilityHidden(preview != nil)
+        .overlay(alignment:.bottom) {
+            if let plan = preview {
+                HStack {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("正在预览跳过效果").font(.headline)
+                        Text(SponsorBlockContribution.formatTime(plan.start) + " → " +
+                             SponsorBlockContribution.formatTime(plan.end)).font(.caption.monospacedDigit())
+                    }
+                    Spacer()
+                    Button("结束预览") { preview = nil }.buttonStyle(.bordered)
+                }.padding().background(.regularMaterial,in:.rect(cornerRadius:18)).padding(.horizontal,8)
+            }
+        }
+        .presentationDetents(preview == nil ? [.large] : [.height(106)])
+        .presentationBackground(preview == nil ? Color.paper : Color.clear)
+        .interactiveDismissDisabled(busy || preview != nil)
+        .task(id:preview?.id) {
+            guard let plan = preview else { return }
+            do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
+            guard !Task.isCancelled,preview?.id == plan.id else { return }
+            let result = await engine.previewSponsor(plan)
+            if !Task.isCancelled,preview?.id == plan.id {
+                preview = nil
+                message = result
+            }
+        }
+        .onChange(of:phase) { if phase != .active { preview = nil } }
         .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in config = SponsorBlock.config() }
         .onAppear {
             guard entries.isEmpty else { return }
@@ -299,7 +345,7 @@ struct SponsorBlockCompose: View {
 
     private func submit() {
         guard let target,target == engine.draftTarget,let item = engine.source,let drafts,
-              !busy,config == SponsorBlock.config(),remote || config.localEnabled else { return }
+              !busy,preview == nil,config == SponsorBlock.config(),remote || config.localEnabled else { return }
         let settings = config, length = engine.duration, upload = remote
         busy = true
         message = nil

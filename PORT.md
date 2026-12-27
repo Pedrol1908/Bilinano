@@ -149,6 +149,8 @@
 
 - 按 `PlaybackUserActionTracker`、`PlayerOverlayModels`、`VideoPlayerOverlay` 接入播放问题记录，缓冲 10 秒、就绪后无首帧 5 秒、操作无响应 2 秒时提示。使用现有 AVPlayer 观察循环，前台当前播放窗口有效时才计时。发布默认开、调试默认关，事件仅在本机内存，不复制影片标识、完整地址或登录信息。自绘播放按钮可记录意图，系统 AVKit 独立按钮无法捕获点击，未编译或实测。
 
+- 对照 `VideoPlaybackViewModel.previewSponsorContribution` 和 `VideoPlaybackPolicies`，已校验的 skip 草稿可在原播放器预览。预览期间暂停自动片段与 AB 循环干预，定位最多等待 8 秒，跳转后展示 1.25 秒，原本暂停则重新暂停，片尾避免自动重播。切换账号、曲目、手动暂停或拖动后不再调度旧请求。没有调用投稿或验证播放。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。
