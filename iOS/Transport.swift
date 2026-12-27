@@ -4698,6 +4698,7 @@ private final class StereoTap {
     }
     @ObservationIgnored private var outgoingFailure:OutgoingFailure?
     var pendingPartCID:Int? { partSelection?.cid }
+    var pendingPartToken:UUID? { partSelection?.id }
     private struct PartItems {
         let plan:VideoPartSwitchPolicy.Preroll
         let routes:VideoPartSwitchPolicy.Routes

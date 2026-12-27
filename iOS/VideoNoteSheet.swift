@@ -14,6 +14,8 @@ struct VideoNoteSheet: View {
     var timestampProvider:(() -> VideoNoteStamp?)? = nil
     @State private var playback:VideoNotePlayback.Session?
     @State private var jump:Jump?
+    @State private var transfer:VideoNotePlayback.Transfer?
+    @State private var failedPart:Int?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var preview = false
     @State private var sidePreview = false
@@ -94,17 +96,18 @@ struct VideoNoteSheet: View {
                     }
                 }
             }
-            .disabled(saving || removing || refreshing)
+            .disabled(saving || removing || refreshing || transfer != nil)
+            .safeAreaInset(edge:.bottom) { transferBar }
             .navigationTitle(frameDraft == nil ? "视频笔记" : "私有笔记草稿").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
-                    Button("关闭") { stopEditing() }.disabled(saving || removing)
+                    Button("关闭") { stopEditing() }.disabled(saving || removing || transfer != nil)
                 }
                 ToolbarItem(placement:.confirmationAction) {
                     Button(saving ? "保存中" : (noteID == nil ? "保存到 B 站" : "更新到 B 站")) {
                         Task { await save() }
                     }
-                        .disabled(!current || loading || forbid || saving || removing || refreshing || conflict || unverified ||
+                        .disabled(!current || loading || forbid || saving || removing || refreshing || transfer != nil || conflict || unverified ||
                                   !dirty || !VideoNoteEditor.hasBody(editor))
                 }
             }
@@ -113,8 +116,8 @@ struct VideoNoteSheet: View {
             .alert(item:$jump) { request in
                 if case let .part(_,number,seconds)? = request.destination {
                     let text = dirty || unverified
-                        ? "将关闭编辑器，未保存的内容会暂存在本次登录会话中。"
-                        : "将关闭编辑器并切换至对应分 P。"
+                        ? "切换分 P 时会暂存本次登录会话的草稿。载入期间可以取消跳转。"
+                        : "将切换至对应分 P。载入期间可以取消跳转。"
                     return Alert(title:Text("跳转到 P\(number) · \(VideoNote.stamp(seconds))？"),
                         message:Text(text),primaryButton:.default(Text("跳转")) { follow(request) },
                         secondaryButton:.cancel(Text("取消")))
@@ -125,8 +128,20 @@ struct VideoNoteSheet: View {
             }
         }
         .presentationSizing(.page)
-        .interactiveDismissDisabled(saving || removing)
-        .onDisappear { finishEdit() }
+        .interactiveDismissDisabled(saving || removing || transfer != nil)
+        .onChange(of:transferState) { _,state in
+            guard let transfer,let state else { return }
+            switch state {
+            case .preparing:break
+            case .stay:
+                self.transfer = nil
+                failedPart = transfer.number
+            case .close:
+                self.transfer = nil
+                stopEditing()
+            }
+        }
+        .onDisappear { cancelTransfer(); finishEdit() }
         .onChange(of:edits.origins) { styles = VideoNoteStyles() }
         .onChange(of:library.historyScope) { old,_ in
             registry.edits.invalidate(old)
@@ -136,6 +151,37 @@ struct VideoNoteSheet: View {
         .onChange(of:item.key) { stopEditing() }
         .onChange(of:frameValid()) {
             if !frameValid() { stopEditing() }
+        }
+    }
+
+    private var transferState:VideoNotePlayback.Transfer.State? {
+        guard let transfer else { return nil }
+        let engine = library.activeVideo
+        return transfer.state(engine?.videoNoteSession(for:item),pending:engine?.pendingPartToken)
+    }
+    private func cancelTransfer() {
+        guard let transfer else { return }
+        self.transfer = nil
+        if let engine = library.activeVideo,
+           transfer.state(engine.videoNoteSession(for:item),pending:engine.pendingPartToken) == .preparing {
+            engine.cancelPartSelection()
+        }
+    }
+    @ViewBuilder private var transferBar:some View {
+        if let transfer {
+            HStack {
+                ProgressView()
+                Text("正在载入 P\(transfer.number)")
+                Spacer()
+                Button("取消跳转") { cancelTransfer() }
+                    .accessibilityIdentifier("note-cancel-part")
+            }.padding().background(.regularMaterial)
+        } else if let failedPart {
+            HStack {
+                Text("未跳转到 P\(failedPart)，可以继续编辑或重新点选时间点。").font(.callout)
+                Spacer()
+                Button("关闭提示") { self.failedPart = nil }
+            }.padding().background(.regularMaterial)
         }
     }
 
@@ -389,15 +435,22 @@ struct VideoNoteSheet: View {
     }
 
     private func follow(_ request:Jump) {
-        guard current,phase == .active,!saving,!removing,!refreshing,
+        guard current,phase == .active,!saving,!removing,!refreshing,transfer == nil,
               editor.blocks.indices.contains(request.index),editor.blocks[request.index] == .stamp(request.stamp) else { return }
         guard let playback,let destination = request.destination,let engine = library.activeVideo,
               engine.followVideoNote(request.stamp,item:item,session:playback,destination:destination) else {
             jump = Jump(index:request.index,stamp:request.stamp,destination:nil)
             return
         }
-        // The note belongs to the AV, not an individual part. Keep its draft
-        // and undo metadata so the editor can resume on the destination CID.
+        failedPart = nil
+        if case .part(let cid,let number,_) = destination,engine.pendingPartCID == cid,
+           let token = engine.pendingPartToken,engine.videoNoteSession(for:item) == playback {
+            // Preserve the focused draft and scroll position until the old
+            // part releases ownership. No automatic save or retry.
+            transfer = .init(origin:playback,token:token,number:number)
+            return
+        }
+        // A same-part seek or synchronous handoff has no pending request.
         stopEditing()
     }
 

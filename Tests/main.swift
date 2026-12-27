@@ -23040,5 +23040,21 @@ private func noteStyleCommands701() {
 }
 noteStyleCommands701()
 
+private func noteTransfer701() {
+    typealias Session = VideoNotePlayback.Session
+    let token = UUID()
+    let start = Session(scope:.init(primary:6),playback:UUID(),detail:UUID(),receiver:nil,
+                        aid:301,bv:"BV1234567890",cid:21)
+    let transfer = VideoNotePlayback.Transfer(origin:start,token:token,number:2)
+    check(transfer.state(start,pending:token) == .preparing,"only the editor that owns this part may cancel it")
+    check(transfer.state(start,pending:nil) == .stay && transfer.state(start,pending:UUID()) == .stay,
+          "failed or superseded preparation leaves the original editor open")
+    let next = Session(scope:start.scope,playback:UUID(),detail:start.detail,receiver:nil,
+                       aid:start.aid,bv:start.bv,cid:22)
+    check(transfer.state(next,pending:token) == .close && transfer.state(nil,pending:nil) == .close,
+          "the prior editor cannot drive a different part or account")
+}
+noteTransfer701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

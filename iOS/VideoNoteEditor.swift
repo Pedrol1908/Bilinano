@@ -148,6 +148,18 @@ enum VideoNotePlayback {
         case current(seconds:Int)
         case part(cid:Int,number:Int,seconds:Int)
     }
+    // A CID can be selected again before the old editor disappears. Only
+    // the exact tap that opened the progress panel may cancel that load.
+    struct Transfer:Equatable,Sendable {
+        let origin:Session
+        let token:UUID
+        let number:Int
+        enum State:Equatable { case preparing,stay,close }
+        func state(_ current:Session?,pending:UUID?) -> State {
+            guard current == origin else { return .close }
+            return token == pending ? .preparing : .stay
+        }
+    }
     static func stamp(cid:Int,pages:[Int],seconds:Int) -> VideoNoteStamp? {
         guard cid > 0 else { return nil }
         let index = pages.firstIndex(of:cid)
