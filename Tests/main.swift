@@ -19354,5 +19354,45 @@ private func checkSelectedPartPreroll701() {
 }
 checkSelectedPartPreroll701()
 
+private func checkPartOpening701() {
+    typealias Opening = VideoPartSwitchPolicy.Opening
+    let scope = HistoryScope(primary:42),detail = UUID()
+    let opening = Opening(scope:scope,visit:UUID(),pair:UUID(),response:UUID(),output:UUID(),
+                          detail:detail,bv:"BV1234567890",cid:202,seek:3,began:10)
+    func current(_ next:HistoryScope? = nil,visit:UUID? = nil,pair:UUID? = nil,
+                 response:UUID? = nil,output:UUID? = nil,screen:UUID? = nil,
+                 bv:String = "BV1234567890",cid:Int = 202,seek:UInt = 3,now:Double = 11) -> Bool {
+        opening.accepts(scope:next ?? scope,visit:visit ?? opening.visit,pair:pair ?? opening.pair,
+            response:response ?? opening.response,output:output ?? opening.output,detail:screen ?? detail,
+            bv:bv,cid:cid,seek:seek,now:now)
+    }
+    check(current() && !current(HistoryScope(primary:42)) && !current(HistoryScope(primary:43)),
+          "登录用户相同但会话已变化时不得返回上一分 P")
+    check(!current(visit:UUID()) && !current(pair:UUID()) && !current(response:UUID()) &&
+          !current(output:UUID()) && !current(screen:UUID()),"播放、轨道、接口、输出或详情任一变化即撤销返回资格")
+    check(!current(bv:"BV0987654321") && !current(cid:203) && !current(seek:4),
+          "改选、换视频和主动拖动均优先于首帧回退")
+    check(current(now:39.9) && !current(now:40) && !current(now:9.99) && !current(now:.nan),
+          "过期回调不能重开旧分 P")
+    func confirmed(_ frame:Bool,seek:Bool = false,playing:Bool = true,separate:Bool = true,
+                   ready:Bool = true,audible:Bool = true,delta:Double = 0.1) -> Bool {
+        Opening.confirmed(frame:frame,seeking:seek,playing:playing,requiresSound:separate,
+                          soundReady:ready,soundPlaying:audible,soundDelta:delta)
+    }
+    check(!confirmed(false) && !confirmed(true,seek:true) && !confirmed(true,ready:false) &&
+          !confirmed(true,audible:false) && !confirmed(true,delta:0.4) && !confirmed(true,delta:.nan),
+          "画面和声音都就绪且同步才确认正在播放的新分 P")
+    check(confirmed(true) && confirmed(true,separate:false,ready:false,audible:false) &&
+          confirmed(true,playing:false,audible:false) && !confirmed(true,playing:false,ready:false),
+          "暂停时不要求音轨实际发声，合并视频不要求独立音轨")
+    check([401,403,412,429,451,-101,-351,-352,-403,-412].allSatisfy {
+        !Opening.permitsReturn(videoStatus:$0,audioStatus:0) &&
+        !Opening.permitsReturn(videoStatus:503,audioStatus:$0)
+    },"任一轨道的访问限制不得触发旧地址回放")
+    check(Opening.permitsReturn(videoStatus:0,audioStatus:0) &&
+          Opening.permitsReturn(videoStatus:502,audioStatus:0),"普通解码或加载失败可以交给同会话返回策略处理")
+}
+checkPartOpening701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

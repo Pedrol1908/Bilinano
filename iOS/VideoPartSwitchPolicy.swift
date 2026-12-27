@@ -53,6 +53,41 @@ enum VideoPartSwitchPolicy {
             return sound.map { PlaybackCDN.allowed($0,now:now) } ?? true
         }
     }
+    // Bound to the new pair only after AVKit has taken both items. An old
+    // callback must never navigate back into a different visit or output.
+    struct Opening:Equatable,Sendable {
+        let scope:HistoryScope
+        let visit,pair,response,output:UUID
+        let detail:UUID?
+        let bv:String
+        let cid:Int
+        let seek:UInt
+        let began:TimeInterval
+
+        func accepts(scope:HistoryScope?,visit:UUID,pair:UUID,response:UUID?,output:UUID,detail:UUID?,
+                     bv:String?,cid:Int?,seek:UInt,now:TimeInterval) -> Bool {
+            let elapsed = now - began
+            return elapsed.isFinite && elapsed >= 0 && elapsed < 30 && self.scope == scope &&
+                self.visit == visit && self.pair == pair && self.response == response &&
+                self.output == output && self.detail == detail && self.bv == bv &&
+                self.cid == cid && self.seek == seek
+        }
+        static func confirmed(frame:Bool,seeking:Bool,playing:Bool,requiresSound:Bool,
+                              soundReady:Bool,soundPlaying:Bool,soundDelta:Double) -> Bool {
+            guard frame,!seeking else { return false }
+            guard requiresSound else { return true }
+            guard soundReady else { return false }
+            return !playing || (soundPlaying && soundDelta.isFinite && abs(soundDelta) < 0.35)
+        }
+        static func permitsReturn(videoStatus:Int,audioStatus:Int) -> Bool {
+            // A 403 is also used for expired media. Let the ordinary renewal
+            // path decide. Do not re-open an older signed URL in either case.
+            for code in [videoStatus,audioStatus] {
+                if [401,403,412,429,451,-101,-351,-352,-403,-412].contains(code) { return false }
+            }
+            return true
+        }
+    }
     enum Action:Equatable { case unavailable,keep,cancel,prepare }
     static func action(_ target:Int,for origin:Origin,known:Bool,pending:Selection?) -> Action {
         guard known,target > 0,origin.cid > 0,origin.bv.hasPrefix("BV") else { return .unavailable }
