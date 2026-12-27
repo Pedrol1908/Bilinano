@@ -2952,9 +2952,14 @@ private final class StereoTap {
               !library.privacy.locked,!offline,!audioOnly,!live,!portraitPager,!usingProjection,
               !dlna.active,!dlna.busy,!compatible,!checkingMP4,!storySwitching,error == nil,
               streams?.isDash == true,let currentVideo,ready || qualitySwitch.pending != nil else { return nil }
+        var priorVoice:(quality:Int,language:String)?
+        if let prior = voiceReturn,prior.scope == historyScope,prior.item == source.key,
+           prior.menu.visit == iteration,prior.menu.pair == failurePair,prior.menu.response == streams?.response {
+            priorVoice = (prior.video.id,prior.previous.language)
+        }
         return AdaptiveVideoPolicy.part(from:source,to:target,cid:cid,known:parts.contains { $0.id == cid },
             current:currentVideo.id,pendingPrevious:qualitySwitch.pending?.previous.id,
-            mode:effectiveVideoMode,language:language)
+            mode:effectiveVideoMode,language:language,pendingVoice:priorVoice)
     }
     private func preheatIntent() -> (key:NextContinuation.Key,target:Media)? {
         let prefs = UserDefaults.standard
@@ -4750,7 +4755,8 @@ private final class StereoTap {
             guard let prior = opening.previous else { return nil }
             return prior.revision == revision && prior.item.bv == target.bv && prior.item.cid != target.cid ? prior : nil
         }
-        guard outgoingFailure == nil,let source,source.bv == target.bv,source.cid != target.cid,source.cid > 0,
+        guard outgoingFailure == nil,voiceReturn == nil,!awaitingPartOutput,
+              let source,source.bv == target.bv,source.cid != target.cid,source.cid > 0,
               let streams,let track = currentVideo,let videoURL = videoHosts.first,
               firstFrame,player.status == .readyToPlay,player.currentItem?.status == .readyToPlay,
               (player.currentItem?.asset as? AVURLAsset)?.url == videoURL,
@@ -4831,7 +4837,7 @@ private final class StereoTap {
         partOpening = nil
         let replacement = PreparedPart(items:nil,detail:opening.detail,item:prior.item,streams:prior.streams,
             revision:revision,scope:opening.guardID.scope,network:opening.network,codecs:prior.codecs,
-            history:nil,previous:nil,returning:prior)
+            inherited:nil,history:nil,previous:nil,returning:prior)
         beginPlayback(prior.item,library:library,jump:Int(prior.position),part:prior.item.cid,
                       continuing:true,forcedPlay:resume,online:true,selectedEpisode:true,preparedPart:replacement)
         notice = "新分 P 未能正常播放，正在返回之前的分 P"
@@ -4847,6 +4853,7 @@ private final class StereoTap {
         let scope:HistoryScope
         let network:PlaybackQualityMode.Connection
         let codecs:VideoCodecSession
+        let inherited:AdaptiveVideoPolicy.Part?
         let history:Wire?
         let previous:PartCheckpoint?
         let returning:PartCheckpoint?
@@ -4894,7 +4901,7 @@ private final class StereoTap {
     }
     private func preparePartItems(_ target:Media,streams initialStreams:Streams,progress:Wire?,jump:Int?,
                                   inherited:AdaptiveVideoPolicy.Part?,library:Library,
-                                  probe:NWPathMonitor,initialQuality:Int,
+                                  probe:NWPathMonitor,initialQuality:Int,codecs:VideoCodecSession,
                                   selected:VideoPartSwitchPolicy.Selection,revision:Int) async throws
                                   -> (PartItems,PlaybackQualityMode.Connection,Streams) {
         let began = ProcessInfo.processInfo.systemUptime
@@ -4962,6 +4969,9 @@ private final class StereoTap {
             }
             guard let video = Self.startupVideo(streams,key:policy.key,saving:policy.saving,codecs:codecs) else {
                 throw Failure("所选分 P 没有可用的画质或编码")
+            }
+            guard VideoPartSwitchPolicy.Path.allows(video.id,dash:streams.isDash,policy:policy) else {
+                throw Failure("当前网络要求省流画质，所选分 P 未提供对应档位")
             }
             let request = routeAudio.route.choose(TrackPreference.saved(defaults).audio,
                 enabled:defaults.bool(forKey:PlayerRouteAudioPolicy.key),available:Set(streams.sounds.map(\.id)),
@@ -5118,7 +5128,10 @@ private final class StereoTap {
         automaticVideo?.interrupt()
         let prepared = online ? nil : continuationForStart(input,part:cid)
         cancelPreheat()
+        // Capture the committed codec at the tap as well. A pending
+        // first-frame callback on the outgoing CID can still arrive later.
         let inherited = partQuality(input,cid:cid,library:library)
+        let partCodecs = previousCodecs ?? codecs
         let voice = inherited?.language ?? ""
         let defaults = UserDefaults.standard
         let preference = TrackPreference.saved(defaults)
@@ -5173,15 +5186,15 @@ private final class StereoTap {
                 guard owns() else { return }
                 let progress = await history
                 guard await Service.shared.playbackRevision == revision,owns() else { return }
-                guard let available = result.compatible(with:VideoCodec.available.subtracting(self.codecs.failed)) else {
+                guard let available = result.compatible(with:VideoCodec.available.subtracting(partCodecs.failed)) else {
                     throw Failure("所选分 P 没有可用的画质或编码")
                 }
                 let (items,network,preparedStreams) = try await self.preparePartItems(target,streams:available,progress:progress,
                     jump:jump,inherited:inherited,library:library,probe:probe,initialQuality:mode.discoveryQuality,
-                    selected:selected,revision:revision)
+                    codecs:partCodecs,selected:selected,revision:revision)
                 guard owns(),let latest = self.partSelection,!self.expireSleepTimer() else { return }
                 let resolved = PreparedPart(items:items,detail:detail,item:target,streams:preparedStreams,revision:revision,
-                    scope:origin.scope,network:network,codecs:self.codecs,history:progress,
+                    scope:origin.scope,network:network,codecs:partCodecs,inherited:inherited,history:progress,
                     previous:self.partCheckpoint(before:target,revision:revision),returning:nil)
                 let autoplay = latest.autoplay(command:self.castReturnIntent,running:self.trackChangePlayIntent)
                 self.partSelection = nil
@@ -5243,8 +5256,15 @@ private final class StereoTap {
         let sameScope = historyScope == library.historyScope
         // Capture the committed source before resetPlayback destroys the old
         // ledger. The next resolve owns this immutable snapshot exclusively.
-        let inherited = continuing && !audioOnly && !cacheOnly ?
-            partQuality(input,cid:part,library:library) : nil
+        let inherited:AdaptiveVideoPolicy.Part?
+        if let preparedPart {
+            // Even a nil preference is a decision made at the tap. Never
+            // read a later quality commit off the outgoing AVPlayerItem.
+            inherited = preparedPart.inherited
+        } else {
+            inherited = continuing && !audioOnly && !cacheOnly ?
+                partQuality(input,cid:part,library:library) : nil
+        }
         let retainedClock = sameScope ? sleepClock : nil
         let stopAtEnd = sameScope ? sleepTarget : nil
         library.sleepFinished = nil
@@ -5694,7 +5714,7 @@ private final class StereoTap {
                   !result.isDash || result.sounds.isEmpty || finalChoice.sound != nil else {
                 throw Failure("分 P 的可用音视频线路已变化，请重新选集")
             }
-            guard !finalMode.limited || !result.isDash || selected.id <= finalMode.request else {
+            guard VideoPartSwitchPolicy.Path.allows(selected.id,dash:result.isDash,policy:finalMode) else {
                 throw Failure("当前网络要求省流画质，请重新选择分 P")
             }
             partRoutes = (videos,sounds)

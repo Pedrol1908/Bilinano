@@ -4534,5 +4534,16 @@
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasTimelineTest.kt",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParserTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSeekGesturePolicyTest.kt"
+  ],
+  "AdaptiveVideoPolicy.swift VideoPartSwitchPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/NetworkUtils.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt"
   ]
 }

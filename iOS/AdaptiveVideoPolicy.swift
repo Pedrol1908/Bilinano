@@ -315,10 +315,14 @@ struct AdaptiveVideoPolicy:Sendable {
         }
     }
     static func part(from source:Media,to target:Media,cid:Int,known:Bool,current:Int,
-                     pendingPrevious:Int?,mode:Mode,language:String) -> Part? {
+                     pendingPrevious:Int?,mode:Mode,language:String,
+                     pendingVoice:(quality:Int,language:String)? = nil) -> Part? {
+        // A dub may replace both DASH tracks. Until its first synchronized
+        // output, the language and quality come from the same prior pair.
+        let selected = pendingVoice?.language ?? language
         guard let part = PlaybackQualityMode.part(from:source,to:target,cid:cid,known:known,
-                                                   current:current,pendingPrevious:pendingPrevious) else { return nil }
-        return Part(request:part,mode:mode,language:Translation.valid(language) ? language : "")
+            current:current,pendingPrevious:pendingVoice?.quality ?? pendingPrevious) else { return nil }
+        return Part(request:part,mode:mode,language:Translation.valid(selected) ? selected : "")
     }
     private static func sameRange(_ a:Int,_ b:Int) -> Bool {
         // HDR, Dolby Vision and HDR Vivid are distinct output modes. Keep

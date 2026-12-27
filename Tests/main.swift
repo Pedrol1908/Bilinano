@@ -22895,5 +22895,30 @@ private func checkBasHitLayers701() {
 }
 checkBasHitLayers701()
 
+private func partTrackPreference701() {
+    typealias Path = VideoPartSwitchPolicy.Path
+    guard let item = Media(Wire(["bvid":"BV1234567890","cid":101])) else {
+        check(false,"missing sample for committed part preference"); return
+    }
+    let tap = AdaptiveVideoPolicy.part(from:item,to:item,cid:102,known:true,current:80,pendingPrevious:nil,
+        mode:.automatic(cap:120,explicit:true),language:"en",pendingVoice:(quality:64,language:""))
+    check(tap?.language == "" && tap?.request.request == 64,"an unconfirmed dub cannot change either inherited field")
+    let installed = AdaptiveVideoPolicy.part(from:item,to:item,cid:102,known:true,current:80,pendingPrevious:nil,
+        mode:.manual(80),language:"en")
+    check(installed?.mode.locked == 80 && installed?.language == "en" && tap?.mode.locked == nil,
+          "a later output does not overwrite the prepared request")
+    guard let restricted = tap?.effectiveRequest(saving:true),let manual = installed?.effectiveRequest(saving:true) else {
+        check(false,"missing prepared quality"); return
+    }
+    check(Path.allows(32,dash:true,policy:restricted) && !Path.allows(64,dash:true,policy:restricted),
+          "reject an oversized fallback before DASH preroll")
+    check(Path.allows(80,dash:true,policy:manual) && Path.allows(64,dash:false,policy:restricted),
+          "explicit manual lock and single-file playback retain their rules")
+    let low = PlaybackQualityMode(preferred:16,automatic:false,saving:true,continuingPart:true)
+    check(Path.allows(16,dash:true,policy:low) && !Path.allows(32,dash:true,policy:low),
+          "a lower preset is not silently raised on a constrained network")
+}
+partTrackPreference701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

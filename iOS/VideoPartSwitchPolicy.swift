@@ -66,6 +66,12 @@ enum VideoPartSwitchPolicy {
             defer { last = next }
             return last == next ? .prepare : .restart
         }
+        // A DASH selector may return its lowest tier even if that tier
+        // exceeds a newly active data saver. Stop before fetching media.
+        static func allows(_ quality:Int,dash:Bool,policy:PlaybackQualityMode) -> Bool {
+            guard dash,policy.saving else { return true }
+            return quality > 0 && quality <= min(32,policy.request)
+        }
         mutating func needsSaver(initial:Int,policy:PlaybackQualityMode,tiers:[Int]) -> Bool {
             guard !queriedSaver,initial > 32,policy.saving,policy.request <= 32,
                   !tiers.contains(where:{ $0 > 0 && $0 <= policy.request }) else { return false }
