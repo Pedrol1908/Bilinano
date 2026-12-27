@@ -22920,5 +22920,26 @@ private func partTrackPreference701() {
 }
 partTrackPreference701()
 
+private func videoNoteSides701() {
+    let first = VideoNoteStamp(seconds:3,cid:20,index:0,cidCount:2,label:"00:03")
+    var second = first
+    second.cid = 21
+    second.index = 1
+    var document = VideoNoteDocument(title:"本地",blocks:[
+        .text(.init(text:"")), .stamp(first), .text(.init(text:"一\n\n二\n",bold:true,list:true)),
+        .quote(.init(text:"原句\n")), .stamp(second), .stamp(second)
+    ])
+    let reading = VideoNoteReading(document)
+    check(reading.links.map(\.id) == [1,4,5] && reading.links.map(\.stamp.cid) == [20,21,21],
+          "equal times in different parts and repeated tags retain their own block positions")
+    check(reading.rows.map(\.text) == ["[P1 00:03]","• 一\n• 二","原句","[P2 00:03]","[P2 00:03]"],
+          "timestamp list and preview share the draft without blank rows")
+    check(reading.count == VideoNoteCodec.encode(document).contentLength,"preview decoration does not inflate the submitted body")
+    document.blocks.remove(at:1)
+    check(VideoNoteReading(document).links.map(\.id) == [3,4] && reading.links.count == 3,
+          "removing a tag builds a new index without mutating a presented entry")
+}
+videoNoteSides701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

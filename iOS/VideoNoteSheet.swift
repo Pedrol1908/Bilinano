@@ -14,6 +14,9 @@ struct VideoNoteSheet: View {
     var timestampProvider:(() -> VideoNoteStamp?)? = nil
     @State private var playback:VideoNotePlayback.Session?
     @State private var jump:Jump?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var preview = false
+    @State private var sidePreview = false
     private struct Jump:Identifiable {
         let id = UUID()
         let index:Int
@@ -79,6 +82,62 @@ struct VideoNoteSheet: View {
 
     var body: some View {
         NavigationStack {
+            GeometryReader { size in
+                let wide = size.size.width >= 600 && !typeSize.isAccessibilitySize
+                let reading = VideoNoteReading(editor)
+                HStack(spacing:0) {
+                    editorForm(reading,wide:wide)
+                    if wide,current,!loading,!forbid,loggedIn,baseline != nil {
+                        Divider()
+                        sidePanel(reading).frame(width:260)
+                    }
+                }
+            }
+            .disabled(saving || removing || refreshing)
+            .navigationTitle(frameDraft == nil ? "视频笔记" : "私有笔记草稿").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("关闭") { stopEditing() }.disabled(saving || removing)
+                }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button(saving ? "保存中" : (noteID == nil ? "保存到 B 站" : "更新到 B 站")) {
+                        Task { await save() }
+                    }
+                        .disabled(!current || loading || forbid || saving || removing || refreshing || conflict || unverified ||
+                                  !dirty || !VideoNoteEditor.hasBody(editor))
+                }
+            }
+            .task(id:retry) { await load() }
+            .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
+            .alert(item:$jump) { request in
+                if case let .part(_,number,seconds)? = request.destination {
+                    let text = dirty || unverified
+                        ? "将关闭编辑器，未保存的内容会暂存在本次登录会话中。"
+                        : "将关闭编辑器并切换至对应分 P。"
+                    return Alert(title:Text("跳转到 P\(number) · \(VideoNote.stamp(seconds))？"),
+                        message:Text(text),primaryButton:.default(Text("跳转")) { follow(request) },
+                        secondaryButton:.cancel(Text("取消")))
+                }
+                return Alert(title:Text("暂时无法跳转"),
+                    message:Text("请确认分 P 仍可播放、时间点在视频时长内，并且播放设备没有变化。"),
+                    dismissButton:.default(Text("知道了")))
+            }
+        }
+        .presentationSizing(.page)
+        .interactiveDismissDisabled(saving || removing)
+        .onDisappear { finishEdit() }
+        .onChange(of:library.historyScope) { old,_ in
+            registry.edits.invalidate(old)
+            close()
+        }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { stopEditing() } }
+        .onChange(of:item.key) { stopEditing() }
+        .onChange(of:frameValid()) {
+            if !frameValid() { stopEditing() }
+        }
+    }
+
+    private func editorForm(_ reading:VideoNoteReading,wide:Bool) -> some View {
             Form {
                 if loading {
                     Section { ProgressView() }
@@ -97,25 +156,41 @@ struct VideoNoteSheet: View {
                         Button("撤销最近一次追加",systemImage:"arrow.uturn.backward") { undoAppend() }
                             .accessibilityIdentifier("note-undo-append")
                     }
-                    Section {
-                        TextField("标题", text: titleBinding)
-                        ForEach(editor.blocks.indices, id: \.self) { index in
-                            blockRow(index).swipeActions(allowsFullSwipe:false) {
-                                Button("移除",role:.destructive) {
-                                    guard current,editor.blocks.indices.contains(index) else { return }
-                                    editor.blocks.remove(at:index)
-                                    edits.removeRow(index)
+                    if !wide {
+                        Picker("笔记视图",selection:$preview) {
+                            Text("编辑").tag(false)
+                            Text("预览").tag(true)
+                        }.pickerStyle(.segmented)
+                        if !reading.links.isEmpty {
+                            Section("跳到视频时间点") { links(reading) }
+                        }
+                    }
+                    if !wide && (preview || saving) {
+                        Section { previewBody(reading) } footer: {
+                            Text("正文 \(reading.count) 字符")
+                        }
+                    } else {
+                        Section {
+                            TextField("标题", text: titleBinding)
+                            ForEach(editor.blocks.indices, id: \.self) { index in
+                                blockRow(index).swipeActions(allowsFullSwipe:false) {
+                                    Button("移除",role:.destructive) {
+                                        guard current,editor.blocks.indices.contains(index) else { return }
+                                        editor.blocks.remove(at:index)
+                                        edits.removeRow(index)
+                                    }
                                 }
                             }
+                            Button("插入当前时间点",systemImage:"clock") { insertStamp() }
+                            Button("添加正文",systemImage:"text.badge.plus") {
+                                editor.blocks.append(.text(.init(text:"")))
+                                edits.addRow()
+                            }
+                        } footer: {
+                            Text(noteID == nil ? "保存后在 B 站新建私有笔记。" : "保存后更新 B 站现有的私有笔记。")
+                            if !wide { Text("正文 \(reading.count) 字符") }
+                            Text("关闭会在本次登录会话暂存草稿。退出账号或关闭应用后不再保留。")
                         }
-                        Button("插入当前时间点",systemImage:"clock") { insertStamp() }
-                        Button("添加正文",systemImage:"text.badge.plus") {
-                            editor.blocks.append(.text(.init(text:"")))
-                            edits.addRow()
-                        }
-                    } footer: {
-                        Text(noteID == nil ? "保存后在 B 站新建私有笔记。" : "保存后更新 B 站现有的私有笔记。")
-                        Text("关闭会在本次登录会话暂存草稿。退出账号或关闭应用后不再保留。")
                     }
                     if let issue {
                         Section { Text(issue).font(.footnote).foregroundStyle(.secondary) }
@@ -164,47 +239,67 @@ struct VideoNoteSheet: View {
                     }
                 }
             }
-            .disabled(saving || removing || refreshing)
-            .navigationTitle(frameDraft == nil ? "视频笔记" : "私有笔记草稿").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement:.cancellationAction) {
-                    Button("关闭") { stopEditing() }.disabled(saving || removing)
+    }
+
+    private func links(_ reading:VideoNoteReading) -> some View {
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:112),spacing:8)],alignment:.leading,spacing:8) {
+            ForEach(reading.links) { entry in
+                Button {
+                    selectStamp(entry.stamp,at:entry.id)
+                } label: {
+                    Label(stampTitle(entry.stamp),systemImage:"clock")
+                        .font(.footnote.monospacedDigit()).frame(maxWidth:.infinity,minHeight:32)
                 }
-                ToolbarItem(placement:.confirmationAction) {
-                    Button(saving ? "保存中" : (noteID == nil ? "保存到 B 站" : "更新到 B 站")) {
-                        Task { await save() }
-                    }
-                        .disabled(!current || loading || forbid || saving || removing || refreshing || conflict || unverified ||
-                                  !dirty || !VideoNoteEditor.hasBody(editor))
-                }
-            }
-            .task(id:retry) { await load() }
-            .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
-            .alert(item:$jump) { request in
-                if case let .part(_,number,seconds)? = request.destination {
-                    let text = dirty || unverified
-                        ? "将关闭编辑器，未保存的内容会暂存在本次登录会话中。"
-                        : "将关闭编辑器并切换至对应分 P。"
-                    return Alert(title:Text("跳转到 P\(number) · \(VideoNote.stamp(seconds))？"),
-                        message:Text(text),primaryButton:.default(Text("跳转")) { follow(request) },
-                        secondaryButton:.cancel(Text("取消")))
-                }
-                return Alert(title:Text("暂时无法跳转"),
-                    message:Text("请确认分 P 仍可播放、时间点在视频时长内，并且播放设备没有变化。"),
-                    dismissButton:.default(Text("知道了")))
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("note-time-link-\(entry.id)")
             }
         }
-        .interactiveDismissDisabled(saving || removing)
-        .onDisappear { finishEdit() }
-        .onChange(of:library.historyScope) { old,_ in
-            registry.edits.invalidate(old)
-            close()
+    }
+
+    private func sidePanel(_ reading:VideoNoteReading) -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            Picker("笔记侧栏",selection:$sidePreview) {
+                Text("时间点").tag(false)
+                Text("实时预览").tag(true)
+            }.pickerStyle(.segmented)
+            ScrollView {
+                if sidePreview { previewBody(reading) }
+                else if reading.links.isEmpty {
+                    Text("在正文下方插入当前时间点，即可从这里跳回视频。")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else { links(reading) }
+            }
+            Divider()
+            Text("正文 \(reading.count) 字符").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
         }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { stopEditing() } }
-        .onChange(of:item.key) { stopEditing() }
-        .onChange(of:frameValid()) {
-            if !frameValid() { stopEditing() }
+        .padding()
+    }
+
+    private func previewBody(_ reading:VideoNoteReading) -> some View {
+        LazyVStack(alignment:.leading,spacing:10) {
+            if !editor.title.trimmed.isEmpty { Text(verbatim:editor.title).font(.headline) }
+            if reading.rows.isEmpty { Text("尚无正文").foregroundStyle(.secondary) }
+            ForEach(reading.rows) { row in
+                switch row.block {
+                case .text(let value):
+                    Text(verbatim:row.text).bold(value.bold).italic(value.italic)
+                        .underline(value.underline).strikethrough(value.strike)
+                        .foregroundStyle(value.highlight ? Color.black : Color.primary)
+                        .background(value.highlight ? Color(red:1,green:243.0/255,blue:89.0/255) : Color.clear)
+                        .textSelection(.enabled)
+                case .quote:
+                    Text(verbatim:row.text).foregroundStyle(.secondary).padding(.leading,10)
+                        .overlay(alignment:.leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width:3) }
+                        .textSelection(.enabled)
+                case .stamp(let stamp):
+                    Button { selectStamp(stamp,at:row.id) } label: {
+                        Label(stampTitle(stamp),systemImage:"play.circle").font(.callout.monospacedDigit())
+                    }.buttonStyle(.borderless)
+                }
+            }
         }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .accessibilityIdentifier("note-live-preview")
     }
 
     private var titleBinding: Binding<String> {

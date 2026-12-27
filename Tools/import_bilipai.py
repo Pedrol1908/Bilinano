@@ -577,6 +577,7 @@ ports["MiniPlayerPolicy.swift MiniPlayer.swift Library.swift Transport.swift"] =
 ports["Discussion.swift VideoCommentPolicy.swift MobileCommentPolicy.swift"] = "SubReplyPagingSource SubReplyPageRequest VideoCommentViewModel SubReplyDetailComponents SubReplyThreadRows CommentPaginationPolicy"
 ports["DanmakuInteractionPolicy.swift AdvancedDanmakuView.swift PlaybackUI.swift ChapterControls.swift"] = "BasDanmakuOverlay BasScenePainter AdvancedDanmakuOverlay VideoPlayerSectionHosts VideoPlayerSection PlayerGestureHandler DanmakuClickPolicy DanmakuManager"
 ports["AdaptiveVideoPolicy.swift VideoPartSwitchPolicy.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoPlaybackUseCase VideoDetailSessionPolicy PlaybackQualityMode NetworkUtils"
+ports["VideoNoteSheet.swift VideoNoteEditor.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels PiliVideoContentActions"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -584,6 +585,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoNoteSheet.swift VideoNoteEditor.swift": ["VideoNoteTimestampRoundTripTest", "VideoNoteContentCodecTest", "VideoNoteEditorStatePolicyTest"],
     "AdaptiveVideoPolicy.swift VideoPartSwitchPolicy.swift Transport.swift": ["VideoLoadRequestPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest", "PlaybackQualityModeTest"],
     "DanmakuInteractionPolicy.swift AdvancedDanmakuView.swift PlaybackUI.swift ChapterControls.swift": ["DanmakuClickPolicyTest", "DanmakuClickCaptureTest", "BasTimelineTest", "BasScriptParserTest", "VideoPlayerSeekGesturePolicyTest"],
     "Discussion.swift VideoCommentPolicy.swift MobileCommentPolicy.swift": ["SubReplyPagingSourceTest", "SubReplyPageRequestTest", "SubReplyDetailPresentationPolicyTest"],

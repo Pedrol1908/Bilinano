@@ -171,6 +171,51 @@ enum VideoNotePlayback {
     }
 }
 
+// VideoNoteSection: both timestamp controls and the preview use the
+// current draft, including stamps that have not been saved yet.
+struct VideoNoteReading {
+    struct Row:Identifiable {
+        let id:Int
+        let block:VideoNoteBlock
+        let text:String
+    }
+    struct Link:Identifiable {
+        let id:Int
+        let stamp:VideoNoteStamp
+    }
+    let rows:[Row]
+    let links:[Link]
+    let count:Int
+
+    init(_ document:VideoNoteDocument) {
+        var rows:[Row] = [],links:[Link] = []
+        for (index,block) in document.blocks.enumerated() {
+            let text:String
+            switch block {
+            case .text(let row):
+                if row.list {
+                    text = row.text.split(separator:"\n").filter { !$0.trimmingCharacters(in:.whitespaces).isEmpty }
+                        .map { "• " + String($0) }.joined(separator:"\n")
+                } else {
+                    text = row.text.hasSuffix("\n") ? String(row.text.dropLast()) : row.text
+                }
+            case .quote(let row):
+                text = row.text.hasSuffix("\n") ? String(row.text.dropLast()) : row.text
+            case .stamp(let row):
+                let prefix = row.cidCount > 1 && row.index >= 0 && row.index < row.cidCount ? "P\(row.index+1) " : ""
+                text = "[" + prefix + row.label + "]"
+                links.append(.init(id:index,stamp:row))
+            }
+            if !text.trimmed.isEmpty { rows.append(.init(id:index,block:block,text:text)) }
+        }
+        self.rows = rows
+        self.links = links
+        // Report the submitted body count, independent of visual list
+        // markers, translated part labels or preview formatting.
+        count = VideoNoteCodec.plainText(document).utf16.count
+    }
+}
+
 enum VideoNoteEditor {
     // hasVideoNoteBodyContent: a timestamp alone already counts as content.
     static func hasBody(_ document: VideoNoteDocument) -> Bool {
