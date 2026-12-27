@@ -15112,5 +15112,31 @@ func checkPortraitShuffleHistory() {
 }
 checkPortraitShuffleHistory()
 
+
+private func checkNetworkStartupQuality() {
+    typealias Mode = PlaybackQualityMode
+    let scope = "networkQuality." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:scope) else { check(false,"isolated quality preferences"); return }
+    defer { defaults.removePersistentDomain(forName:scope) }
+    func choice(_ wifi:Bool,_ cell:Bool,_ portrait:Bool = false) -> Mode {
+        Mode.read(defaults,portrait:portrait,cellular:cell,wifi:wifi)
+    }
+    check(choice(true,false).key == 80 && choice(false,true).key == 64,"Wi-Fi 1080P and cellular 720P")
+    defaults.set(32,forKey:"quality")
+    check(choice(false,true).key == 32,"preserve a prior low-data choice during upgrade")
+    defaults.set(120,forKey:"quality")
+    defaults.set(80,forKey:Mode.mobileKey)
+    check(choice(true,false).key == 120 && choice(false,true).key == 80 &&
+          choice(false,true,true).key == 80,"separate defaults also determine portrait metadata prefetch")
+    defaults.set(Mode.Saver.mobile.rawValue,forKey:Mode.saverKey)
+    check(choice(false,false).key == 80 && !choice(false,false).saving,"unknown transport uses non-Wi-Fi default without asserting cellular")
+    check(choice(false,true).key == 32 && choice(true,false).key == 120,"only cellular gets the mobile saver cap")
+    defaults.set(true,forKey:Mode.autoKey)
+    check(choice(true,false).key == 0 && choice(false,true).key == 32 &&
+          defaults.integer(forKey:Mode.mobileKey) == 80,"auto does not rewrite either default and respects saver")
+    check(Mode.read(defaults,portrait:false,cellular:true,video:false).key == 120,"audio-only selection unchanged")
+}
+checkNetworkStartupQuality()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

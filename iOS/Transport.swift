@@ -2079,24 +2079,25 @@ private final class StereoTap {
 
     // Resolve mobile-only data saver from the actual path. Do not infer a
     // cellular connection from expensive Wi-Fi or the system's Low Data Mode.
-    private func startupCellular() async -> Bool {
-        if let path = portraitProbe?.currentPath,path.status == .satisfied {
-            return path.usesInterfaceType(.cellular)
+    private func startupNetwork() async -> PlaybackQualityMode.Connection {
+        for monitor in [portraitProbe,preheatMonitor,weakMonitor] {
+            guard let path = monitor?.currentPath,path.status == .satisfied else { continue }
+            return .init(wifi:path.usesInterfaceType(.wifi),cellular:path.usesInterfaceType(.cellular))
         }
         let monitor = NWPathMonitor()
-        let updates = AsyncStream<Bool>.makeStream(bufferingPolicy:.bufferingOldest(1))
+        let updates = AsyncStream<PlaybackQualityMode.Connection>.makeStream(bufferingPolicy:.bufferingOldest(1))
         let output = updates.continuation
         let queue = DispatchQueue(label:"BiliPai.playback.quality",qos:.userInitiated)
         monitor.pathUpdateHandler = { path in
             guard path.status == .satisfied else { return }
-            output.yield(path.usesInterfaceType(.cellular))
+            output.yield(.init(wifi:path.usesInterfaceType(.wifi),cellular:path.usesInterfaceType(.cellular)))
             output.finish()
         }
         monitor.start(queue:queue)
         queue.asyncAfter(deadline:.now() + .milliseconds(300)) { output.finish() }
         defer { monitor.cancel(); output.finish() }
-        for await cellular in updates.stream { return cellular }
-        return false
+        for await network in updates.stream { return network }
+        return .unknown
     }
     private static func startupVideo(_ streams:Streams,key:Int,saving:Bool,
                                      codecs:VideoCodecSession = VideoCodecSession()) -> Streams.Track? {
@@ -3747,12 +3748,13 @@ private final class StereoTap {
             return
         }
         guard !cacheOnly else { throw Failure("缓存不可用，请重新选择播放方式") }
-        var cellular = false
-        if !audioOnly,PlaybackQualityMode.saver(defaults) == .mobile {
-            cellular = await startupCellular()
+        var network = PlaybackQualityMode.Connection.unknown
+        if !audioOnly {
+            network = await startupNetwork()
             try Task.checkCancellation()
         }
-        let normal = PlaybackQualityMode.read(defaults,portrait:portraitPager,cellular:cellular,video:!audioOnly)
+        let normal = PlaybackQualityMode.read(defaults,portrait:portraitPager,cellular:network.cellular,
+                                              video:!audioOnly,wifi:network.wifi)
         let provisional = inherited ?? normal
         // VideoPlaybackUseCase starts both calls when the feed already supplied a CID.
         // Do not install a speculative stream before the server confirms the selected part.

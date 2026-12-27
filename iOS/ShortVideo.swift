@@ -188,6 +188,7 @@ struct StoryFeed: View {
     @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("quality") private var preferredQuality = 0
+    @AppStorage(PlaybackQualityMode.mobileKey) private var cellularQuality = 0
     @AppStorage(PlaybackQualityMode.autoKey) private var automaticQuality = false
     @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
     @State private var manipulating = false
@@ -639,7 +640,7 @@ struct StoryFeed: View {
         let source:String
         let rows:[String]
         let position:PortraitPreloadPolicy.Position
-        let quality:Int
+        let quality,cellularQuality:Int
         let automaticQuality:Bool
         let qualitySaver:Int
         let extended,mobile,ready:Bool
@@ -651,7 +652,7 @@ struct StoryFeed: View {
               owns(row.key),let index = keys.firstIndex(of:row.key),let source = player.source else { return nil }
         let position = window ?? PortraitPreloadPolicy.Position(anchor:index,candidate:nil,early:nil)
         return .init(scope:scope,source:source.key,rows:keys,position:position,quality:preferredQuality,
-                     automaticQuality:automaticQuality,qualitySaver:qualitySaver,
+                     cellularQuality:cellularQuality,automaticQuality:automaticQuality,qualitySaver:qualitySaver,
                      extended:prefetchVideo,mobile:mobileMetadata,ready:player.ready && !player.busy && !player.buffering,
                      rate:player.rate)
     }

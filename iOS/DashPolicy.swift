@@ -41,6 +41,17 @@ enum VideoCodec:String,CaseIterable,Sendable {
 struct PlaybackQualityMode:Equatable,Sendable {
     static let autoKey = "autoHighestQuality"
     static let saverKey = "dataSaverMode"
+    static let mobileKey = "mobile_default_quality"
+    struct Connection:Sendable {
+        let wifi,cellular:Bool
+        static let unknown = Self(wifi:false,cellular:false)
+    }
+    // NetworkUtils.getDefaultQualityId. An existing low quality preset
+    // should not start using more mobile data after a settings upgrade.
+    static func mobile(_ saved:Int,previous:Int) -> Int {
+        if saved > 0,Pai.quality[saved] != nil { return saved }
+        return previous > 0 && previous < 64 && Pai.quality[previous] != nil ? previous : 64
+    }
     enum Saver:Int,CaseIterable,Sendable {
         case off,mobile,always
         var title:String {
@@ -79,8 +90,11 @@ struct PlaybackQualityMode:Equatable,Sendable {
     static func saver(_ defaults:UserDefaults = .standard) -> Saver {
         Saver(rawValue:defaults.integer(forKey:saverKey)) ?? .off
     }
-    static func read(_ defaults:UserDefaults = .standard,portrait:Bool,cellular:Bool,video:Bool = true) -> Self {
-        let raw = defaults.integer(forKey:"quality")
+    static func read(_ defaults:UserDefaults = .standard,portrait:Bool,cellular:Bool,video:Bool = true,
+                     wifi:Bool? = nil) -> Self {
+        let prior = defaults.integer(forKey:"quality")
+        let onWifi = wifi ?? !cellular
+        let raw = video && !onWifi ? mobile(defaults.integer(forKey:mobileKey),previous:prior) : prior
         let preferred = portrait ? PortraitPreloadPolicy.quality(raw) : (raw > 0 ? raw : 80)
         return Self(preferred:preferred,automatic:video && defaults.bool(forKey:autoKey),
                     saving:video && saver(defaults).active(cellular:cellular))

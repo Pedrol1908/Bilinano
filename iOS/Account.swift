@@ -217,6 +217,25 @@ struct SettingsPage: View {
     @AppStorage("style") private var style = 0
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
     @AppStorage("quality") private var quality = 80
+    @AppStorage(PlaybackQualityMode.mobileKey) private var mobileQuality = 0
+    private var mobileChoice:Int { PlaybackQualityMode.mobile(mobileQuality,previous:quality) }
+    private var networkQualitySettings:some View {
+        Group {
+            Picker("无线网络默认画质",selection:Binding(get:{ quality },set:{ value in
+                if mobileQuality == 0 { mobileQuality = mobileChoice }
+                quality = value
+            })) {
+                ForEach(Pai.quality.keys.sorted(by:>),id:\.self) { Text(Pai.quality[$0] ?? "").tag($0) }
+            }.accessibilityIdentifier("quality-wifi")
+            Picker("移动网络默认画质",selection:Binding(get:{ mobileChoice },set:{ mobileQuality = $0 })) {
+                ForEach(Pai.quality.keys.sorted(by:>),id:\.self) { Text(Pai.quality[$0] ?? "").tag($0) }
+            }.accessibilityIdentifier("quality-mobile")
+            if !automaticQuality,qualitySaver != 0,mobileChoice > 32 {
+                Text("移动网络将优先请求 480P。关闭省流量模式可恢复所选画质。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.disabled(automaticQuality)
+    }
     @AppStorage(PlaybackQualityMode.autoKey) private var automaticQuality = false
     @AppStorage(PlaybackQualityMode.saverKey) private var qualitySaver = 0
     @AppStorage("autoplay") private var autoplay = true
@@ -287,9 +306,7 @@ struct SettingsPage: View {
                 Section("播放") {
                     Toggle("自动最高画质",isOn:$automaticQuality)
                         .accessibilityIdentifier("quality-auto-highest")
-                    Picker("优先画质", selection: $quality) {
-                        ForEach(Pai.quality.keys.sorted(by: >), id: \.self) { Text(Pai.quality[$0] ?? "").tag($0) }
-                    }.disabled(automaticQuality)
+                    networkQualitySettings
                     Picker("省流量模式",selection:$qualitySaver) {
                         ForEach(PlaybackQualityMode.Saver.allCases,id:\.rawValue) { mode in
                             Text(mode.title).tag(mode.rawValue)

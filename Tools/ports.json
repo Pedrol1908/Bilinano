@@ -3142,5 +3142,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt"
+  ],
+  "DashPolicy.swift Transport.swift Account.swift ShortVideo.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/NetworkUtils.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSettingsSelectionPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/util/PlaybackDefaultQualityPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/settings/PlaybackSettingsSelectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoaderTest.kt"
   ]
 }
