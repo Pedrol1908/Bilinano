@@ -197,6 +197,8 @@
 
 - 按 `PlaybackTransitionPolicy` 与 `PlaybackFirstFrameTracker` 补入媒体源切换期的目标位置。沿用现有在线跳转的有限等待和会话标识。暂停到达目标可正常显示，后台与投屏接管时释放界面等待，手动回拖保留原方向判断。未编译或实测。
 
+- 依照 `VideoPlaybackPolicies` 和 `OfflineSponsorPlayback` 区分在线手动跳过与本地暂停。片尾跳转回调和 AVKit 结束通知共用一次完成标识，保留正常的定时停止、重播和连播决策。未编译或实测。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

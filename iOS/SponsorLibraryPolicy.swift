@@ -279,6 +279,32 @@ struct SponsorPlaybackClock {
     mutating func setNextBoundary(_ value:Double) { nextBoundary = value }
 }
 
+// VideoPlaybackPolicies.resolveSponsorBlockSkipTargetPositionMs. Never
+// subtract a second from the end, including for sub-second videos.
+struct SponsorSkipTransition {
+    let target:Double
+    let terminal,resume:Bool
+    init?(end:Double,duration:Double,online:Bool,playing:Bool) {
+        guard end.isFinite else { return nil }
+        let known = duration.isFinite && duration > 0
+        target = known ? min(duration,max(0,end)) : max(0,end)
+        terminal = known && end >= duration
+        resume = online || playing
+    }
+    struct Completion {
+        private(set) var revision:UInt?
+        private(set) var handled = false
+        mutating func arm(_ value:UInt) { revision = value; handled = false }
+        mutating func take(_ value:UInt,actual:Double,duration:Double,notification:Bool) -> Bool {
+            guard revision == value,!handled else { return false }
+            guard notification || (duration.isFinite && duration > 0 && actual.isFinite &&
+                actual >= duration-min(0.05,duration/2)) else { return false }
+            handled = true
+            return true
+        }
+    }
+}
+
 struct SponsorCursor {
     private var playback = SponsorPlaybackClock()
     mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {

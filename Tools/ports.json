@@ -2718,13 +2718,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt"
   ],
   "SponsorLibraryPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
-    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineSponsorPlayback.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPluginPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModelSponsorBlockPolicyTest.kt"
   ],
   "SponsorLibraryPolicy.swift SponsorBlockSettings.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
@@ -2786,8 +2787,8 @@
   ],
   "PlaybackSessionPolicy.swift PlaybackUI.swift Transport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlan.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicyTest.kt"
   ],
@@ -2854,8 +2855,8 @@
   ],
   "Transport.swift SponsorLibraryPolicy.swift PlaybackSessionPolicy.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlan.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PluginPollingPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPostLoadPlanPolicyTest.kt"
   ],

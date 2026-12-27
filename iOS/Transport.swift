@@ -4722,6 +4722,7 @@ private final class StereoTap {
         mainDeadline = PlaybackDeadline()
         soundDeadline = PlaybackDeadline()
         firstFrame = false
+        sponsorCompletion = SponsorSkipTransition.Completion()
         resetZoom()
         surfaceWatch = SurfaceWatch()
         trackWatch = AudioTrackWatch()
@@ -4785,6 +4786,17 @@ private final class StereoTap {
         finishToken = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: main, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self,self.iteration == token,self.ready,self.error == nil,self.player.currentItem === main else { return }
+                if self.sponsorCompletion.revision == self.seekRevision {
+                    guard self.sponsorCompletion.take(self.seekRevision,actual:main.currentTime().seconds,
+                                                      duration:self.duration,notification:true) else { return }
+                    self.pendingSeek = nil
+                } else if self.sponsorCompletion.handled {
+                    // A follow-up end notification may arrive after repeat
+                    // already sought to zero. Ignore that stale delivery only.
+                    let actual = main.currentTime().seconds
+                    guard self.pendingSeek == nil,actual.isFinite,
+                          actual >= self.duration-min(0.05,self.duration/2) else { return }
+                }
                 self.ended()
             }
         }
@@ -5982,7 +5994,8 @@ private final class StereoTap {
         sponsorMuted = sponsorCursor.shouldMute
         adjustVolume(0)
     }
-    func play() {
+    func play() { startPlaying(restartAtEnd:true) }
+    private func startPlaying(restartAtEnd:Bool) {
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
@@ -6011,7 +6024,7 @@ private final class StereoTap {
         if bluetoothResume.pending,library?.privacy.locked != false { pause(); return }
         requestedPlay = true
         resumeBluetoothIfNeeded()
-        if !live && duration > 0 && clock >= duration - 0.2 { seek(0) }
+        if restartAtEnd,!live,duration > 0,clock >= duration - 0.2 { seek(0) }
         player.defaultRate = rate
         sound.defaultRate = rate
         #if DEBUG && targetEnvironment(simulator)
@@ -6517,7 +6530,10 @@ private final class StereoTap {
     }
     // The manual/marker banner action.
     func skipSponsorNow() {
-        guard let marker = sponsorMarker else { return }
+        guard let marker = sponsorMarker,sponsorSegments.contains(marker),ready,!busy,!live,
+              previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
+              let library,!library.privacy.locked,historyScope == library.historyScope,
+              owner == library.account?.id else { return }
         sponsorCursor.consume(marker,behavior:sponsorConfig.behavior(marker))
         seekPastSponsor(marker)
     }
@@ -6534,11 +6550,23 @@ private final class StereoTap {
         }
         return true
     }
+    @ObservationIgnored private var sponsorCompletion = SponsorSkipTransition.Completion()
     private func seekPastSponsor(_ marker:SponsorSegment,fromPlayback:Bool = false) {
+        guard let transition = SponsorSkipTransition(end:marker.end,duration:duration,online:!offline,
+                    playing:requestedPlay || player.rate > 0) else { return }
         sponsorMarker = nil
         let automatic = fromPlayback && sponsorConfig.behavior(marker) == .automatic
-        sponsorCursor.relocate(marker.end,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
-        movePlayhead(marker.end,automatic:true)
+        sponsorCursor.relocate(transition.target,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
+        let resume = transition.resume && !interruption.active && displacedIntent == nil && !usingProjection &&
+            !dlna.active && !dlna.busy && !storySwitching && storyPrompt == nil && error == nil &&
+            library?.privacy.locked == false && historyScope == library?.historyScope &&
+            (fromPlayback || UIApplication.shared.applicationState == .active)
+        movePlayhead(transition.target,automatic:true)
+        if resume,transition.terminal { sponsorCompletion.arm(seekRevision) }
+        if resume,!fromPlayback,player.rate == 0 {
+            // Do not turn a skip into an explicit replay at the last frame.
+            startPlaying(restartAtEnd:false)
+        }
         dismissSponsorSkip()
         guard sponsorConfig.skipToast != false else { return }
         lastSponsorSkip = marker
@@ -6603,6 +6631,15 @@ private final class StereoTap {
                 }
                 self.pendingSeek = nil
                 self.samplePosition()
+                // Some AVPlayerItems finish an exact seek without delivering
+                // didPlayToEndTime. Both signals share one completion ticket.
+                if finished,self.sponsorCompletion.revision == self.seekRevision,
+                   self.ready,self.error == nil,!self.interruption.active,self.displacedIntent == nil,
+                   let main = self.player.currentItem,main.status == .readyToPlay,
+                   self.sponsorCompletion.take(self.seekRevision,actual:main.currentTime().seconds,
+                                               duration:self.duration,notification:false) {
+                    self.ended()
+                }
             }
         }
         if sound.currentItem != nil { syncToPicture() }
@@ -6797,6 +6834,7 @@ private final class StereoTap {
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false,
                                retiringWith release:PlaybackRelease? = nil) {
         clearScreenMove()
+        sponsorCompletion = SponsorSkipTransition.Completion()
         discardWindowPause()
         playbackIssues.clear()
         // A new committed page uses the ordinary firstFrame gate. Its loan

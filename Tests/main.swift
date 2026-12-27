@@ -14094,5 +14094,26 @@ func checkResumePosition948() {
 }
 checkResumePosition948()
 
+
+
+func checkSponsorSkip949() {
+    let short = SponsorSkipTransition(end:7,duration:0.35,online:true,playing:false)
+    check(short?.target == 0.35 && short?.terminal == true && short?.resume == true,"tail of short video, online resume")
+    let offline = SponsorSkipTransition(end:12,duration:60,online:false,playing:false)
+    check(offline?.target == 12 && offline?.terminal == false && offline?.resume == false,"offline preserves pause")
+    check(SponsorSkipTransition(end:35,duration:0,online:true,playing:true)?.target == 35,"unknown duration")
+    check(SponsorSkipTransition(end:-4,duration:10,online:true,playing:true)?.target == 0,"clamp start")
+    var completion = SponsorSkipTransition.Completion()
+    completion.arm(8)
+    check(!completion.take(7,actual:11,duration:11,notification:true),"ignore previous seek")
+    check(!completion.take(8,actual:10,duration:11,notification:false),"do not finish early")
+    check(completion.take(8,actual:11,duration:11,notification:false),"AVKit completion first")
+    check(!completion.take(8,actual:11,duration:11,notification:true),"ignore duplicate end")
+    completion.arm(10)
+    check(completion.take(10,actual:11,duration:11,notification:true),"end notification first")
+    check(!completion.take(10,actual:11,duration:11,notification:false),"ignore late completion")
+}
+checkSponsorSkip949()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

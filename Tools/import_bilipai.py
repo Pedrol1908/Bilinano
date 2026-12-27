@@ -414,6 +414,7 @@ ports["BpxLocalTrackPolicy.swift BpxControlPolicy.swift BpxLocalTrackSettings.sw
 ports["BpxFormPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift"] = "BpxSettingsPolicy BpxSettingsRenderer BpxModels BpxSandboxRuntime BpxInstaller"
 ports["DanmakuPackPolicy.swift DanmakuPackView.swift Transport.swift BpxPlayerTrackPolicy.swift"] = "DanmakuManager DanmakuExportCodec VideoPlayerSectionSuccessOverlay BpxPlayerTrackMergePolicy"
 ports["PlaybackSeekPolicy.swift Transport.swift ChapterControls.swift"] = "PlaybackTransitionPolicy PlaybackFirstFrameTracker VideoPlaybackViewModel PlaybackSeekController"
+ports["SponsorLibraryPolicy.swift Transport.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel OfflineSponsorPlayback SponsorBlockPlaybackSession"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -441,7 +442,7 @@ for target, cases in {
     "SponsorInferencePolicy.swift SponsorBlockPolicy.swift OfflineSponsorPolicy.swift SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift PlayerTools.swift": ["LocalSponsorDetectorTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift Transport.swift": ["PlayerSponsorSegmentsPanelTest", "SponsorBlockPlaybackSessionTest", "LocalSponsorStoreTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift": ["SponsorBlockPlaybackSessionTest", "VideoPlaybackViewModelSponsorBlockPolicyTest", "SponsorContributionDraftMemoryTest"],
-    "SponsorLibraryPolicy.swift Transport.swift": ["PluginPollingPolicyTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest"],
+    "SponsorLibraryPolicy.swift Transport.swift": ["PluginPollingPolicyTest", "SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "ChapterPolicy.swift PlayerSurfacePolicy.swift PlayerSurface.swift FullscreenTools.swift Transport.swift ChapterControls.swift ShortVideo.swift": ["PlaybackOrderDisplayPolicyTest", "PlaybackOrderSelectionSheetPolicyTest", "PlaybackCompletionBehaviorSyncPolicyTest", "PlaybackCompletionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],
     "VideoPartOrderPolicy.swift Transport.swift NextWatchPolicy.swift EpisodeGuide.swift EpisodePanel.swift PlaybackUI.swift FullscreenTools.swift": ["NextWatchSuggestionTest", "PlayInOrderNextPolicyTest"],
     "SponsorPreviewPolicy.swift SponsorBlockSettings.swift Transport.swift": ["SponsorContributionDraftMemoryTest", "SponsorBlockPlaybackSessionTest"],
