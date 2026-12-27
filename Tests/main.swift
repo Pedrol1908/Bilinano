@@ -15335,5 +15335,26 @@ private func checkSongLyrics974() {
 }
 checkSongLyrics974()
 
+
+do {
+    let source = BulletWindow.Source(session:UUID(),key:"same",cid:42,offline:true)
+    var window = BulletWindow()
+    window.move(to:source,time:8,duration:8)
+    let initial = window.snapshot(replacing:BulletSnapshot()) ?? BulletSnapshot()
+    check(!window.move(to:source,time:0,duration:8),"short replay stays in the original segment")
+    check(window.snapshot(replacing:initial) == nil,"normal clock sampling leaves the timeline alone")
+    let replay = window.snapshot(replacing:initial,replay:true)
+    check(replay != nil && replay?.revision != initial.revision && replay?.rows == initial.rows,
+          "repeat invalidates a sleeping renderer without inventing new rows")
+    if let replay {
+        let next = window.snapshot(replacing:replay,replay:true)
+        check(next != nil && next?.revision != replay.revision,"consecutive loops are not duplicate seeks")
+    }
+    let old = window.next(now:1)
+    window.move(to:source,time:0,duration:8)
+    _ = window.snapshot(replacing:initial,replay:true)
+    check(window.source == source && window.pending == old,"same segment keeps its in-flight request")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

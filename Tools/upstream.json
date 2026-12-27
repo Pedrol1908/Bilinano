@@ -933,6 +933,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSegmentWindowPolicyTest.kt": "da7e941d2307d9a63fa9239c5361a99c3345e62d9c3efbfc2e9f288219dd18ef",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSettingsPolicyTest.kt": "5c369b67b311477fd5c74f220c4b2a4ee277d9ccb3a804b77a54aebdd6c81986",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSurfacePolicyTest.kt": "0349ddb9d5ad0acfa094a245c52a5889f4dbaaf6d9fad1faab32b320ad43a2b5",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSyncPolicyTest.kt": "bf83405bdc4e98f19e649bae087c18578d65304814bac7e2e92028c7f2945108",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicyTest.kt": "082cb26284cad68eb71abb7ec3e3ecab3c53114427aa9c9b8e0e956179989b39",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuViewportPolicyTest.kt": "14d7ef2809bfbb99686ba88c1fd77d509d4ebdbb043b0303cc5be47cc58fa9cd",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt": "108346dc5dfaa1853b31639f8e77af5e2e46aff8207782af59db2276fca899fe",

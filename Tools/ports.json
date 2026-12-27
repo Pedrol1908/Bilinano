@@ -3205,5 +3205,11 @@
     "app/src/test/java/com/android/purebilibili/feature/audio/lyrics/LyricsHighlightPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/lyrics/halcyon/LyricPlaybackClockTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/audio/screen/AudioNowPlayingVisibilityPolicyTest.kt"
+  ],
+  "Danmaku.swift Transport.swift DanmakuRenderView.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPlaybackSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuSyncPolicyTest.kt"
   ]
 }

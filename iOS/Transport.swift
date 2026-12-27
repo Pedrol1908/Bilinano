@@ -1728,6 +1728,12 @@ private final class StereoTap {
         }
     }
     private(set) var bullets = BulletSnapshot()
+    private(set) var bulletReplay:UInt = 0
+    private func replayCurrentItem() {
+        consumedCuts = []
+        movePlayhead(0,automatic:false,replay:true)
+        startPlaying(restartAtEnd:false)
+    }
     var bulletChrome = BulletChrome()
     private(set) var bulletHits = BulletHitMap()
     var selectedBullet:BulletSelection? {
@@ -2513,9 +2519,7 @@ private final class StereoTap {
     }
     func replayPortrait() {
         guard portraitPager,ready,!interruption.active,error == nil else { return }
-        consumedCuts = []
-        seek(0)
-        play()
+        replayCurrentItem()
     }
     @ObservationIgnored private var continuing = false
     var error: String? {
@@ -5682,7 +5686,7 @@ private final class StereoTap {
         BulletDurationGate.hint(player:duration,metadata:Double(source?.duration ?? 0))
     }
 
-    private func updateBulletWindow(_ identity:BulletWindow.Source) {
+    private func updateBulletWindow(_ identity:BulletWindow.Source,replay:Bool = false) {
         let previous = bulletWindow.pending
         let metadata = bulletWindow.metadata
         if let old = commandCards.source,old != identity { commandCards = CommandDanmakuSession() }
@@ -5698,18 +5702,18 @@ private final class StereoTap {
                                         requireWeights:wantsCloudWeights,cachedSegments:cachedCount)
         if previous != bulletWindow.pending || metadata != bulletWindow.metadata { comments?.cancel(); comments = nil }
         refreshSpecialFiles(identity)
-        if changed {
+        if changed || replay {
             poolGeneration = UUID()
             poolFocus = nil
             selectedBullet = nil
-            publishBullets()
+            publishBullets(replay:replay)
         }
     }
-    private func publishBullets(echo:Bool = false) {
+    private func publishBullets(echo:Bool = false,replay:Bool = false) {
         updateWeightStatus()
         let extra = activeBulletSource != nil && activeBulletSource == bulletWindow.source
             ? extensionResult?.bullets ?? [] : []
-        guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo,extensions:extra) else { return }
+        guard let next = bulletWindow.snapshot(replacing:bullets,echo:echo,extensions:extra,replay:replay) else { return }
         bulletHits.clear()
         if next.isEmpty { selectedBullet = nil }
         bullets = next
@@ -6390,7 +6394,9 @@ private final class StereoTap {
         if bluetoothResume.pending,library?.privacy.locked != false { pause(); return }
         requestedPlay = true
         resumeBluetoothIfNeeded()
-        if restartAtEnd,!live,duration > 0,clock >= duration - 0.2 { seek(0) }
+        if restartAtEnd,!live,duration > 0,clock >= duration - min(0.2,duration * 0.2) {
+            movePlayhead(0,automatic:false,replay:true)
+        }
         player.defaultRate = rate
         sound.defaultRate = rate
         #if DEBUG && targetEnvironment(simulator)
@@ -6959,7 +6965,7 @@ private final class StereoTap {
         }
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
-    private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false) {
+    private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false,replay:Bool = false) {
         clearScreenMove()
         if !automatic { previewOwner = nil }
         discardWindowPause()
@@ -7002,7 +7008,20 @@ private final class StereoTap {
                 playing:requestedPlay || player.rate > 0,now:ProcessInfo.processInfo.systemUptime)
         }
         if let identity = activeBulletSource,bulletWindow.source == identity {
-            updateBulletWindow(identity)
+            if replay,!bulletWindow.stopped {
+                // Drop an in-flight end-of-video special-file window, not
+                // cached files, votes, moderation state or retry deadlines.
+                specialReader?.cancel()
+                specialReader = nil
+                if let snapshot = specialFiles,snapshot.source == identity,
+                   !SpecialDanmakuPolicy.fresh(snapshot.loaded,now:bulletClock) {
+                    _ = bulletWindow.supplement([],for:identity)
+                }
+                bulletReplay &+= 1
+                updateBulletWindow(identity,replay:true)
+            } else {
+                updateBulletWindow(identity)
+            }
         }
         player.seek(to:position,toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] finished in
             Task { @MainActor in
@@ -7163,7 +7182,7 @@ private final class StereoTap {
         }
         switch next {
         case .stop: return
-        case .repeatCurrent: consumedCuts = []; seek(0); play()
+        case .repeatCurrent: replayCurrentItem()
         case .part(let cid):
             if audioOnly {
                 guard library.listeningOffline,let next = library.queue.first(where:{ $0.cid == cid && $0.bv == source.bv }) else { return }

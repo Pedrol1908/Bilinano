@@ -533,7 +533,11 @@ struct BulletWindow {
     }
     // Hold the already rendered timeline while filling a new neighbor. A
     // first visit or a seek outside it must never display a previous source.
-    mutating func snapshot(replacing old:BulletSnapshot,echo:Bool = false,extensions:[Bullet] = []) -> BulletSnapshot? {
+    mutating func snapshot(replacing old:BulletSnapshot,echo:Bool = false,extensions:[Bullet] = [],
+                           replay:Bool = false) -> BulletSnapshot? {
+        // DanmakuManager.repeat_loop: a loop can land in the very same
+        // segment. Rebuild the timeline even if its rows compare equal.
+        if replay,!stopped,source != nil { displayed.removeAll() }
         if !echo,!stopped,displayed != segments,displayed.contains(anchor),loaded[anchor] != nil,
            segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil }) { return nil }
         if switching {
@@ -636,7 +640,7 @@ struct BulletWindow {
     }
 }
 
-// The UUID changes only when the source list changes, never on a clock tick.
+// Change the UUID on source edits and explicit loop boundaries, never on a clock tick.
 struct BulletSnapshot:Sendable {
     let revision = UUID()
     var rows:[Bullet] = []

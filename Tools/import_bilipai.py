@@ -442,6 +442,7 @@ ports["CachePolicy.swift CacheTransfer.swift Library.swift Transport.swift"] = "
 ports["AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift"] = "AudioNowPlayingBar AppNavigationBottomChrome AudioNowPlayingVisibilityPolicy BottomBarScrollHidePolicy SettingsPageScaffold"
 ports["DanmakuColorPolicy.swift Preferences.swift PlayerTools.swift ShortVideo.swift DanmakuRenderView.swift PlaybackUI.swift"] = "DanmakuAdaptiveContrastPolicy TextDrawItem DanmakuSettingsStore DanmakuSettingsPanel DanmakuSettingsPolicy DanmakuConfig DanmakuManager PortraitVideoPager VideoPlayerSectionHosts"
 ports["PlaybackUI.swift AudioBar.swift Library.swift Transport.swift Audio.swift PlaybackSessionPolicy.swift"] = "AudioModeScreen MusicPlayerContent AppNavigationBottomChrome AudioNowPlayingVisibilityPolicy AudioNowPlayingBar AudioNowPlayingSession LyricsParser LyricsTimelinePolicy LyricsHighlightPolicy LyricsModels AppleMusicLyricsView AppleMusicKaraokeText PlayerMiniLyrics"
+ports["Danmaku.swift Transport.swift DanmakuRenderView.swift"] = "DanmakuManager DanmakuPlaybackSyncPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -449,6 +450,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Danmaku.swift Transport.swift DanmakuRenderView.swift": ["DanmakuPlaybackSyncPolicyTest", "DanmakuSyncPolicyTest"],
     "PlaybackUI.swift AudioBar.swift Library.swift Transport.swift Audio.swift PlaybackSessionPolicy.swift": ["LyricsParserTest", "LyricsTimelinePolicyTest", "LyricsHighlightPolicyTest", "LyricPlaybackClockTest", "AudioNowPlayingVisibilityPolicyTest"],
     "DanmakuColorPolicy.swift Preferences.swift PlayerTools.swift ShortVideo.swift DanmakuRenderView.swift PlaybackUI.swift": ["DanmakuAdaptiveContrastPolicyTest", "TextDrawItemStrokeColorTest", "DanmakuSettingsMappingPolicyTest"],
     "AudioBarPolicy.swift AudioBar.swift Account.swift Activity.swift Reading.swift Inbox.swift Discussion.swift Explore.swift Audio.swift": ["AudioNowPlayingVisibilityPolicyTest", "AudioNowPlayingBarMotionPolicyTest", "BottomBarScrollHidePolicyTest"],

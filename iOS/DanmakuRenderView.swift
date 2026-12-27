@@ -219,10 +219,11 @@ private struct MaskLoader:View {
     private struct Work:Equatable {
         let reader:ObjectIdentifier
         let bucket:Int
+        let replay:UInt
     }
     private var job:Work? {
         guard let target,let reader,reader.target == target,let ms = OfficialMask.position(engine.clock) else { return nil }
-        return Work(reader:ObjectIdentifier(reader),bucket:ms/10000)
+        return Work(reader:ObjectIdentifier(reader),bucket:ms/10000,replay:engine.bulletReplay)
     }
     var body:some View {
         let current = job
@@ -251,7 +252,8 @@ private struct MaskLoader:View {
                 guard let current,let reader,ObjectIdentifier(reader) == current.reader,
                       let target,reader.target == target else { return }
                 guard let next = try? await reader.window(at:current.bucket * 10000),
-                      !Task.isCancelled,engine.maskTarget == target,self.reader === reader else { return }
+                      !Task.isCancelled,engine.maskTarget == target,self.reader === reader,
+                      engine.bulletReplay == current.replay else { return }
                 window = next
                 engine.maskStatus = next.frames.isEmpty ? "当前时段没有可用的官方蒙版" : "已加载当前视频的官方蒙版"
             }
@@ -386,6 +388,7 @@ private struct DanmakuCanvas:View {
             .environment(\.specialDanmakuTimes,times)
             .onChange(of:state.motion) { pulse = SpecialDanmakuSchedule() }
             .onChange(of:state.release) { pulse = SpecialDanmakuSchedule() }
+            .onChange(of:engine.bulletReplay) { pulse = SpecialDanmakuSchedule() }
             .onChange(of:showAdvanced) { pulse = SpecialDanmakuSchedule() }
             .background { MaskLoader(engine:engine,target:target,window:$visibleMask) }
             .onChange(of:enabled) { if !enabled { resetMask() } }
@@ -471,6 +474,12 @@ struct DanmakuRenderView:View {
             mode:DanmakuRenderPolicy.Preference(rawValue:mode) ?? .automatic,thermal:thermal)
         DanmakuCanvas(engine:engine,state:state,hidden:hidden,probe:probe)
             .onReceive(playerUpdates) { item in observe(item) }
+            .onChange(of:engine.bulletReplay) {
+                // AVKit may coalesce both status and time-jump events on a
+                // short item. The completed layer must still wake on repeat.
+                ended = nil
+                resetProbe()
+            }
             .onChange(of:phase,initial:true) {
                 // Power/temperature events may have been coalesced while suspended.
                 if phase == .active { thermal = Self.budget() }
