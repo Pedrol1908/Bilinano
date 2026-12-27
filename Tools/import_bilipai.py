@@ -574,6 +574,7 @@ ports["PortraitMainPlayerSyncPolicy.swift PlaybackUI.swift ShortVideo.swift Tran
 ports["AdaptiveVideoPolicy.swift Transport.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift NearbyPreferenceHint.swift"] = "VideoPlaybackViewModel AudioStreamSelectionPolicy AudioOutputRouteMonitor PiliPlayerMenuSession"
 ports["ContinuationPolicy.swift Transport.swift"] = "VideoPlaybackViewModel AudioStreamSelectionPolicy VideoPlaybackUseCase BluetoothAudioExperiencePolicy"
 ports["MiniPlayerPolicy.swift MiniPlayer.swift Library.swift Transport.swift"] = "MainActivity MiniPlayerManager"
+ports["Discussion.swift VideoCommentPolicy.swift MobileCommentPolicy.swift"] = "SubReplyPagingSource SubReplyPageRequest VideoCommentViewModel SubReplyDetailComponents SubReplyThreadRows CommentPaginationPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -581,6 +582,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift VideoCommentPolicy.swift MobileCommentPolicy.swift": ["SubReplyPagingSourceTest", "SubReplyPageRequestTest", "SubReplyDetailPresentationPolicyTest"],
     "MiniPlayerPolicy.swift MiniPlayer.swift Library.swift Transport.swift": ["MainActivityAudioModePipPolicyTest", "BackgroundPlaybackPolicyTest", "MiniPlayerManagerLeakCleanupTest"],
     "ContinuationPolicy.swift Transport.swift": ["AudioStreamSelectionPolicyTest", "BluetoothAudioExperiencePolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "AdaptiveVideoPolicy.swift Transport.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift NearbyPreferenceHint.swift": ["AudioStreamSelectionPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],

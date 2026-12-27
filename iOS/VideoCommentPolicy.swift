@@ -78,6 +78,27 @@ enum VideoCommentPolicy {
             return grew || requests >= Self.pageBudget ? .more : .probe
         }
     }
+    // SubReplyPagingSource keeps a chain for the whole floor. The page
+    // number is local metadata and cannot make a used offset fresh again.
+    struct ThreadOffsets {
+        private var consumed = Set<String>()
+        func validate(from current:[String:String],to next:[String:String]?) throws {
+            guard let next else { return }
+            guard next["route"] == "grpc",let offset = next["offset"],!offset.trimmed.isEmpty,
+                  offset != current["offset"],current.isEmpty || !consumed.contains(offset) else {
+                throw Failure("楼层分页游标无效或重复，请重试当前页")
+            }
+        }
+        // Only commit after the rows and cursor have been accepted together.
+        // A failed refresh leaves the old list and its history intact.
+        mutating func commit(_ current:[String:String]) {
+            if current.isEmpty { consumed.removeAll() }
+            else if let offset = current["offset"] { consumed.insert(offset) }
+        }
+        static func probe(grew:Bool,hasNext:Bool,directed:Bool,pages:Int) -> Bool {
+            !grew && hasNext && !directed && pages < PageTrail.pageBudget
+        }
+    }
     static func backToTop(index:Int,offset:Double,scale:Double) -> Bool {
         guard offset.isFinite,offset >= 0 else { return false }
         return index >= 1 || offset >= 600/(scale.isFinite && scale > 0 ? scale : 1)
@@ -430,6 +451,29 @@ enum VideoCommentPolicy {
             seen.insert(cursor)
             remaining -= 1
             return true
+        }
+        // SubReplyDetailComponents follows a verified target until it is
+        // found or DetailList reports the end. Yield between small batches
+        // without consuming the next cursor or replacing the user's run.
+        enum Step:Equatable { case load,pause,stop }
+        mutating func follow(_ candidate:Run,motion:UInt,found:Bool,cursor:[String:String]?,
+                             start:MobileCommentPolicy.ThreadStart?) -> Step {
+            guard accepts(candidate,motion:motion),state == .searching else { return .stop }
+            let key = candidate.key
+            if !found,let cursor {
+                guard let start,start.matches(subject:key.subject,root:key.root,scope:key.scope,
+                                               sort:candidate.sort,privacy:false),
+                      let position = try? start.read.position(cursor),position.route == .grpc,
+                      !seen.contains(cursor) else { interrupt(); return .stop }
+                if remaining == 0 {
+                    // DiscussionPaging retains the full successful offset
+                    // history, so this worker only needs the current batch.
+                    remaining = PageTrail.pageBudget
+                    seen.removeAll(keepingCapacity:true)
+                    return .pause
+                }
+            }
+            return more(key,sort:candidate.sort,found:found,cursor:cursor) ? .load : .stop
         }
         mutating func resume(_ requested:Key,sort:Int,motion:UInt = 0) -> Bool {
             guard matches(requested,sort:sort),canResume else { return false }

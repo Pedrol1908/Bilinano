@@ -193,7 +193,7 @@ enum MobileCommentPolicy {
             case .grpc:
                 // A disabled section, empty-state notice or vote can be the
                 // entire response. Preserve those controls even without a cursor.
-                let controlsOnly = page == 1 && rows.isEmpty && visible && offset == nil
+                let controlsOnly = read.root == nil && page == 1 && rows.isEmpty && visible && offset == nil
                 after = finished || controlsOnly ? nil : try Position(route:route,page:page+1,offset:offset)
             case .main:
                 let blank = page == 1 && rows.isEmpty && (visible || (count ?? 0) == 0) && offset == nil && next == 0

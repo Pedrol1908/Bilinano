@@ -55,18 +55,21 @@ struct PictureStrip: View {
     @ObservationIgnored private var request = UUID()
     @ObservationIgnored private var retryFromStart = false
     @ObservationIgnored private var trail = VideoCommentPolicy.PageTrail()
+    @ObservationIgnored private var offsets = VideoCommentPolicy.ThreadOffsets()
     @ObservationIgnored private var received = Set<String>()
 
     @discardableResult
     func fetch(_ page:CursorPage<Remark>,reset:Bool,subject:Subject,root:String?,sort:Int,
                scope:HistoryScope,expectedCount:Int,knownChildren:Int,current:() -> Bool,
                threadStart:MobileCommentPolicy.ThreadStart? = nil,
+               directed:Bool = false,probes:Int = 0,
                merge:([Remark],Bool) -> [Remark],
                accept:(VideoCommentBatch,Bool,Bool) -> Void) async -> Bool? {
         guard !Task.isCancelled,current(),!page.busy else { return nil }
         if owner !== page {
             owner = page
             trail = .init()
+            offsets = .init()
             received.removeAll()
             retryFromStart = false
         }
@@ -82,6 +85,9 @@ struct PictureStrip: View {
         var accepted:VideoCommentBatch?
         var firstPage = false
         var stalled = false
+        let thread = subject.type == 1 && root != nil
+        var consumed:[String:String] = [:]
+        var probe = false
         await page.fetch(restart) { first in
             var cursor = first
             // Local sends and removals must not advance or shrink the
@@ -119,7 +125,15 @@ struct PictureStrip: View {
                 var result = data
                 result.header = firstHeader
                 result.total = total
-                if subject.type == 1 {
+                if thread {
+                    // Commit each sparse page before probing the next one.
+                    // An append failure can then retry its exact offset.
+                    try offsets.validate(from:cursor,to:result.next)
+                    consumed = cursor
+                    probe = VideoCommentPolicy.ThreadOffsets.probe(
+                        grew:data.items.contains { !existing.contains($0.id) },hasNext:result.next != nil,
+                        directed:directed,pages:probes+requests)
+                } else if subject.type == 1 {
                     let grew = data.items.contains { !existing.contains($0.id) }
                     switch pending.advance(from:cursor,to:data.next,grew:grew,requests:requests) {
                     case .end:result.next = nil
@@ -143,10 +157,16 @@ struct PictureStrip: View {
         if page.error != nil { return false }
         guard let accepted else { return nil }
         if restart { received.removeAll(keepingCapacity:true) }
+        if thread { offsets.commit(consumed) }
         received.formUnion(accepted.items.map(\.id))
         trail = pending
         blocked = nil
         accept(accepted,restart,firstPage)
+        if probe,valid() {
+            return await fetch(page,reset:false,subject:subject,root:root,sort:sort,scope:scope,
+                               expectedCount:expectedCount,knownChildren:max(knownChildren,accepted.total ?? 0),
+                               current:current,probes:probes+accepted.fetchedPages,merge:merge,accept:accept)
+        }
         if stalled {
             retryFromStart = true
             page.error = "评论分页没有前进，请重试以刷新列表。"
@@ -880,6 +900,7 @@ struct Discussion: View {
     @State private var usedThreadStart = false
     @State private var removedHighlight = false
     @State private var location = VideoCommentPolicy.Entry()
+    @State private var initialLocation:VideoCommentPolicy.Entry.Run?
     @State private var flash:VideoCommentPolicy.Entry.Key?
     private enum ReplyTop { static let head = "subreply-root-header" }
     private struct PageReading:Equatable {
@@ -1430,6 +1451,7 @@ struct Discussion: View {
     }
     private func stopLocating(keepExcerpt:Bool = false) {
         pageReading = nil
+        initialLocation = nil
         guard location.key != nil else { return }
         if keepExcerpt { location.interrupt() }
         else { location.cancel() }
@@ -1506,27 +1528,40 @@ struct Discussion: View {
         await Task.yield()
         let key = arrival.run.key
         guard !Task.isCancelled,entryKey == key,ObjectIdentifier(page) == arrival.cursor,let context = foldContext,
-              canAct,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+              canAct,!picture,replyScene == .active,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
               location.accepts(arrival.run,motion:replyViewport.motion.wrappedValue),!page.busy,
               location.consume(key,sort:sort,visible:arrival.visible) else { return }
         folds.reveal(arrival.expanded,in:context)
         replyViewport.reader.scrollTo(key.id,anchor:.center)
         flash = key
     }
+    private func canLocate(_ run:VideoCommentPolicy.Entry.Run) -> Bool {
+        guard let replyViewport,entryKey == run.key,sort == run.sort,canAct,!picture,
+              replyScene == .active,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+              run.key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              location.accepts(run,motion:replyViewport.motion.wrappedValue) else { return false }
+        if let parentComments {
+            return parentComments.subject == run.key.subject && parentComments.session == run.key.scope
+        }
+        return true
+    }
     private func locate(_ run:VideoCommentPolicy.Entry.Run,cursor:CursorPage<Remark>) async {
         guard let replyViewport else { return }
-        let key = run.key
-        while !Task.isCancelled,canAct,entryKey == key,run.sort == sort,
-              page === cursor,cursor.started,!cursor.busy,cursor.error == nil,readBlock == nil,
-              !blocksDetailReturn,!library.privacy.locked,!library.showLogin,
-              location.accepts(run,motion:replyViewport.motion.wrappedValue) {
-            let found = displayedRows.contains { $0.id == key.id }
-            guard location.more(key,sort:sort,found:found,cursor:privateComments ? nil : cursor.more) else { return }
-            await readPage(false)
+        while !Task.isCancelled,canLocate(run),page === cursor,cursor.started,
+              !cursor.busy,cursor.error == nil,readBlock == nil {
+            let found = displayedRows.contains { $0.id == run.key.id }
+            switch location.follow(run,motion:replyViewport.motion.wrappedValue,found:found,
+                                   cursor:cursor.more,start:privateComments ? nil : threadStart) {
+            case .stop:return
+            case .pause:
+                do { try await Task.sleep(for:.milliseconds(160)) } catch { return }
+            case .load:
+                await readPage(false,directed:run)
+            }
         }
         // A failed cursor must not leave the one-shot intent running with
         // no worker. Retrying the request is distinct from asking to jump.
-        if page === cursor,location.run == run,cursor.error != nil || readBlock != nil {
+        if page === cursor,location.run == run,location.state == .searching {
             location.interrupt()
         }
     }
@@ -1722,22 +1757,32 @@ struct Discussion: View {
     }
     private func resumeLocation(_ key:VideoCommentPolicy.Entry.Key) -> some View {
         Button("继续定位这条回复",systemImage:"scope") {
-            guard let replyViewport,canAct,!blocksDetailReturn,!library.privacy.locked,!library.showLogin,
+            guard let replyViewport,canAct,!picture,replyScene == .active,!privateComments,
+                  !blocksDetailReturn,!library.privacy.locked,!library.showLogin,
                   entryKey == key,!page.busy,page.started,page.error == nil,readBlock == nil else { return }
             _ = location.resume(key,sort:sort,motion:replyViewport.motion.wrappedValue)
         }
         .accessibilityIdentifier("subreply-resume-location")
-        .disabled(!canAct || blocksDetailReturn || page.busy || !page.started || page.error != nil || readBlock != nil)
+        .disabled(!canAct || picture || privateComments || blocksDetailReturn || page.busy ||
+                  !page.started || page.error != nil || readBlock != nil)
     }
     @ViewBuilder private func targetPreview(_ row:Remark,filter:LocalCommentFilter) -> some View {
         VStack(alignment:.leading,spacing:8) {
             if location.state == .missing {
                 Label("当前楼层列表未返回这条回复，保留定位内容",systemImage:"info.circle")
+            } else if location.state == .searching,location.run != nil {
+                HStack {
+                    Label("正在定位楼层中的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
+                    Spacer()
+                    Button("停止定位") { stopLocating(keepExcerpt:true) }
+                        .accessibilityIdentifier("subreply-stop-location")
+                }
+            } else if privateComments,location.canResume {
+                Text("无痕模式下保留已读取的回复").font(.caption).foregroundStyle(.secondary)
             } else if location.canResume,let key = entryKey,!filter.blocks(row.content) {
                 resumeLocation(key)
             } else {
-                Label(location.state == .searching && page.busy ? "正在定位楼层中的回复" : "定位到的回复",
-                      systemImage:"scope").font(.caption).foregroundStyle(.tint)
+                Label("定位到的回复",systemImage:"scope").font(.caption).foregroundStyle(.tint)
             }
             if filter.blocks(row.content) { placeholder }
             else { self.row(confirmed.reaction(row),filter:filter) }
@@ -1800,7 +1845,7 @@ struct Discussion: View {
         let shown = visible.filter { $0.id != retained?.id && (!enhanced || expanded || !hiddenIDs.contains($0.id)) }
         let classified = detection == nil || projected?.input == detection
         let pending = location.state == .ready && classified ? entryKey : nil
-        let continuation = location.continuation
+        let continuation = location.continuation ?? (initialLocation == location.run ? initialLocation : nil)
         let allBranches = canStyleReplies ? ReplyThreadPolicy.build(
             shown.map { .init(id:$0.id,parent:$0.threadParent) },root:root?.id ?? "",
             threaded:threading,collapsed:[]) : []
@@ -1967,6 +2012,9 @@ struct Discussion: View {
             threadReading = nil
             if motion != location.run?.motion { stopLocating(keepExcerpt:true) }
         }
+        .onChange(of:replyScene) { _,scene in
+            if scene != .active { stopLocating(keepExcerpt:true) }
+        }
         .onChange(of:conversation != nil || showRules) { _,presented in
             if presented { rememberThread(branches) }
         }
@@ -2023,7 +2071,11 @@ struct Discussion: View {
                 let first = usedThreadStart ? nil : threadStart
                 usedThreadStart = true
                 await readPage(true,first:first)
-                if let initialRun { await locate(initialRun,cursor:cursor) }
+                // Use the same cancellable task for the initial navigation
+                // and a later user continuation. The first page stays put.
+                if !Task.isCancelled,let initialRun,page === cursor,location.run == initialRun {
+                    initialLocation = initialRun
+                }
             }
         }
         .task(id:summary) {
@@ -2065,6 +2117,7 @@ struct Discussion: View {
         .onChange(of:canExportReply) { if !canExportReply { replyExport = nil } }
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { _,hidden in
+            stopLocating(keepExcerpt:true)
             threadReading = nil
             openedThread = nil
             videoPage?.clearSamples()
@@ -2078,7 +2131,7 @@ struct Discussion: View {
         .onChange(of:library.privacy.locked) {
             if library.privacy.locked { discardCommentProjection(); showRules = false }
         }
-        .onChange(of:canAct) { if !canAct { conversation = nil } }
+        .onChange(of:canAct) { if !canAct { stopLocating(keepExcerpt:true); conversation = nil } }
         .sheet(item:$target,onDismiss:clearReply) { item in
             replyEditor(item)
         }
@@ -2095,7 +2148,7 @@ struct Discussion: View {
         .onChange(of:sentReplies.pending(floor) ? page.items.map(\.id) : []) { _,ids in
             if !ids.isEmpty { sentReplies.acknowledge(Set(ids),for:floor) }
         }
-        .onChange(of:picture) { if picture { conversation = nil; openedThread = nil } }
+        .onChange(of:picture) { if picture { stopLocating(keepExcerpt:true); conversation = nil; openedThread = nil } }
         .sheet(item:$openedThread) { visit in threadSheet(visit) }
         .sheet(isPresented:$showRules) {
             NavigationStack {
@@ -2481,14 +2534,16 @@ struct Discussion: View {
         if let saved,pageReading == saved,saved.cursor == ObjectIdentifier(page),
            page.error != nil || page.items.count <= saved.count { pageReading = nil }
     }
-    private func readPage(_ reset:Bool,first:MobileCommentPolicy.ThreadStart? = nil) async {
+    private func readPage(_ reset:Bool,first:MobileCommentPolicy.ThreadStart? = nil,
+                          directed:VideoCommentPolicy.Entry.Run? = nil) async {
         if let root,confirmed.deleted(root.id) { return }
         if let dialogVisit { await loadConversation(dialogVisit,reset:reset); return }
         let key = listKey
         let cursor = page
         let children = max(root?.replies ?? 0,root?.previews.count ?? 0)
         func active() -> Bool {
-            key == listKey && cursor === page && canAct &&
+            if let directed,privateComments || !canLocate(directed) { return false }
+            return key == listKey && cursor === page && canAct &&
                 key.root.map({ confirmed.deleted($0) }) != true &&
                 (key.subject.type != 1 || key.scope.accepts(library.historyScope,loggedIn:library.account?.id))
         }
@@ -2499,7 +2554,7 @@ struct Discussion: View {
             let started = confirmed.revision
             await localPaging.fetch(cursor,reset:reset,subject:key.subject,root:key.root,sort:key.sort,
                 scope:key.scope,expectedCount:0,knownChildren:children,current:active,
-                threadStart:first,
+                threadStart:first,directed:directed != nil || highlighted != nil && reset,
                 merge:{ rows,restart in
                     if let root = key.root { return confirmed.replies(rows,root:root,includeSends:false) }
                     return confirmed.main(rows,includeSends:restart,started:started)

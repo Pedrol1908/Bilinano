@@ -22722,5 +22722,103 @@ private func checkPictureRestore701() {
 }
 checkPictureRestore701()
 
+// SubReplyPagingSourceTest, SubReplyPageRequestTest and SubReplyDetailPresentationPolicyTest (701).
+private func checkLongReplyLocation701() throws {
+    typealias Offsets = VideoCommentPolicy.ThreadOffsets
+    typealias Entry = VideoCommentPolicy.Entry
+    typealias Mobile = MobileCommentPolicy
+    let subject = Subject(id:"99",type:1),scope = HistoryScope(primary:12)
+    guard let root = Remark(Wire(["rpid":25,"oid":99,"type":1])),
+          let child = Remark(Wire(["rpid":28,"root":25,"oid":99,"type":1])),
+          let key = Entry.Key(subject:subject,scope:scope,root:root,target:child)
+    else { throw Failure("长楼层定位样本创建失败") }
+    let read = try Mobile.Read(subject:subject,root:"25",sort:0,scope:scope,version:7,privacy:false)
+    func cursor(_ page:Int,_ offset:String? = nil) throws -> [String:String] {
+        try Mobile.Position(route:.grpc,page:page,offset:offset ?? "reply-\(page)").fields(read)
+    }
+    func valid(_ offsets:Offsets,from:[String:String],to:[String:String]?) -> Bool {
+        do { try offsets.validate(from:from,to:to); return true } catch { return false }
+    }
+    var offsets = Offsets()
+    var current:[String:String] = [:]
+    for n in 2...24 {
+        let next = try cursor(n)
+        try offsets.validate(from:current,to:next)
+        offsets.commit(current)
+        current = next
+    }
+    let first = try cursor(2)
+    let repeated = try cursor(25,"reply-2")
+    let same = try cursor(25,"reply-24")
+    let good = try cursor(25)
+    check(!valid(offsets,from:current,to:repeated) && !valid(offsets,from:current,to:same),
+          "changing pn cannot disguise a cycle through a floor older than sixteen pages")
+    check(!valid(offsets,from:current,to:["route":"grpc"]) &&
+          !valid(offsets,from:current,to:["route":"grpc","offset":" "]) &&
+          !valid(offsets,from:current,to:["route":"main","offset":"new"]),
+          "missing or foreign continuation tokens do not silently close a floor")
+    check(valid(offsets,from:current,to:good) && valid(offsets,from:current,to:nil) &&
+          valid(offsets,from:good,to:current),
+          "failed page validation leaves the exact current cursor reusable, and an explicit end wins")
+    offsets.commit(current)
+    check(!valid(offsets,from:good,to:current),"only a successful append consumes its own cursor")
+    check(valid(offsets,from:[:],to:first) && !valid(offsets,from:current,to:repeated),
+          "starting an unsuccessful refresh cannot invalidate the old list's history")
+    offsets.commit([:])
+    check(valid(offsets,from:current,to:repeated),"a successful refresh starts a fresh chain")
+    check(Offsets.probe(grew:false,hasNext:true,directed:false,pages:2) &&
+          !Offsets.probe(grew:false,hasNext:true,directed:false,pages:3) &&
+          !Offsets.probe(grew:true,hasNext:true,directed:false,pages:1) &&
+          !Offsets.probe(grew:false,hasNext:false,directed:false,pages:1) &&
+          !Offsets.probe(grew:false,hasNext:true,directed:true,pages:1),
+          "sparse and duplicate pages have a bounded passive probe, directed reads take a single step")
+    let blank = Wire(["replies":[],"cursor":["is_end":false,"pagination_reply":["next_offset":"reply-2"]]] as [String:Any])
+    let parsed = try Mobile.Page(blank,read:read,first:true)
+    let batch = try parsed.batch(blank,read:read,route:.grpc,previous:nil)
+    check(batch.items.isEmpty && batch.next == first,"an empty nonterminal page keeps its real token")
+    let ended = Wire(["replies":[],"cursor":["is_end":true,"pagination_reply":["next_offset":"reply-2"]]] as [String:Any])
+    let end = try Mobile.Page(ended,read:read,first:false).batch(ended,read:read,route:.grpc,previous:read.position(first))
+    check(end.next == nil,"an explicit end overrides a repeated next offset")
+    let start = Mobile.ThreadStart(read:read,batch:batch)
+    var entry = Entry()
+    entry.enter(key,sort:0,motion:2)
+    guard let run = entry.run else { throw Failure("长楼层定位启动失败") }
+    for n in 2...8 {
+        let next = try cursor(n)
+        if n == 4 || n == 7 {
+            check(entry.follow(run,motion:2,found:false,cursor:next,start:start) == .pause &&
+                  entry.accepts(run,motion:2),"a batch boundary yields without consuming the target or cursor")
+        }
+        check(entry.follow(run,motion:2,found:false,cursor:next,start:start) == .load,
+              "a verified floor continues from the same server cursor through page \(n)")
+    }
+    check(entry.follow(run,motion:2,found:true,cursor:nil,start:start) == .stop && entry.state == .ready &&
+          entry.consume(key,sort:0,visible:true) && !entry.consume(key,sort:0,visible:true),
+          "a late target can reveal its branch once, even on the final page")
+    entry = Entry()
+    entry.enter(key,sort:0,motion:2)
+    guard let interrupted = entry.run else { throw Failure("楼层取消样本创建失败") }
+    check(entry.follow(interrupted,motion:3,found:true,cursor:nil,start:start) == .stop && entry.state == .searching,
+          "a finger movement prevents a stale reveal before the state observer fires")
+    entry.interrupt()
+    check(entry.resume(key,sort:0,motion:3) &&
+          entry.follow(interrupted,motion:2,found:true,cursor:nil,start:start) == .stop && entry.state == .searching,
+          "a stopped worker cannot take over a manual continuation")
+    guard let resumed = entry.run else { throw Failure("长楼层定位恢复失败") }
+    check(entry.follow(resumed,motion:3,found:false,cursor:first,start:start) == .load &&
+          entry.follow(resumed,motion:3,found:false,cursor:nil,start:start) == .stop && entry.state == .missing,
+          "resume from the last accepted token and retain the excerpt on a genuine end")
+    for field in ["sort","session","privacy","root","oid","version","route"] {
+        entry = Entry()
+        entry.enter(key,sort:0)
+        guard let nextRun = entry.run else { throw Failure("楼层跨会话样本创建失败") }
+        var stale = first
+        stale[field] = "1"
+        check(entry.follow(nextRun,motion:0,found:false,cursor:stale,start:start) == .stop &&
+              entry.canResume && entry.run == nil,"a stale \(field) must never drive a directed fetch")
+    }
+}
+try checkLongReplyLocation701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
