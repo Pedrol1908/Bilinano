@@ -1075,6 +1075,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfacePolicyTest.kt": "0ebe2bf8e15c30c958e553a66248e02cf61eff0ee15fe14f3c057628dd5e27a8",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoTriplePressPolicyTest.kt": "889c41fb758cf2bf38ff164279191a55064e283945facd71d92217fab70c79fc",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt": "bb19a4b2d116534ac6cdfcc0ff990096d3fba55785b6e85bb7e8e7a44980860a",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUserSeekPolicyTest.kt": "dd71b370eb3f29197f3f7a2170a111e719ec9b596865a6e434dcf6d2298865a3",
     "app/src/test/java/com/android/purebilibili/feature/video/util/VideoScreenshotUtilsTest.kt": "e01a22c7df8bf4b3ddd1828f5daa73fdc971c445607a7756d06c8c2b0ac1b31f",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicyTest.kt": "ceeed4336eea557f466c12085e552f3f59624bbc4fec742ad23bd4f30c273e19",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicyTest.kt": "e83ed32ab8374c7dbd13d1b60f0567985b99b7e3048d626a4a5dea6f5f567492",

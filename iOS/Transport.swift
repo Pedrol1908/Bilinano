@@ -2513,7 +2513,7 @@ private final class StereoTap {
         }
     }
     private struct ScreenMove {
-        let id,session,route:UUID
+        let id,session,route,pair:UUID
         let item,host:ObjectIdentifier
         let progress:FullscreenProgress
         var settled = false
@@ -2530,20 +2530,22 @@ private final class StereoTap {
         return !live && !audioOnly && !portraitPager && !inPictureInPicture && !requestingPicture &&
             !dlna.active && !dlna.busy && !usingProjection && !player.isExternalPlaybackActive &&
             !interruption.active && !storySwitching && storyPrompt == nil && displacedIntent == nil &&
-            pendingSeek == nil && dragPreview == nil && previewOwner == nil && error == nil &&
+            dragPreview == nil && previewOwner == nil && error == nil && choosingCDN == nil &&
             UIApplication.shared.applicationState == .active && seat.floating == nil
     }
     func beginScreenMove(_ controller:AVPlayerViewController?) -> UUID? {
         guard let controller,ownsDisplay(controller) else { return nil }
         clearScreenMove()
         guard canKeepScreenPosition,let main = player.currentItem,controller.player === player,
-              let progress = FullscreenProgress(position:main.currentTime().seconds,duration:duration,
+              let position = FullscreenProgress.anchor(current:main.currentTime().seconds,
+                  ticket:pendingSeek,window:onlineSeek),
+              let progress = FullscreenProgress(position:position,duration:duration,
                   playing:requestedPlay || player.rate > 0,ready:ready && main.status == .readyToPlay,
-                  buffering:buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+                  buffering:pendingSeek != nil || buffering || player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                   ended:duration > 0 && clock >= duration,seek:seekRevision,now:ProcessInfo.processInfo.systemUptime)
         else { return nil }
         let id = UUID()
-        screenMove = ScreenMove(id:id,session:iteration,route:outputRevision,item:ObjectIdentifier(main),
+        screenMove = ScreenMove(id:id,session:iteration,route:outputRevision,pair:failurePair,item:ObjectIdentifier(main),
                                 host:ObjectIdentifier(controller),progress:progress)
         // AVKit's own scrubber can seek without calling Transport.seek.
         // A time jump on that host supersedes the pre-transition snapshot.
@@ -2564,11 +2566,14 @@ private final class StereoTap {
     }
     private func restoreScreenMove(_ main:AVPlayerItem) {
         guard let move = screenMove else { return }
-        guard canKeepScreenPosition,move.session == iteration,move.route == outputRevision,
+        guard canKeepScreenPosition,move.session == iteration,move.route == outputRevision,move.pair == failurePair,
               move.item == ObjectIdentifier(main),let display,move.host == ObjectIdentifier(display),
               display.player === player else { clearScreenMove(); return }
         let position = main.currentTime().seconds
-        let decision = move.progress.decide(current:position,settled:move.settled,
+        // Let both tracks finish the original seek and present the new frame.
+        // A user seek, pause, route change or item replacement cancels this move.
+        let settled = move.settled && pendingSeek == nil && audioSeek == nil && firstFrame
+        let decision = move.progress.decide(current:position,settled:settled,
             ready:ready && !busy && main.status == .readyToPlay && player.timeControlStatus == .playing,
             playing:requestedPlay || player.rate > 0,ended:duration > 0 && position >= duration,
             seek:seekRevision,now:ProcessInfo.processInfo.systemUptime)
@@ -4499,7 +4504,9 @@ private final class StereoTap {
             !player.isExternalPlaybackActive && UIApplication.shared.applicationState == .active
         let readyNow = ready && main.status == .readyToPlay && error == nil
         let status = player.timeControlStatus
-        if window.resumingSource && (!active || requestingPicture || dlna.active) {
+        // A manual PiP layer still preparing in the foreground waits on
+        // this ticket. Only a real output takeover relinquishes the clock.
+        if window.resumingSource && (!active || dlna.active) {
             // Background audio, PiP and routes own their own clock. Do not
             // leave a foreground presentation lock waiting for an absent view.
             pendingSeek = nil

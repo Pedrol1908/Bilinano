@@ -14874,5 +14874,31 @@ func checkPortraitRemoteNavigation() {
 }
 checkPortraitRemoteNavigation()
 
+
+do {
+    let seekID = UUID()
+    let change = PlaybackSeekPolicy(ticket:seekID,origin:0,target:61.5,playing:true,now:10,resumingSource:true)
+    let scrub = PlaybackSeekPolicy(ticket:seekID,origin:29,target:61.5,playing:true,now:10)
+    let paused = PlaybackSeekPolicy(ticket:seekID,origin:0,target:61.5,playing:false,now:10,resumingSource:true)
+    func anchor(_ time:Double,_ window:PlaybackSeekPolicy?,ticket:UUID?) -> Double? {
+        FullscreenProgress.anchor(current:time,ticket:ticket,window:window)
+    }
+    check(anchor(0,change,ticket:seekID) == 61.5 && anchor(.nan,change,ticket:seekID) == 61.5,
+          "fullscreen during quality replacement keeps the source target")
+    check(anchor(63,change,ticket:seekID) == 63 && anchor(42,nil,ticket:nil) == 42,
+          "fullscreen follows forward progress rather than rewinding it")
+    check(anchor(2,change,ticket:UUID()) == nil && anchor(2,paused,ticket:seekID) == nil &&
+          anchor(2,scrub,ticket:seekID) == nil && anchor(2,nil,ticket:seekID) == nil,
+          "stale, paused, user and unknown seeks cannot borrow a source target")
+    let move = FullscreenProgress(position:61.5,duration:90,playing:true,ready:false,buffering:true,ended:false,
+                                  seek:3,now:10)
+    check(move?.decide(current:0,settled:false,ready:true,playing:true,ended:false,seek:3,now:11) == .wait &&
+          move?.decide(current:0,settled:true,ready:true,playing:true,ended:false,seek:3,now:12) == .restore(61.5),
+          "wait until resumed output settles before repairing lost time")
+    check(move?.decide(current:20,settled:true,ready:true,playing:true,ended:false,seek:4,now:12) == .discard &&
+          move?.decide(current:20,settled:true,ready:true,playing:false,ended:false,seek:3,now:12) == .discard,
+          "rotation must not override newer controls")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -23,6 +23,14 @@ struct FullscreenProgress:Sendable {
     enum Decision:Equatable { case wait,discard,restore(Double) }
     let position,started:Double
     let seek:UInt
+    // A replacement item's initial time may still be zero when rotation
+    // starts. A scrub or other user seek always owns the clock instead.
+    static func anchor(current:Double,ticket:UUID?,window:PlaybackSeekPolicy?) -> Double? {
+        guard let ticket else { return current }
+        guard let window,window.ticket == ticket,window.resumingSource,window.wasPlaying,
+              window.target.isFinite,window.target > 0 else { return nil }
+        return current.isFinite && current > window.target ? current : window.target
+    }
     init?(position:Double,duration:Double,playing:Bool,ready:Bool,buffering:Bool,
           ended:Bool,seek:UInt,now:Double) {
         guard playing,!ended,ready || buffering,position.isFinite,position > 0,now.isFinite,
