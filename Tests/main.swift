@@ -23078,5 +23078,20 @@ private func cdnSelectionC8() {
 }
 cdnSelectionC8()
 
+private func lateBufferC8() {
+    var watch = StallWatch()
+    func stalled(_ seconds:Double,waiting:Bool = true,playing:Bool = true,adaptive:Bool = false,
+                 shown:Bool = false) -> Bool {
+        watch.stillStalled(waiting:waiting,wantsPlay:playing,forward:seconds,adaptive:adaptive,rendered:shown)
+    }
+    check(stalled(0.5) && !stalled(0.501),"late startup data retains the 500 ms cutoff")
+    check(!stalled(0,waiting:false) && !stalled(0,playing:false),"ready or paused while reading logs")
+    check(!stalled(0.001,shown:true) && !stalled(0,adaptive:true),"first frame or adaptive recovery arrived during log read")
+    _ = watch.check(now:1,waiting:false,wantsPlay:true,advanced:true,forward:1,hasAlternative:true)
+    check(stalled(0) && !stalled(0.001),"established playback needs an empty buffer at commit")
+    check(!stalled(.nan) && !stalled(-0.5),"an invalid runway cannot justify a route replacement")
+}
+lateBufferC8()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -7142,13 +7142,51 @@ private final class StereoTap {
         return false
     }
 
+    // Capture the same output kind that initiated recovery. An advancing
+    // clock is insufficient for a missing picture or an unselected track.
+    private func stillNeedsOutput(_ item:AVPlayerItem,video:Bool,host:AVPlayerViewController?) -> Bool {
+        guard pendingSeek == nil,!inPictureInPicture,!requestingPicture,
+              !player.isExternalPlaybackActive,!storySwitching,storyPrompt == nil else { return false }
+        if !video || audioOnly {
+            return audioSeek == nil && player.timeControlStatus == .playing && item.status == .readyToPlay &&
+                !item.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .audio }
+        }
+        guard let host,host === display,host.player == nil || host.player === player,
+              let view = host.viewIfLoaded,!view.isHidden,view.bounds.width > 1,view.bounds.height > 1,
+              view.window?.windowScene?.activationState == .foregroundActive else { return false }
+        let size = item.presentationSize
+        return host.player == nil || !host.isReadyForDisplay || size.width <= 0 || size.height <= 0
+    }
+    private func stillBuffering(_ item:AVPlayerItem,main:AVPlayerItem,video:Bool) -> Bool {
+        let affected = video ? player : sound
+        let waiting = affected.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
+            item.status == .unknown || item.isPlaybackBufferEmpty
+        let wants = requestedPlay && (player.timeControlStatus != .paused || main.status == .unknown)
+        let forward = Self.forward(item)
+        if !video {
+            let pictureRuns = player.timeControlStatus == .playing && !main.isPlaybackBufferEmpty
+            return audioSeek == nil && pictureRuns &&
+                audioWatch.stillStalled(waiting:waiting,wantsPlay:wants,forward:forward,adaptive:false)
+        }
+        let adaptive = hasAdaptiveChoices && canAdaptVideo(main) && automaticVideo?.network.currentPath.status == .satisfied
+        return videoWatch.stillStalled(waiting:waiting,wantsPlay:wants,forward:forward,
+                                       adaptive:adaptive,rendered:!audioOnly && firstFrame)
+    }
+
     // Finish the polling turn before replacing a player with a pending seek.
     // The new item must not inherit the stalled asset's loading queue or clock.
     private func scheduleSwitch(_ main:AVPlayerItem,video:Bool,outputMissing:Bool = false,deadline:Bool = false) -> Bool {
         // Do not replace the playing pair beneath a pending route or tier.
         // Hard deadlines and AVPlayer failures must still be able to recover.
-        guard deadline || !preparingSelection else { return false }
+        guard !bulletScrubbing,dragPreview == nil,choosingCDN == nil,
+              deadline || (!preparingSelection && pendingSeek == nil) else { return false }
         let observed = recoverySelection.revision
+        let scrub = bulletScrubRevision
+        let probe = weakMonitor ?? automaticVideo?.network ?? portraitProbe ?? preheatMonitor
+        let path = probe?.currentPath
+        let primary = player,secondaryPlayer = sound
+        let host = display
+        let scope = historyScope
         let token = iteration
         let previousAudio = sound.currentItem
         let intended = requestedPlay
@@ -7156,13 +7194,14 @@ private final class StereoTap {
         let pair = failurePair,output = outputRevision
         let command = castReturnIntent
         let before = (video ? player : sound).currentTime().seconds
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self,weak host] in
             guard let item = video ? main : previousAudio else { return }
             let picture = await Self.mediaStatus(main)
             let secondary = await Self.mediaStatus(previousAudio)
             let revision = await Service.shared.playbackRevision
             let videoStatus = picture.code,audioStatus = secondary.code
             guard let self,self.iteration == token,self.ready,self.failurePair == pair,
+                  self.player === primary,self.sound === secondaryPlayer,
                   self.player.currentItem === main,self.sound.currentItem === previousAudio,
                   !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
             let status = video ? videoStatus : audioStatus
@@ -7175,9 +7214,18 @@ private final class StereoTap {
                 failed:failed)
             let paused = intended && (!self.requestedPlay ||
                 (main.status == .readyToPlay && self.player.timeControlStatus == .paused))
+            let noLongerStalled:Bool
+            if failed { noLongerStalled = false }
+            else if outputMissing { noLongerStalled = !self.stillNeedsOutput(item,video:video,host:host) }
+            else if deadline { noLongerStalled = false }
+            else { noLongerStalled = !self.stillBuffering(item,main:main,video:video) }
             if self.owner != self.library?.account?.id || SourceRecovery.classify(status:status,error:playerError) == .denied {
                 self.handleFailure(video:video,sound:!video,error:playerError,status:status)
             } else if !self.recoverySelection.permitsRetry(observed:observed,failed:failed) ||
+                      scope != self.historyScope || scope != self.library?.historyScope ||
+                      self.choosingCDN != nil || self.bulletScrubbing || self.dragPreview != nil ||
+                      self.bulletScrubRevision != scrub || noLongerStalled ||
+                      (!failed && path != probe?.currentPath) ||
                       paused || recovered || self.seekRevision != seek || self.interruption.active ||
                       self.outputRevision != output || self.castReturnIntent != command || self.displacedIntent != nil ||
                       self.audioHandoff != nil || self.usingProjection || self.dlna.active || self.dlna.busy ||
@@ -7188,7 +7236,10 @@ private final class StereoTap {
                 self.samplePosition()
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
                 if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
-                if self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
+                // A missing layer or disabled audio track is not a failed
+                // network transfer. Do not cool a healthy host on that basis.
+                if (!outputMissing || status != 0 || failed),
+                   self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
                 if self.restoreVoiceIfNeeded(video:video,soundFailed:!video) { return }
                 if !outputMissing,status != 403,let key = self.source?.key,let scope = self.historyScope,
                    scope == self.library?.historyScope {

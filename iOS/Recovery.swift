@@ -19,10 +19,16 @@ struct StallWatch {
         guard let began = since,now >= began else { since = now; return false }
         let timeout = Double(started ? Pai.stallTimeoutMS : Pai.startTimeoutMS)
         guard (now-began)*1000 >= timeout else { return false }
-        let limit = started ? 0.0 : Double(Pai.startupBufferMS)
-        guard forward*1000 <= limit else { return false }
+        guard stillStalled(waiting:waiting,wantsPlay:wantsPlay,forward:forward,adaptive:adaptive) else { return false }
         since = nil
         return true
+    }
+    // resolvePlaybackStallRecoveryDecision reads the current buffer after
+    // the delay. On iOS the error logs can introduce another suspension.
+    func stillStalled(waiting:Bool,wantsPlay:Bool,forward:Double,adaptive:Bool,rendered:Bool = false) -> Bool {
+        guard waiting,wantsPlay,!adaptive,forward.isFinite,forward >= 0 else { return false }
+        let limit = started || rendered ? 0.0 : Double(Pai.startupBufferMS)
+        return forward*1000 <= limit
     }
 }
 
