@@ -378,17 +378,17 @@ import SwiftUI
                     action(row.title,checked:row.current) { $0.chooseCDN(row) }
                 }))
             }
-            if engine.codecOptions.count > 1 {
+            if let menu = engine.trackMenu,engine.codecOptions.count > 1 {
                 result.append(UIMenu(title:"首选视频编码",children:engine.codecOptions.map { option in
-                    action(option.title,checked:option == engine.currentCodec) { $0.changeCodec(option) }
+                    action(option.title,checked:option == engine.currentCodec) { $0.changeCodec(option,menu:menu) }
                 }))
             }
-            if !engine.audioOptions.isEmpty {
+            if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
                 var choices = engine.audioOptions.map { option in
-                    action(engine.audioActionLabel(option),checked:engine.audioRequest == option.id) { $0.selectSound(option.id) }
+                    action(engine.audioActionLabel(option),checked:engine.audioRequest == option.id) { $0.selectSound(option.id,menu:menu) }
                 }
                 if engine.ordinaryAudio {
-                    choices.insert(action("自动",checked:engine.audioRequest == Pai.autoAudio) { $0.changeAudio(Pai.autoAudio) },at:0)
+                    choices.insert(action("自动",checked:engine.audioRequest == Pai.autoAudio) { $0.selectSound(Pai.autoAudio,menu:menu) },at:0)
                 }
                 result.append(UIMenu(title:engine.missingVideoSound ? "选择声音" : "音质",children:choices))
             }

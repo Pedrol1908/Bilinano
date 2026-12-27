@@ -505,6 +505,8 @@
 
 - 按 shouldApplyDeferredPortraitRestoreOnResume 和 VideoDetailScreenStateHolder.applyPortraitExitRestore 接入独立竖屏和详情往返。退出时记住原收听会话与音频输出。若有新听视频、画中画、小窗或另一播放窗口，旧页面不接管。输出变化时重新加载会保持暂停。仅在子页仍持有播放器时短暂等待其释放，最长约 720 毫秒。
 
+- 音质与视频编码菜单绑定分 P、轨道、输出和倍速。失效选择不落到新音轨，缺音轨时可以在装载前直接选声音。仅有高规格音轨时先确定用户所选音质再恢复 1 倍速。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -22610,5 +22610,30 @@ private func checkPortraitReturn7b() {
 }
 checkPortraitReturn7b()
 
+func trackMenuContextCases() {
+    typealias Menu = AdaptiveVideoPolicy.TrackMenu
+    let visit = UUID(),response = UUID(),pair = UUID(),output = UUID()
+    let route = PlayerRouteAudioPolicy(.wired,uid:"test-a")
+    func context(_ media:String = "P1",manifest:UUID? = nil,installed:UUID? = nil,device:UUID? = nil,
+                 speed:Float = 1,waiting:Bool = false,request:Int = 30280,listening:Bool = false) -> Menu {
+        .init(visit:visit,response:manifest ?? response,pair:installed ?? pair,output:device ?? output,
+              media:media,listening:listening,request:request,speed:speed,awaitingSound:waiting,route:route)
+    }
+    let menu = context()
+    check(menu.matches(context(),device:route) && !menu.matches(nil,device:route),"only an active track menu may select")
+    check(!menu.matches(context("P2"),device:route) && !menu.matches(context(manifest:UUID()),device:route),
+          "part and dub menus cannot reuse the same audio id")
+    check(!menu.matches(context(installed:UUID()),device:route) && !menu.matches(context(device:UUID()),device:route),
+          "an installed pair or output revision retires its track actions")
+    check(!menu.matches(context(),device:.init(.wired,uid:"test-b")),"device changed before route notification")
+    check(!menu.matches(context(speed:2),device:route) && !menu.matches(context(listening:true),device:route),
+          "changed speed or listening owner retires the action")
+    check(!menu.matches(context(request:30251),device:route),"newer preference on the same sound wins")
+    let prompt = context(waiting:true)
+    check(prompt.matches(context(waiting:true),device:route) && !prompt.matches(menu,device:route),
+          "missing audio menu works before install only")
+}
+trackMenuContextCases()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

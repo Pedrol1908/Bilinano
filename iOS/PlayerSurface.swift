@@ -1055,13 +1055,11 @@ private struct FullPlayerHeader:View {
     private func canSelectTrack(_ visit:FullscreenMenu.Visit) -> Bool {
         visit == menuVisit && !engine.compatible && !engine.checkingMP4 && !engine.changingLanguage
     }
-    private func audioButton(_ visit:FullscreenMenu.Visit,_ id:Int,_ title:String) -> some View {
+    private func audioButton(_ visit:FullscreenMenu.Visit,_ menu:AdaptiveVideoPolicy.TrackMenu,_ id:Int,_ title:String) -> some View {
         Button {
             guard canSelectTrack(visit),id != engine.audioRequest else { return }
             reveal()
-            if id == Pai.autoAudio {
-                if engine.ordinaryAudio { engine.changeAudio(id) }
-            } else { engine.selectSound(id) }
+            engine.selectSound(id,menu:menu)
         } label: {
             if id == engine.audioRequest { Label(title,systemImage:"checkmark") }
             else { Text(verbatim:title) }
@@ -1087,13 +1085,13 @@ private struct FullPlayerHeader:View {
                 .accessibilityIdentifier("pai-fullscreen-cdn")
             }
         case .codec:
-            if engine.codecOptions.count > 1 {
+            if let menu = engine.trackMenu,engine.codecOptions.count > 1 {
                 Menu {
                     ForEach(engine.codecOptions,id:\.rawValue) { codec in
                         Button {
                             guard canSelectTrack(visit),engine.codecOptions.contains(codec) else { return }
                             reveal()
-                            engine.changeCodec(codec)
+                            engine.changeCodec(codec,menu:menu)
                         } label: {
                             if codec == engine.currentCodec { Label(codec.title,systemImage:"checkmark") }
                             else { Text(verbatim:codec.title) }
@@ -1103,11 +1101,11 @@ private struct FullPlayerHeader:View {
                 .accessibilityIdentifier("pai-fullscreen-codec")
             }
         case .audioQuality:
-            if !engine.audioOptions.isEmpty {
+            if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
                 Menu {
-                    if engine.ordinaryAudio { audioButton(visit,Pai.autoAudio,"自动") }
+                    if engine.ordinaryAudio { audioButton(visit,menu,Pai.autoAudio,"自动") }
                     ForEach(engine.audioOptions) { option in
-                        audioButton(visit,option.id,engine.audioActionLabel(option))
+                        audioButton(visit,menu,option.id,engine.audioActionLabel(option))
                     }
                 } label: { Label(entry.title + " · " + (engine.audioName ?? "当前音轨"),systemImage:"waveform") }
                 .accessibilityIdentifier("pai-fullscreen-audio-quality")

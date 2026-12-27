@@ -56,10 +56,10 @@ struct TrackSettings:View {
 struct VideoCodecMenu:View {
     let engine:Transport
     var body:some View {
-        if engine.codecOptions.count > 1 {
+        if let menu = engine.trackMenu,engine.codecOptions.count > 1 {
             Menu {
                 ForEach(engine.codecOptions,id:\.rawValue) { option in
-                    Button { engine.changeCodec(option) } label: {
+                    Button { engine.changeCodec(option,menu:menu) } label: {
                         if option == engine.currentCodec { Label(option.title,systemImage:"checkmark") }
                         else { Text(option.title) }
                     }
@@ -93,11 +93,11 @@ struct TrackControls:View {
     var body:some View {
         VideoCodecMenu(engine:engine)
         PlaybackCDNMenu(engine:engine)
-        if !engine.audioOptions.isEmpty {
+        if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
             Menu {
-                if engine.ordinaryAudio { selection("自动",id:Pai.autoAudio) }
+                if engine.ordinaryAudio { selection("自动",id:Pai.autoAudio,menu:menu) }
                 ForEach(engine.audioOptions) { option in
-                    selection(engine.audioActionLabel(option),id:option.id)
+                    selection(engine.audioActionLabel(option),id:option.id,menu:menu)
                 }
             } label: {
                 Label("音质 · " + (engine.audioName ?? "选择音轨"),systemImage:"waveform")
@@ -120,9 +120,9 @@ struct TrackControls:View {
             }.disabled(engine.storySwitching || engine.storyPrompt != nil)
         }
     }
-    private func selection(_ name:String,id:Int) -> some View {
+    private func selection(_ name:String,id:Int,menu:AdaptiveVideoPolicy.TrackMenu) -> some View {
         Button {
-            if id == Pai.autoAudio { engine.changeAudio(id) } else { engine.selectSound(id) }
+            engine.selectSound(id,menu:menu)
         } label: {
             if engine.audioRequest == id { Label(name,systemImage:"checkmark") } else { Text(name) }
         }
@@ -141,8 +141,10 @@ struct MissingSoundMenu:View {
     var body:some View {
         if engine.missingVideoSound,!engine.audioOptions.isEmpty || engine.canTryMP4 {
             Menu {
-                ForEach(engine.audioOptions) { option in
-                    Button(engine.audioActionLabel(option)) { engine.selectSound(option.id) }
+                if let menu = engine.trackMenu {
+                    ForEach(engine.audioOptions) { option in
+                        Button(engine.audioActionLabel(option)) { engine.selectSound(option.id,menu:menu) }
+                    }
                 }
                 if engine.canTryMP4 { Button("检查带声音的 MP4") { engine.switchToMP4() } }
             } label: {

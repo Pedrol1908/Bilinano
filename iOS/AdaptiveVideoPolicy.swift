@@ -141,6 +141,21 @@ struct AdaptiveVideoPolicy:Sendable {
             }
         }
     }
+    // A stream id is reused across parts and dubs. Keep the context of
+    // the presented options, including menus opened before the first sound.
+    struct TrackMenu:Equatable,Sendable {
+        let visit,response,pair,output:UUID
+        let media:String
+        let listening:Bool
+        let request:Int
+        let speed:Float
+        let awaitingSound:Bool
+        let route:PlayerRouteAudioPolicy
+
+        func matches(_ current:Self?,device:PlayerRouteAudioPolicy) -> Bool {
+            self == current && route == device
+        }
+    }
     // Language menus can outlive the AVKit item that presented them.
     struct VoiceMenu:Equatable,Sendable {
         let visit,response,pair,output:UUID

@@ -197,7 +197,7 @@ import UIKit
         case .live(let id):
             if engine.live,engine.liveQualities.contains(where:{ $0.qn == id }) { engine.switchLiveQuality(id) }
         case .sound(let id):
-            if exactSound(id,engine:engine) != nil { engine.selectSound(id) }
+            if exactSound(id,engine:engine) != nil,let menu = engine.trackMenu { engine.selectSound(id,menu:menu) }
         case .language(let code):
             if let menu = exactVoice(code,engine:engine) { engine.changeLanguage(code,menu:menu) }
         case .danmaku(let enabled):

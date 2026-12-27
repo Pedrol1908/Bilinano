@@ -1565,9 +1565,28 @@ private final class StereoTap {
               let streams,owner == library?.account?.id else { return [] }
         return codecs.options(streams,quality:quality)
     }
-    func changeCodec(_ codec:VideoCodec) {
-        guard let streams,codecOptions.contains(codec),codec != currentCodec,
-              library?.privacy.locked == false,!dlna.busy,!dlna.active,allowPartTrackChange() else { return }
+    // logPair can be nil until the user picks the only supported sound.
+    // failurePair also identifies that pre-install state.
+    var trackMenu:AdaptiveVideoPolicy.TrackMenu? {
+        guard let source,let streams,!live,!offline,!usingProjection,!compatible else { return nil }
+        return .init(visit:iteration,response:streams.response,pair:failurePair,output:outputRevision,
+            media:source.key,listening:audioOnly,request:audioRequest,speed:rate,awaitingSound:awaitingSound,
+            route:routeAudio.route)
+    }
+    private func acceptsTrackMenu(_ menu:AdaptiveVideoPolicy.TrackMenu) -> Bool {
+        guard let library,!library.privacy.locked,!library.showLogin,library.account?.id == owner,
+              historyScope == library.historyScope,
+              (audioOnly ? library.listener === self : library.activeVideo === self),
+              !interruption.active,displacedIntent == nil,!requestingPicture,!inPictureInPicture,
+              !player.isExternalPlaybackActive,!dlna.busy,!dlna.active,!controlsLocked,
+              !storySwitching,storyPrompt == nil,!checkingMP4,reportedDenial == nil,
+              !changingLanguage,menu.matches(trackMenu,device:Self.policyForOutput(AVAudioSession.sharedInstance()))
+        else { return false }
+        return allowPartTrackChange()
+    }
+    func changeCodec(_ codec:VideoCodec,menu:AdaptiveVideoPolicy.TrackMenu) {
+        guard acceptsTrackMenu(menu),let streams,codecOptions.contains(codec),codec != currentCodec,
+              !busy else { return }
         guard canStartTrackChange else {
             showFeedback(.message("请等当前音画切换完成后再试","clock"))
             return
@@ -1579,6 +1598,9 @@ private final class StereoTap {
         samplePosition()
         let resume = trackChangePlayIntent
         let position = clock
+        selectionChanged()
+        cancelTierRequest()
+        cancelUpgrade()
         if previousCodecs == nil { previousCodecs = codecs }
         automaticVideo?.interrupt()
         pendingCodec = codec
@@ -1611,12 +1633,19 @@ private final class StereoTap {
         }
         return label
     }
-    func selectSound(_ id:Int) {
-        guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,
-              !storySwitching,!changingLanguage,storyPrompt == nil,
-              let option = audioOptions.first(where:{ $0.id == id }),allowPartTrackChange() else { return }
-        if !ordinaryAudio,option.kind != .standard,rate > Pai.premiumAudioSpeed { selectRate(1,store:false) }
-        changeAudio(id)
+    func selectSound(_ id:Int,menu:AdaptiveVideoPolicy.TrackMenu) {
+        guard acceptsTrackMenu(menu),ready || awaitingSound,
+              id == Pai.autoAudio ? ordinaryAudio : audioOptions.contains(where:{ $0.id == id }) else { return }
+        // A later sound tap may replace an earlier sound request. Never
+        // dismantle a video decoder or a pending two-player seek for it.
+        guard awaitingSound || (pendingSeek == nil && qualitySwitch.pending == nil &&
+              choosingCDN == nil && voiceReturn == nil) else {
+            showFeedback(.message("请等当前定位或音画切换完成后再试","clock"))
+            return
+        }
+        cancelTierRequest()
+        cancelUpgrade()
+        changeAudio(id,automatic:false)
     }
     var codecName:String? { currentVideo.flatMap { VideoCodec.family($0.codec)?.title } ?? localCopy?.resources?.codecLabel }
     var audioName:String? { currentAudio?.label ?? localCopy?.resources?.audioLabel }
@@ -7184,22 +7213,28 @@ private final class StereoTap {
         return true
     }
 
-    func changeAudio(_ request:Int,automatic:Bool = false) {
+    private func changeAudio(_ request:Int,automatic:Bool) {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }),
               automatic ? partPhase.mayChangeTracks : allowPartTrackChange() else { return }
         selectionChanged()
         audioRecovery = AudioRecovery()
-        if let streams {
-            samplePosition()
-            let from = AudioChoiceState(request:audioRequest,sound:currentAudio)
-            let to = AudioChoiceState(request:request,sound:streams.selection(request,rate:rate).sound)
-            audioSwitch.begin(from:from,to:to,position:requestedTime,autoplay:requestedPlay || player.rate > 0 || buffering)
-            manualSound = nil
-            if !automatic,let id = audioSwitch.pending?.id { manualSound = (id,routeAudio.route) }
-        }
+        guard let streams else { return }
+        let resetSpeed = !automatic && !ordinaryAudio && rate > Pai.premiumAudioSpeed &&
+            audioOptions.contains { $0.id == request && $0.kind != .standard }
+        let choice = streams.selection(request,rate:resetSpeed ? 1 : rate)
+        guard choice.sound != nil else { return }
+        samplePosition()
+        let from = AudioChoiceState(request:audioRequest,sound:currentAudio)
+        let to = AudioChoiceState(request:request,sound:choice.sound)
+        audioSwitch.begin(from:from,to:to,position:requestedTime,autoplay:requestedPlay || player.rate > 0 || buffering)
+        manualSound = nil
+        if !automatic,let id = audioSwitch.pending?.id { manualSound = (id,routeAudio.route) }
         audioRequest = request
-        refreshAudio()
+        // applyRate calls refreshAudio. Set the new request first so there
+        // is no intermediate install of the old premium track at 1x.
+        if resetSpeed { selectRate(1,store:false) }
+        else { refreshAudio() }
     }
 
     @ObservationIgnored private var pendingPartAudio = false
