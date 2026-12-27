@@ -78,7 +78,8 @@ enum BpxComposerPolicy {
         let tabs:[Tab]
         var hasImages:Bool { tabs.contains { $0.keys.contains { $0.imageURL != nil } } }
         var canOfferImages:Bool { hasImages || tabs.contains { $0.keys.contains { $0.action == .script } } }
-        init(_ raw:Any?,priority:Int,entry:String?,version:Int,form:BpxForm,imageDomains:Set<String> = []) throws {
+        init(_ raw:Any?,priority:Int,entry:String?,version:Int,form:BpxForm,imageDomains:Set<String> = [],
+             localPack:String? = nil) throws {
             let invalid = Failure("请检查评论扩展的标签、按键、处理函数和常用语设置。")
             guard let raw,let bytes = try? JSONSerialization.data(withJSONObject:raw,options:.fragmentsAllowed),
                   let parsed = try? JSONDecoder().decode(RawSpec.self,from:bytes),
@@ -107,7 +108,11 @@ enum BpxComposerPolicy {
                           choices.count <= 12,choices.allSatisfy({ (1...200).contains($0.utf16.count) }) else { throw invalid }
                     let rawImage = key.imageUrl?.trimmed ?? ""
                     var image:URL?
-                    if !rawImage.isEmpty || layout == "stickers" {
+                    if let localPack {
+                        guard layout == "stickers",BpxStickerPolicy.file(rawImage,pack:localPack) != nil,
+                              let url = URL(string:rawImage),url.absoluteString == rawImage else { throw invalid }
+                        image = url
+                    } else if !rawImage.isEmpty || layout == "stickers" {
                         guard let url = BpxImagePolicy.url(rawImage,allowed:imageDomains),
                               BpxImagePolicy.request(url,allowed:imageDomains) != nil else {
                             throw Failure("贴纸需要清单已声明的公开 HTTPS 图片地址。")

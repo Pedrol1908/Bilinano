@@ -550,6 +550,7 @@ ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.
 ports["CaptionSessionPolicy.swift Catalog.swift SubtitlePolicy.swift SubtitleUI.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel BiliSubtitlePolicy PiliSubtitleSession"
 ports["Discussion.swift VideoCommentPolicy.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift"] = "ReplyComponents ReplyPreviewState CommentReplyPreview TabletVideoLayout SubReplyDetailComponents"
 ports["Social.swift Discussion.swift VideoCommentPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift CommentExcerpt.swift VideoCommentPreviewCache.swift Preferences.swift"] = "ReplyPreviewReactionViewModel ReplyComponents ReplyPreviewState CommentMediaPolicy TabletVideoLayout SettingsManager PlaybackSettingsScreen"
+ports["BpxStickerPolicy.swift BpxStickerPanel.swift BpxComposerPolicy.swift BpxImageRow.swift BpxCommentFormatter.swift"] = "BpxLocalStickerPackImporter BpxStickerCache BpxOfflineCodec BpxComposerPolicy BpxComposerPanelContent CommentInputDialog BpxModels BpxPolicy BpxInstaller PluginsScreen"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -557,6 +558,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxStickerPolicy.swift BpxStickerPanel.swift BpxComposerPolicy.swift BpxImageRow.swift BpxCommentFormatter.swift": ["BpxComposerPolicyTest", "BpxV2CorePolicyTest"],
     "Social.swift Discussion.swift VideoCommentPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift CommentExcerpt.swift VideoCommentPreviewCache.swift Preferences.swift": ["ReplyComponentsPolicyTest", "ReplyPreviewCacheTest", "CommentReplyPreviewTest", "CommentMediaPolicyTest"],
     "Discussion.swift VideoCommentPolicy.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift": ["ReplyComponentsPolicyTest", "ReplyPreviewCacheTest", "CommentReplyPreviewTest", "CommentTargetRecoveryTest", "SubReplyDetailPresentationPolicyTest", "VideoDetailScreenMethodSizeStructureTest"],
     "CaptionSessionPolicy.swift Catalog.swift SubtitlePolicy.swift SubtitleUI.swift": ["VideoLoadRequestPolicyTest", "PiliSubtitleSessionTest"],

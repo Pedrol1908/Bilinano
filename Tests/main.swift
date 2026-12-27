@@ -21267,5 +21267,86 @@ private func checkCommentEmoteSegments19b() {
 }
 checkCommentEmoteSegments19b()
 
+private func checkBpxStickerManifest19b() {
+    typealias P = BpxStickerPolicy
+    let pack = "pack_abc123"
+    check(P.file("bpx-local://pack_abc123/s_01.png",pack:pack) == "s_01.png" &&
+          P.file("bpx-local://other/s_01.png",pack:pack) == nil &&
+          P.file("bpx-local://pack_abc123/sub/s_01.png",pack:pack) == nil &&
+          P.file("bpx-local://pack_abc123/%2e%2e.png",pack:pack) == nil &&
+          P.file("bpx-local://pack_abc123/s_01.exe",pack:pack) == nil,
+          "local sticker names are bound to a single generated namespace")
+    check(P.entryLabel("album/开心.png") == "开心" &&
+          ["../../secret.png","/root.png","dir\\..\\evil.png","__MACOSX/x.jpg","x/.hidden","C:\\foo.jpg"].allSatisfy {
+             P.entryLabel($0) == nil
+          }, "ZIP metadata and absolute or parent paths never supply sticker names")
+    check(P.format(Data("GIF89a".utf8)) == "gif" && P.format(Data([255,216,255])) == "jpg" &&
+          P.format(Data("RIFF0000WEBP".utf8)) == "webp" && P.format(Data("not an image".utf8)) == nil,
+          "only the upstream local image signatures reach ImageIO")
+    let image = P.Image(label:"开心",name:"s_01.png",bytes:Data())
+    guard let generated = try? P.manifest([image],title:"测试",id:pack),
+          let installed = try? P.pack(generated,id:pack,offline:true) else {
+        check(false,"ZIP sticker manifest fixture"); return
+    }
+    check(installed.count == 1 && installed.offline && installed.domains.isEmpty &&
+          installed.tabs.first?.columns == 4 && installed.tabs.first?.keys.first?.label == "开心" &&
+          (try? P.pack(generated,id:pack,offline:false)) == nil && (try? P.pack(generated,id:"pack_b",offline:true)) == nil,
+          "the offline import route alone accepts its own generated BPX manifest")
+    let text = #"{"bpxVersion":2,"id":"demo.composer.pack","name":"贴纸","author":{"name":"A"},"mounts":[{"slot":"comment.composer","id":"main"}],"permissions":{"networkDomains":["cdn.example.com"]},"composer":{"tabs":[{"id":"a","title":"A","layout":"stickers","keys":[{"label":"图","imageUrl":"https://cdn.example.com/1.png"}]}]}}"#
+    func remote(_ raw:String) -> P.Pack? { try? P.pack(Data(raw.utf8),id:pack,offline:false) }
+    check(remote(text)?.count == 1 &&
+          remote(text.replacingOccurrences(of:"https://cdn",with:"https://other")) == nil &&
+          remote(text.replacingOccurrences(of:"https://cdn.example.com/1.png",with:"bpx-local://pack_abc123/s_01.png")) == nil,
+          "structured stickers require declared HTTPS origins and cannot load local files")
+    check(remote(text.replacingOccurrences(of:"\"networkDomains\"",with:"\"draftRead\":true,\"networkDomains\"")) == nil &&
+          remote(text.replacingOccurrences(of:"\"imageUrl\"",with:"\"action\":\"script\",\"entry\":\"read\",\"imageUrl\"")) == nil &&
+          remote(text.replacingOccurrences(of:"\"stickers\"",with:"\"keyboard\"")) == nil,
+          "the data-only importer rejects draft permissions, active keys and other layouts")
+}
+checkBpxStickerManifest19b()
+
+private func checkBpxStickerArchive19b() {
+    typealias P = BpxStickerPolicy
+    func fixture(_ filename:String,_ image:Data,reported:Int? = nil,method:Int = 0,expanded:Data? = nil) -> Data {
+        var zip = Data()
+        let name = Data(filename.utf8)
+        func u16(_ v:Int) { zip.append(UInt8(truncatingIfNeeded:v)); zip.append(UInt8(truncatingIfNeeded:v>>8)) }
+        func u32(_ v:Int) { u16(v); u16(v>>16) }
+        let clear = expanded ?? image
+        func common() {
+            u16(20); u16(0); u16(method); u32(0)
+            u32(Int(DownloadArchive.crc(0,clear))); u32(image.count); u32(reported ?? clear.count)
+            u16(name.count); u16(0)
+        }
+        u32(0x04034b50); common(); zip.append(name); zip.append(image)
+        let directory = zip.count
+        u32(0x02014b50); u16(20); common(); u16(0); u16(0); u16(0); u32(0); u32(0); zip.append(name)
+        let length = zip.count - directory
+        u32(0x06054b50); u32(0); u16(1); u16(1); u32(length); u32(directory); u16(0)
+        return zip
+    }
+    let raw = Data("GIF89a".utf8)
+    let file = fixture("nested/test.png",raw)
+    let result = try? P.images(file) { $0 == raw }
+    check(result?.first?.label == "test" && result?.first?.name == "s_01.gif" && result?.first?.bytes == raw,
+          "stored ZIP entries receive generated filenames based on content")
+    var corrupt = file
+    corrupt[30+"nested/test.png".utf8.count] ^= 1
+    check([fixture("../bad.png",raw),fixture("x.png",raw,reported:1),corrupt,Data(file.dropLast())].allSatisfy {
+        (try? P.images($0) { _ in true }) == nil
+    }, "unsafe names, size mismatches, CRC mismatches and truncated ZIPs cannot enter the shelf")
+    check((try? P.images(file) { _ in false }) == nil,
+          "image decode rejection leaves an empty archive uninstalled")
+    #if canImport(zlib)
+    let block = Data([1,6,0,249,255]) + raw
+    let good = fixture("g",block,method:8,expanded:raw)
+    let short = fixture("g",block,reported:5,method:8,expanded:raw)
+    check((try? P.images(good) { _ in true })?.first?.bytes == raw &&
+          (try? P.images(short) { _ in true }) == nil,
+          "raw deflate decoding enforces the actual output length")
+    #endif
+}
+checkBpxStickerArchive19b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -4268,5 +4268,19 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewCacheTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReplyPreviewTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentMediaPolicyTest.kt"
+  ],
+  "BpxStickerPolicy.swift BpxStickerPanel.swift BpxComposerPolicy.swift BpxImageRow.swift BpxCommentFormatter.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxOfflineCodec.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxStickerCache.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxLocalStickerPackImporter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PluginsScreen.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt"
   ]
 }

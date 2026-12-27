@@ -8,6 +8,7 @@ struct BpxCommentFormatterSetting:View {
             .accessibilityIdentifier("bpx-comment-formatter-toggle")
         Text("在视频评论和回复框点按排版按钮，预览时间轴换行、剧透预警或标点清理。确认后只改本机草稿，不会发布。手动编辑会清除排版撤销记录。")
             .font(.caption).foregroundStyle(.secondary)
+        NavigationLink("评论贴纸包") { BpxStickerPanel() }
     }
 }
 
@@ -41,6 +42,7 @@ struct BpxCommentFormatter:View {
         let undo:Policy.Draft?
         let source:BpxComposerPage?
         let tools:BpxComposerCatalog?
+        let stickers:Bool
         let attachmentOwner:ObjectIdentifier?
     }
 
@@ -51,12 +53,13 @@ struct BpxCommentFormatter:View {
         !privateMode && page != nil && revision == BpxLocalTrackStore.revision &&
             BpxLocalTrackStore.enabled.contains { $0.composer != nil }
     }
+    private var stickers:Bool { pictures != nil && page != nil && !privateMode }
     private var allowed:Bool {
-        (enabled || installed) && !privateMode && !library.privacy.locked && !library.showLogin &&
+        (enabled || installed || stickers) && !privateMode && !library.privacy.locked && !library.showLogin &&
             scope.primary > 0 && scope.accepts(library.historyScope,loggedIn:library.account?.id) && current()
     }
-    private func open(extensionPanel:Bool) {
-        guard (extensionPanel ? installed : enabled) else { return }
+    private func open(extensionPanel:Bool,stickerPanel:Bool = false) {
+        guard (stickerPanel ? stickers : (extensionPanel ? installed : enabled)) else { return }
         let tools = extensionPanel ? BpxComposerCatalog() : nil
         guard !extensionPanel || tools != nil else { return }
         guard allowed,phase == .active,panel == nil else { return }
@@ -81,7 +84,7 @@ struct BpxCommentFormatter:View {
         history.invalidateIfChanged(text)
         restore = focus.wrappedValue ? draft : nil
         panel = Visit(scope:scope,parent:parent,reply:reply,draft:draft,undo:history.undoTarget(text),
-                      source:page,tools:tools,attachmentOwner:pictures.map { ObjectIdentifier($0) })
+                      source:page,tools:tools,stickers:stickerPanel,attachmentOwner:pictures.map { ObjectIdentifier($0) })
         focus.wrappedValue = false
     }
     private func invalidate() {
@@ -91,7 +94,7 @@ struct BpxCommentFormatter:View {
         panel = nil
     }
     private func apply(_ visit:Visit,_ action:Policy.Action,_ approved:Policy.Draft) {
-        guard enabled,visit.tools == nil,panel?.id == visit.id,phase == .active,allowed,visit.scope == scope,
+        guard enabled,visit.tools == nil,!visit.stickers,panel?.id == visit.id,phase == .active,allowed,visit.scope == scope,
               visit.parent == parent,visit.reply == reply,
               history.apply(action,original:visit.draft,approved:approved,current:text) else {
             if panel?.id == visit.id { invalidate() }
@@ -103,10 +106,14 @@ struct BpxCommentFormatter:View {
         text = approved.text
     }
     private func owns(_ visit:Visit) -> Bool {
-        guard let tools = visit.tools,panel?.id == visit.id,phase == .active,allowed,
+        guard panel?.id == visit.id,allowed,
               visit.scope == scope,visit.parent == parent,visit.reply == reply,
-              let source = visit.source,source == page,visit.draft.matches(text),
-              tools.revision == BpxLocalTrackStore.revision else { return false }
+              let source = visit.source,source == page,visit.draft.matches(text) else { return false }
+        if visit.stickers {
+            guard stickers,let pictures,visit.attachmentOwner == ObjectIdentifier(pictures) else { return false }
+        } else {
+            guard phase == .active,let tools = visit.tools,tools.revision == BpxLocalTrackStore.revision else { return false }
+        }
         // The text field can clear its selection on resigning focus. If a
         // selection remains, it must still point at the reviewed range.
         if let selection {
@@ -118,7 +125,7 @@ struct BpxCommentFormatter:View {
         return true
     }
     private func applyExtension(_ visit:Visit,_ approved:Policy.Draft,undo:Bool) {
-        guard owns(visit),history.applyApproved(original:visit.draft,approved:approved,current:text,undo:undo) else {
+        guard !visit.stickers,owns(visit),history.applyApproved(original:visit.draft,approved:approved,current:text,undo:undo) else {
             if panel?.id == visit.id { invalidate() }
             return
         }
@@ -128,7 +135,7 @@ struct BpxCommentFormatter:View {
         text = approved.text
     }
     private func attach(_ visit:Visit,_ image:DraftPhoto,expected:[UUID]) -> Bool {
-        guard owns(visit),let pictures,visit.attachmentOwner == ObjectIdentifier(pictures),
+        guard phase == .active,owns(visit),let pictures,visit.attachmentOwner == ObjectIdentifier(pictures),
               let me = library.account,me.id == scope.primary,
               pictures.appendCommentSticker(image,user:me.id,expected:expected) else { return false }
         // Preserve both the draft and the original selection. Publishing
@@ -146,15 +153,23 @@ struct BpxCommentFormatter:View {
 
     var body:some View {
         Group {
-            if enabled && installed {
+            if (enabled && installed) || (stickers && (enabled || installed)) {
                 Menu {
-                    Button("内置智能排版") { open(extensionPanel:false) }
-                    Button("评论输入扩展") { open(extensionPanel:true) }
+                    if enabled { Button("内置智能排版") { open(extensionPanel:false) } }
+                    if installed { Button("评论输入扩展") { open(extensionPanel:true) } }
+                    if stickers { Button("评论贴纸包") { open(extensionPanel:false,stickerPanel:true) } }
                 } label: {
                     Image(systemName:"textformat").frame(width:36,height:40)
                 }
-                .accessibilityLabel("评论排版与扩展")
+                .accessibilityLabel(stickers ? "评论排版、扩展与贴纸" : "评论排版与扩展")
                 .accessibilityIdentifier(reply ? "reply-formatter" : "comment-formatter")
+                .disabled(!allowed || panel != nil)
+            } else if stickers {
+                Button { open(extensionPanel:false,stickerPanel:true) } label: {
+                    Image(systemName:"face.smiling").frame(width:36,height:40)
+                }.buttonStyle(.borderless)
+                .accessibilityLabel("评论贴纸包")
+                .accessibilityIdentifier(reply ? "reply-sticker" : "comment-sticker")
                 .disabled(!allowed || panel != nil)
             } else if enabled || installed {
                 Button { open(extensionPanel:!enabled) } label: {
@@ -167,12 +182,17 @@ struct BpxCommentFormatter:View {
             }
         }
         .sheet(item:$panel,onDismiss:refocus) { visit in
-            if let tools = visit.tools,let source = visit.source {
+            if visit.stickers,let source = visit.source,let pictures {
+                NavigationStack {
+                    BpxStickerPanel(page:source,pictures:pictures,current:{ owns(visit) },
+                        attach:{ image,ids in attach(visit,image,expected:ids) })
+                }.id(visit.id)
+            } else if let tools = visit.tools,let source = visit.source {
                 BpxComposerPanel(catalog:tools,page:source,original:visit.draft,undo:visit.undo,
                     current:{ owns(visit) },commit:{ approved,undo in applyExtension(visit,approved,undo:undo) },
                     pictures:pictures,attach:{ image,ids in attach(visit,image,expected:ids) })
                     .id(visit.id)
-            } else {
+            } else if !visit.stickers {
                 BpxCommentFormatterPanel(original:visit.draft,undo:visit.undo,
                     commit:{ action,approved in apply(visit,action,approved) }).id(visit.id)
             }

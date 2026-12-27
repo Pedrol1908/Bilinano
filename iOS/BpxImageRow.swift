@@ -175,10 +175,13 @@ final class BpxImageFetch:@unchecked Sendable {
     private static func decoded(_ url:URL,allowed:Set<String>,pixels:Int) async throws -> CGImage {
         let fetch = BpxImageFetch()
         let wire = try await fetch.load(url,allowed:allowed)
+        guard let body = BpxImagePolicy.imageData(wire) else { throw Failure("无法读取图片") }
+        return try decode(body,pixels:pixels)
+    }
+    private static func decode(_ body:Data,pixels:Int) throws -> CGImage {
         try Task.checkCancellation()
         let sourceOptions = [kCGImageSourceShouldCache:false] as CFDictionary
-        guard let body = BpxImagePolicy.imageData(wire),
-              let source = CGImageSourceCreateWithData(body as CFData,sourceOptions),
+        guard let source = CGImageSourceCreateWithData(body as CFData,sourceOptions),
               CGImageSourceGetCount(source) > 0,let type = CGImageSourceGetType(source),
               ["public.jpeg","public.png","com.compuserve.gif","org.webmproject.webp",
                "public.heic","public.heif","public.avif"].contains(type as String),
@@ -207,6 +210,13 @@ final class BpxImageFetch:@unchecked Sendable {
     // frame, without carrying source paths or metadata into a comment.
     static func sticker(_ url:URL,allowed:Set<String>) async throws -> Sticker {
         let image = try await decoded(url,allowed:allowed,pixels:2048)
+        return try sticker(image)
+    }
+    static func localSticker(_ data:Data,thumbnail:Bool) throws -> Sticker {
+        guard BpxStickerPolicy.format(data) != nil else { throw Failure("本地贴纸格式无效") }
+        return try sticker(decode(data,pixels:thumbnail ? 220 : 2048))
+    }
+    private static func sticker(_ image:CGImage) throws -> Sticker {
         func encode(limit:Int) throws -> Data {
             try Task.checkCancellation()
             let factor = min(1.0,Double(limit)/Double(max(image.width,image.height)))
