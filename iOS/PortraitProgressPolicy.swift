@@ -3,6 +3,19 @@
 import Foundation
 
 enum PortraitProgressPolicy {
+    // VideoPlayerOverlay remembers showHeatmap by BV and CID. This local
+    // preference never takes ownership of the shared PBP load or cache.
+    struct HeatPart:Equatable,Sendable {
+        let bv:String
+        let cid:Int
+        init?(bv:String,cid:Int,enabled:Bool,samples:Int) {
+            // PortraitHeatRidge needs a line segment to draw.
+            guard enabled,samples > 1,!bv.trimmed.isEmpty,cid > 0 else { return nil }
+            self.bv = bv
+            self.cid = cid
+        }
+    }
+
     // A horizontal progress gesture belongs to the actual bar rectangle.
     // A height-only resize or swapping the safe sides of a landscape phone
     // can move the target without changing its usable width.

@@ -36,6 +36,76 @@ enum DanmakuComposerPolicy {
         let draft:Draft
         func restore(for next:BulletWindow.Source) -> Draft { source == next ? draft : Draft() }
     }
+    // DanmakuSettingsStore persists only these three numeric preferences.
+    // Neither the text nor the creator command belongs in UserDefaults.
+    struct SendStyle:Equatable,Sendable {
+        let color,mode,size:Int
+        init(color:Int,mode:Int,size:Int) {
+            self.color = (0...0xFFFFFF).contains(color) || color == DanmakuColorPolicy.gradientOption ? color : 0xFFFFFF
+            self.mode = [1,4,5].contains(mode) ? mode : 1
+            self.size = [18,25].contains(size) ? size : 25
+        }
+        init(_ draft:Draft) { self.init(color:draft.color,mode:draft.mode,size:draft.size) }
+        static func read(_ defaults:UserDefaults = .standard) -> Self {
+            .init(color:defaults.object(forKey:"danmaku_send_color") as? Int ?? 0xFFFFFF,
+                  mode:defaults.object(forKey:"danmaku_send_mode") as? Int ?? 1,
+                  size:defaults.object(forKey:"danmaku_send_font_size") as? Int ?? 25)
+        }
+        func save(_ defaults:UserDefaults = .standard) {
+            let previous = Self.read(defaults)
+            if previous.color != color { defaults.set(color,forKey:"danmaku_send_color") }
+            if previous.mode != mode { defaults.set(mode,forKey:"danmaku_send_mode") }
+            if previous.size != size { defaults.set(size,forKey:"danmaku_send_font_size") }
+        }
+        func restore(_ saved:Saved?,for source:BulletWindow.Source) -> Draft {
+            var result = saved?.restore(for:source) ?? Draft()
+            result.color = color
+            result.mode = mode
+            result.size = size
+            return result
+        }
+    }
+
+    // Keep playback ownership above the keyboard, style picker and color
+    // sheet. Only the matching editor can finish a send or return its pause.
+    struct LandscapeSession {
+        private(set) var visit:Visit?
+        private(set) var saved:Saved?
+        private(set) var initial:Draft?
+        private var style:SendStyle?
+        var pause = NativePause()
+        mutating func open(_ editor:Visit,style:SendStyle) -> Bool {
+            guard visit == nil,!editor.portrait,!editor.source.offline,editor.source.aid > 0,editor.source.cid > 0,
+                  let scope = editor.source.scope,scope.primary > 0 else { return false }
+            if saved?.source != editor.source { saved = nil }
+            visit = editor
+            self.style = style
+            initial = style.restore(saved,for:editor.source)
+            pause = NativePause()
+            return true
+        }
+        mutating func change(_ draft:Draft,for editor:Visit) -> SendStyle? {
+            guard editor == visit,DanmakuComposerPolicy.accepts(draft.text) else { return nil }
+            saved = .init(source:editor.source,draft:draft)
+            let next = SendStyle(draft)
+            guard next != style else { return nil }
+            style = next
+            return next
+        }
+        mutating func close(_ editor:Visit,delivered:Bool) -> NativePause? {
+            guard editor == visit else { return nil }
+            let owned = pause
+            invalidate(keeping:delivered ? nil : editor.source)
+            return owned
+        }
+        mutating func invalidate(keeping source:BulletWindow.Source? = nil) {
+            if source == nil || saved?.source != source { saved = nil }
+            visit = nil
+            initial = nil
+            style = nil
+            pause.discard()
+        }
+    }
     // showDanmakuSendDialog pauses only a player that was actually playing.
     // A subsequent play/pause, replacement player, route or seek takes priority
     // over hideDanmakuSendDialog. A +1 request is not a composer visit.

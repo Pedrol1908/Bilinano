@@ -34,7 +34,7 @@ private struct PortraitChromeTitle:View {
     }
 }
 
-struct PortraitChrome:View {
+struct PortraitChrome<ProgressEntries:View>:View {
     let engine:Transport
     let item:Media
     @Binding var visible:Bool
@@ -51,6 +51,7 @@ struct PortraitChrome:View {
     let previewAuthor:() -> Void
     let follow:AnyView
     let dislike:AnyView
+    let progressEntries:ProgressEntries
 
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
@@ -351,6 +352,7 @@ struct PortraitChrome:View {
                 Button {
                     if interactive,key == source?.key,session == engine.subtitles.identity { enhance() }
                 } label: { Label("画质增强",systemImage:"wand.and.stars") }.disabled(!interactive)
+                progressEntries
             }
             dislike
             VideoMenu(item:profile)

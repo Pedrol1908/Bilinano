@@ -1,5 +1,65 @@
 // GPL-3.0 · LandscapeDanmakuComposer, PlainLandscapeDanmakuComposer and VideoPlayerOverlay.
 import SwiftUI
+import AVKit
+import AVFAudio
+
+// A transient color sheet can cover the entire editor in compact height.
+// Pair the pause with opening/closing the input from DetailPlayer, never
+// with the appearance of the keyboard or one of the style controls.
+@MainActor struct LandscapeDanmakuPlayback {
+    typealias Pause = DanmakuComposerPolicy.NativePause
+    let engine:Transport
+    let library:Library
+    let seat:UUID
+    let editor:DanmakuComposerPolicy.Visit
+
+    private var outputs:[String] {
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard ports.allSatisfy({ !$0.uid.isEmpty && $0.portType != .airPlay }) else { return [] }
+        return ports.map { $0.portType.rawValue + "|" + $0.uid }.sorted()
+    }
+    private var identity:PlaybackLifetimePolicy.Identity? {
+        let source = editor.source
+        guard UIApplication.shared.applicationState == .active,
+              let scene = engine.customScreen?.window?.windowScene,scene.activationState == .foregroundActive,
+              library.activeVideo === engine,library.ready,!library.privacy.locked,!library.showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode"),library.sleepFinished == nil,
+              engine.inFullScreen,engine.ready,!engine.busy,!engine.live,!engine.offline,!engine.portraitPager,
+              !engine.requestingPicture,!engine.inPictureInPicture,!engine.controlsLocked,
+              !engine.usingProjection,!engine.dlna.active,!engine.dlna.busy,!engine.player.isExternalPlaybackActive,
+              engine.error == nil,!engine.storySwitching,engine.storyPrompt == nil,
+              !engine.captionSeekPending,engine.dragPreview == nil,!engine.heldRate.pressing,
+              engine.player.currentItem?.status == .readyToPlay,
+              engine.seat.detail == seat,let pair = engine.logPair,let scope = source.scope,
+              let item = engine.source,item.key == source.key,item.aid == source.aid,item.cid == source.cid,
+              let user = library.account?.id,scope.accepts(library.historyScope,loggedIn:user),
+              engine.postingTarget(for:item,user:user) == source else { return nil }
+        return .init(media:item.key,scope:scope,player:source.session,pair:pair,detail:seat,
+                     route:engine.outputRevision,window:scene.session.persistentIdentifier,seek:engine.seekRevision,
+                     deadline:engine.countdown,afterCurrent:engine.afterCurrent)
+    }
+    func begin() -> Pause {
+        var pause = Pause()
+        let player = engine.player
+        let moving = player.timeControlStatus == .playing && player.rate > 0
+        if pause.begin(editor,identity:identity,outputs:outputs,playing:moving,requested:engine.tapPlaybackIntent,
+                       position:player.currentTime().seconds,duration:engine.duration) {
+            engine.pause()
+            pause.paused(engine.currentInlineCommand)
+        }
+        return pause
+    }
+    func finish(_ claim:Pause) {
+        var pause = claim
+        let player = engine.player
+        let stopped = !engine.playing && !engine.buffering && !engine.toggleWillPause &&
+            player.timeControlStatus == .paused && player.rate == 0 && !AVAudioSession.sharedInstance().isOtherAudioPlaying
+        if pause.finish(editor,identity:identity,command:engine.currentInlineCommand,outputs:outputs,
+                        position:player.currentTime().seconds,duration:engine.duration,stopped:stopped) {
+            engine.play()
+        }
+    }
+}
 
 struct LandscapeDanmakuComposer<StylePanel:View>:View {
     @Binding var text:String
@@ -9,21 +69,41 @@ struct LandscapeDanmakuComposer<StylePanel:View>:View {
     @ViewBuilder let settings:() -> StylePanel
     @State private var style = false
     @FocusState private var focus:Bool
+    @Environment(\.scenePhase) private var phase
+
+    private func showKeyboard() {
+        guard !sending,phase == .active else { return }
+        style = false
+        focus = true
+    }
+    private func closeEditor() {
+        guard !sending,phase == .active else { return }
+        focus = false
+        cancel()
+    }
+    private func back() {
+        if style { showKeyboard() }
+        else { closeEditor() }
+    }
+    private func sendIfReady() {
+        guard canSubmit,!sending,phase == .active else { return }
+        send()
+    }
 
     private var styleButton:some View {
         Button {
-            style.toggle()
-            focus = !style
+            if style { showKeyboard() }
+            else { focus = false; style = true }
         } label: {
             Text("A").underline().font(.title2.bold()).frame(width:44,height:44)
                 .foregroundStyle(style ? Color.accentColor : Color.white)
         }
-        .accessibilityLabel("弹幕样式")
+        .accessibilityLabel(style ? "返回输入" : "弹幕样式")
         .accessibilityIdentifier("danmaku_landscape_style_toggle")
     }
     @ViewBuilder private var clearButton:some View {
         if !text.isEmpty {
-            Button { text = ""; style = false; focus = true } label: {
+            Button { text = ""; showKeyboard() } label: {
                 Image(systemName:"xmark.circle.fill").frame(width:44,height:44)
             }.accessibilityLabel("清空弹幕")
         }
@@ -33,14 +113,14 @@ struct LandscapeDanmakuComposer<StylePanel:View>:View {
             HStack(spacing:4) {
                 if !narrow { styleButton }
                 TextField("发个友善的弹幕见证当下",text:$text)
-                    .focused($focus).submitLabel(.done).onSubmit { focus = false }
+                    .focused($focus).submitLabel(.send).onSubmit { if !style { sendIfReady() } }
                     .onChange(of:focus) { if focus { style = false } }
                     .font(.body).padding(.horizontal,14).frame(minHeight:42)
                     .background(Color.white,in:.capsule).environment(\.colorScheme,.light)
                     .foregroundStyle(Color.black)
                     .accessibilityIdentifier("danmaku_landscape_composer_input")
                 if !narrow { clearButton }
-                Button(action:send) {
+                Button(action:sendIfReady) {
                     Group {
                         if sending { ProgressView().tint(.white) }
                         else if attention { Text("关注按钮").font(.caption.bold()) }
@@ -50,7 +130,7 @@ struct LandscapeDanmakuComposer<StylePanel:View>:View {
                 .disabled(!canSubmit).opacity(canSubmit || sending ? 1 : 0.48)
                 .accessibilityLabel(attention ? "确认发送关注按钮" : "发送弹幕")
                 .accessibilityIdentifier("danmaku_landscape_send")
-                Button(action:cancel) { Image(systemName:"xmark").frame(width:44,height:44) }
+                Button(action:closeEditor) { Image(systemName:"xmark").frame(width:44,height:44) }
                     .accessibilityLabel("取消发送")
             }
             if narrow {
@@ -63,12 +143,16 @@ struct LandscapeDanmakuComposer<StylePanel:View>:View {
         GeometryReader { geo in
             ZStack(alignment:.bottom) {
                 Color.black.opacity(0.28).ignoresSafeArea()
-                    .onTapGesture { if !sending { cancel() } }.accessibilityHidden(true)
+                    .onTapGesture { closeEditor() }.accessibilityHidden(true)
                 VStack(spacing:4) {
                     input(narrow:geo.size.width < 320)
                     if style {
                         ScrollView {
-                            VStack(alignment:.leading,spacing:14) { settings() }
+                            VStack(alignment:.leading,spacing:14) {
+                                settings()
+                                Button("返回输入",systemImage:"keyboard") { showKeyboard() }
+                                    .accessibilityIdentifier("danmaku-landscape-back-to-input")
+                            }
                                 .pickerStyle(.segmented).padding(.vertical,6)
                         }.frame(maxHeight:max(70,min(244,geo.size.height-120)))
                     }
@@ -83,8 +167,10 @@ struct LandscapeDanmakuComposer<StylePanel:View>:View {
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
             .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { back() }
+            .onKeyPress(.escape) { back(); return .handled }
         }
-        .task { await Task.yield(); if !Task.isCancelled,!style { focus = true } }
+        .task { await Task.yield(); if !Task.isCancelled,!style { showKeyboard() } }
         .onDisappear { focus = false }
     }
 }

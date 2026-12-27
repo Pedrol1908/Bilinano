@@ -134,6 +134,7 @@ import SwiftUI
     private weak var chapterHost:UIViewController?
     private weak var chapterSheet:UIViewController?
     private var nativeDraft:DanmakuComposerPolicy.Saved?
+    private var nativeStyle:DanmakuComposerPolicy.SendStyle?
     private var draftVisit:FullscreenMenu.Visit?
     private var nativePanelID:UUID?
     private var laterWork:Task<Void,Never>?
@@ -442,6 +443,7 @@ import SwiftUI
     }
     func clearNativeSession() {
         nativePanelID = nil
+        nativeStyle = nil
         nativeDraft = nil
         draftVisit = nil
         laterWork?.cancel()
@@ -562,7 +564,9 @@ import SwiftUI
         nativePanelID = token
         var saved:DanmakuComposerPolicy.Draft?
         if case .compose(let composer) = destination,draftVisit == visit {
-            saved = nativeDraft?.restore(for:composer.source)
+            let style = DanmakuComposerPolicy.SendStyle.read()
+            nativeStyle = style
+            saved = style.restore(nativeDraft,for:composer.source)
         }
         let screen = NativePlaybackPanel(engine:engine,visit:visit,video:source,destination:destination,
             active:{ [weak self] in
@@ -575,6 +579,10 @@ import SwiftUI
                 guard let self,self.nativePanelID == token,self.engine.fullscreenTools === self,
                       self.draftVisit == visit,self.engine.nativeToolVisit == visit,
                       !UserDefaults.standard.bool(forKey:"privateMode") else { return }
+                if let latest {
+                    let style = DanmakuComposerPolicy.SendStyle(latest.draft)
+                    if style != self.nativeStyle { style.save(); self.nativeStyle = style }
+                }
                 self.nativeDraft = latest
             })
         let panel = UIHostingController(rootView:screen.environment(library))

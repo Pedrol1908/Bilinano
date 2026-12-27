@@ -3324,28 +3324,54 @@ struct DetailPlayer: View {
         PlayerSurfacePolicy.allowCollapse(collapseMode,tall:inlinePresentation.tall,paused:inlinePaused)
     }
     @State private var sendingDM = false
-    @State private var inlineDM:DanmakuComposerPolicy.Visit?
-    @State private var savedDM:DanmakuComposerPolicy.Saved?
+    @State private var landscapeDM = DanmakuComposerPolicy.LandscapeSession()
+    private var inlineDM:DanmakuComposerPolicy.Visit? { landscapeDM.visit }
+    private var editorSource:BulletWindow.Source? {
+        guard !privateOwnerMode,!library.privacy.locked,library.activeVideo === engine,engine.seat.detail == token,
+              let user = library.account?.id,let source = engine.postingTarget(for:entry,user:user),
+              source.scope?.accepts(library.historyScope,loggedIn:user) == true else { return nil }
+        return source
+    }
+    private var allowsComposer:Bool {
+        expanded && custom && engine.inFullScreen && engine.ready && !drawerUnavailable &&
+            !engine.requestingPicture && !engine.dlna.active && !engine.dlna.busy && !engine.usingProjection &&
+            !engine.player.isExternalPlaybackActive && !engine.portraitPager && !engine.storySwitching &&
+            !engine.busy && !returningVideo && !inlineReturn.consumesBack && allowsDetailOverlay
+    }
     private var canKeepComposer:Bool {
         guard let visit = inlineDM else { return true }
-        guard expanded,custom,engine.inFullScreen,engine.ready,engine.seat.detail == token,
-              library.activeVideo === engine,!drawerUnavailable,!engine.requestingPicture,
-              !drawerOpen,!commentsOpen,!engine.dlna.active,!engine.usingProjection,
-              !library.privacy.locked,!library.showLogin,!leavingDetail,phase != .background,
-              let user = library.account?.id,visit.source == engine.postingTarget(for:entry,user:user),
-              visit.source.scope?.accepts(library.historyScope,loggedIn:user) == true else { return false }
-        return true
+        return allowsComposer && phase != .background && visit.source == editorSource
+    }
+    private func openComposer() {
+        guard phase == .active,inlineDM == nil,allowsComposer else { return }
+        guard let source = editorSource else {
+            let reason = privateOwnerMode ? "无痕模式下无法发送弹幕" : engine.bulletSendingRestriction
+            engine.showFeedback(.message(reason ?? "当前视频暂时无法发送弹幕","text.bubble"))
+            return
+        }
+        let visit = DanmakuComposerPolicy.Visit(source:source)
+        guard landscapeDM.open(visit,style:.read()) else { return }
+        let playback = LandscapeDanmakuPlayback(engine:engine,library:library,seat:token,editor:visit)
+        landscapeDM.pause = playback.begin()
+    }
+    private func closeComposer(_ visit:DanmakuComposerPolicy.Visit,delivered:Bool) {
+        guard inlineDM == visit else { return }
+        let permitted = phase == .active && canKeepComposer
+        guard let pause = landscapeDM.close(visit,delivered:delivered),permitted else { return }
+        LandscapeDanmakuPlayback(engine:engine,library:library,seat:token,editor:visit).finish(pause)
+    }
+    private func clearComposer() {
+        landscapeDM.invalidate()
+        engine.fullscreenTools?.clearNativeSession()
     }
     @ViewBuilder private var fullscreenComposer:some View {
         if let visit = inlineDM,canKeepComposer {
-            SendBullet(item:entry,engine:engine,visit:visit,restored:savedDM?.restore(for:visit.source),
+            SendBullet(item:entry,engine:engine,visit:visit,restored:landscapeDM.initial,
                 changed:{ draft in
-                    guard inlineDM?.id == visit.id,canKeepComposer else { return }
-                    savedDM = .init(source:visit.source,draft:draft)
+                    guard inlineDM == visit,canKeepComposer,!UserDefaults.standard.bool(forKey:"privateMode") else { return }
+                    landscapeDM.change(draft,for:visit)?.save()
                 },finish:{ delivered in
-                    guard inlineDM?.id == visit.id else { return }
-                    if delivered { savedDM = nil }
-                    inlineDM = nil
+                    closeComposer(visit,delivered:delivered)
                 }).id(visit.id)
         }
     }
@@ -3379,9 +3405,10 @@ struct DetailPlayer: View {
         return actionInFlight.contains(id)
     }
     private var editing:Bool { (area == 1 && !expanded) || detailModal }
-    private var detailModal:Bool {
+    private var detailModal:Bool { inlineDM != nil || otherDetailModal }
+    private var otherDetailModal:Bool {
         drawerOpen || commentsOpen || selectingEpisode || updatingFolders != nil || unfollow != nil ||
-            coinTarget != nil || tripleTarget != nil || sendingDM || inlineDM != nil || noteMoment != nil || pickingCache || projectionPanel || fullscreenTool != nil || sharingVideo != nil
+            coinTarget != nil || tripleTarget != nil || sendingDM || noteMoment != nil || pickingCache || projectionPanel || fullscreenTool != nil || sharingVideo != nil
     }
     private func portraitWindow(_ size:CGSize,inline:CGFloat) -> PortraitWindowMotion? {
         guard custom,!returningVideo,!leavingDetail,phase == .active else { return nil }
@@ -3541,13 +3568,13 @@ struct DetailPlayer: View {
         .animation(reduceReturnMotion || steadyPlayer ? nil : .easeOut(duration:0.18),value:commentsOpen)
         .overlay { fullscreenComposer }
         .onChange(of:canKeepComposer) {
-            if !canKeepComposer { inlineDM = nil; savedDM = nil }
+            if !canKeepComposer { landscapeDM.invalidate(keeping:editorSource) }
         }
-        .onChange(of:library.historyScope) { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
-        .onChange(of:entry.key) { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
-        .onChange(of:privateOwnerMode) { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
+        .onChange(of:library.historyScope) { clearComposer() }
+        .onChange(of:entry.key) { clearComposer() }
+        .onChange(of:privateOwnerMode) { clearComposer() }
         .onChange(of:library.privacy.locked) {
-            if library.privacy.locked { inlineDM = nil; savedDM = nil; engine.fullscreenTools?.clearNativeSession() }
+            if library.privacy.locked { clearComposer() }
         }
         .onChange(of:landscapePage != nil) { if landscapePage == nil { commentsOpen = false } }
         .onChange(of:drawerOpen) {
@@ -3576,6 +3603,7 @@ struct DetailPlayer: View {
         }
         .onChange(of:phase,initial:true) {
             if phase != .active {
+                landscapeDM.pause.discard()
                 engine.discardInlinePause()
                 if inlineReturn.consumesBack { inlineReturn = InlineRotationReturn(); expanded = false }
             }
@@ -3826,8 +3854,9 @@ struct DetailPlayer: View {
         }
     }
     private var acceptsInput:Bool { !editing && allowsDetailInput }
-    private var allowsDetailInput:Bool {
-        basWeb == nil && portraitPending == nil && !detailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
+    private var allowsDetailInput:Bool { inlineDM == nil && allowsDetailOverlay }
+    private var allowsDetailOverlay:Bool {
+        basWeb == nil && portraitPending == nil && !otherDetailModal && !showEnhancement && !showInformation && !showingCaptions && !headerSettings && !portraitDiscussion &&
         !sponsorCompose && !videoNotes && shot == nil && engine.selectedBullet == nil && !library.privacy.locked &&
         relatedRoute == nil && descriptionRoute == nil && !library.showLogin && !leavingDetail && !engine.inPictureInPicture &&
         engine.storyPrompt == nil && !tools && !soundtrack && !showingSummary
@@ -4181,15 +4210,9 @@ struct DetailPlayer: View {
         case .summary: presentVideoSummary()
         case .send:
             guard !engine.offline,entry.aid > 0,entry.cid > 0,entry.episodeHidesBullets != true else { return }
-            guard let user = library.account?.id else { library.showLogin = true; return }
+            guard library.account != nil else { library.showLogin = true; return }
             guard expanded,custom else { sendingDM = true; return }
-            guard engine.inFullScreen,engine.ready,!engine.dlna.active,!engine.usingProjection,
-                  library.activeVideo === engine,let source = engine.postingTarget(for:entry,user:user),
-                  source.scope?.accepts(library.historyScope,loggedIn:user) == true else {
-                engine.showFeedback(.message(engine.bulletSendingRestriction ?? "当前视频暂时无法发送弹幕","text.bubble"))
-                return
-            }
-            inlineDM = .init(source:source)
+            openComposer()
         case .bullets: danmaku.toggle()
         case .style: tools = true
         case .like,.dislike,.coin,.favorite:

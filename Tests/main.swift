@@ -18693,5 +18693,94 @@ private func checkVideoUpgrade701() {
 }
 checkVideoUpgrade701()
 
+do {
+    typealias Part = PortraitProgressPolicy.HeatPart
+    let hidden = Part(bv:"BV1",cid:8,enabled:true,samples:12)
+    check(hidden != nil,"portrait more offers a toggle for a drawable heat ridge")
+    check(Part(bv:"BV1",cid:8,enabled:true,samples:24) == hidden,"a refreshed curve for the same part retains the local display choice")
+    check(Part(bv:"BV1",cid:9,enabled:true,samples:2) != hidden,"the next CID of a BV gets its own heat visibility")
+    check(Part(bv:"BV2",cid:8,enabled:true,samples:2) != hidden,"heat visibility cannot leak across videos")
+    check(Part(bv:"BV1",cid:8,enabled:false,samples:12) == nil,"a disabled global heat source suppresses the cached menu item")
+    check(Part(bv:"BV1",cid:8,enabled:true,samples:0) == nil && Part(bv:"BV1",cid:8,enabled:true,samples:1) == nil,"empty and isolated heat samples do not advertise a line")
+    check(Part(bv:"BV1",cid:0,enabled:true,samples:2) == nil && Part(bv:" ",cid:8,enabled:true,samples:2) == nil,"unresolved feed rows do not own a heat switch")
+}
+
+private func checkLandscapeComposer701() {
+    typealias P = DanmakuComposerPolicy
+    typealias Identity = PlaybackLifetimePolicy.Identity
+    let scope = HistoryScope(primary:91)
+    let source = BulletWindow.Source(session:UUID(),key:"BV-A-1",cid:7101,offline:false,aid:811,scope:scope)
+    let other = BulletWindow.Source(session:source.session,key:"BV-A-2",cid:7102,offline:false,aid:811,scope:scope)
+    let defaults = P.SendStyle(P.Draft())
+    let configured = P.SendStyle(color:0x66CCFF,mode:5,size:18)
+    let gradient = P.SendStyle(color:DanmakuColorPolicy.gradientOption,mode:4,size:25)
+    check(P.SendStyle(color:0x1000000,mode:3,size:36) == defaults &&
+          P.SendStyle(color:-2,mode:6,size:0) == defaults,"横屏恢复发送样式时逐项回退非法颜色、位置和字号")
+    check(gradient.color == -1 && configured.color == 0x66CCFF &&
+          P.SendStyle(color:0,mode:4,size:18).color == 0,"保留大会员渐变、任意 RGB 及纯黑，发布仍需另验授权")
+    let first = P.Visit(source:source),second = P.Visit(source:source)
+    let route = ["earphones"]
+    let now = Date(timeIntervalSince1970:5000)
+    let identity = Identity(media:source.key,scope:scope,player:source.session,pair:UUID(),detail:UUID(),
+                            route:UUID(),window:"active",seek:4,deadline:now.addingTimeInterval(60),afterCurrent:false)
+    let command = InlinePauseOwner(key:source.key,command:5)
+    func pause(_ session:inout P.LandscapeSession,_ editor:P.Visit) {
+        if session.pause.begin(editor,identity:identity,outputs:route,playing:true,requested:true,position:22,duration:120) {
+            session.pause.paused(command)
+        }
+    }
+    func resume(_ claim:P.NativePause?,_ editor:P.Visit,_ owner:InlinePauseOwner,_ date:Date) -> Bool {
+        guard var claim else { return false }
+        return claim.finish(editor,identity:identity,command:owner,outputs:route,position:22,duration:120,
+                            stopped:true,now:date)
+    }
+    var session = P.LandscapeSession()
+    check(session.open(first,style:defaults) && !session.open(second,style:defaults),
+          "重复的控制栏或更多菜单回调不会创建第二个横屏编辑器")
+    pause(&session,first)
+    var draft = P.Draft(text:"暂存的弹幕",color:0x66CCFF,size:18,mode:5,attention:true)
+    check(session.change(draft,for:first) == configured,"样式变更单独交给偏好设置")
+    draft.text = "仅修改文字"
+    check(session.change(draft,for:first) == nil && session.saved?.draft == draft,
+          "只改草稿不触发偏好写入，取色和样式菜单可继续使用同一编辑器")
+    let closed = session.close(first,delivered:false)
+    check(resume(closed,first,command,now) && session.close(first,delivered:false) == nil,
+          "取消后仅归还一次本面板持有的暂停")
+    check(session.open(second,style:gradient) && session.initial?.text == draft.text &&
+          session.initial?.attention == true && session.initial?.color == -1 && session.initial?.mode == 4,
+          "重新打开同一分 P 保留文字与关注选项，并应用系统全屏最新样式")
+    pause(&session,second)
+    check(session.change(P.Draft(text:"旧面板"),for:first) == nil && session.close(first,delivered:true) == nil &&
+          session.visit == second && session.saved?.draft == draft,"旧面板的文字或迟到成功回调不能夺取新编辑器")
+    let delivered = session.close(second,delivered:true)
+    check(resume(delivered,second,command,now) && session.saved == nil,
+          "有效的发送成功会清空草稿并恢复原先播放")
+    let third = P.Visit(source:source)
+    check(session.open(third,style:configured) && session.initial?.text == "" &&
+          session.initial?.attention == false && session.initial?.size == 18 && session.initial?.color == 0x66CCFF,
+          "发送后新一条只继承设置，不继承关注按钮")
+    pause(&session,third)
+    _ = session.change(draft,for:third)
+    let manual = InlinePauseOwner(key:source.key,command:6)
+    check(!resume(session.close(third,delivered:false),third,manual,now),"手动暂停使横屏编辑器的续播资格失效")
+    let fourth = P.Visit(source:source)
+    _ = session.open(fourth,style:configured)
+    pause(&session,fourth)
+    check(!resume(session.close(fourth,delivered:false),fourth,command,now.addingTimeInterval(60)),
+          "编辑期间定时关闭到期后不能续播")
+    let fifth = P.Visit(source:source)
+    _ = session.open(fifth,style:configured)
+    pause(&session,fifth)
+    session.pause.discard()
+    check(!resume(session.close(fifth,delivered:false),fifth,command,now),"退到后台后返回不恢复旧暂停")
+    session.invalidate(keeping:other)
+    check(session.saved == nil && session.open(.init(source:other),style:configured) &&
+          session.initial?.text == "" && session.initial?.attention == false,"切分 P 后不带入原草稿")
+    session.invalidate()
+    check(!session.open(.init(source:source,portrait:true),style:defaults) && session.visit == nil,
+          "横屏会话不接管竖屏编辑器")
+}
+checkLandscapeComposer701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

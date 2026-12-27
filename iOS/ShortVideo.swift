@@ -251,6 +251,10 @@ private struct PortraitChapterPanel:View {
                 .navigationTitle("视频章节").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement:.cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement:.topBarTrailing) {
+                        ChapterPlacementMenu().disabled(!valid)
+                            .accessibilityHint("隐藏标记仍可跳转章节。顶部和底部位置用于普通播放页。")
+                    }
                     ToolbarItem(placement:.primaryAction) {
                         Button("定位当前章节",systemImage:"scope") {
                             if current(),let target = visit.list.current(engine.surfaceClock)?.id {
@@ -286,6 +290,7 @@ struct StoryFeed: View {
     @State private var portraitLockHaptic = 0
     @State private var window:PortraitPreloadPolicy.Position?
     @AppStorage("playerHeat") private var playerHeat = false
+    @State private var hiddenHeatPart:PortraitProgressPolicy.HeatPart?
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
     @AppStorage("privateMode") private var privateMode = false
@@ -721,7 +726,7 @@ struct StoryFeed: View {
             if active,ownsPlayer,let slot = currentSlot,ownsSlot(slot) {
                 SessionBackgroundControls(engine:player)
             }
-            chapterMenuEntry
+            chapterMenuEntry("portrait-chapters")
             if externalList == nil {
                 Toggle("只看竖屏视频",isOn:$onlyVertical)
                 if onlyVertical {
@@ -977,6 +982,7 @@ struct StoryFeed: View {
     }
     private func resetPortraitInput() {
         chapterVisit = nil
+        hiddenHeatPart = nil
         guard ownsPlayer else { return }
         chromeVisible = true
         manipulating = false
@@ -1025,7 +1031,7 @@ struct StoryFeed: View {
             !player.controlsLocked && !player.storySwitching && player.storyPrompt == nil &&
             !player.dlna.busy && player.surfaceSeekable && player.chapters == visit.chapters
     }
-    @ViewBuilder private var chapterMenuEntry:some View {
+    @ViewBuilder private func chapterMenuEntry(_ identifier:String) -> some View {
         if let page = supplementOwner,!player.chapters.isEmpty {
             let list = NativeChapterList(player.chapters,duration:player.surfaceDuration)
             if !list.rows.isEmpty {
@@ -1035,7 +1041,7 @@ struct StoryFeed: View {
                     chapterVisit = visit
                 } label: { Label("视频章节 · \(list.rows.count)",systemImage:"list.bullet.rectangle") }
                 .disabled(!acceptsPortrait || !ownsChapters(visit))
-                .accessibilityIdentifier("portrait-chapters")
+                .accessibilityIdentifier(identifier)
             }
         }
     }
@@ -1047,6 +1053,36 @@ struct StoryFeed: View {
     private var portraitHeatRequest:HeatRequest? {
         guard let page = supplementOwner,!player.heatKey.isEmpty else { return nil }
         return HeatRequest(page:page,key:player.heatKey,enabled:playerHeat)
+    }
+    private var portraitHeatPart:PortraitProgressPolicy.HeatPart? {
+        guard let request = portraitHeatRequest else { return nil }
+        return .init(bv:request.page.bv,cid:request.page.cid,enabled:request.enabled,
+                     samples:player.heat?.points.count ?? 0)
+    }
+    private var visiblePortraitHeat:ProgressHeat? {
+        guard let part = portraitHeatPart,part != hiddenHeatPart else { return nil }
+        return player.heat
+    }
+    // PortraitMoreMenuEntry.CHAPTERS and HEATMAP. Acting on an old menu
+    // must not affect a replacement item, even on the same BV and CID.
+    @ViewBuilder private func portraitProgressEntries(_ row:Media) -> some View {
+        if let page = supplementOwner,page.slot == row.key {
+            chapterMenuEntry("portrait-more-chapters")
+            if let part = portraitHeatPart {
+                let visible = hiddenHeatPart != part
+                Toggle(isOn:Binding(get:{ hiddenHeatPart != part },set:{ value in
+                    guard acceptsPortrait,showChrome,!scrubbing,!manipulating,
+                          !player.controlsLocked,!player.dlna.busy,player.storyPrompt == nil,
+                          page == supplementOwner,part == portraitHeatPart,
+                          visible == (hiddenHeatPart != part),visible != value else { return }
+                    hiddenHeatPart = value ? nil : part
+                })) {
+                    Label("高能进度条",systemImage:"chart.xyaxis.line")
+                }
+                .accessibilityIdentifier("portrait-more-heat")
+                .accessibilityHint("只影响当前分 P 的曲线显示，不更改全局设置。")
+            }
+        }
     }
     private func updatePortraitHeat(_ request:HeatRequest?) async {
         guard let request,!Task.isCancelled,request == portraitHeatRequest else { return }
@@ -1063,7 +1099,7 @@ struct StoryFeed: View {
                 enabled:acceptsPortrait && !manipulating,page:page,currentPage:{
                     guard acceptsPortrait,!manipulating else { return nil }
                     return supplementOwner
-                },heat:portraitHeatRequest?.enabled == true ? player.heat : nil,
+                },heat:visiblePortraitHeat,
                 interaction:$progressScrub)
                 .id(row.key)
         }
@@ -1175,7 +1211,7 @@ struct StoryFeed: View {
                           let preview = UPPreviewVisit(engine:player,slot:row.key,rows:deck.rows,scope:library.historyScope),
                           preview.valid(player,library:library) else { return }
                     authorPreview = preview
-                },follow:follow,dislike:dislike)
+                },follow:follow,dislike:dislike,progressEntries:portraitProgressEntries(row))
         }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
@@ -1194,6 +1230,7 @@ struct StoryFeed: View {
             scrollingPages.task(id:focus?.id) { await align(reader) }
         }
         .task(id:request) { await updatePortraitHeat(request) }
+        .onChange(of:playerHeat) { hiddenHeatPart = nil }
         .accessibilityHidden(portraitLocked)
         .overlay {
             if portraitLocked {
@@ -1220,6 +1257,8 @@ struct StoryFeed: View {
             })
         }
         .onChange(of:player.source?.key) {
+            if let part = hiddenHeatPart,let source = player.source,
+               source.bv != part.bv || source.cid != part.cid { hiddenHeatPart = nil }
             if let sharing,sharing.draft.key != player.source?.key { self.sharing = nil; loginAfterShare = nil }
         }
     }
