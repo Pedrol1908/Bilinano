@@ -23385,5 +23385,102 @@ private func checkReissueE1() throws {
 }
 try checkReissueE1()
 
+// VideoNoteSection, VideoNoteContentCodecTest, VideoNoteEditorStatePolicyTest,
+// VideoNoteTimestampRoundTripTest and VideoNoteTagPolicyTest (701).
+private func checkNoteSelectionE1() throws {
+    typealias Selection = VideoNoteSelection
+    let raw = #"""
+    [{"insert":"A🙌C","serverRow":9,"attributes":{"font":"keep","color":"#117799","custom":{"id":17}}},
+     {"insert":"引用\n","attributes":{"blockquote":true,"indent":2}},
+     {"insert":{"tag":{"cid":81,"index":0,"seconds":12,"cidCount":2,"title":"00:12","key":"k1","extra":123}}},
+     {"insert":{"tag":{"cid":82,"index":1,"seconds":12,"cidCount":2,"title":"00:12","key":"k2"}}},
+     {"insert":"DEF","attributes":{"italic":true,"background":"#220000","list":"ordered"}}]
+    """#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"选区","content":raw]),id:"701",aid:7)
+    guard let original = base.saved else { throw Failure("选区测试缺少笔记") }
+    var document = original
+    var history = Selection.History()
+    let shown = Selection(original)
+    let emoji = (shown.string as NSString).range(of:"🙌")
+    let end = (shown.string as NSString).range(of:"E")
+    let range = NSRange(location:emoji.location,length:NSMaxRange(end)-emoji.location)
+    let half = NSRange(location:emoji.location+1,length:1)
+    check(shown.ranges(half)[0] == emoji && shown.ranges(range).count == 2,
+          "UTF-16 selections expand whole emoji and skip protected quote and CID markers")
+    check(shown.active(NSRange(location:NSNotFound,length:2)) == nil &&
+          shown.active(NSRange(location:1,length:Int.max)) == nil &&
+          shown.active(NSRange(location:0,length:0)) == nil &&
+          shown.active((shown.string as NSString).range(of:"引用")) == nil,
+          "invalid, collapsed and quote-only selections cannot trigger a format write")
+    let changed = history.toggle(.bold,range:range,shown:shown,editor:&document)
+    check(changed && Selection(document).active(range)?.contains(.bold) == true &&
+          VideoNoteCodec.plainText(document) == VideoNoteCodec.plainText(original) &&
+          document.blocks[1...3] == original.blocks[1...3],
+          "a single cross-paragraph command preserves text, quotes and duplicate-time timestamp identities")
+    check(!history.toggle(.underline,range:range,shown:shown,editor:&document),
+          "a stale surface cannot apply a second command to a changed document")
+    let bold = document
+    let italic = history.toggle(.italic,range:range,shown:Selection(document),editor:&document)
+    check(italic && Selection(document).active(range)?.contains(.italic) == true,
+          "mixed italic selection sets the missing range without disabling already italic text")
+    document.title = "改过的标题"
+    let prior = history.restore(&document,redo:false)
+    check(prior == range && document.blocks == bold.blocks && document.title == "改过的标题",
+          "undo restores all selected paragraphs atomically without reverting the title")
+    let originalRange = history.restore(&document,redo:false)
+    check(originalRange == range && document.blocks == original.blocks && !history.canUndo(document),
+          "undo returns to the original unsplit cloud rows")
+    let restored = history.restore(&document,redo:true)
+    check(restored == range && document.blocks == bold.blocks && history.canRedo(document),
+          "redo restores formatting and the exact user selection")
+    let state = VideoNoteDraftState(document,savedCount:original.blocks.count)
+    let clean = try state.normalized(document)
+    let encoded = try base.encode(clean.document,origins:clean.origins)
+    guard let rows = try JSONSerialization.jsonObject(with:Data(encoded.content.utf8)) as? [[String:Any]],
+          let tags = try JSONSerialization.jsonObject(with:Data(encoded.tags.utf8)) as? [[String:Any]],
+          rows.count == 7,tags.count == 2 else { throw Failure("选区提交结构缺少片段或时间点") }
+    func attrs(_ index:Int) -> [String:Any] { rows[index]["attributes"] as? [String:Any] ?? [:] }
+    check(rows[0]["insert"] as? String == "A" && rows[1]["insert"] as? String == "🙌C" &&
+          attrs(0)["bold"] == nil && attrs(1)["bold"] as? Bool == true &&
+          attrs(0)["font"] as? String == "keep" && attrs(1)["font"] as? String == "keep" &&
+          (attrs(1)["custom"] as? [String:Any])?["id"] as? Int == 17 &&
+          rows[1]["serverRow"] as? Int == 9 && attrs(2)["indent"] as? Int == 2,
+          "only the selected fragment changes style and both pieces retain nested cloud fields")
+    check(rows[5]["insert"] as? String == "DE" && rows[6]["insert"] as? String == "F" &&
+          attrs(5)["bold"] as? Bool == true && attrs(6)["bold"] == nil &&
+          attrs(5)["background"] as? String == "#220000" && attrs(6)["list"] as? String == "ordered",
+          "a cross-block suffix retains noncanonical background and ordered-list metadata")
+    check(tags[0]["pos"] as? Int == 3 && tags[1]["pos"] as? Int == 4 &&
+          tags[0]["cid"] as? Int == 81 && tags[1]["cid"] as? Int == 82 &&
+          (((rows[3]["insert"] as? [String:Any])?["tag"] as? [String:Any])?["extra"] as? Int) == 123,
+          "tag positions follow expanded operations while raw CID metadata stays unchanged")
+    let decoded = VideoNoteCodec.decode(title:document.title,content:encoded.content)
+    check(decoded == document.operations.document && encoded.contentLength == VideoNoteCodec.plainText(original).utf16.count &&
+          (try? base.encode(document,origins:[0,1,2,3,3])) == nil,
+          "the save receipt can be matched after a timeout and arbitrary duplicate origins are still rejected")
+
+    var list = VideoNoteDocument(title:"多行",blocks:[.text(.init(text:"abc\ndef\nghi\n"))])
+    var edits = Selection.History()
+    let e = NSRange(location:5,length:1)
+    let bullet = edits.toggle(.list,range:e,shown:Selection(list),editor:&list)
+    let emphasis = edits.toggle(.highlight,range:e,shown:Selection(list),editor:&list)
+    let wire = VideoNoteCodec.encode(list)
+    guard let listRows = try JSONSerialization.jsonObject(with:Data(wire.content.utf8)) as? [[String:Any]] else {
+        throw Failure("多行笔记无法读取")
+    }
+    let bullets = listRows.filter { ($0["attributes"] as? [String:Any])?["list"] as? String == "bullet" }
+    check(bullet && emphasis && bullets.count == 1 && bullets.first?["insert"] as? String == "f\n" &&
+          listRows.compactMap { $0["insert"] as? String }.joined() == "abc\ndef\nghi\n",
+          "a bullet applies to one selected line and an inline highlight cannot insert a spurious newline")
+    guard case .text(var row) = list.blocks[0] else { throw Failure("缺少正文") }
+    row.replaceText("abc\nde👋f\nghi\n")
+    list.blocks[0] = .text(row)
+    let insertion = (Selection(list).string as NSString).range(of:"👋")
+    check(Selection(list).active(insertion)?.contains(.highlight) == true &&
+          edits.restore(&list,redo:false) == nil && VideoNoteCodec.plainText(list) == "abc\nde👋f\nghi",
+          "typing inherits the adjacent run and stale formatting undo cannot overwrite newly typed text")
+}
+try checkNoteSelectionE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

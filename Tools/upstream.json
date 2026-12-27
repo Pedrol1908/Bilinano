@@ -1047,6 +1047,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/AiSummaryNoteDraftPolicyTest.kt": "bdb5bd9f4af8d207c447a3a6897b3437f8c0a5654b83324132f3457ba6da04e4",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt": "6ebaefb6d7a0900875cee8bc626db541b2cd470de63269ac5a9b0321c48944f8",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt": "15862b2d9c135b8f4c7933c6b2dd039621ddbdd9670cc337556469bd9c1ee9af",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteTagPolicyTest.kt": "cc03ba1021b777c7322b42209b2204f88586b901a57e32db7a947cb171ff78bb",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteVisibilityPolicyTest.kt": "def14ec69a60a1c40288294b148363bef10c97f22800e75c17d1674d468ab75c",
     "app/src/test/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrPolicyTest.kt": "4202b19c658e6f73d9b04758e31594efc198822f09a9fd536f365af64553aeb0",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt": "05669f2bee71bdd935fcf1d4e7f69790b28116beca8d5ca99de501e827f26cfd",

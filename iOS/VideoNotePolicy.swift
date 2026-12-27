@@ -9,6 +9,78 @@ struct VideoNoteText: Equatable, Sendable {
     var italic = false
     var underline = false
     var strike = false
+    // Local inline runs share the source operation until serialization.
+    // An empty array denotes a uniform paragraph, as in the cloud model.
+    var runs:[Run] = []
+    struct Run:Equatable,Sendable {
+        var text:String
+        var formats:Set<VideoNoteStyles.Format>
+        func row(_ value:String,bullet:Bool) -> VideoNoteText {
+            var result = VideoNoteText(text:value)
+            for format in formats { result[keyPath:format.field] = true }
+            result.list = bullet && formats.contains(.list)
+            return result
+        }
+    }
+    var segments:[Run] {
+        if !runs.isEmpty { return runs }
+        return [.init(text:text,formats:Set(VideoNoteStyles.Format.allCases.filter { self[keyPath:$0.field] }))]
+    }
+    mutating func setSegments(_ parts:[Run]) {
+        var merged:[Run] = []
+        for part in parts where !part.text.isEmpty {
+            if let last = merged.last,last.formats == part.formats {
+                merged[merged.count-1].text += part.text
+            } else { merged.append(part) }
+        }
+        text = merged.map(\.text).joined()
+        runs = merged.count > 1 ? merged : []
+        if !merged.isEmpty {
+            for format in VideoNoteStyles.Format.allCases {
+                self[keyPath:format.field] = merged.allSatisfy { $0.formats.contains(format) }
+            }
+        }
+    }
+
+    // A regular TextField can keep editing a formatted paragraph. Replace
+    // only its changed grapheme range and inherit the adjacent typing style.
+    mutating func replaceText(_ value:String) {
+        guard !runs.isEmpty else { text = value; return }
+        guard text.utf8.elementsEqual(value.utf8) == false else { return }
+        var a = text.startIndex,b = value.startIndex
+        while a < text.endIndex,b < value.endIndex,
+              String(text[a]).utf8.elementsEqual(String(value[b]).utf8) {
+            text.formIndex(after:&a)
+            value.formIndex(after:&b)
+        }
+        var c = text.endIndex,d = value.endIndex
+        while c > a,d > b {
+            let left = text.index(before:c),right = value.index(before:d)
+            guard String(text[left]).utf8.elementsEqual(String(value[right]).utf8) else { break }
+            c = left
+            d = right
+        }
+        let prefix = text[..<a].utf16.count
+        let suffix = text[..<c].utf16.count
+        var head:[Run] = [],tail:[Run] = []
+        var start = 0
+        for part in runs {
+            let string = part.text as NSString
+            let end = start+string.length
+            if prefix > start {
+                head.append(.init(text:string.substring(to:min(prefix,end)-start),formats:part.formats))
+            }
+            if suffix < end {
+                tail.append(.init(text:string.substring(from:max(start,suffix)-start),formats:part.formats))
+            }
+            start = end
+        }
+        if b < d {
+            let formats = head.last?.formats ?? runs.first?.formats ?? []
+            head.append(.init(text:String(value[b..<d]),formats:formats))
+        }
+        setSegments(head+tail)
+    }
 }
 
 struct VideoNoteQuote: Equatable, Sendable { var text:String }
@@ -30,6 +102,36 @@ enum VideoNoteBlock: Equatable, Sendable {
 struct VideoNoteDocument: Equatable, Sendable {
     var title:String
     var blocks:[VideoNoteBlock]
+    // VideoNoteContentCodec indexes timestamp tags by operation number.
+    // Expand first, and keep a separate map to the unsplit source rows.
+    var operations:(document:VideoNoteDocument,source:[Int]) {
+        var output:[VideoNoteBlock] = [],source:[Int] = []
+        for (index,block) in blocks.enumerated() {
+            guard case .text(let row) = block,!row.runs.isEmpty else {
+                output.append(block)
+                source.append(index)
+                continue
+            }
+            for (part,run) in row.runs.enumerated() {
+                let last = part == row.runs.count-1
+                // A bullet is a paragraph property. Do not let encodeBlock
+                // inject a newline at an interior formatting boundary.
+                if !last,run.formats.contains(.list),let newline = run.text.lastIndex(of:"\n") {
+                    let split = run.text.index(after:newline)
+                    output.append(.text(run.row(String(run.text[..<split]),bullet:true)))
+                    source.append(index)
+                    if split < run.text.endIndex {
+                        output.append(.text(run.row(String(run.text[split...]),bullet:false)))
+                        source.append(index)
+                    }
+                } else {
+                    output.append(.text(run.row(run.text,bullet:last)))
+                    source.append(index)
+                }
+            }
+        }
+        return (VideoNoteDocument(title:title,blocks:output),source)
+    }
 }
 
 struct VideoNoteEncoded: Equatable, Sendable {
@@ -149,7 +251,8 @@ enum VideoNoteCodec {
     }
 
     // encode: content is a Quill-style delta array, tags only lists timestamps.
-    static func encode(_ document:VideoNoteDocument) -> VideoNoteEncoded {
+    static func encode(_ source:VideoNoteDocument) -> VideoNoteEncoded {
+        let document = source.operations.document
         var rows = [[String:Any]]()
         for (index,block) in document.blocks.enumerated() { rows.append(encodeBlock(index,block)) }
         let text = plainText(document)

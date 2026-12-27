@@ -100,20 +100,30 @@ enum FrameNotePolicy {
         // Preserve attributes by source row when an earlier timestamp is
         // removed. Repeated labels in different parts are not identifiers.
         func encode(_ editor:VideoNoteDocument,origins:[Int?]? = nil) throws -> VideoNoteEncoded {
-            let generated = VideoNoteCodec.encode(editor)
+            let expanded = editor.operations
+            let document = expanded.document
+            guard VideoNoteCodec.plainText(document).utf8.elementsEqual(VideoNoteCodec.plainText(editor).utf8) else {
+                throw Failure("选区与当前笔记内容不一致，请重新选择")
+            }
+            let generated = VideoNoteCodec.encode(document)
             guard let saved,let raw else { return generated }
             guard var result = try JSONSerialization.jsonObject(with:Data(generated.content.utf8)) as? [[String:Any]],
                   let original = try JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [[String:Any]],
                   original.count == saved.blocks.count,origins != nil || original.count <= editor.blocks.count,
-                  result.count == editor.blocks.count else { throw Failure("原笔记内容已变化，请重新打开") }
+                  result.count == document.blocks.count else { throw Failure("原笔记内容已变化，请重新打开") }
             let indices = origins ?? editor.blocks.indices.map { $0 < original.count ? $0 : nil }
-            guard indices.count == result.count else { throw Failure("草稿段落无法对应原笔记") }
+            guard indices.count == editor.blocks.count else { throw Failure("草稿段落无法对应原笔记") }
             var last = -1
-            for index in indices.indices {
-                guard let origin = indices[index] else { continue }
+            // Validate the caller's unique source order before expanding it.
+            // Only slices derived locally from a single text block may
+            // inherit the same cloud operation and its unknown metadata.
+            for case let origin? in indices {
                 guard origin > last,original.indices.contains(origin) else { throw Failure("原笔记段落次序已变化") }
                 last = origin
-                let before = saved.blocks[origin],after = editor.blocks[index]
+            }
+            for index in result.indices {
+                guard let origin = indices[expanded.source[index]] else { continue }
+                let before = saved.blocks[origin],after = document.blocks[index]
                 let encodedRow = result[index]
                 result[index] = original[origin]
                 guard before != after else { continue }

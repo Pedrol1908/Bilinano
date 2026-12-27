@@ -1,5 +1,6 @@
 // GPL-3.0 · VideoNoteSection: the private video note editor.
 import SwiftUI
+import UIKit
 
 struct VideoNoteSheet: View {
     let item: Media
@@ -20,6 +21,8 @@ struct VideoNoteSheet: View {
     @State private var preview = false
     @State private var sidePreview = false
     @State private var styles = VideoNoteStyles()
+    @State private var selectionHistory = VideoNoteSelection.History()
+    @State private var formatting = false
     private struct Jump:Identifiable {
         let id = UUID()
         let index:Int
@@ -113,6 +116,12 @@ struct VideoNoteSheet: View {
             }
             .task(id:retry) { await load() }
             .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
+            .sheet(isPresented:$formatting) {
+                NoteSelectionEditor(editor:$editor,history:$selectionHistory,active:{
+                    formatting && current && phase == .active && !loading && !saving &&
+                        !removing && !refreshing && transfer == nil && !forbid
+                })
+            }
             .alert(item:$jump) { request in
                 if case let .part(_,number,seconds)? = request.destination {
                     let text = dirty || unverified
@@ -142,8 +151,10 @@ struct VideoNoteSheet: View {
             }
         }
         .onDisappear { cancelTransfer(); finishEdit() }
-        .onChange(of:edits.origins) { styles = VideoNoteStyles() }
+        .onChange(of:edits.origins) { styles = .init(); selectionHistory = .init(); formatting = false }
+        .onChange(of:library.privacy.locked) { if library.privacy.locked { formatting = false } }
         .onChange(of:library.historyScope) { old,_ in
+            formatting = false
             registry.edits.invalidate(old)
             close()
         }
@@ -220,6 +231,13 @@ struct VideoNoteSheet: View {
                     } else {
                         Section {
                             TextField("标题", text: titleBinding)
+                            Button("选区格式",systemImage:"textformat.size") { openFormatting() }
+                                .disabled(!editor.blocks.contains { block in
+                                    if case .text(let row) = block { return !row.text.isEmpty }
+                                    return false
+                                })
+                                .accessibilityHint("可拖动选区，跨段设置正文的格式")
+                                .accessibilityIdentifier("note-range-format")
                             ForEach(editor.blocks.indices, id: \.self) { index in
                                 blockRow(index).swipeActions(allowsFullSwipe:false) {
                                     Button("移除",role:.destructive) {
@@ -329,6 +347,8 @@ struct VideoNoteSheet: View {
             if reading.rows.isEmpty { Text("尚无正文").foregroundStyle(.secondary) }
             ForEach(reading.rows) { row in
                 switch row.block {
+                case .text(let value) where !value.runs.isEmpty:
+                    Text(NoteSelectionEditor.preview(value)).textSelection(.enabled)
                 case .text(let value):
                     Text(verbatim:row.text).bold(value.bold).italic(value.italic)
                         .underline(value.underline).strikethrough(value.strike)
@@ -376,7 +396,14 @@ struct VideoNoteSheet: View {
                         .lineLimit(1...6).bold(row.bold).italic(row.italic)
                         .underline(row.underline).strikethrough(row.strike)
                         .background(row.highlight ? Color.yellow.opacity(0.25) : Color.clear)
-                    styleMenu(row,at:index)
+                    if row.runs.isEmpty {
+                        styleMenu(row,at:index)
+                    } else {
+                        Button("选区格式",systemImage:"textformat") { openFormatting() }
+                            .labelStyle(.iconOnly).frame(minWidth:40,minHeight:40)
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("note-style-\(index)")
+                    }
                 }
             case .quote(_):
                 TextField("引用", text: textBinding(index), axis: .vertical).lineLimit(1...6)
@@ -384,11 +411,17 @@ struct VideoNoteSheet: View {
         }
     }
 
+    private func openFormatting() {
+        guard current,phase == .active,!saving,!removing,!refreshing else { return }
+        styles = .init()
+        formatting = true
+    }
     private func styleMenu(_ row:VideoNoteText,at index:Int) -> some View {
         let document = editor
         func perform(_ action:VideoNoteStyles.Action) {
             guard current,phase == .active,!saving,!removing,!refreshing,document == editor else { return }
             styles.apply(action,at:index,shown:row,to:&editor)
+            selectionHistory = .init()
         }
         return Menu {
             ForEach(VideoNoteStyles.Format.allCases,id:\.self) { format in
@@ -465,7 +498,10 @@ struct VideoNoteSheet: View {
         }, set: { value in
             guard editor.blocks.indices.contains(index) else { return }
             switch editor.blocks[index] {
-            case .text(var row): row.text = value; editor.blocks[index] = .text(row)
+            case .text(var row):
+                row.replaceText(value)
+                editor.blocks[index] = .text(row)
+                selectionHistory = .init()
             case .quote(var row): row.text = value; editor.blocks[index] = .quote(row)
             case .stamp(var row): row.label = value; editor.blocks[index] = .stamp(row)
             }
@@ -567,6 +603,8 @@ struct VideoNoteSheet: View {
     }
     private func adopt(_ remote:FrameNotePolicy.Baseline) {
         styles = VideoNoteStyles()
+        selectionHistory = .init()
+        formatting = false
         baseline = remote
         saved = remote.saved
         noteID = remote.id
@@ -648,7 +686,12 @@ struct VideoNoteSheet: View {
         if let submitted = edits.submitted,let saved = remote.saved,
            (baseline?.id == nil || baseline?.id == remote.id),
            submitted == saved,let clean = try? edits.normalized(editor) {
-            let local = clean.document
+            // The server sees one operation per inline run. Compare that
+            // representation so a timed-out save is never appended twice.
+            var local = clean.document.operations.document
+            if let baseline,let encoded = try? baseline.encode(clean.document,origins:clean.origins) {
+                local = VideoNoteCodec.decode(title:clean.document.title,content:encoded.content)
+            }
             if local == submitted {
                 adopt(remote)
                 issue = "已核对，云端已保存这份笔记。"
@@ -711,15 +754,19 @@ struct VideoNoteSheet: View {
             var document = clean.document
             if document.title.trimmed.isEmpty { document.title = item.title }
             let encoded = try baseline.encode(document,origins:clean.origins)
+            let submitted = VideoNoteCodec.decode(title:document.title,content:encoded.content)
+            guard submitted.blocks.count == document.operations.document.blocks.count else {
+                throw Failure("笔记格式无法完整保存，本机草稿已保留")
+            }
             let payload = VideoNotePayload(aid:key.aid,noteID:baseline.id,title:document.title,
                 summary:encoded.summary,content:encoded.content,tags:encoded.tags,
                 contentLength:encoded.contentLength,publish:false)
             guard try await unchanged(key) else { return }
-            edits.submitted = document
+            edits.submitted = submitted
             let id = try await Service.shared.commitPrivateNote(payload,key:key)
             guard current,lease == key else { return }
             let summary = fromSummary
-            adopt(.init(id:id,saved:document,raw:encoded.content))
+            adopt(.init(id:id,saved:submitted,raw:encoded.content))
             issue = VideoNoteEditor.saveFeedback(fromSummary:summary)
         } catch {
             guard current,lease == key else { return }
@@ -747,6 +794,191 @@ struct VideoNoteSheet: View {
         }
     }
 }
+// VideoNoteEditorToolbar. The selection surface is read-only with respect
+// to characters. Native editing remains in the original paragraph fields.
+private struct NoteSelectionEditor:View {
+    @Binding var editor:VideoNoteDocument
+    @Binding var history:VideoNoteSelection.History
+    let active:() -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var range = NSRange(location:0,length:0)
+
+    static func preview(_ row:VideoNoteText) -> AttributedString {
+        var result = AttributedString()
+        var lineStart = true
+        for part in row.segments {
+            let flags = part.formats
+            var string = ""
+            for character in part.text {
+                if lineStart,flags.contains(.list),!character.isNewline { string += "• " }
+                string.append(character)
+                lineStart = character.isNewline
+            }
+            var text = AttributedString(string)
+            var font = Font.body
+            if flags.contains(.bold) { font = font.bold() }
+            if flags.contains(.italic) { font = font.italic() }
+            text.font = font
+            if flags.contains(.underline) { text.underlineStyle = Text.LineStyle(pattern:.solid) }
+            if flags.contains(.strike) { text.strikethroughStyle = Text.LineStyle(pattern:.solid) }
+            if flags.contains(.highlight) {
+                text.backgroundColor = Color(red:1,green:243.0/255,blue:89.0/255)
+                text.foregroundColor = Color.black
+            }
+            result.append(text)
+        }
+        return result
+    }
+    private func restore(redo:Bool) {
+        guard active(),let prior = history.restore(&editor,redo:redo) else { return }
+        range = prior
+    }
+    var body:some View {
+        let shown = VideoNoteSelection(editor)
+        let enabled = shown.active(range)
+        let count = shown.ranges(range).count
+        return NavigationStack {
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Text(count == 0 ? "长按正文，拖动选区可跨段设置格式" : "已选中 \(count) 段正文")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("全选") {
+                        guard active() else { return }
+                        range = NSRange(location:0,length:shown.string.utf16.count)
+                    }
+                }.padding(.horizontal)
+                NoteSelectionSurface(shown:shown,selection:$range)
+                    .accessibilityIdentifier("note-selectable-body")
+                Divider()
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:4) {
+                        ForEach(VideoNoteStyles.Format.allCases,id:\.self) { format in
+                            let selected = enabled?.contains(format) == true
+                            Button {
+                                guard active() else { return }
+                                history.toggle(format,range:range,shown:shown,editor:&editor)
+                            } label: {
+                                Image(systemName:format.icon).frame(width:44,height:44)
+                                    .background(selected ? Color.accentColor.opacity(0.18) : Color.clear,
+                                                in:.rect(cornerRadius:9))
+                            }
+                            .disabled(enabled == nil)
+                            .accessibilityLabel(format.rawValue)
+                            .accessibilityValue(selected ? "已启用" : "未全部启用")
+                            .accessibilityIdentifier("note-range-"+format.icon)
+                        }
+                    }
+                }.padding(.horizontal)
+                Text("项目符号作用于选中的整行。引用和时间点保持原样。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal).padding(.bottom,8)
+            }
+            .navigationTitle("选区格式").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement:.topBarLeading) {
+                    Button("撤销格式",systemImage:"arrow.uturn.backward") { restore(redo:false) }
+                        .disabled(!history.canUndo(editor))
+                        .accessibilityIdentifier("note-range-undo")
+                    Button("重做格式",systemImage:"arrow.uturn.forward") { restore(redo:true) }
+                        .disabled(!history.canRedo(editor))
+                        .accessibilityIdentifier("note-range-redo")
+                }
+                ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } }
+            }
+        }.presentationDetents([.large])
+    }
+}
+
+private struct NoteSelectionSurface:UIViewRepresentable {
+    let shown:VideoNoteSelection
+    @Binding var selection:NSRange
+    @Environment(\.dynamicTypeSize) private var typeSize
+    final class Coordinator:NSObject,UITextViewDelegate {
+        var binding:Binding<NSRange>
+        var rendering = false
+        var blocks:[VideoNoteBlock]?
+        var size:DynamicTypeSize?
+        init(_ binding:Binding<NSRange>) { self.binding = binding }
+        func textViewDidChangeSelection(_ textView:UITextView) {
+            let next = textView.selectedRange
+            guard !rendering,next.location != NSNotFound,binding.wrappedValue != next else { return }
+            binding.wrappedValue = next
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+    func makeUIView(context:Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.backgroundColor = .clear
+        view.delegate = context.coordinator
+        view.textContainerInset = .init(top:12,left:12,bottom:16,right:12)
+        view.adjustsFontForContentSizeCategory = true
+        return view
+    }
+    func updateUIView(_ view:UITextView,context:Context) {
+        let state = context.coordinator
+        state.binding = $selection
+        state.rendering = true
+        defer { state.rendering = false }
+        if state.blocks != shown.source || state.size != typeSize {
+            let prior = view.contentOffset
+            view.textStorage.setAttributedString(rendered())
+            state.blocks = shown.source
+            state.size = typeSize
+            view.setContentOffset(prior,animated:false)
+        }
+        if selection.location >= 0,selection.location <= view.textStorage.length,
+           selection.length >= 0,selection.length <= view.textStorage.length-selection.location,
+           view.selectedRange != selection {
+            view.selectedRange = selection
+            if selection.length > 0 { view.scrollRangeToVisible(selection) }
+        }
+    }
+    private func rendered() -> NSAttributedString {
+        let base = UIFont.preferredFont(forTextStyle:.body)
+        let result = NSMutableAttributedString(string:shown.string,attributes:[
+            .font:base,.foregroundColor:UIColor.label
+        ])
+        for piece in shown.parts {
+            guard case .text(let row) = shown.source[piece.index] else {
+                result.addAttribute(.foregroundColor,value:UIColor.secondaryLabel,range:piece.range)
+                continue
+            }
+            var start = piece.range.location
+            for part in row.segments {
+                let flags = part.formats
+                let span = NSRange(location:start,length:part.text.utf16.count)
+                start += span.length
+                var traits = UIFontDescriptor.SymbolicTraits()
+                if flags.contains(.bold) { traits.insert(.traitBold) }
+                if flags.contains(.italic) { traits.insert(.traitItalic) }
+                if let face = base.fontDescriptor.withSymbolicTraits(traits) {
+                    result.addAttribute(.font,value:UIFont(descriptor:face,size:base.pointSize),range:span)
+                }
+                if flags.contains(.underline) {
+                    result.addAttribute(.underlineStyle,value:NSUnderlineStyle.single.rawValue,range:span)
+                }
+                if flags.contains(.strike) {
+                    result.addAttribute(.strikethroughStyle,value:NSUnderlineStyle.single.rawValue,range:span)
+                }
+                if flags.contains(.highlight) {
+                    result.addAttributes([.backgroundColor:UIColor(red:1,green:243.0/255,blue:89.0/255,alpha:1),
+                                          .foregroundColor:UIColor.black],range:span)
+                }
+                if flags.contains(.list) {
+                    let style = NSMutableParagraphStyle()
+                    style.firstLineHeadIndent = 18
+                    style.headIndent = 18
+                    result.addAttribute(.paragraphStyle,value:style,range:span)
+                }
+            }
+        }
+        return result
+    }
+}
+
 struct PublicNoteDetail: View {
     let note: PublicVideoNote
     @Environment(\.dismiss) private var close

@@ -231,7 +231,7 @@ struct VideoNoteReading {
 // VideoNoteEditorToolbar. Store only style flags in the local undo log.
 // Native text editing keeps its own undo history and owns the typed text.
 struct VideoNoteStyles {
-    enum Format:String,CaseIterable,Hashable {
+    enum Format:String,CaseIterable,Hashable,Sendable {
         case bold = "加粗",italic = "斜体",underline = "下划线",strike = "删除线",highlight = "高亮",list = "项目符号"
         var field:WritableKeyPath<VideoNoteText,Bool> {
             switch self {
@@ -266,7 +266,7 @@ struct VideoNoteStyles {
     func canRedo(_ index:Int) -> Bool { future.last?.index == index }
     mutating func apply(_ action:Action,at index:Int,shown:VideoNoteText,to document:inout VideoNoteDocument) {
         guard document.blocks.indices.contains(index),case .text(var row) = document.blocks[index],
-              row == shown else { return }
+              row == shown,row.runs.isEmpty else { return }
         let change:Change
         switch action {
         case .toggle(let format):
@@ -285,6 +285,141 @@ struct VideoNoteStyles {
         }
         row[keyPath:change.format.field].toggle()
         document.blocks[index] = .text(row)
+    }
+}
+
+// VideoNoteSection's rich selection. UIKit provides UTF-16 offsets. The
+// displayed marker is never reparsed as a timestamp or used as an identity.
+struct VideoNoteSelection {
+    typealias Format = VideoNoteStyles.Format
+    struct Part {
+        let index:Int
+        let range:NSRange
+    }
+    let source:[VideoNoteBlock]
+    let string:String
+    let parts:[Part]
+    init(_ document:VideoNoteDocument) {
+        source = document.blocks
+        var text = "",length = 0
+        var parts:[Part] = []
+        for (i,block) in document.blocks.enumerated() {
+            let value:String
+            switch block {
+            case .text(let row):value = row.text
+            case .quote(let row):value = "“" + row.text + "”"
+            case .stamp(let stamp):
+                let part = stamp.cidCount > 1 && (0..<stamp.cidCount).contains(stamp.index)
+                    ? "P\(stamp.index+1) " : ""
+                value = "[" + part + stamp.label + "]"
+            }
+            guard !value.isEmpty else { continue }
+            if length > 0,!text.hasSuffix("\n") { text += "\n"; length += 1 }
+            let count = value.utf16.count
+            parts.append(.init(index:i,range:NSRange(location:length,length:count)))
+            text += value
+            length += count
+        }
+        string = text
+        self.parts = parts
+    }
+    func ranges(_ selection:NSRange,paragraphs:Bool = false) -> [Int:NSRange] {
+        guard selection.location >= 0,selection.length > 0,selection.location < string.utf16.count,
+              selection.length <= string.utf16.count-selection.location else { return [:] }
+        var result:[Int:NSRange] = [:]
+        for part in parts {
+            guard case .text(let row) = source[part.index] else { continue }
+            let hit = NSIntersectionRange(selection,part.range)
+            guard hit.length > 0 else { continue }
+            let local = NSRange(location:hit.location-part.range.location,length:hit.length)
+            let value = row.text as NSString
+            let safe = value.rangeOfComposedCharacterSequences(for:local)
+            result[part.index] = paragraphs ? value.paragraphRange(for:safe) : safe
+        }
+        return result
+    }
+    private func common(_ ranges:[Int:NSRange]) -> Set<Format>? {
+        var result:Set<Format>?
+        for (index,range) in ranges {
+            guard case .text(let row) = source[index] else { continue }
+            var start = 0
+            for part in row.segments {
+                let length = part.text.utf16.count
+                if NSIntersectionRange(range,NSRange(location:start,length:length)).length > 0 {
+                    result = result.map { $0.intersection(part.formats) } ?? part.formats
+                }
+                start += length
+            }
+        }
+        return result
+    }
+    func active(_ selection:NSRange) -> Set<Format>? { common(ranges(selection)) }
+    func toggled(_ format:Format,selection:NSRange) -> [VideoNoteBlock]? {
+        let selected = ranges(selection,paragraphs:format == .list)
+        guard let shared = common(selected) else { return nil }
+        let enable = !shared.contains(format)
+        var output = source
+        for (index,range) in selected {
+            guard case .text(var row) = source[index] else { return nil }
+            var next:[VideoNoteText.Run] = []
+            var start = 0
+            for part in row.segments {
+                let value = part.text as NSString
+                let hit = NSIntersectionRange(range,NSRange(location:start,length:value.length))
+                defer { start += value.length }
+                guard hit.length > 0 else { next.append(part); continue }
+                let first = hit.location-start,last = first+hit.length
+                if first > 0 {
+                    next.append(.init(text:value.substring(to:first),formats:part.formats))
+                }
+                var flags = part.formats
+                if enable { flags.insert(format) } else { flags.remove(format) }
+                next.append(.init(text:value.substring(with:NSRange(location:first,length:hit.length)),formats:flags))
+                if last < value.length {
+                    next.append(.init(text:value.substring(from:last),formats:part.formats))
+                }
+            }
+            row.setSegments(next)
+            output[index] = .text(row)
+        }
+        return output
+    }
+    struct History {
+        private struct Change {
+            let before,after:[VideoNoteBlock]
+            let range:NSRange
+        }
+        private var past:[Change] = []
+        private var future:[Change] = []
+        func canUndo(_ editor:VideoNoteDocument) -> Bool { past.last?.after == editor.blocks }
+        func canRedo(_ editor:VideoNoteDocument) -> Bool { future.last?.before == editor.blocks }
+        @discardableResult
+        mutating func toggle(_ format:Format,range:NSRange,shown:VideoNoteSelection,
+                             editor:inout VideoNoteDocument) -> Bool {
+            guard editor.blocks == shown.source,let changed = shown.toggled(format,selection:range),
+                  changed != editor.blocks else { return false }
+            if !canUndo(editor) { past.removeAll() }
+            future.removeAll()
+            past.append(Change(before:editor.blocks,after:changed,range:range))
+            if past.count > 40 { past.removeFirst() }
+            editor.blocks = changed
+            return true
+        }
+        mutating func restore(_ editor:inout VideoNoteDocument,redo:Bool) -> NSRange? {
+            let change:Change
+            if redo {
+                guard canRedo(editor) else { return nil }
+                change = future.removeLast()
+                editor.blocks = change.after
+                past.append(change)
+            } else {
+                guard canUndo(editor) else { return nil }
+                change = past.removeLast()
+                editor.blocks = change.before
+                future.append(change)
+            }
+            return change.range
+        }
     }
 }
 
