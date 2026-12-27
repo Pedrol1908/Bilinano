@@ -505,6 +505,16 @@ private final class StereoTap {
         return Int(exactly:(seconds*1000).rounded(.down))
     }
     @ObservationIgnored private var tierWork:Task<Void,Never>?
+    var qualityMenu:[Streams.QualityOption] {
+        guard let streams,let library,owner == library.account?.id,!library.privacy.locked,
+              !offline,!live,!compatible,!usingProjection,!checkingMP4,!audioOnly else { return [] }
+        return streams.qualityMenu(codecs:codecs,loggedIn:library.account != nil,vip:library.account?.activeVIP)
+    }
+    func selectQuality(_ item:Streams.QualityOption,pair:UUID?) {
+        guard let pair,pair == logPair,item.available,streams?.response == item.response,
+              let library,historyScope == library.historyScope,qualityMenu.contains(item) else { return }
+        changeQuality(item.id)
+    }
     func qualityTitle(_ code:Int) -> String {
         let label = Pai.quality[code] ?? String(code)
         return streams?.vipQualities.contains(code) == true ? label + " · 大会员" : label
@@ -522,7 +532,9 @@ private final class StereoTap {
                   self.historyScope == scope,self.owner == self.library?.account?.id,
                   self.streams?.response == original.response,self.error == nil,
                   !self.compatible,!self.offline,!self.usingProjection,
-                  richer.variants != original.variants else { return }
+                  richer.variants != original.variants || richer.advertised != original.advertised ||
+                  richer.vipQualities != original.vipQualities || richer.castRestricted != original.castRestricted ||
+                  richer.clipRestricted != original.clipRestricted || richer.vibrationFile != original.vibrationFile else { return }
             // This only updates the menu. An explicit selection is required
             // to change the installed track, bitrate or playback position.
             self.streams = richer
@@ -1003,7 +1015,12 @@ private final class StereoTap {
         return codecs.options(streams,quality:quality)
     }
     func changeCodec(_ codec:VideoCodec) {
-        guard let streams,codecOptions.contains(codec),codec != currentCodec else { return }
+        guard let streams,codecOptions.contains(codec),codec != currentCodec,
+              library?.privacy.locked == false,!dlna.busy,!dlna.active else { return }
+        guard canStartTrackChange else {
+            showFeedback(.message("请等当前音画切换完成后再试","clock"))
+            return
+        }
         var next = codecs
         next.choose(codec)
         let track = next.select(streams,quality)
@@ -1139,8 +1156,12 @@ private final class StereoTap {
         return output
     }
 
+    private var canStartTrackChange:Bool {
+        choosingCDN == nil && pendingSeek == nil && audioSeek == nil &&
+        qualitySwitch.pending == nil && audioSwitch.pending == nil
+    }
     private var canReplaceCDN:Bool {
-        pendingSeek == nil && audioSeek == nil && qualitySwitch.pending == nil && audioSwitch.pending == nil &&
+        canStartTrackChange &&
         player.status != .failed && player.currentItem?.status == .readyToPlay &&
         (currentAudio == nil ? sound.currentItem == nil : sound.currentItem?.status == .readyToPlay) &&
         sound.status != .failed && UIApplication.shared.applicationState == .active
@@ -5899,11 +5920,16 @@ private final class StereoTap {
     }
 
     func changeQuality(_ q: Int) {
-        guard ready,!usingProjection,!compatible,!checkingMP4,let streams,q != quality,!storySwitching,
-              !changingLanguage,storyPrompt == nil,!controlsLocked,owner == library?.account?.id else { return }
+        guard ready,!busy,!usingProjection,!compatible,!checkingMP4,let streams,q != quality,!storySwitching,
+              !changingLanguage,storyPrompt == nil,!controlsLocked,!offline,!live,!audioOnly,
+              !dlna.busy,!dlna.active,let library,!library.privacy.locked,owner == library.account?.id,
+              let track = codecs.exact(streams,q) else { return }
+        guard canStartTrackChange else {
+            showFeedback(.message("请等当前音画切换完成后再试","clock"))
+            return
+        }
         recovery = SourceRecovery()
         samplePosition()
-        let track = codecs.select(streams,q)
         let resume = requestedPlay || player.rate > 0 || buffering
         if track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
            weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }

@@ -5022,13 +5022,14 @@ struct DetailPlayer: View {
                     Button { engine.switchToMP4() } label: { Label("兼容播放 · 公开 MP4",systemImage:"film") }
                 }
                 if !engine.usingProjection && !engine.compatible && !engine.checkingMP4 { TrackControls(engine:engine) }
-                if !engine.usingProjection && !engine.compatible && !engine.checkingMP4 && !engine.qualities.isEmpty {
+                if !engine.qualityMenu.isEmpty && !engine.dlna.active && !engine.dlna.busy {
+                    let pair = engine.logPair
                     Section("清晰度") {
-                        ForEach(engine.qualities, id: \.self) { code in
-                            Button { engine.changeQuality(code) } label: {
-                                let label = engine.qualityTitle(code)
-                                if engine.quality == code { Label(label, systemImage: "checkmark") } else { Text(label) }
-                            }
+                        ForEach(engine.qualityMenu) { row in
+                            Button { engine.selectQuality(row,pair:pair) } label: {
+                                if engine.quality == row.id { Label(row.title,systemImage:"checkmark") }
+                                else { Text(row.title) }
+                            }.disabled(!row.available || row.id == engine.quality)
                         }
                     }
                 }

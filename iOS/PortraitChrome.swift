@@ -288,25 +288,24 @@ struct PortraitChrome:View {
         .accessibilityLabel("播放倍速").accessibilityValue(Text(current))
     }
     private var selectableQuality:Bool {
-        !engine.qualities.isEmpty && !engine.compatible && !engine.checkingMP4 &&
-        !engine.usingProjection && !engine.dlna.busy && !engine.dlna.active
+        !engine.qualityMenu.isEmpty && !engine.dlna.busy && !engine.dlna.active
     }
     @ViewBuilder private var quality:some View {
         if selectableQuality {
             let key = source?.key
             let session = engine.subtitles.identity
             let current = Pai.quality[engine.quality] ?? "清晰度"
+            let pair = engine.logPair
             Menu {
-                ForEach(engine.qualities,id:\.self) { code in
+                ForEach(engine.qualityMenu) { row in
                     Button {
                         guard interactive,key != nil,key == source?.key,session == engine.subtitles.identity,
-                              selectableQuality,engine.qualities.contains(code) else { return }
-                        engine.changeQuality(code)
+                              selectableQuality else { return }
+                        engine.selectQuality(row,pair:pair)
                     } label: {
-                        let label = engine.qualityTitle(code)
-                        if code == engine.quality { Label(label,systemImage:"checkmark") }
-                        else { Text(label) }
-                    }.disabled(code == engine.quality)
+                        if row.id == engine.quality { Label(row.title,systemImage:"checkmark") }
+                        else { Text(row.title) }
+                    }.disabled(!row.available || row.id == engine.quality)
                 }
             } label: {
                 Text(current).fontWeight(.medium).lineLimit(1)

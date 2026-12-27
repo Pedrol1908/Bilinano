@@ -202,9 +202,14 @@ import SwiftUI
             return item
         }))
         if !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
-            if !engine.qualities.isEmpty {
-                result.append(UIMenu(title:"清晰度",children:engine.qualities.map { id in
-                    action(engine.qualityTitle(id),checked:engine.quality == id) { $0.changeQuality(id) }
+            let qualities = engine.qualityMenu
+            if !qualities.isEmpty,!engine.dlna.active,!engine.dlna.busy {
+                let pair = engine.logPair
+                result.append(UIMenu(title:"清晰度",children:qualities.map { row in
+                    let selected = engine.quality == row.id
+                    let entry = action(row.title,checked:selected) { $0.selectQuality(row,pair:pair) }
+                    if !row.available || selected { entry.attributes.insert(.disabled) }
+                    return entry
                 }))
             }
             let cdn = engine.cdnOptions

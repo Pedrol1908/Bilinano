@@ -388,11 +388,20 @@ struct Account: Sendable, Equatable, Codable {
     let name: String
     let face: String
     let level: Int
+    // Optional so that accounts cached before this field still decode.
+    // Used only for unavailable quality labels, never for access.
+    let activeVIP:Bool?
     init?(_ nav: Wire) {
         guard nav["isLogin"].yes, nav["mid"].int > 0 else { return nil }
         id = nav["mid"].int
         name = nav["uname"].text
         face = nav["face"].text
         level = nav["level_info"]["current_level"].int
+        let status = nav["vip"]["status"].actionCount.intValue ?? nav["vipStatus"].actionCount.intValue
+        switch status {
+        case 1: activeVIP = true
+        case 0: activeVIP = false
+        default: activeVIP = nil
+        }
     }
 }

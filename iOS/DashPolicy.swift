@@ -152,7 +152,8 @@ struct Streams: Sendable {
     private(set) var variants:[Track]
     private let supported:Set<Int>
     private var discoveryFinished = false
-    let vipQualities:Set<Int>
+    private(set) var vipQualities:Set<Int>
+    private(set) var advertised:Set<Int>
     let isDash:Bool
     let sounds:[Sound]
     let duration:Int
@@ -187,6 +188,7 @@ struct Streams: Sendable {
         let formats = info["support_formats"].list
         supported = Set(formats.map { $0["quality"].int }.filter { $0 > 0 })
         vipQualities = Set(formats.filter { $0["need_vip"].yes }.map { $0["quality"].int }.filter { $0 > 0 })
+        advertised = supported.union(info["accept_quality"].list.compactMap { $0.actionCount.intValue }.filter { $0 > 0 })
         languages = Translation.read(info["ai_audio"])
         language = info["cur_language"].exists ? info["cur_language"].text.trimmed : requestedLanguage
         let candidates = dash["video"].list.compactMap(Track.init).filter { $0.id > 0 }
@@ -264,6 +266,8 @@ struct Streams: Sendable {
         // Carry the strictest export permission through the entire ladder.
         result.castRestricted = castRestricted || extra.castRestricted
         result.clipRestricted = clipRestricted || extra.clipRestricted
+        result.advertised.formUnion(extra.advertised)
+        result.vipQualities.formUnion(extra.vipQualities)
         result.discoveryFinished = true
         result.vibrationFile = vibrationFile ?? extra.vibrationFile
         result.variants = merged.sorted { $0.id > $1.id }
@@ -317,6 +321,35 @@ struct Streams: Sendable {
     // BackgroundAudioService never hands video-only DASH to an audio player.
     func needsSound(_ choice:AudioChoice,listen:Bool) -> Bool {
         listen && isDash && choice.sound == nil
+    }
+    // VideoPlaybackUseCase.mergeQualityOptions and QualitySelectionPolicy.
+    // Keep the advertised menu separate from the ladder used by recovery,
+    // network adaptation, downloads and initial selection.
+    struct QualityOption:Identifiable,Equatable,Sendable {
+        let id:Int
+        let response:UUID
+        let name:String
+        let reason:String?
+        var title:String { reason.map { name + " · " + $0 } ?? name }
+        var available:Bool { reason == nil }
+    }
+    func qualityMenu(codecs:VideoCodecSession,loggedIn:Bool,vip:Bool?,
+                     allowPremiumAPIOnly:Bool = true) -> [QualityOption] {
+        guard isDash else { return [] }
+        let ids = advertised.union(choices.map(\.id))
+        return ids.filter { $0 > 0 }.sorted(by:>).compactMap { id -> QualityOption? in
+            let playable = codecs.exact(self,id) != nil
+            if !playable && !allowPremiumAPIOnly && id >= 112 { return nil }
+            let needsVIP = vipQualities.contains(id)
+            let reason:String?
+            if playable { reason = nil }
+            else if (needsVIP || id == 100 || id >= 112) && (!loggedIn || vip == false) {
+                reason = "需要大会员"
+            } else if id >= 80 && !loggedIn { reason = "登录后可用" }
+            else { reason = "当前视频不可切换" }
+            let label = (Pai.quality[id] ?? String(id)) + (playable && needsVIP ? " · 大会员" : "")
+            return QualityOption(id:id,response:response,name:label,reason:reason)
+        }
     }
     func select(_ quality:Int) -> Track {
         choices.first { $0.id <= quality } ?? choices[choices.count-1]
@@ -372,6 +405,15 @@ struct VideoCodecSession:Sendable {
         }
         if let preferred,let selected = choices.first(where:{ VideoCodec.family($0.codec) == preferred }) { return selected }
         return choices.first ?? standard
+    }
+    func exact(_ streams:Streams,_ id:Int) -> Streams.Track? {
+        guard streams.isDash,id > 0,streams.choices.contains(where:{ $0.id == id }) else { return nil }
+        let track = select(streams,id)
+        guard track.id == id,!track.urls.isEmpty else { return nil }
+        if let family = VideoCodec.family(track.codec),failed.contains(family) {
+            return streams.variants.first { $0.id == id && $0.codec.isEmpty && !$0.urls.isEmpty }
+        }
+        return track
     }
     func alternatives(_ streams:Streams,after current:Streams.Track) -> [Streams.Track] {
         streams.alternatives(for:current).filter { track in

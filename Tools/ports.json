@@ -2960,5 +2960,11 @@
     "app/src/main/java/com/android/purebilibili/feature/audio/player/BackgroundAudioService.kt",
     "app/src/main/java/com/android/purebilibili/feature/audio/player/PlayerVolumeFadeController.kt",
     "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
+  ],
+  "DashPolicy.swift Models.swift Transport.swift PlayerSurface.swift PlaybackUI.swift PortraitChrome.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/QualitySelectionPolicyTest.kt"
   ]
 }

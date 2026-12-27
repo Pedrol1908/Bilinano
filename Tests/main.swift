@@ -14333,5 +14333,33 @@ private func checkBluetoothAudio955() {
 }
 checkBluetoothAudio955()
 
+
+do {
+    let track:[String:Any] = ["id":64,"baseUrl":"https://example.com/64.m4s","codecs":"avc1"]
+    let menu = try Streams(Wire(["accept_quality":[0,80,112,112,-1,100],
+                                 "support_formats":[["quality":120],["quality":80]],
+                                 "dash":["video":[track]]]),available:[.avc])
+    let codecs = VideoCodecSession()
+    let guest = menu.qualityMenu(codecs:codecs,loggedIn:false,vip:nil)
+    check(guest.map(\.id) == [120,112,100,80,64],"menu unifies only positive ids in descending order")
+    check(guest.filter(\.available).map(\.id) == [64] && menu.choices.map(\.id) == [64],"advertising cannot create a playable route")
+    check(guest.map(\.reason) == ["需要大会员","需要大会员","需要大会员","登录后可用",nil],"guest tier hints")
+    check(codecs.exact(menu,80) == nil && codecs.exact(menu,64)?.id == 64 && menu.select(80).id == 64,"manual selection requires exact tier, defaults can fall back")
+    let unknown = menu.qualityMenu(codecs:codecs,loggedIn:true,vip:nil)
+    check(unknown.first?.reason == "当前视频不可切换","unknown paid status does not assert non-membership")
+    let extra = try Streams(Wire(["accept_quality":[116,64],"support_formats":[["quality":64,"need_vip":true]],
+                                  "dash":["video":[track]]]),available:[.avc])
+    let merged = menu.addingVideos(extra)
+    check(merged.variants == menu.variants && merged.vipQualities == [64] && merged.advertised.contains(116),"supplement can update only labels")
+    let cooled = merged.qualityMenu(codecs:codecs,loggedIn:true,vip:false,allowPremiumAPIOnly:false)
+    check(cooled.map(\.id) == [100,80,64] && cooled.last?.available == true,"cooldown hides only absent premium routes")
+    check(merged.qualityMenu(codecs:codecs,loggedIn:false,vip:nil).last?.available == true,"an actual stream wins over a membership marker")
+    let single = try Streams(Wire(["durl":[track],"accept_quality":[120,80]]))
+    check(single.qualityMenu(codecs:codecs,loggedIn:true,vip:true).isEmpty,"never advertise manual variants on single durl")
+    check(Account(Wire(["mid":42,"isLogin":1,"vip":["status":1]]))?.activeVIP == true &&
+          Account(Wire(["mid":42,"isLogin":1,"vipStatus":0]))?.activeVIP == false &&
+          Account(Wire(["mid":42,"isLogin":1]))?.activeVIP == nil,"navigation membership is tri-state")
+} catch { check(false,"quality menu fixture \(error)") }
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

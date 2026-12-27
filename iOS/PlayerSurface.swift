@@ -325,25 +325,25 @@ private struct SurfaceQualityMenu:View {
     let named:Bool
     let reveal:() -> Void
     @MainActor static func available(_ engine:Transport) -> Bool {
-        !engine.qualities.isEmpty && !engine.compatible && !engine.usingProjection && !engine.checkingMP4
+        !engine.qualityMenu.isEmpty && !engine.dlna.active && !engine.dlna.busy
     }
     var body:some View {
         if Self.available(engine) {
             let source = engine.source?.key
             let session = engine.dlna.sessionID
             let title = Pai.quality[engine.quality] ?? "清晰度"
+            let pair = engine.logPair
             Menu {
-                ForEach(engine.qualities,id:\.self) { code in
+                ForEach(engine.qualityMenu) { row in
                     Button {
                         guard source != nil,source == engine.source?.key,Self.available(engine),
-                              session == engine.dlna.sessionID,!engine.dlna.busy,
-                              engine.qualities.contains(code),!named || engine.inFullScreen else { return }
-                        engine.changeQuality(code)
+                              session == engine.dlna.sessionID,!named || engine.inFullScreen else { return }
+                        engine.selectQuality(row,pair:pair)
                         reveal()
                     } label: {
-                        let text = engine.qualityTitle(code)
-                        if engine.quality == code { Label(text,systemImage:"checkmark") } else { Text(text) }
-                    }
+                        if engine.quality == row.id { Label(row.title,systemImage:"checkmark") }
+                        else { Text(row.title) }
+                    }.disabled(!row.available || row.id == engine.quality)
                 }
             } label: {
                 if named { Label("选择清晰度 · " + title,systemImage:"display") }
