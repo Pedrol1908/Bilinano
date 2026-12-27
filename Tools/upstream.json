@@ -1091,6 +1091,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletPortraitFullscreenStructureTest.kt": "7db943120925c1f01c4900871c8130a247d111da2a537e32afe5ef4b84c046b2",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletSecondaryPanePolicyTest.kt": "6a753f8895727a521ebdc12dc0fe8855a2ebfd8653610e6b8180260ab3ae39b7",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletVideoLayoutPolicyTest.kt": "895fd487add1a85d25d08a46d4b93a274faa5355428b4421665186b2d36c8e4d",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoContentTabDoubleTapPolicyTest.kt": "7fe9c8631c4841852c0be75f62ac052a47fd79a84a4421478f3e6cf7e5753a6d",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailBackPolicyTest.kt": "39195efa2624b3adffa2a5f05fc181098f1baa859a31b03a136b05a0d40c5974",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryLoadPolicyTest.kt": "57eeca5917bb5056eb4b2cd6ea01ad802d9884d211990120cad98424ce71df8c",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailEntryWorkHandoffTest.kt": "f72573c1b07232e1ed4d984e47a91dac306a70dd1464e01aec70ae7630987577",

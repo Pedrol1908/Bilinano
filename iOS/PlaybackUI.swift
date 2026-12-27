@@ -2653,6 +2653,7 @@ struct DetailPlayer: View {
     @AppStorage("realTimeLive") private var realtime = true
     @Environment(\.scenePhase) private var phase
     @State private var requestedDetailArea:Int?
+    @State private var detailTabTaps = VideoCommentPolicy.TabTaps()
     @AppStorage("tabletCommentPanelWidth") private var tabletSideWidth = 1
     @AppStorage("tabletCommentsFirst") private var tabletCommentsFirst = false
     @AppStorage(RelatedVisibility.key) private var showRelated = true
@@ -2661,7 +2662,25 @@ struct DetailPlayer: View {
     @State private var pinnedReading = DetailReadingSession()
     private var area:Int {
         get { detailSection(detailLayout(playerHostSize).mode) }
-        nonmutating set { requestedDetailArea = newValue }
+        nonmutating set {
+            // Programmatic jumps from actions and previews interrupt a pair.
+            detailTabTaps = .init()
+            requestedDetailArea = newValue
+        }
+    }
+    private func detailTapTarget(_ id:Int,mode:LargeScreenDetailPolicy.Mode) -> VideoCommentPolicy.TabTaps.Target? {
+        guard phase == .active,allowsDetailInput,!holdInlineReading,!engine.storySwitching,
+              !engine.requestingPicture,!engine.live,!engine.controlsLocked,!returnVoiceOver,
+              engine.seat.detail == token,engine.source?.key == entry.key else { return nil }
+        let cursor:ObjectIdentifier?
+        switch id {
+        case 0 where mode.hasIntroTab: cursor = nil
+        case 1:
+            guard !commentSuppressesReturn,let page = currentDiscussion else { return nil }
+            cursor = ObjectIdentifier(page.current)
+        default:return nil
+        }
+        return .init(key:entry.key,session:library.historyScope.session,mode:mode,tab:id,cursor:cursor)
     }
     @State private var tabletUploads = TabletContentPolicy.Uploads()
     private func tabletTabs(_ mode:LargeScreenDetailPolicy.Mode) -> [TabletContentPolicy.Tab] {
@@ -4908,9 +4927,14 @@ struct DetailPlayer: View {
         let tracker = DiscussionPosition(memory:currentDiscussion,section:showFeed ? 0 : (area == 0 ? 3 : area),
             mediaKey:entry.key,related:showFeed ? restoreScroll : nil,pane:pane,wide:mode.side,
             reading:showFeed ? readingHost : (area == 0 ? pinnedIntroHost : nil),
-            holdInline:holdInlineReading,allowRefresh:area == 1 && mayRefreshComments)
+            holdInline:holdInlineReading,allowRefresh:area == 1 && mayRefreshComments,
+            tabTarget:detailTapTarget(area,mode:mode),tabReturn:detailTabTaps.request)
         return VStack(spacing:0) {
             controlBar(covered:pane.folded,mode:mode,selected:area)
+                .onChange(of:detailTapTarget(area,mode:mode)) { _,current in
+                    detailTabTaps.retain(current)
+                }
+                .onDisappear { detailTabTaps = .init() }
                 .onGeometryChange(for:CGFloat.self) { $0.frame(in:.global).maxY } action: { detailStartY = $0 }
             Divider()
             InlineScrollingContent(pane:pane,tracker:tracker) {
@@ -5288,7 +5312,15 @@ struct DetailPlayer: View {
         }
     }
     private func pageTab(_ title:String,_ id:Int,selected:Int,reserve:Bool = false) -> some View {
-        Button { area = id } label: {
+        Button {
+            // VideoContentSection.onTabSelected changes pages on the first
+            // tap. A second tap can return only the page actually on screen.
+            let mode = detailLayout(playerHostSize).mode
+            let target = detailTapTarget(id,mode:mode)
+            detailTabTaps.tap(target,selected:detailSection(mode),
+                              now:DispatchTime.now().uptimeNanoseconds / 1_000_000)
+            requestedDetailArea = id
+        } label: {
             // Changing reply counts should not move the adjacent tab, even
             // when the first count arrives after the toolbar is visible.
             ZStack {

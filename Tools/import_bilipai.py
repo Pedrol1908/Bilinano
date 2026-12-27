@@ -561,6 +561,7 @@ ports["AdaptiveVideoPolicy.swift Catalog.swift Transport.swift VideoQualityStand
 ports["SponsorLibraryPolicy.swift SponsorLibraryView.swift PlaybackUI.swift Transport.swift"] = "SponsorSkipUI SponsorBlockPlaybackSession SponsorBlockPlugin VideoPlaybackViewModel"
 ports["PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift"] = "VideoPlaybackPolicies PlayerOverlayModels VideoProgressBar VideoProgressScrubbingPolicy SeekTickHapticPolicy SeekPreviewBubble SeekPreviewFilmstrip"
 ports["PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift CardPosters.swift"] = "SeekPreviewBubble SeekPreviewFilmstrip VideoProgressBar"
+ports["VideoCommentPolicy.swift PlaybackUI.swift Discussion.swift"] = "VideoContentSection CommentScrollMemory"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -568,6 +569,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoCommentPolicy.swift PlaybackUI.swift Discussion.swift": ["VideoContentTabDoubleTapPolicyTest", "CommentScrollMemoryTest"],
     "PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift CardPosters.swift": ["SeekPreviewBubblePolicyTest", "VideoProgressBarPolicyTest", "VideoshotDataTest"],
     "PlayerSurfacePolicy.swift PlayerSurface.swift PortraitProgressBar.swift": ["VideoLoadRequestPolicyTest", "SeekPreviewBubblePolicyTest", "VideoProgressBarPolicyTest", "VideoProgressScrubbingPolicyTest", "SeekTickHapticPolicyTest", "VideoshotDataTest"],
     "SponsorLibraryPolicy.swift SponsorLibraryView.swift PlaybackUI.swift Transport.swift": ["SponsorBlockPlaybackSessionTest", "SponsorBlockPluginPolicyTest", "VideoPlaybackViewModelSponsorBlockPolicyTest"],

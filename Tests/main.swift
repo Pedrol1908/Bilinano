@@ -22093,5 +22093,65 @@ private func checkShotPrefetch87() {
 }
 checkShotPrefetch87()
 
+// VideoContentTabDoubleTapPolicyTest and inline scroll owner changes.
+private func checkDetailTabTaps701() {
+    typealias Taps = VideoCommentPolicy.TabTaps
+    let account = UUID()
+    let comments = CommentScrollMemory.Session(aid:77,sort:1)
+    let sorted = CommentScrollMemory.Session(aid:77,sort:0)
+    let intro = Taps.Target(key:"BV1:1",session:account,mode:.phone,tab:0,cursor:nil)
+    let replies = Taps.Target(key:intro.key,session:account,mode:.phone,tab:1,cursor:ObjectIdentifier(comments))
+    var taps = Taps()
+    taps.tap(replies,selected:0,now:1000)
+    check(taps.request == nil,"701 首次点评论只切换到评论页")
+    taps.tap(replies,selected:0,now:1150)
+    check(taps.request == nil,"701 切换尚未完成时不能让原页回顶")
+    taps.retain(replies)
+    taps.tap(replies,selected:1,now:1430)
+    check(taps.request?.target == replies,"701 评论页选中后第二次点按回顶")
+    let first = taps.request?.id
+    taps.tap(replies,selected:1,now:1450)
+    check(taps.request == nil,"701 连点第三次重新开始计时")
+    taps.tap(replies,selected:1,now:1800)
+    check(taps.request?.target == replies && taps.request?.id != first,"701 恰好 350 毫秒有效且两次命令独立")
+    taps.tap(intro,selected:0,now:2000)
+    taps.tap(intro,selected:0,now:2351)
+    check(taps.request == nil,"701 超过 350 毫秒不回顶")
+    taps.tap(intro,selected:0,now:2350)
+    check(taps.request == nil,"701 单调时钟回退时不产生回顶命令")
+    taps.tap(intro,selected:0,now:2350)
+    check(taps.request?.target == intro,"701 同一毫秒内再次激活当前简介页允许回顶")
+    taps.tap(intro,selected:0,now:0)
+    taps.tap(intro,selected:0,now:50)
+    check(taps.request == nil,"701 零时间戳不构成首次点按")
+    let changed:[Taps.Target] = [
+        .init(key:intro.key,session:UUID(),mode:.phone,tab:1,cursor:replies.cursor),
+        .init(key:"BV1:2",session:account,mode:.phone,tab:1,cursor:replies.cursor),
+        .init(key:intro.key,session:account,mode:.split,tab:1,cursor:replies.cursor),
+        .init(key:intro.key,session:account,mode:.phone,tab:1,cursor:ObjectIdentifier(sorted)),
+        intro
+    ]
+    check(changed.allSatisfy { next in
+        var pair = Taps()
+        pair.tap(replies,selected:1,now:1000)
+        pair.tap(next,selected:next.tab,now:1100)
+        return pair.request == nil
+    },"701 切账号、换分 P、转入分栏、换排序或切页签均打断双击")
+    taps.tap(replies,selected:1,now:3000)
+    taps.retain(nil)
+    taps.tap(replies,selected:1,now:3050)
+    check(taps.request == nil,"701 进出全屏或被弹层遮挡时清除未完成点按")
+    let split = Taps.Target(key:intro.key,session:account,mode:.split,tab:0,cursor:nil)
+    taps.tap(split,selected:1,now:4000)
+    taps.retain(split)
+    taps.tap(split,selected:0,now:4200)
+    check(taps.request?.target == split,"701 分栏独立简介可回顶")
+    let note = Taps.Target(key:intro.key,session:account,mode:.phone,tab:2,cursor:nil)
+    taps.tap(note,selected:2,now:5000)
+    taps.tap(note,selected:2,now:5100)
+    check(taps.request == nil,"701 笔记等其他页签不触发评论或简介回顶")
+}
+checkDetailTabTaps701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -400,6 +400,8 @@ struct DiscussionPosition:ViewModifier {
     var reading:DetailReadingHost? = nil
     var holdInline = false
     var allowRefresh = false
+    var tabTarget:VideoCommentPolicy.TabTaps.Target? = nil
+    var tabReturn:VideoCommentPolicy.TabTaps.Request? = nil
     @State private var readingMount = DetailReadingMount()
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:Destination?
@@ -422,27 +424,32 @@ struct DiscussionPosition:ViewModifier {
         let next = VideoCommentPolicy.backToTop(index:index,offset:offset,scale:Double(pixelScale))
         if showBack != next { showBack = next }
     }
+    private func scrollToTop(_ destination:Destination,_ owner:UUID?,_ session:CommentScrollMemory.Session?) {
+        guard owns(owner),mounted == destination,!holdInline,
+              memory?.positions.session(commentHost) === session else { return }
+        // Retire late restoration and drag completions. Keep the current
+        // inline player height, independent of the list. The programmatic
+        // scroll must not finish an interrupted pull-to-refresh gesture.
+        lease.touch(owner)
+        readingMount.touch(owner)
+        session?.layout.touch(commentOwner)
+        pane?.motion.holdForNavigation()
+        pull.reset()
+        scrolling = nil
+        token = nil
+        store(0,session:session)
+        showBack = false
+        withAnimation(reduceReturn || steadyReturn ? nil : .easeOut(duration:0.24)) {
+            if let pane,pane.travel > 0 { position.scrollTo(y:CGFloat(pane.travel)) }
+            else { position.scrollTo(edge:.top) }
+        }
+    }
     @ViewBuilder private func backButton(_ destination:Destination,_ owner:UUID?,
                                          _ session:CommentScrollMemory.Session?) -> some View {
         if backEnabled,showBack,mounted == destination,section == 0 || section == 1,
            pane != nil || (session != nil && section == 1) {
             Button {
-                guard owns(owner),mounted == destination,
-                      memory?.positions.session(commentHost) === session else { return }
-                // Retire late restoration and drag completions. Keep the
-                // current inline player height, independent of the list.
-                lease.touch(owner)
-                readingMount.touch(owner)
-                session?.layout.touch(commentOwner)
-                pane?.motion.holdForNavigation()
-                scrolling = nil
-                token = nil
-                store(0,session:session)
-                showBack = false
-                withAnimation(reduceReturn || steadyReturn ? nil : .easeOut(duration:0.24)) {
-                    if let pane,pane.travel > 0 { position.scrollTo(y:CGFloat(pane.travel)) }
-                    else { position.scrollTo(edge:.top) }
-                }
+                scrollToTop(destination,owner,session)
             } label: {
                 Image(systemName:"arrow.up.to.line")
                     .font(.body.weight(.semibold)).frame(width:44,height:44)
@@ -760,6 +767,15 @@ struct DiscussionPosition:ViewModifier {
                 if pullEnabled,session?.offset == 0,scrolling == nil {
                     Button("刷新评论") { requestRefresh(activeLease,destination:destination) }
                 }
+            }
+            .onChange(of:tabReturn) { _,request in
+                // Do not replay old commands on remount. Intro is backed by
+                // section 3 in a split pane and section 0 on a phone.
+                guard let request,request.target == tabTarget,request.target.key == mediaKey,
+                      pane != nil,refreshing == nil,
+                      request.target.cursor == session.map({ ObjectIdentifier($0) }),
+                      request.target.tab == 1 ? section == 1 : (section == 0 || section == 3) else { return }
+                scrollToTop(destination,activeLease,session)
             }
             .overlay(alignment:.bottomTrailing) { backButton(destination,activeLease,session) }
     }

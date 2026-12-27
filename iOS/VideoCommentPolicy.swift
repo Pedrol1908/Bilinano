@@ -3,6 +3,45 @@
 import Foundation
 
 enum VideoCommentPolicy {
+    // VideoContentSection.isVideoContentTabDoubleTap uses elapsed milliseconds.
+    // Bind both taps to the actual pane and comment cursor. A tablet resize,
+    // new sort, account change or replacement part must start another pair.
+    struct TabTaps {
+        struct Target:Equatable {
+            let key:String
+            let session:UUID
+            let mode:LargeScreenDetailPolicy.Mode
+            let tab:Int
+            let cursor:ObjectIdentifier?
+        }
+        struct Request:Equatable {
+            let id = UUID()
+            let target:Target
+        }
+        private var previous:Target?
+        private var at:UInt64 = 0
+        private(set) var request:Request?
+        mutating func retain(_ target:Target?) {
+            guard let target,previous == target || request?.target == target else { self = Self(); return }
+        }
+        mutating func tap(_ target:Target?,selected:Int,now:UInt64) {
+            guard let target,!target.key.isEmpty,now > 0,
+                  (target.tab == 0 && target.mode.hasIntroTab && target.cursor == nil) ||
+                  (target.tab == 1 && target.cursor != nil) else { self = Self(); return }
+            let repeated = selected == target.tab && previous == target &&
+                at > 0 && now >= at && now-at <= 350
+            if repeated {
+                request = Request(target:target)
+                previous = nil
+                at = 0
+            } else {
+                request = nil
+                previous = target
+                at = now
+            }
+        }
+    }
+
     // Values exposed to Service.commentPage. The mobile API maps 1/0 to
     // modes 3/2, while the legacy main list also offers a reply-count sort.
     static func defaultSort(thread:Bool) -> Int { thread ? 0 : 1 }
