@@ -422,8 +422,10 @@ import SwiftUI
                 let rows:[UIMenuElement] = section.cards(nested:engine.regularEpisodes).map { card in
                     let entries:[UIMenuElement] = card.rows.map { row in
                         let label = card.rows.count > 1 ? row.partTitle : row.number + "  " + row.title
-                        return action(label,checked:row.id == active) {
+                        let pending = row.item.bv == source.bv && row.item.cid == engine.pendingPartCID
+                        return action(pending ? label + " · 载入中" : label,checked:row.id == active) {
                             if active != row.id { $0.selectEpisode(row) }
+                            else { $0.cancelPartSelection() }
                         }
                     }
                     if entries.count > 1 { return pagedMenu(card.first.item.title,entries) }

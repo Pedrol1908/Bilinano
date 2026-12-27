@@ -309,7 +309,7 @@ struct EpisodePanel:View {
         let selected = card.contains(active)
         return VStack(alignment:.leading,spacing:6) {
             Button {
-                guard !selected else { return }
+                guard !selected else { engine.cancelPartSelection(); return }
                 play(first)
                 close()
             } label: {
@@ -328,12 +328,14 @@ struct EpisodePanel:View {
                     ForEach(card.rows) { row in
                         let selected = row.id == active?.id
                         Button {
-                            guard !selected else { return }
+                            guard !selected else { engine.cancelPartSelection(); return }
                             play(row)
                             close()
                         } label: {
                             VStack(alignment:.leading,spacing:2) {
-                                Text(row.partTitle).lineLimit(1)
+                                if row.item.bv == engine.source?.bv,row.item.cid == engine.pendingPartCID {
+                                    Label(row.partTitle,systemImage:"hourglass").lineLimit(1)
+                                } else { Text(row.partTitle).lineLimit(1) }
                                 if let value = progress(row) { ProgressView(value:value) }
                             }.frame(minHeight:45).frame(maxWidth:220)
                         }.buttonStyle(.bordered).tint(selected ? Color.accentColor : Color.secondary)

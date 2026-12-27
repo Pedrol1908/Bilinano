@@ -5665,7 +5665,8 @@ struct DetailPlayer: View {
            ResumePlayback.shouldPrompt(resume, enabled: true, prompted: { ResumePromptStore.prompted($0) }) {
             Button("继续观看 \(resume.label) · \(Format.clock(resume.positionMs / 1000))") {
                 ResumePromptStore.remember(ResumePlayback.promptKey(resume))
-                engine.start(engine.original ?? item, library: library, jump: resume.positionMs / 1000, part: resume.cid)
+                engine.start(engine.original ?? item,library:library,jump:resume.positionMs / 1000,
+                             part:resume.cid,continuing:true,forcedPlay:true,selectedEpisode:true)
             }.buttonStyle(.bordered)
         }
         if engine.episodeGuide.available {
@@ -5694,11 +5695,25 @@ struct DetailPlayer: View {
             }.font(.subheadline.bold()).disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
         }
         if engine.parts.count > 1 {
+            if let pending = engine.pendingPartCID,let page = engine.parts.first(where:{ $0.id == pending }) {
+                HStack(spacing:8) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim:"正在载入 " + page.title).lineLimit(1)
+                    Spacer(minLength:4)
+                    Button("取消") {
+                        if engine.pendingPartCID == pending { engine.cancelPartSelection() }
+                    }.accessibilityIdentifier("pai-part-cancel")
+                }.font(.footnote).accessibilityElement(children:.contain)
+            }
             ScrollView(.horizontal) {
                 LazyHStack {
                     ForEach(engine.playbackParts) { part in
                         Button(part.title) {
-                            if part.id != entry.cid { engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,cacheOnly:engine.offline,selectedEpisode:true) }
+                            if part.id == entry.cid { engine.cancelPartSelection() }
+                            else {
+                                engine.start(engine.original ?? item,library:library,part:part.id,continuing:true,
+                                             cacheOnly:engine.offline,selectedEpisode:true)
+                            }
                         }.disabled(!engine.ready || engine.storyPrompt != nil || engine.storySwitching)
                             .buttonStyle(.bordered).tint(part.id == entry.cid ? Color.accentColor : .secondary)
                             .lineLimit(1).font(.footnote).frame(maxWidth: 240)

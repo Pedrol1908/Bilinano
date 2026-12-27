@@ -1425,6 +1425,17 @@ actor Service {
         }
     }
 
+    // Bind part and voice changes to the original playback account across
+    // signed reads, including the one permitted missing-language fallback.
+    func replacementStreams(for item:Media,quality:Int,language:String,preference:TrackPreference,
+                            discovering:Bool,scope:HistoryScope,revision:Int) async throws -> Streams {
+        try validateSession(scope,version:revision)
+        let result = try await streams(for:item,quality:quality,language:language,
+                                       preference:preference,discovering:discovering)
+        try validateSession(scope,version:revision)
+        return result
+    }
+
     // A manual advertised tier is a single account-bound, signed read.
     // A denial, different part or challenge can never trigger a guest retry.
     func fetchVideoTier(_ media:Media,quality:Int,language:String,scope:HistoryScope,

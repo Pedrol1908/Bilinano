@@ -3838,5 +3838,16 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlay.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPipEntryActionTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift Transport.swift PlaybackUI.swift EpisodePanel.swift FullscreenTools.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheater.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/NextContinuationPreheaterTest.kt"
   ]
 }

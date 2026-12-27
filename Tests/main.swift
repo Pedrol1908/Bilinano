@@ -18931,5 +18931,42 @@ do {
           "the mini must be playing with a frame before automatic video PiP")
 }
 
+private func checkPartSwitch701() {
+    typealias Switch = VideoPartSwitchPolicy
+    let scope = HistoryScope(primary:15),visit = UUID(),pair = UUID(),seat = UUID()
+    func origin(_ account:HistoryScope? = nil,cid:Int = 1,track:UUID? = nil,seek:UInt = 3) -> Switch.Origin {
+        .init(scope:account ?? scope,visit:visit,pair:track ?? pair,detail:seat,bv:"BV1234567890",cid:cid,seek:seek)
+    }
+    let from = origin()
+    let first = Switch.Selection(origin:from,cid:2,play:true,command:7,initiallyRunning:true)
+    let latest = Switch.Selection(origin:from,cid:3,play:true,command:7,initiallyRunning:true)
+    let repeated = Switch.Selection(origin:from,cid:2,play:true,command:7,initiallyRunning:true)
+    check(Switch.action(1,for:from,known:true,pending:nil) == .keep &&
+          Switch.action(2,for:from,known:true,pending:nil) == .prepare &&
+          Switch.action(0,for:from,known:false,pending:first) == .unavailable,
+          "only a known, different CID starts a new switch")
+    check(Switch.action(1,for:from,known:true,pending:first) == .cancel &&
+          Switch.action(2,for:from,known:true,pending:first) == .keep &&
+          Switch.action(3,for:from,known:true,pending:first) == .prepare,
+          "tap active to cancel, coalesce repeated taps and accept a different target")
+    check(first.current(first,at:from) && !first.current(latest,at:from) &&
+          !first.current(repeated,at:from) && !first.current(nil,at:from),
+          "a late reply for part two cannot overwrite part three or a fresh attempt at two")
+    check(!first.current(first,at:origin(HistoryScope(primary:15))) &&
+          !first.current(first,at:origin(cid:4)) && !first.current(first,at:origin(track:UUID())) &&
+          !first.current(first,at:origin(seek:4)) && !first.current(first,at:nil),
+          "account session, original part, track, seek and presentation guard the commit")
+    check(!first.autoplay(command:8,running:false) && !first.autoplay(command:7,running:false) &&
+          first.autoplay(command:9,running:true),"manual and native pauses take precedence over an older selection")
+    var finished = first
+    finished.completedAt = 8
+    check(finished.autoplay(command:8,running:false) && !finished.autoplay(command:9,running:false),
+          "natural completion yields to a pending manual part until a new pause")
+    let paused = Switch.Selection(origin:from,cid:2,play:false,command:10,initiallyRunning:false)
+    check(!paused.autoplay(command:10,running:false) && paused.autoplay(command:11,running:true),
+          "retain pause and accept a new play while the target is loading")
+}
+checkPartSwitch701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
