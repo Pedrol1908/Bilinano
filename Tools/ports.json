@@ -2896,5 +2896,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuExportCodec.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicyTest.kt"
+  ],
+  "PlaybackSeekPolicy.swift Transport.swift ChapterControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTracker.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackTransitionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekController.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackTransitionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSeekControllerTest.kt"
   ]
 }

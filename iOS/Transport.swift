@@ -4235,6 +4235,7 @@ private final class StereoTap {
         let now = ProcessInfo.processInfo.systemUptime
         let running = main.status == .readyToPlay && player.timeControlStatus == .playing && pendingSeek == nil
         if !audioOnly,let display,display.player === player || display.player == nil {
+            // Output readiness alone cannot confirm a pending startup seek.
             let size = main.presentationSize
             let view = display.viewIfLoaded
             let visible = view?.window?.windowScene?.activationState == .foregroundActive &&
@@ -4242,7 +4243,7 @@ private final class StereoTap {
             let attached = display.player === player
             let rendered = attached && main.status == .readyToPlay && size.width > 0 && size.height > 0 && display.isReadyForDisplay
             if visible && rendered {
-                if awaitingPortraitOutput { awaitingPortraitOutput = false }
+                if awaitingPortraitOutput,pendingSeek == nil { awaitingPortraitOutput = false }
                 updateBulletPlacement(display)
             }
             #if DEBUG && targetEnvironment(simulator)
@@ -4296,6 +4297,13 @@ private final class StereoTap {
             !player.isExternalPlaybackActive && UIApplication.shared.applicationState == .active
         let readyNow = ready && main.status == .readyToPlay && error == nil
         let status = player.timeControlStatus
+        if window.resumingSource && (!active || requestingPicture || dlna.active) {
+            // Background audio, PiP and routes own their own clock. Do not
+            // leave a foreground presentation lock waiting for an absent view.
+            pendingSeek = nil
+            samplePosition()
+            return
+        }
         let result = window.observe(ticket:id,seconds:main.currentTime().seconds,
             now:ProcessInfo.processInfo.systemUptime,eligible:active && readyNow,
             running:readyNow && status == .playing && player.rate > 0,
@@ -4764,7 +4772,7 @@ private final class StereoTap {
         if let audio = sound.currentItem { monitorFailure(audio,audio:true) }
         ready = true
         clock = 0
-        if jump > 0 { seek(jump) }
+        if jump > 0 { movePlayhead(jump,automatic:false,resumingSource:true) }
         else if separate && syncOffset < 0 { syncToPicture() }
         if !expireSleepTimer(),requestedPlay { play() }
         updateNowPlaying()
@@ -6540,7 +6548,7 @@ private final class StereoTap {
         }
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
-    private func movePlayhead(_ value:Double,automatic:Bool) {
+    private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false) {
         clearScreenMove()
         if !automatic { previewOwner = nil }
         discardWindowPause()
@@ -6567,9 +6575,16 @@ private final class StereoTap {
         suspendWeakPlayback(seek:true)
         seekRevision &+= 1
         pendingSeek = ticket
-        // Keep cold starts, source replacement, local AVURLAssets and casting
-        // on their own readiness / recovery paths.
-        if !offline,!automatic,!audioOnly,!usingProjection,!player.isExternalPlaybackActive,
+        // Keep the first-frame cover and displayed target together on a
+        // resumed stream. The new AVPlayerItem may still be preparing and
+        // reporting its previous time when the seek callback arrives.
+        if resumingSource,clock > 0,!offline,!live,!audioOnly,!usingProjection,
+           !player.isExternalPlaybackActive,!inPictureInPicture,!requestingPicture,
+           !dlna.active,!dlna.busy,ready,player.currentItem != nil,
+           UIApplication.shared.applicationState == .active {
+            onlineSeek = PlaybackSeekPolicy(ticket:ticket,origin:0,target:clock,playing:requestedPlay,
+                now:ProcessInfo.processInfo.systemUptime,resumingSource:true)
+        } else if !offline,!automatic,!audioOnly,!usingProjection,!player.isExternalPlaybackActive,
            !inPictureInPicture,ready,firstFrame,!busy,player.currentItem?.status == .readyToPlay,
            previousPosition.isFinite,previousPosition >= 0 {
             onlineSeek = PlaybackSeekPolicy(ticket:ticket,origin:previousPosition,target:clock,

@@ -14078,5 +14078,21 @@ func checkExtensionExport947() {
 }
 checkExtensionExport947()
 
+
+
+func checkResumePosition948() {
+    let ticket = UUID()
+    var resume = PlaybackSeekPolicy(ticket:ticket,origin:0,target:40,playing:true,now:1,resumingSource:true)
+    check(!resume.arrived(0) && !resume.arrived(39.49),"ignore prepared frame and old progress")
+    check(resume.arrived(39.5) && resume.arrived(43),"half-second threshold and advancing resume")
+    check(!resume.arrived(.nan) && !resume.arrived(-1),"no invalid time")
+    check(resume.observe(ticket:ticket,seconds:0,now:1.1,eligible:false,running:false,waiting:true,wantsPlay:true) == .hold,"not ready")
+    check(resume.observe(ticket:ticket,seconds:40,now:3,eligible:true,running:false,waiting:false,wantsPlay:false) == .reached,"paused target ready")
+    check(resume.observe(ticket:UUID(),seconds:40,now:3,eligible:true,running:true,waiting:false,wantsPlay:true) == .hold,"new seek identity wins")
+    let backward = PlaybackSeekPolicy(ticket:ticket,origin:80,target:40,playing:true,now:1)
+    check(!backward.arrived(45) && backward.arrived(39),"manual rewind remains directional")
+}
+checkResumePosition948()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
