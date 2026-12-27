@@ -91,6 +91,16 @@ enum SpecialDanmakuPolicy {
         let distance = now.media-loaded.media
         return distance >= 0 && distance < limit
     }
+    // A → B → A can leave the original indexed slice available while the
+    // read for B is in flight. Reinstall A independently of cancelling B.
+    struct Seek:Sendable {
+        let cancelReader:Bool
+        let reuseRows:Bool
+        init(loaded:DanmakuPlaybackTime?,reading:DanmakuPlaybackTime?,target:DanmakuPlaybackTime,replay:Bool) {
+            cancelReader = replay || !SpecialDanmakuPolicy.fresh(reading,now:target,limit:SpecialDanmakuPolicy.horizon)
+            reuseRows = SpecialDanmakuPolicy.fresh(loaded,now:target)
+        }
+    }
 
     // Skip opaque payloads by offset. A varint can straddle any two pages.
     // No strings or programs are retained in the source index.

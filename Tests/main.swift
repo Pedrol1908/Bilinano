@@ -23093,5 +23093,85 @@ private func lateBufferC8() {
 }
 lateBufferC8()
 
+// DanmakuSegmentWindowPolicyTest, DanmakuPlaybackSyncPolicyTest and
+// DanmakuManager.onPositionDiscontinuity: overlapping A → B → A, repeat.
+private func checkDanmakuSegmentDiscontinuity701() {
+    let source = BulletWindow.Source(session:UUID(),key:"jump-701",cid:701,offline:false)
+    let two = Bullet(start:361,text:"第二段",id:"2")
+    let three = Bullet(start:721,text:"第三段",id:"3")
+    let four = Bullet(start:1081,text:"第四段",id:"4")
+    var window = BulletWindow()
+    window.move(to:source,time:721,duration:1800)
+    guard let center = window.next(now:0),window.accept(center,rows:[three],now:0),
+          let a = window.next(now:1),a.segment == 2,a.window == [2,3,4] else {
+        check(false,"701 缺少 A 窗口重叠分段"); return
+    }
+    window.move(to:source,time:361,duration:1800,seekRevision:1)
+    guard let b = window.next(now:2),b.segment == a.segment,b.window == [1,2,3],a != b else {
+        check(false,"701 相邻窗口即使请求同一分段也应更换令牌"); return
+    }
+    check(!window.move(to:source,time:362,duration:1800,seekRevision:1) &&
+          window.next(now:2) == nil && window.pending == b,"701 普通时钟不重启在途读取")
+    window.move(to:source,time:721,duration:1800,seekRevision:2)
+    guard let current = window.next(now:3),current.segment == a.segment,current.window == a.window,
+          current != a,current != b else {
+        check(false,"701 回到原窗口仍需新的在途读取"); return
+    }
+    window.discard(b)
+    check(!window.accept(a,rows:[two,three,four],now:4,wholeVideo:true) &&
+          !window.accept(b,rows:nil,now:4,stop:true) && !window.stopped &&
+          window.pending == current && window.rows == [three],"701 过时 XML、取消或拒绝都不能覆盖新窗口")
+    window.discard(current)
+    guard let retry = window.next(now:4),retry.segment == 2,retry != current,
+          window.accept(retry,rows:[two,three],now:4),let neighbor = window.next(now:4),
+          window.accept(neighbor,rows:[four],now:4),let displayed = window.snapshot(replacing:BulletSnapshot()) else {
+        check(false,"701 无效读取不占用重试额度"); return
+    }
+    check(displayed.rows == [two,three,four],"701 相邻段中重复 dmid 仅呈现一次")
+    var backward = window
+    backward.move(to:source,time:361,duration:1800,seekRevision:3)
+    guard let back = backward.snapshot(replacing:displayed),let first = backward.next(now:5) else {
+        check(false,"701 后退到预取段时立即淘汰旧尾段"); return
+    }
+    check(back.rows == [two,three] && first.segment == 1 &&
+          !back.canContinue(from:displayed.revision,time:361,offset:0),"701 回拖不等未加载的前一段")
+    backward.move(to:source,time:0,duration:1800,seekRevision:4)
+    guard let loop = backward.snapshot(replacing:back,replay:true),let opening = backward.next(now:6) else {
+        check(false,"701 重播缺少片头请求"); return
+    }
+    check(loop.rows == [two] && loop.revision != back.revision && opening.segment == 1 &&
+          !backward.accept(first,rows:nil,now:6,stop:true) && backward.pending == opening &&
+          !backward.stopped,"701 回到片头不接受旧的首段拒绝")
+    backward.move(to:source,time:0,duration:1800,seekRevision:5,discontinuity:true)
+    let repeatedLoop = backward.snapshot(replacing:loop,replay:true)
+    check(repeatedLoop != nil && repeatedLoop?.revision != loop.revision &&
+          backward.pending == opening,"701 同窗连续重播复用片头请求")
+    window.move(to:source,time:1080,duration:1800,seekRevision:2)
+    guard let last = window.next(now:5),last.segment == 5,window.snapshot(replacing:displayed) == nil else {
+        check(false,"701 自然前进应等待新邻段，保留接力画面"); return
+    }
+    var delayed = window
+    check(window.move(to:source,time:1120,duration:1800,seekRevision:2,discontinuity:true) &&
+          window.snapshot(replacing:displayed)?.rows == [three,four] && window.pending == last,
+          "701 原生进度条在同一锚点内定位也应释放旧段，保持邻段请求")
+    check(!window.move(to:source,time:1120,duration:1800,seekRevision:2,discontinuity:true) &&
+          window.pending == last,"701 重复原生通知不重启相同窗口")
+    check(delayed.move(to:source,time:1081,duration:1800,seekRevision:2,offset:-1) &&
+          delayed.snapshot(replacing:displayed)?.rows == [three,four] && delayed.pending == last,
+          "701 修改弹幕偏移立即解除连续播放的旧画面")
+    let frame = DanmakuPlaybackTime(media:360)
+    let future = DanmakuPlaybackTime(media:721)
+    typealias Seek = SpecialDanmakuPolicy.Seek
+    let restored = Seek(loaded:frame,reading:future,target:frame,replay:false)
+    let repeated = Seek(loaded:frame,reading:frame,target:frame,replay:true)
+    let duplicate = Seek(loaded:future,reading:frame,target:frame,replay:false)
+    let shifted = Seek(loaded:frame,reading:frame,target:DanmakuPlaybackTime(media:360,offset:1),replay:false)
+    check(restored.reuseRows && restored.cancelReader && repeated.reuseRows && repeated.cancelReader,
+          "701 回拖或重播恢复缓存中的特殊弹幕，取消旧读取")
+    check(!duplicate.reuseRows && !duplicate.cancelReader && !shifted.reuseRows && shifted.cancelReader,
+          "701 系统重复回调不重启同一个特殊文件，偏移改变则替换旧窗口")
+}
+checkDanmakuSegmentDiscontinuity701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

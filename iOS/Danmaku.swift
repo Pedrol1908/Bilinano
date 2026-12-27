@@ -378,6 +378,9 @@ struct BulletWindow {
     struct Request:Equatable,Sendable {
         let source:Source
         let segment:Int
+        // DanmakuManager.windowGeneration. An overlapping segment can
+        // belong to an obsolete window even when its CID is unchanged.
+        let window:[Int]
         let token = UUID()
         let allowXML:Bool
         var requireWeights = false
@@ -546,7 +549,8 @@ struct BulletWindow {
     }
 
     @discardableResult mutating func move(to source:Source,time:Double,duration:Double,requireWeights requested:Bool = false,
-                                         cachedSegments:Int? = nil,seekRevision:UInt = 0,offset:Double = 0) -> Bool {
+                                         cachedSegments:Int? = nil,seekRevision:UInt = 0,offset:Double = 0,
+                                         discontinuity:Bool = false) -> Bool {
         let changed = source != self.source
         if changed {
             if retainedSource != source { self = BulletWindow() }
@@ -554,8 +558,11 @@ struct BulletWindow {
             self.source = source
         }
         let switched = changeWeights(requested)
-        let continuous = !changed && !switched && !switching && !stopped &&
+        let continuous = !discontinuity && !changed && !switched && !switching && !stopped &&
             lastSeek == seekRevision && lastOffset == offset && time.isFinite
+        // An explicit seek can land inside the very segment we were
+        // prefetching. Release the old displayed window at once.
+        let interrupted = !continuous && roll != nil
         lastSeek = seekRevision
         lastOffset = offset
         if !continuous { roll = nil }
@@ -566,7 +573,7 @@ struct BulletWindow {
         let previous = anchor
         anchor = min(current,total)
         let window = DanmakuSegmentWindow.window(positionMs:time * 1000,totalSegments:total)
-        guard segments != window || previous != anchor else { return changed || switched }
+        guard segments != window || previous != anchor else { return changed || switched || interrupted }
         roll = nil
         if continuous,anchor > previous,anchor - previous == 1,displayed == segments,
            displayed.contains(anchor),loaded[anchor] != nil,let displayedRevision {
@@ -584,7 +591,8 @@ struct BulletWindow {
         if source.offline { retryAt = retryAt.filter { window.contains($0.key) } }
         if let pending {
             let needsAnchor = previous != anchor && missing(anchor) && retryAt[anchor] == nil
-            if !window.contains(pending.segment) || (needsAnchor && pending.segment != anchor) {
+            if DanmakuSegmentWindow.shouldCancelPending(pending:pending.window,positionMs:time * 1000,totalSegments:total)
+                || (needsAnchor && pending.segment != anchor) {
                 self.pending = nil
             }
         }
@@ -598,7 +606,7 @@ struct BulletWindow {
         // segment. Rebuild the timeline even if its rows compare equal.
         if replay || echo || switching || stopped { roll = nil }
         if replay,!stopped,source != nil { displayed.removeAll() }
-        let filling = !echo && !stopped && displayed != segments && displayed.contains(anchor) &&
+        let filling = roll != nil && displayed != segments && displayed.contains(anchor) &&
             loaded[anchor] != nil && segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil })
         if filling && !supplementChanged { return nil }
         if switching {
@@ -639,15 +647,20 @@ struct BulletWindow {
         let due = missing.filter { (retryAt[$0] ?? .infinity) <= now }
         let oldest = due.min { (retryAt[$0] ?? .infinity) < (retryAt[$1] ?? .infinity) }
         guard let number = fresh ?? oldest else { return nil }
-        let request = Request(source:source,segment:number,allowXML:initial && !source.offline && number == anchor,
+        let request = Request(source:source,segment:number,window:segments,allowXML:initial && !source.offline && number == anchor,
                               requireWeights:requireWeights)
         pending = request
         initial = false
         return request
     }
+    // An obsolete read is neither a transient failure nor an empty result.
+    mutating func discard(_ request:Request) {
+        if pending == request { pending = nil }
+    }
     // nil is a failure, [] is a successful response with zero comments.
     @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false,stop:Bool = false,weighted:Bool = false) -> Bool {
-        guard pending == request,request.requireWeights == requireWeights,segments.contains(request.segment),request.source == source else { return false }
+        guard pending == request,request.requireWeights == requireWeights,request.window == segments,
+              segments.contains(request.segment),request.source == source else { return false }
         pending = nil
         if stop { stopLoading(); return false }
         guard let rows else {

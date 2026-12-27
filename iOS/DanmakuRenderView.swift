@@ -219,18 +219,22 @@ private struct MaskLoader:View {
     let engine:Transport
     let target:OfficialMask.Target?
     @Binding var window:OfficialMask.Window?
+    let jump:UInt
     @State private var reader:MaskReader?
     private struct Work:Equatable {
         let reader:ObjectIdentifier
         let bucket:Int
         let replay:UInt
-        let scrub:UInt
+        let jump:UInt
     }
     private var job:Work? {
-        guard !engine.bulletScrubbing,let target,let reader,reader.target == target,
-              let ms = OfficialMask.position(engine.clock) else { return nil }
+        guard !engine.bulletScrubbing,let target,let reader,reader.target == target else { return nil }
+        // Observe ordinary progress, but use the destination (including
+        // native AVKit jumps) even when no subsequent tick will arrive.
+        _ = engine.clock
+        guard let ms = OfficialMask.position(engine.bulletMediaTime) else { return nil }
         return Work(reader:ObjectIdentifier(reader),bucket:ms/10000,replay:engine.bulletReplay,
-                    scrub:engine.bulletScrubRevision)
+                    jump:jump)
     }
     var body:some View {
         let current = job
@@ -402,7 +406,7 @@ private struct DanmakuCanvas:View {
             .onChange(of:state.release) { pulse = SpecialDanmakuSchedule() }
             .onChange(of:engine.bulletReplay) { pulse = SpecialDanmakuSchedule() }
             .onChange(of:showAdvanced) { pulse = SpecialDanmakuSchedule() }
-            .background { MaskLoader(engine:engine,target:target,window:$visibleMask) }
+            .background { MaskLoader(engine:engine,target:target,window:$visibleMask,jump:state.jump) }
             .onChange(of:enabled) { if !enabled { resetMask() } }
             .onChange(of:showBullets) { if !showBullets { resetMask() } }
             .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -510,12 +514,19 @@ struct DanmakuRenderView:View {
                 // Power/temperature events may have been coalesced while suspended.
                 if phase == .active { thermal = Self.budget() }
             }
-            .onChange(of:shift) { resetProbe() }
+            .onChange(of:shift) {
+                if let item { engine.alignBulletWindow(afterJumpOf:item) }
+                resetProbe()
+            }
             .onReceive(NotificationCenter.default.publisher(for:AVPlayerItem.timeJumpedNotification)
                 .receive(on:RunLoop.main)) { event in
                     guard !engine.bulletScrubbing,let source = event.object as? AVPlayerItem,
                           source === engine.player.currentItem else { return }
-                    guard source === observedItem else { observe(source); return }
+                    guard source === observedItem else {
+                        observe(source)
+                        engine.alignBulletWindow(afterJumpOf:source)
+                        return
+                    }
                     guard ended != ObjectIdentifier(source) || !terminal(source) else { return }
                     // movePlayhead already advanced the render epoch, replaced
                     // the touch map and requested the destination windows.
@@ -524,6 +535,7 @@ struct DanmakuRenderView:View {
                        jumpListener.suppress(engine.bulletJump,revision:engine.seekRevision,
                            seconds:source.currentTime().seconds,now:ProcessInfo.processInfo.systemUptime,
                            playing:engine.player.timeControlStatus == .playing) { return }
+                    engine.alignBulletWindow(afterJumpOf:source)
                     ended = nil
                     resetProbe()
                 }
