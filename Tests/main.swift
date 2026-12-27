@@ -18541,5 +18541,101 @@ private func checkChangingPlaybackPath701() {
 }
 checkChangingPlaybackPath701()
 
+do {
+    typealias Frame = PortraitProgressPolicy.TrackFrame
+    let original = CGSize(width:844,height:390)
+    if let left = Frame(viewport:original,leading:47,trailing:0,bottom:21),
+       let right = Frame(viewport:original,leading:0,trailing:47,bottom:21),
+       let shorter = Frame(viewport:CGSize(width:844,height:330),leading:47,trailing:0,bottom:21),
+       let inset = Frame(viewport:original,leading:47,trailing:0,bottom:38) {
+        check(left.width == right.width && left.left != right.left && left != right,
+              "portrait seek cancels a gesture when the safe side changes at identical usable width")
+        check(left.width == shorter.width && left.top != shorter.top && left != shorter &&
+              inset.top != left.top && left != inset,
+              "height-only resize and bottom safe area changes invalidate stale thumbnail coordinates")
+        check(left == Frame(viewport:original,leading:47,trailing:0,bottom:21),
+              "repeated layout with the same bounds does not cancel the drag")
+    } else { check(false,"portrait progress layout fixtures") }
+    check(Frame(viewport:.zero,leading:0,trailing:0,bottom:0) == nil &&
+          Frame(viewport:original,leading:.infinity,trailing:0,bottom:0) == nil &&
+          Frame(viewport:original,leading:420,trailing:424,bottom:0) == nil,
+          "empty, nonfinite and collapsed tracks accept no gesture")
+    var scrub = PortraitProgressPolicy.Scrub()
+    if let old = scrub.begin() {
+        check(scrub.begin() == nil,"a second drag cannot steal a live portrait scrub")
+        scrub.cancel()
+        if let fresh = scrub.begin() {
+            scrub.end(old)
+            check(old != fresh && scrub.active == fresh,
+                  "late disappearance of a previous page cannot unlock a new page drag")
+            scrub.end(fresh)
+            check(scrub.active == nil,"current release hands paging back to the scroll view")
+        } else { check(false,"new portrait gesture after layout cancellation") }
+    } else { check(false,"initial portrait gesture") }
+}
+
+private func checkNativeComposerPause701() {
+    typealias P = DanmakuComposerPolicy
+    typealias Identity = PlaybackLifetimePolicy.Identity
+    let scope = HistoryScope(primary:91)
+    let source = BulletWindow.Source(session:UUID(),key:"普通视频-1",cid:71,offline:false,aid:81,scope:scope)
+    let visit = P.Visit(source:source)
+    let command = InlinePauseOwner(key:source.key,command:9)
+    let route = ["output A"]
+    let pair = UUID(),seat = UUID(),audio = UUID()
+    let now = Date(timeIntervalSince1970:5000)
+    func movie(_ seek:UInt = 1,window:String = "A",deadline:Date? = nil) -> Identity {
+        Identity(media:source.key,scope:scope,player:source.session,pair:pair,detail:seat,route:audio,
+                 window:window,seek:seek,deadline:deadline,afterCurrent:false)
+    }
+    func claim(_ identity:Identity? = nil) -> P.NativePause {
+        var pause = P.NativePause()
+        if pause.begin(visit,identity:identity ?? movie(),outputs:route,playing:true,requested:true,position:30,duration:120) {
+            pause.paused(command)
+        }
+        return pause
+    }
+    func finish(_ pending:inout P.NativePause,_ ticket:P.Visit,identity:Identity?,owner:InlinePauseOwner?,
+                outputs:[String] = ["output A"],position:Double = 30,stopped:Bool = true) -> Bool {
+        pending.finish(ticket,identity:identity,command:owner,outputs:outputs,position:position,
+                       duration:120,stopped:stopped,now:now)
+    }
+    var active = claim()
+    check(!active.begin(visit,identity:movie(),outputs:route,playing:true,requested:true,position:31,duration:120),
+          "同一弹幕面板再次出现不重复暂停")
+    check(finish(&active,visit,identity:movie(),owner:command) &&
+          !finish(&active,visit,identity:movie(),owner:command),"主动关闭与下滑关闭最多恢复一次")
+    var already = P.NativePause()
+    check(!already.begin(visit,identity:movie(),outputs:route,playing:false,requested:false,position:30,duration:120) &&
+          !finish(&already,visit,identity:movie(),owner:command),"原先暂停时不领取自动恢复资格")
+    var buffering = P.NativePause()
+    check(!buffering.begin(visit,identity:movie(),outputs:route,playing:false,requested:true,position:30,duration:120),
+          "等待缓冲时不把播放意图误判为实际播放")
+    var second = claim()
+    check(!finish(&second,P.Visit(source:source),identity:movie(),owner:command),"同一视频的另一次输入无权恢复")
+    var manual = claim()
+    check(!finish(&manual,visit,identity:movie(),owner:InlinePauseOwner(key:source.key,command:10)),
+          "用户再次手动暂停后不自动恢复")
+    var away = claim()
+    away.discard()
+    check(!finish(&away,visit,identity:movie(),owner:command),"切到后台后不自动恢复")
+    var routed = claim()
+    check(!finish(&routed,visit,identity:movie(),owner:command,outputs:["output B"]),"耳机切换时不转到扬声器播放")
+    var moved = claim()
+    check(!finish(&moved,visit,identity:movie(),owner:command,position:40),"AVKit 直接拖动后不复位播放头")
+    var seek = claim()
+    check(!finish(&seek,visit,identity:movie(2),owner:command),"另一条跳转命令即使回到同一秒也取代原暂停")
+    var window = claim()
+    check(!finish(&window,visit,identity:movie(window:"B"),owner:command),"旧面板不可恢复其他窗口")
+    let timed = movie(deadline:now)
+    var sleep = claim(timed)
+    check(!finish(&sleep,visit,identity:timed,owner:command),"定时关闭已到期时不可自动播放")
+    var revoked = claim()
+    check(!finish(&revoked,visit,identity:nil,owner:command),"换号、私密状态或失去播放器归属后不恢复")
+    var resumed = claim()
+    check(!finish(&resumed,visit,identity:movie(),owner:command,stopped:false),"外部控制已开始播放时不重复播放")
+}
+checkNativeComposerPause701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

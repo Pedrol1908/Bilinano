@@ -5,21 +5,17 @@ import AVFoundation
 import UIKit
 
 private struct PortraitShotOwner:Equatable {
-    let page:String
-    let source:String
-    let aid,cid:Int
-    let scope:HistoryScope
-    let item:ObjectIdentifier
-    let captions:UUID
-    let pair:UUID?
+    let page:PortraitPageOwner
     let offline:Bool
+    let duration:Double
 }
 
 private struct PortraitTrackOwner:Equatable {
     let media:PortraitShotOwner
     let revision:UInt
-    let width:Double
-    let duration:Double
+    let frame:PortraitProgressPolicy.TrackFrame
+    var width:Double { frame.width }
+    var duration:Double { media.duration }
 }
 
 // Capture the owner on touch-down, before the pan recognizer decides its
@@ -224,8 +220,11 @@ struct PortraitProgressBar:View {
     let engine:Transport
     let row:Media
     let enabled:Bool
+    let page:PortraitPageOwner?
+    let currentPage:@MainActor () -> PortraitPageOwner?
     let heat:ProgressHeat?
-    @Binding var scrubbing:Bool
+    @Binding var interaction:PortraitProgressPolicy.Scrub
+    private var scrubbing:Bool { interaction.active != nil }
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -237,6 +236,8 @@ struct PortraitProgressBar:View {
     @AppStorage(OfficialVibration.master) private var haptics = true
     @State private var drag:Policy.Drag?
     @State private var owner:PortraitTrackOwner?
+    @State private var rendered:PortraitTrackOwner?
+    @State private var claim:UUID?
     @State private var shots:PlayerShots?
     @State private var loadedKey:PortraitShotOwner?
     @State private var tilt:Double = 0
@@ -254,12 +255,19 @@ struct PortraitProgressBar:View {
               source.kind == .video,!engine.storySwitching,engine.storyPrompt == nil else { return false }
         return Policy.accepts(snapshot:row.bv,snapshotCID:row.cid,current:source.bv,currentCID:source.cid)
     }
-    private func identity(_ width:Double) -> PortraitTrackOwner? {
-        guard visible,width > 1,let item = engine.player.currentItem,let source = engine.source else { return nil }
-        let media = PortraitShotOwner(page:row.key,source:source.key,aid:source.aid,cid:source.cid,
-            scope:library.historyScope,item:ObjectIdentifier(item),captions:engine.subtitles.identity,
-            pair:engine.logPair,offline:engine.offline)
-        return PortraitTrackOwner(media:media,revision:engine.seekRevision,width:width,duration:engine.duration)
+    private func identity(_ frame:Policy.TrackFrame) -> PortraitTrackOwner? {
+        guard visible,let page,let item = engine.player.currentItem,let source = engine.source,
+              engine.portraitPager,page.slot == row.key,page.key == source.key,
+              page.scope == library.historyScope,page.loan == engine.portraitLoan?.id,
+              page.item == ObjectIdentifier(item),page.pair == engine.logPair,
+              page.captions == engine.subtitles.identity else { return nil }
+        let media = PortraitShotOwner(page:page,offline:engine.offline,duration:engine.duration)
+        return PortraitTrackOwner(media:media,revision:engine.seekRevision,frame:frame)
+    }
+    private func current(_ snapshot:PortraitTrackOwner) -> Bool {
+        // Resolve the parent's settled page again at delivery time. The old
+        // view may still exist while the pager is between two parts.
+        rendered == snapshot && currentPage() == snapshot.media.page && identity(snapshot.frame) == snapshot
     }
     private var time:Double {
         if let drag { return drag.target }
@@ -267,14 +275,15 @@ struct PortraitProgressBar:View {
         return Policy.clamped(engine.clock,duration:engine.duration)
     }
     private func clearDrag() {
-        if owner != nil { scrubbing = false }
+        if let claim { interaction.end(claim) }
+        claim = nil
         drag = nil
         owner = nil
         tilt = 0
     }
     private func clearPending() { pending = nil; pendingRevision = nil }
     private func commit(_ value:Double,for snapshot:PortraitTrackOwner) {
-        guard identity(snapshot.width) == snapshot,value.isFinite else { return }
+        guard current(snapshot),value.isFinite else { return }
         let target = Policy.clamped(value,duration:snapshot.duration)
         engine.surfaceSeek(target,session:nil)
         if engine.seekRevision != snapshot.revision {
@@ -292,7 +301,10 @@ struct PortraitProgressBar:View {
         }
     }
     private func handle(_ event:PortraitTrackInput.Event,for snapshot:PortraitTrackOwner) {
-        guard identity(snapshot.width) == snapshot else { clearDrag(); return }
+        guard current(snapshot) else {
+            if owner == snapshot { clearDrag() }
+            return
+        }
         switch event {
         case .tap(let x):
             guard !scrubbing,let value = Policy.target(x:x,width:snapshot.width,duration:snapshot.duration) else { return }
@@ -300,29 +312,32 @@ struct PortraitProgressBar:View {
             commit(value,for:snapshot)
         case .begin(let x):
             guard !scrubbing,let next = Policy.Drag(origin:time,x:x,width:snapshot.width,duration:snapshot.duration,
-                                                   relative:relative,now:ProcessInfo.processInfo.systemUptime) else { return }
+                                                   relative:relative,now:ProcessInfo.processInfo.systemUptime),
+                  let ticket = interaction.begin() else { return }
+            claim = ticket
             owner = snapshot
             drag = next
-            scrubbing = true
             if haptics { impact.impactOccurred() }
         case .move(let x,let velocity):
-            if owner == snapshot { step(x,speed:velocity) }
+            if let claim,interaction.active == claim,owner == snapshot { step(x,speed:velocity) }
         case .finish(let x):
-            guard owner == snapshot else { return }
+            guard let claim,interaction.active == claim,owner == snapshot else { return }
             step(x,speed:0)
             if let target = drag?.target { commit(target,for:snapshot) }
             clearDrag()
-        case .cancel: clearDrag()
+        case .cancel: if owner == snapshot { clearDrag() }
         }
     }
-    private func loadShots(for snapshot:PortraitTrackOwner?) async {
-        guard let snapshot,loadedKey != snapshot.media,showShots,!engine.offline,
-              !Task.isCancelled,owner == snapshot,identity(snapshot.width) == snapshot,
+    private func loadShots(for snapshot:PortraitTrackOwner?,claim ticket:UUID?) async {
+        guard let snapshot,let ticket,ticket == claim,ticket == interaction.active,
+              loadedKey != snapshot.media,showShots,!engine.offline,
+              !Task.isCancelled,owner == snapshot,current(snapshot),
               let source = engine.source,source.bv.hasPrefix("BV"),source.cid > 0 else { return }
         let fields = ["bvid":source.bv,"cid":String(source.cid),"index":"1"]
-        guard let data = try? await Service.shared.request(.getVideoshot,fields),!Task.isCancelled,
-              showShots,owner == snapshot,identity(snapshot.width) == snapshot else { return }
-        shots = PlayerShots(data,duration:engine.duration)
+        guard let data = try? await Service.shared.scopedRequest(.getVideoshot,fields,scope:snapshot.media.page.scope),
+              !Task.isCancelled,ticket == claim,ticket == interaction.active,
+              showShots,owner == snapshot,current(snapshot) else { return }
+        shots = PlayerShots(data,duration:snapshot.duration)
         loadedKey = snapshot.media
     }
     private func preview(_ value:Policy.Drag,at x:Double,top:Double,size:CGSize,layout:Policy.Layout) -> some View {
@@ -387,28 +402,34 @@ struct PortraitProgressBar:View {
     var body:some View {
         GeometryReader { geo in
             let style = Policy.layout(width:geo.size.width)
-            let left = style.inset(geo.safeAreaInsets.leading)
-            let right = style.inset(geo.safeAreaInsets.trailing)
-            let width = max(0,Double(geo.size.width)-left-right)
-            let bottom = max(style.bottomInset,Double(geo.safeAreaInsets.bottom))
-            let top = max(0,Double(geo.size.height)-bottom-style.touchHeight)
-            let snapshot = identity(width)
+            let frame = Policy.TrackFrame(viewport:geo.size,leading:geo.safeAreaInsets.leading,
+                                          trailing:geo.safeAreaInsets.trailing,bottom:geo.safeAreaInsets.bottom)
+            let snapshot = frame.flatMap { identity($0) }
             ZStack(alignment:.topLeading) {
                 if let snapshot {
-                    track(snapshot,layout:style).offset(x:left,y:top)
-                    if let drag,owner == snapshot {
-                        preview(drag,at:width*Policy.fraction(drag.target,duration:snapshot.duration),
-                                top:top,size:geo.size,layout:style).offset(x:left)
+                    let bounds = snapshot.frame
+                    track(snapshot,layout:style).offset(x:bounds.left,y:bounds.top)
+                    if let drag,let claim,interaction.active == claim,owner == snapshot {
+                        preview(drag,at:bounds.width*Policy.fraction(drag.target,duration:snapshot.duration),
+                                top:bounds.top,size:bounds.viewport,layout:style)
+                            .id(claim).offset(x:bounds.left)
                     }
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .onChange(of:snapshot) { _,next in
+            .onChange(of:snapshot,initial:true) { previous,next in
+                rendered = next
                 if owner != nil,owner != next { clearDrag() }
-                if next == nil || pendingRevision != next?.revision { clearPending() }
+                if next == nil || previous?.media != next?.media || previous?.frame != next?.frame ||
+                    pendingRevision != next?.revision { clearPending() }
             }
         }
-        .task(id:showShots ? owner : nil) { await loadShots(for:owner) }
+        .task(id:showShots ? claim : nil) { [snapshot = owner,ticket = claim] in
+            await loadShots(for:snapshot,claim:ticket)
+        }
+        .onChange(of:interaction.active) { _,next in
+            if claim != nil,claim != next { clearDrag() }
+        }
         .task(id:movement) {
             guard tilt != 0 else { return }
             do { try await Task.sleep(for:.milliseconds(85)) } catch { return }
@@ -426,6 +447,6 @@ struct PortraitProgressBar:View {
         }
         .onChange(of:engine.source?.key) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
         .onChange(of:library.historyScope) { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
-        .onDisappear { clearDrag(); clearPending(); shots = nil; loadedKey = nil }
+        .onDisappear { rendered = nil; clearDrag(); clearPending(); shots = nil; loadedKey = nil }
     }
 }

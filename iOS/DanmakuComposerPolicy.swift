@@ -36,6 +36,48 @@ enum DanmakuComposerPolicy {
         let draft:Draft
         func restore(for next:BulletWindow.Source) -> Draft { source == next ? draft : Draft() }
     }
+    // showDanmakuSendDialog pauses only a player that was actually playing.
+    // A subsequent play/pause, replacement player, route or seek takes priority
+    // over hideDanmakuSendDialog. A +1 request is not a composer visit.
+    struct NativePause {
+        typealias Identity = PlaybackLifetimePolicy.Identity
+        private var appeared = false
+        private var request:UUID?
+        private var outputs:[String] = []
+        private var command:InlinePauseOwner?
+        private var lifetime = PlaybackLifetimePolicy()
+        mutating func begin(_ composer:Visit,identity:Identity?,outputs:[String],playing:Bool,
+                            requested:Bool,position:Double,duration:Double) -> Bool {
+            guard !appeared else { return false }
+            appeared = true
+            let source = composer.source
+            guard playing,requested,!composer.portrait,!source.offline,source.cid > 0,source.aid > 0,
+                  let identity,identity.scope.primary > 0,identity.scope == source.scope,
+                  identity.media == source.key,identity.player == source.session,!outputs.isEmpty else { return false }
+            lifetime.suspend(identity,seconds:position,duration:duration)
+            guard lifetime.pending else { return false }
+            request = composer.id
+            self.outputs = outputs
+            return true
+        }
+        mutating func paused(_ owner:InlinePauseOwner?) {
+            guard lifetime.pending,command == nil else { return }
+            command = owner
+        }
+        mutating func discard() {
+            lifetime.discard()
+            command = nil
+            request = nil
+            outputs = []
+        }
+        mutating func finish(_ composer:Visit,identity:Identity?,command:InlinePauseOwner?,outputs:[String],
+                             position:Double,duration:Double,stopped:Bool,now:Date = .now) -> Bool {
+            defer { discard() }
+            guard request == composer.id,let command,self.command == command,command.key == composer.source.key,
+                  self.outputs == outputs else { return false }
+            return lifetime.take(identity,now:now,position:position,duration:duration,stopped:stopped,allowed:true)
+        }
+    }
     static func author(user:Int,creator:Int,verified:Bool,ordinaryVideo:Bool,repeatText:Bool) -> Bool {
         verified && ordinaryVideo && !repeatText && user > 0 && creator == user
     }

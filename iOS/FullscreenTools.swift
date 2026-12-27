@@ -135,6 +135,7 @@ import SwiftUI
     private weak var chapterSheet:UIViewController?
     private var nativeDraft:DanmakuComposerPolicy.Saved?
     private var draftVisit:FullscreenMenu.Visit?
+    private var nativePanelID:UUID?
     private var laterWork:Task<Void,Never>?
     private let dim = UIView()
     private var hide:Task<Void,Never>?
@@ -440,6 +441,7 @@ import SwiftUI
         return result
     }
     func clearNativeSession() {
+        nativePanelID = nil
         nativeDraft = nil
         draftVisit = nil
         laterWork?.cancel()
@@ -475,7 +477,8 @@ import SwiftUI
             if guest {
                 result.append(row("登录后发送弹幕") { host,_ in host.presentNative(.login,visit:visit) })
             } else if let user = library.account?.id,let source = engine.postingTarget(for:media,user:user) {
-                result.append(row("发送弹幕") { host,owner in
+                let continuing = nativeDraft?.restore(for:source).text.trimmed.isEmpty == false
+                result.append(row(continuing ? "继续编辑弹幕" : "发送弹幕") { host,owner in
                     guard owner.account?.id == user,
                           host.engine.postingTarget(for:media,user:user) == source else { return }
                     host.presentNative(.compose(.init(source:source)),visit:visit)
@@ -549,9 +552,14 @@ import SwiftUI
         presentNative(.bullet(selection),visit:visit)
     }
     private func presentNative(_ destination:NativePlaybackPanel.Destination,visit:FullscreenMenu.Visit) {
-        guard let host = chapterHost,host.viewIfLoaded?.window != nil,!host.isBeingDismissed,
+        guard let host = chapterHost,let scene = host.viewIfLoaded?.window?.windowScene,!host.isBeingDismissed,
+              scene.activationState == .foregroundActive,
               chapterSheet == nil,host.presentedViewController == nil,engine.fullscreenTools === self,
               engine.nativeToolVisit == visit,let library = engine.nativeToolOwner,let source = engine.source else { return }
+        // Two successive composers can share the same player, video and
+        // account. A closing controller must not change its successor's draft.
+        let token = UUID()
+        nativePanelID = token
         var saved:DanmakuComposerPolicy.Draft?
         if case .compose(let composer) = destination,draftVisit == visit {
             saved = nativeDraft?.restore(for:composer.source)
@@ -559,9 +567,13 @@ import SwiftUI
         let screen = NativePlaybackPanel(engine:engine,visit:visit,video:source,destination:destination,
             active:{ [weak self] in
                 guard let self else { return false }
-                return self.engine.fullscreenTools === self && self.draftVisit == visit
+                return self.engine.fullscreenTools === self && self.draftVisit == visit && self.nativePanelID == token
+            },activeWindow:{ [weak scene] in
+                guard let scene,scene.activationState == .foregroundActive else { return nil }
+                return scene.session.persistentIdentifier
             },restored:saved,draft:{ [weak self] latest in
-                guard let self,self.draftVisit == visit,self.engine.nativeToolVisit == visit,
+                guard let self,self.nativePanelID == token,self.engine.fullscreenTools === self,
+                      self.draftVisit == visit,self.engine.nativeToolVisit == visit,
                       !UserDefaults.standard.bool(forKey:"privateMode") else { return }
                 self.nativeDraft = latest
             })

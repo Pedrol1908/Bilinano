@@ -3769,5 +3769,18 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt",
     "app/src/test/java/com/android/purebilibili/core/util/PlaybackDefaultQualityPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseAdaptiveSourceTest.kt"
+  ],
+  "PortraitProgressPolicy.swift PortraitProgressBar.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/PortraitPageSupplementUiTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt"
+  ],
+  "DanmakuComposerPolicy.swift FullscreenTools.swift NativePlaybackPanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSendDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuSameSendConfirmation.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuComposerPolicyTest.kt"
   ]
 }

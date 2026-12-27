@@ -304,7 +304,8 @@ struct StoryFeed: View {
     @State private var showEnhancement = false
     @State private var showBulletPreferences = false
     @State private var chapterVisit:PortraitChapterVisit?
-    @State private var scrubbing = false
+    @State private var progressScrub = PortraitProgressPolicy.Scrub()
+    private var scrubbing:Bool { progressScrub.active != nil }
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage("pinchZoomSnapAndBadgeEnabled") private var zoomBadge = true
     @State private var player:Transport
@@ -979,7 +980,7 @@ struct StoryFeed: View {
         guard ownsPlayer else { return }
         chromeVisible = true
         manipulating = false
-        scrubbing = false
+        progressScrub.cancel()
         showEnhancement = false
         showBulletPreferences = false
         comments = nil
@@ -1057,10 +1058,13 @@ struct StoryFeed: View {
     }
     @ViewBuilder private var portraitProgress:some View {
         if let row = currentSlot,active,comments == nil,authorPreview == nil,!player.portraitClean,!player.inFullScreen {
+            let page = supplementOwner
             PortraitProgressBar(engine:player,row:row,
-                enabled:acceptsPortrait && !manipulating && supplementOwner != nil,
-                heat:portraitHeatRequest?.enabled == true ? player.heat : nil,
-                scrubbing:$scrubbing)
+                enabled:acceptsPortrait && !manipulating,page:page,currentPage:{
+                    guard acceptsPortrait,!manipulating else { return nil }
+                    return supplementOwner
+                },heat:portraitHeatRequest?.enabled == true ? player.heat : nil,
+                interaction:$progressScrub)
                 .id(row.key)
         }
     }
@@ -1435,7 +1439,7 @@ struct StoryFeed: View {
         player.stopPortraitWindow()
         window = nil
         manipulating = false
-        scrubbing = false
+        progressScrub.cancel()
         player.releaseSpeed(force:true)
         player.dragPreview = nil
         cancelFocus()

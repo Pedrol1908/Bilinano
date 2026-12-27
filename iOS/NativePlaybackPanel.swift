@@ -3,6 +3,7 @@
 // fullscreen controller reuses the detail player's existing SwiftUI tools.
 import SwiftUI
 import AVKit
+import AVFAudio
 
 struct NativePlaybackPanel:View {
     enum Destination {
@@ -17,6 +18,7 @@ struct NativePlaybackPanel:View {
     let video:Media
     let destination:Destination
     let active:() -> Bool
+    let activeWindow:() -> String?
     let restored:DanmakuComposerPolicy.Draft?
     let draft:(DanmakuComposerPolicy.Saved?) -> Void
     @Environment(Library.self) private var library
@@ -24,10 +26,55 @@ struct NativePlaybackPanel:View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
     @State private var login = false
+    @State private var editorPause = DanmakuComposerPolicy.NativePause()
+    @State private var editorFinished = false
     @AppStorage("dmAdvanced") private var advanced = true
     @AppStorage("dmTap") private var taps = true
     @AppStorage("danmaku") private var danmaku = true
     @AppStorage("dmHotBar") private var hot = true
+
+    private var outputs:[String] {
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard ports.allSatisfy({ !$0.uid.isEmpty && $0.portType != .airPlay }) else { return [] }
+        return ports.map { $0.portType.rawValue + "|" + $0.uid }.sorted()
+    }
+    private func playback(_ composer:DanmakuComposerPolicy.Visit) -> PlaybackLifetimePolicy.Identity? {
+        guard active(),phase == .active,let window = activeWindow(),!privateMode,
+              !UserDefaults.standard.bool(forKey:"privateMode"),library.sleepFinished == nil,
+              engine.nativeToolVisit == visit,engine.nativeToolOwner === library,
+              !engine.offline,!engine.captionSeekPending,engine.dragPreview == nil,!engine.heldRate.pressing,
+              engine.player.currentItem?.status == .readyToPlay,
+              let user = library.account?.id,composer.source.scope == library.historyScope,
+              composer.source.key == visit.key,composer.source.aid == visit.aid,composer.source.cid == video.cid,
+              engine.postingTarget(for:video,user:user) == composer.source || engine.bulletSendingRestriction != nil
+        else { return nil }
+        return .init(media:visit.key,scope:visit.scope,player:composer.source.session,pair:visit.pair,
+                     detail:visit.seat,route:engine.outputRevision,window:window,seek:engine.seekRevision,
+                     deadline:engine.countdown,afterCurrent:engine.afterCurrent)
+    }
+    private func beginEditing() {
+        guard case .compose(let composer) = destination,valid else { return }
+        let player = engine.player
+        let moving = player.timeControlStatus == .playing && player.rate > 0
+        guard editorPause.begin(composer,identity:playback(composer),outputs:outputs,playing:moving,
+                                requested:engine.tapPlaybackIntent,position:player.currentTime().seconds,
+                                duration:engine.duration) else { return }
+        // Transport pauses both tracks and updates its shared presentation
+        // clock. Capture the command after pause() has invalidated older ones.
+        engine.pause()
+        editorPause.paused(engine.currentInlineCommand)
+    }
+    private func endEditing() {
+        guard case .compose(let composer) = destination else { return }
+        editorFinished = true
+        let player = engine.player
+        let stopped = !engine.playing && !engine.buffering && !engine.toggleWillPause &&
+            player.timeControlStatus == .paused && player.rate == 0 && !AVAudioSession.sharedInstance().isOtherAudioPlaying
+        if editorPause.finish(composer,identity:playback(composer),command:engine.currentInlineCommand,outputs:outputs,
+                              position:player.currentTime().seconds,duration:engine.duration,stopped:stopped) {
+            engine.play()
+        }
+    }
 
     private var valid:Bool {
         guard active(),engine.nativeToolVisit == visit,engine.nativeToolOwner === library,
@@ -109,8 +156,10 @@ struct NativePlaybackPanel:View {
                 case .compose(let composer):
                     SendBullet(item:video,engine:engine,visit:composer,nativeVisit:visit,restored:restored,
                         changed:{ value in
-                            if valid { draft(.init(source:composer.source,draft:value)) }
+                            if !editorFinished,valid { draft(.init(source:composer.source,draft:value)) }
                         },finish:{ sent in
+                            guard !editorFinished,active() else { return }
+                            editorFinished = true
                             if sent { draft(nil) }
                             dismiss()
                         })
@@ -119,13 +168,16 @@ struct NativePlaybackPanel:View {
                 Color.clear
             }
         }
+        .onAppear { beginEditing() }
         .onDisappear {
+            endEditing()
             if case .bullet(let selection) = destination {
                 engine.clearPoolFocus(selection)
                 selection.releaseCapture()
             }
         }
         .onChange(of:phase) { _,next in
+            if next != .active,case .compose = destination { editorPause.discard() }
             if next == .background,case .bullet(let selection) = destination {
                 engine.clearPoolFocus(selection)
                 selection.releaseCapture()

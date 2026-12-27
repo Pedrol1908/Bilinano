@@ -3,6 +3,43 @@
 import Foundation
 
 enum PortraitProgressPolicy {
+    // A horizontal progress gesture belongs to the actual bar rectangle.
+    // A height-only resize or swapping the safe sides of a landscape phone
+    // can move the target without changing its usable width.
+    struct TrackFrame:Equatable,Sendable {
+        let viewport:CGSize
+        let left,top,width:Double
+        init?(viewport:CGSize,leading:Double,trailing:Double,bottom:Double) {
+            let w = Double(viewport.width),h = Double(viewport.height)
+            guard w.isFinite,h.isFinite,w > 0,h > 0,
+                  leading.isFinite,trailing.isFinite,bottom.isFinite else { return nil }
+            let style = PortraitProgressPolicy.layout(width:w)
+            let x = style.inset(leading)
+            let length = w - x - style.inset(trailing)
+            let y = h - max(style.bottomInset,bottom) - style.touchHeight
+            guard length > 1,y >= 0 else { return nil }
+            self.viewport = viewport
+            left = x
+            width = length
+            top = y
+        }
+    }
+    // Lazy cells can disappear in the same transaction that another cell
+    // begins dragging. Only the initiating gesture can unlock page scrolling.
+    struct Scrub:Equatable,Sendable {
+        private(set) var active:UUID?
+        mutating func begin() -> UUID? {
+            guard active == nil else { return nil }
+            let token = UUID()
+            active = token
+            return token
+        }
+        mutating func end(_ token:UUID) {
+            if active == token { active = nil }
+        }
+        mutating func cancel() { active = nil }
+    }
+
     struct Layout:Equatable,Sendable {
         let horizontal,bottom,touch,thumb,corner:Double
         let previewY,portraitY,landscapeY,bubbleY:Double
