@@ -3887,7 +3887,7 @@ private final class StereoTap {
     private(set) var syncOffset = 0
     private(set) var routeLabel = "未识别"
     @ObservationIgnored private var routeAudio = PlayerRouteAudioPolicy.Session()
-    @ObservationIgnored private var manualSound:(id:UUID,route:PlayerRouteAudioPolicy)?
+    @ObservationIgnored private var manualSound:PlayerRouteAudioPolicy.Session.Choice?
     private(set) var deviceEffect:PlaybackSoundPreset?
     private(set) var supportsDeviceEffect = false
     private static func policyForOutput(_ session:AVAudioSession) -> PlayerRouteAudioPolicy {
@@ -3930,7 +3930,7 @@ private final class StereoTap {
               qualitySwitch.pending == nil,audioSwitch.pending == nil,audioSeek == nil,pendingSeek == nil,
               let streams,streams.isDash,let library,owner == library.account?.id,
               historyScope == library.historyScope,!library.privacy.locked,error == nil else { return false }
-        let next = routeRequest(streams)
+        let next = routeAudio.manual == routeAudio.route ? (routeAudio.preferred ?? audioRequest) : routeRequest(streams)
         routeAudio.handled()
         guard next != audioRequest,let sound = streams.selection(next,rate:rate).sound,
               !audioRecovery.failed.contains(sound.id) else { return false }
@@ -4413,6 +4413,7 @@ private final class StereoTap {
     private func interruptionBegan() {
         vibration.pause()
         guard !interruption.active else { return }
+        routeAudio.interrupted()
         discardPendingRemote(preservingPause:true)
         defer { if televisionRemoteID == nil { updateNowPlaying() } }
         // A detached listener may still be observing the shared session.
@@ -7575,7 +7576,7 @@ private final class StereoTap {
         let to = AudioChoiceState(request:request,sound:choice.sound)
         audioSwitch.begin(from:from,to:to,position:requestedTime,autoplay:requestedPlay || player.rate > 0 || buffering)
         manualSound = nil
-        if !automatic,let id = audioSwitch.pending?.id { manualSound = (id,routeAudio.route) }
+        if !automatic,let id = audioSwitch.pending?.id { manualSound = routeAudio.choice(id) }
         audioRequest = request
         // applyRate calls refreshAudio. Set the new request first so there
         // is no intermediate install of the old premium track at 1x.
@@ -8311,11 +8312,12 @@ private final class StereoTap {
                audioSwitch.commit(ifReady:local || remote,current:AudioChoiceState(request:audioRequest,sound:currentAudio)) {
                 if let manual = manualSound,manual.id == id,let library,historyScope == library.historyScope,
                    owner == library.account?.id,!library.privacy.locked,!library.showLogin,
-                   (audioOnly ? library.listener === self : library.activeVideo === self) {
-                    routeAudio.chose(audioRequest,at:manual.route)
+                   (audioOnly ? library.listener === self : library.activeVideo === self),
+                   routeAudio.confirm(manual,id:id,value:audioRequest,
+                       observed:Self.policyForOutput(AVAudioSession.sharedInstance()),
+                       local:local && !remote && !interruption.active && audioHandoff == nil && !usingProjection) {
                     UserDefaults.standard.set(audioRequest,forKey:"lastAudio")
-                    if local,!controlsLocked,!inPictureInPicture,!storySwitching,partSelection == nil,
-                       !heldRate.pressing,manual.route == routeAudio.route {
+                    if !controlsLocked,!inPictureInPicture,!storySwitching,partSelection == nil,!heldRate.pressing {
                         let message = audioHint ?? "已切换至 " + currentAudio.label
                         showFeedback(.message(message,"waveform"))
                     }

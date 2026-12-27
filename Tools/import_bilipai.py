@@ -526,7 +526,7 @@ ports["VideoPartSwitchPolicy.swift AdaptiveVideoPolicy.swift Transport.swift Das
 ports["ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift"] = "PortraitVideoPager PortraitPageSupplement SeekPreviewBubble PbpProgressPolicy VideoProgressScrubbingPolicy VideoProgressBar"
 ports["PlayerCastContinuationPolicy.swift PlayerCastRelay.swift PlayerDLNAController.swift PlayerDLNAPanel.swift"] = "LocalProxyServer SsdpCastClient VideoPlayerOverlay"
 ports["BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift"] = "BpxComposerPolicy BpxSandboxRuntime BpxStickerCache BpxComposerPanelContent CommentInputDialog"
-ports["PlayerRouteAudioPolicy.swift Transport.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager"
+ports["PlayerRouteAudioPolicy.swift Transport.swift"] = "BluetoothAudioExperiencePolicy MiniPlayerManager AudioOutputRouteMonitor PlaybackLoadPreferences AudioStreamSelectionPolicy"
 ports["AdaptiveVideoPolicy.swift DashPolicy.swift Transport.swift Network.swift"] = "VideoLoadPolicy VideoPlaybackViewModel VideoRepository VideoPlaybackUseCase"
 ports["Discussion.swift VideoCommentPreviewCache.swift VideoCommentPolicy.swift"] = "VideoCommentViewModel"
 ports["VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift"] = "BpxActionMenus BpxVideoDetailSlots BpxNetworkGuard BpxSandboxRuntime"
@@ -678,7 +678,7 @@ for target, cases in {
     "VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift": ["BpxV2CorePolicyTest", "BpxQuickJsEngineTest"],
     "Discussion.swift VideoCommentPreviewCache.swift VideoCommentPolicy.swift": ["VideoCommentViewModelTest", "VideoCommentThreadRecoveryTest", "VideoCommentCountPolicyTest"],
     "AdaptiveVideoPolicy.swift DashPolicy.swift Transport.swift Network.swift": ["VideoLoadPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest", "PlaybackCooldownManagerTest"],
-    "PlayerRouteAudioPolicy.swift Transport.swift": ["BluetoothAudioExperiencePolicyTest"],
+    "PlayerRouteAudioPolicy.swift Transport.swift": ["BluetoothAudioExperiencePolicyTest", "AudioStreamSelectionPolicyTest"],
     "BpxComposerPolicy.swift BpxLocalTrackPolicy.swift BpxImageRow.swift BpxLocalTrackSettings.swift BpxComposerPanel.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift PicturePicker.swift": ["BpxComposerPolicyTest"],
     "PlayerCastContinuationPolicy.swift PlayerCastRelay.swift PlayerDLNAController.swift PlayerDLNAPanel.swift": ["LocalProxyServerPolicyTest", "SsdpCastClientTest", "VideoPlayerOverlayCastPolicyTest"],
     "ShortVideo.swift PortraitChrome.swift PortraitProgressBar.swift PortraitProgressPolicy.swift ProgressHeatPolicy.swift": ["PortraitVideoPagerPolicyTest", "PbpProgressPolicyTest", "VideoProgressScrubbingPolicyTest"],

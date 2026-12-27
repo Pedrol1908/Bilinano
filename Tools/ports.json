@@ -4027,7 +4027,11 @@
   "PlayerRouteAudioPolicy.swift Transport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
     "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
-    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt"
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadPreferences.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/AudioOutputRouteMonitor.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt"
   ],
   "AdaptiveVideoPolicy.swift DashPolicy.swift Transport.swift Network.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",

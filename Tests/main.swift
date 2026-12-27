@@ -24261,5 +24261,34 @@ private func checkManualAudio667() {
 }
 checkManualAudio667()
 
+private func checkManualTrackE5() {
+    typealias Route = PlayerRouteAudioPolicy
+    let a = Route(.bluetooth,uid:"test-1")
+    let b = Route(.bluetooth,uid:"test-2")
+    var session = Route.Session()
+    session.moved(to:a,now:0)
+    session.start(30232)
+    let first = session.choice(UUID())
+    session.moved(to:a,now:1)
+    check(session.confirm(first,id:first.id,value:30280,observed:a,local:true,now:1) &&
+          session.manual == a && session.preferred == 30280,"相同设备重复通知不丢手动音质")
+    let later = session.choice(UUID())
+    session.moved(to:b,now:2)
+    session.moved(to:a,now:2.1)
+    check(!session.confirm(later,id:later.id,value:30251,observed:a,local:true,now:3) &&
+          session.preferred == 30280 && !session.canApply(now:3.1) && session.canApply(now:3.2),
+          "蓝牙换机后再返回，旧声音输出的确认不能改默认音质")
+    let prior = session.choice(UUID())
+    session.interrupted()
+    check(!session.confirm(prior,id:prior.id,value:30251,observed:a,local:true,now:4),
+          "来电打断的切轨不能写音质偏好")
+    let newest = session.choice(UUID())
+    check(!session.confirm(newest,id:UUID(),value:30251,observed:a,local:true,now:5) &&
+          !session.confirm(newest,id:newest.id,value:30251,observed:b,local:true,now:5) &&
+          !session.confirm(newest,id:newest.id,value:30251,observed:a,local:false,now:5) &&
+          session.preferred == 30280,"旧请求、通知未到的换机和投屏均不记入本机偏好")
+}
+checkManualTrackE5()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

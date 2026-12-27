@@ -75,6 +75,31 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
             guard let prior,prior.output != .unknown,prior.output != .call else { return interruptionOrigin }
             return prior
         }
+        // A delayed DASH result must belong to the same uninterrupted
+        // output, even after a move from A to B and back to A. Repeated
+        // AVAudioSession notifications for A alone do not retire it.
+        struct Choice:Equatable,Sendable {
+            let id:UUID
+            fileprivate let visit:UUID
+            fileprivate let route:PlayerRouteAudioPolicy
+        }
+        private(set) var visit = UUID()
+        func choice(_ id:UUID) -> Choice { .init(id:id,visit:visit,route:route) }
+        mutating func interrupted() { visit = UUID() }
+        mutating func confirm(_ choice:Choice,id:UUID,value:Int,observed:PlayerRouteAudioPolicy,
+                              local:Bool,now:TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+            guard choice.id == id else { return false }
+            guard local,choice.visit == visit,choice.route == route,observed == route,
+                  route.output != .unknown,route.output != .call else {
+                // A replacement may already be installed. Reconcile the
+                // last accepted request even for an earlier manual override.
+                stableAfter = max(stableAfter,now + 0.15)
+                pending = preferred != nil
+                return false
+            }
+            chose(value,at:route)
+            return true
+        }
         private(set) var preferred:Int?
         private(set) var manual:PlayerRouteAudioPolicy?
         private(set) var pending = false
@@ -84,6 +109,7 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
                 now.isFinite && now >= stableAfter
         }
         mutating func start(_ value:Int) {
+            visit = UUID()
             preferred = value
             manual = nil
             pending = false
@@ -95,6 +121,7 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
         }
         mutating func moved(to output:PlayerRouteAudioPolicy,now:TimeInterval = ProcessInfo.processInfo.systemUptime) {
             guard output != route else { return }
+            visit = UUID()
             route = output
             // The output can disappear or enter HFP while the media device
             // is unchanged. Retain its manual selection until it is identified.
