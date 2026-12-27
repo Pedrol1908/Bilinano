@@ -89,11 +89,57 @@ struct AdaptiveVideoPolicy:Sendable {
         mutating func reject(_ track:Streams.Track) { failed.insert(Key(track)) }
         func contains(_ track:Streams.Track) -> Bool { failed.contains(Key(track)) }
     }
-    // A representation is a transient result. Do not confuse the bitrate
-    // we switched to under load with a tier explicitly picked by the user.
+    // Language menus can outlive the AVKit item that presented them.
+    struct VoiceMenu:Equatable,Sendable {
+        let visit,response,pair,output:UUID
+        let pending:UUID?
+        enum Tap:Equatable { case cancel,load,ignore }
+        func tap(_ value:String,selected:String,requested:String?,available:[Translation]) -> Tap {
+            if value == selected { return pending == nil ? .ignore : .cancel }
+            guard value != requested,value.isEmpty || available.contains(where:{ $0.id == value }) else { return .ignore }
+            return .load
+        }
+    }
+
+    struct VoicePreparation:Sendable {
+        let start:TimeInterval
+        let position:Double
+        let speed:Float
+        let seek:UInt
+        let offset:Int
+        // A jump in AVKit need not increment our own seek counter. Re-anchor
+        // after a discontinuity, while allowing pause and normal forward play.
+        func stale(at now:TimeInterval,position:Double,speed:Float,seek:UInt,offset:Int) -> Bool {
+            let elapsed = now - start
+            return !elapsed.isFinite || elapsed < 0 || !position.isFinite || position < 0 ||
+                self.speed != speed || self.seek != seek || self.offset != offset ||
+                position < self.position - 0.5 ||
+                position > self.position + elapsed * Double(speed) + 0.75
+        }
+        static func withinBudget(start:TimeInterval,now:TimeInterval) -> Bool {
+            let elapsed = now - start
+            return elapsed.isFinite && elapsed >= 0 && elapsed < 8
+        }
+    }
+
+    // A different language may supply a new manifest. Even identical codec
+    // metadata is insufficient if the new response no longer lists this URL.
+    static func retainedPicture(previous:Streams.Track?,selected:Streams.Track,installed:URL?,
+                                active:[URL],eligible:[URL],now:TimeInterval) -> [URL]? {
+        guard let previous,let installed,installed == active.first,
+              previous.id == selected.id,previous.codecID == selected.codecID,
+              previous.codec == selected.codec,previous.bandwidth == selected.bandwidth,
+              previous.dashByteRanges == selected.dashByteRanges,
+              previous.urls.contains(installed),selected.urls.contains(installed),
+              eligible.contains(installed),PlaybackCDN.allowed(installed,now:now) else { return nil }
+        return active.filter { previous.urls.contains($0) && selected.urls.contains($0) &&
+            eligible.contains($0) && PlaybackCDN.allowed($0,now:now) }
+    }
     struct MissingVoice:LocalizedError {
         var errorDescription:String? { "没有取得所选配音，原音轨已保留" }
     }
+    // A representation is a transient result. Do not confuse the bitrate
+    // we switched to under load with a tier explicitly picked by the user.
     enum Mode:Equatable,Sendable {
         case preset
         case manual(Int)

@@ -1397,7 +1397,7 @@ private final class StereoTap {
         languageTicket = nil
         languageWork?.cancel()
         languageWork = nil
-        changingLanguage = false
+        requestedLanguage = nil
     }
     private var codecs = VideoCodecSession()
     @ObservationIgnored private var previousCodecs:VideoCodecSession?
@@ -1439,7 +1439,8 @@ private final class StereoTap {
     private(set) var audioRequest = Pai.autoAudio
     private(set) var audioHint:String?
     private(set) var awaitingSound = false
-    private(set) var changingLanguage = false
+    private(set) var requestedLanguage:String?
+    var changingLanguage:Bool { requestedLanguage != nil }
     private(set) var languages:[Translation] = []
     var language:String { streams?.language ?? "" }
     var audioOptions:[Streams.Sound] { streams?.sounds ?? [] }
@@ -4945,6 +4946,8 @@ private final class StereoTap {
     }
 
     private func clearFailureObservers(retainingSound:Bool = false) {
+        voiceReturn = nil
+        cancelLanguageRequest()
         cancelPartSelection()
         cancelTierRequest()
         cancelUpgrade()
@@ -5019,7 +5022,7 @@ private final class StereoTap {
         let pair = failurePair
         let other = self.sound.currentItem
         monitor?.cancel()
-        languageWork?.cancel()
+        cancelLanguageRequest()
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
         ready = false; busy = true; playing = false; buffering = false
@@ -5034,6 +5037,7 @@ private final class StereoTap {
             guard !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
             if SourceRecovery.classify(status:0,error:error) != .denied {
                 if self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil) { return }
+                if self.restoreVoiceIfNeeded(video:video,soundFailed:sound) { return }
             }
             self.clearFailureObservers()
             self.handleFailure(video:video,sound:sound,error:error,status:video ? videoStatus : audioStatus)
@@ -5245,7 +5249,6 @@ private final class StereoTap {
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
         finishToken = nil
         clearFailureObservers()
-        languageWork?.cancel()
         recoveryHint = nil; offlineRetry = false
         error = reason; errorCode = code
         pause()
@@ -5260,7 +5263,6 @@ private final class StereoTap {
         let expectedUser = owner
         let expected = player.currentItem
         clearFailureObservers()
-        languageWork?.cancel()
         player.pause(); sound.pause()
         playing = false; ready = false; buffering = false; busy = true
         stage = "refresh"
@@ -5953,6 +5955,7 @@ private final class StereoTap {
             } else {
                 if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
                 if self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
+                if self.restoreVoiceIfNeeded(video:video,soundFailed:!video) { return }
                 guard !self.retryMedia(video:video,sound:!video) else { return }
                 // Losing output on a running timeline is not a URL timeout.
                 let fallback:NSError = outputMissing
@@ -6068,7 +6071,7 @@ private final class StereoTap {
     }
 
     // Preserve AVKit's surface and the video decoder when only sound failed.
-    private func replaceAudio(_ url:URL,main:AVPlayerItem) {
+    private func replaceAudio(_ url:URL,main:AVPlayerItem,prepared:AVPlayerItem? = nil) {
         suspendWeakPlayback()
         clearFailureObservers()
         audioSeek = nil
@@ -6086,7 +6089,8 @@ private final class StereoTap {
         sound.allowsExternalPlayback = false
         sound.isMuted = player.isMuted
         sound.volume = player.volume
-        let item = asset(url)
+        sound.defaultRate = rate
+        let item = prepared ?? asset(url)
         item.audioTimePitchAlgorithm = .spectral
         sound.replaceCurrentItem(with:item)
         monitorFailure(main,audio:false)
@@ -6097,73 +6101,238 @@ private final class StereoTap {
         watchPlayback(main)
     }
 
-    func changeLanguage(_ value:String) {
-        guard !usingProjection,!compatible,!checkingMP4,let item = source, item.episode == 0, !offline, !live, ready, !changingLanguage,
-              !busy,!storySwitching,storyPrompt == nil,!dlna.busy,!dlna.active,canStartTrackChange,
+    var voiceMenu:AdaptiveVideoPolicy.VoiceMenu? {
+        guard !live,!offline,!compatible,!usingProjection,source?.episode == 0,
+              let pair = logPair,let response = streams?.response else { return nil }
+        return .init(visit:iteration,response:response,pair:pair,output:outputRevision,pending:languageTicket)
+    }
+
+    private struct VoiceReturn {
+        let menu:AdaptiveVideoPolicy.VoiceMenu
+        let scope:HistoryScope
+        let item:String
+        let previous:Streams
+        let languages:[Translation]
+        let video:Streams.Track
+        let sound:Streams.Sound
+        let picture,audio:[URL]
+        let request:Int
+        let listening:Bool
+        let keptPicture:Bool
+    }
+    @ObservationIgnored private var voiceReturn:VoiceReturn?
+
+    func changeLanguage(_ value:String,menu:AdaptiveVideoPolicy.VoiceMenu) {
+        guard voiceMenu == menu else { return }
+        switch menu.tap(value,selected:language,requested:requestedLanguage,available:languages) {
+        case .ignore:return
+        case .cancel:cancelLanguageRequest(); return
+        case .load:break
+        }
+        guard !checkingMP4,let item = source,let previous = streams,ready,!busy,!storySwitching,
+              storyPrompt == nil,!dlna.busy,!dlna.active,canStartTrackChange,
+              !player.isExternalPlaybackActive,reportedDenial == nil,error == nil,
               let library,library.account?.id == owner,!library.privacy.locked,!library.showLogin,
-              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
-              let response = streams?.response,value != language,
-              value.isEmpty || languages.contains(where:{ $0.id == value }) else { return }
-        let token = iteration
-        let pair = failurePair
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
         let qn = effectiveVideoMode.request(current:quality,saving:automaticSaving)
+        let listening = audioOnly
         cancelPartSelection()
         cancelTierRequest()
         cancelUpgrade()
         cancelLanguageRequest()
         let ticket = UUID()
         languageTicket = ticket
-        changingLanguage = true
+        requestedLanguage = value
         automaticVideo?.interrupt()
         languageWork = Task { [weak self] in
+            var standby:VideoQualityStandby?
             defer {
-                if let self,self.iteration == token,self.languageTicket == ticket {
-                    self.changingLanguage = false
+                standby?.stop()
+                if let self,self.languageTicket == ticket {
+                    self.requestedLanguage = nil
                     self.languageWork = nil
                     self.languageTicket = nil
                 }
             }
             func current(_ player:Transport) -> Bool {
-                !Task.isCancelled && player.languageTicket == ticket && player.iteration == token && player.failurePair == pair &&
-                    player.source?.key == item.key && player.streams?.response == response &&
+                !Task.isCancelled && player.languageTicket == ticket && player.iteration == menu.visit &&
+                    player.failurePair == menu.pair && player.outputRevision == menu.output &&
+                    player.source?.key == item.key && player.streams?.response == menu.response &&
                     player.owner == library.account?.id && player.historyScope == scope &&
                     scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
-                    !library.privacy.locked && !library.showLogin &&
-                    (player.audioOnly ? library.listener === player : library.activeVideo === player) &&
+                    !library.privacy.locked && !library.showLogin && player.audioOnly == listening &&
+                    (listening ? library.listener === player : library.activeVideo === player) &&
                     player.ready && !player.busy && player.storyPrompt == nil && !player.storySwitching &&
                     !player.dlna.busy && !player.dlna.active && !player.usingProjection &&
-                    player.changingLanguage && player.canStartTrackChange
+                    !player.interruption.active && player.displacedIntent == nil &&
+                    !player.requestingPicture && !player.inPictureInPicture &&
+                    !player.player.isExternalPlaybackActive && player.error == nil &&
+                    player.reportedDenial == nil && player.requestedLanguage == value
             }
             do {
                 let revision = await Service.shared.playbackRevision
                 guard let self,current(self) else { return }
                 let updated = try await Service.shared.replacementStreams(for:item,quality:qn,language:value,
                     preference:.saved(),discovering:false,scope:scope,revision:revision)
-                guard await Service.shared.playbackRevision == revision,current(self) else { return }
-                let selection = updated.selection(self.audioRequest,rate:self.rate)
-                guard updated.language == value,selection.sound != nil else {
-                    throw Failure("没有取得所选配音，已保留原音轨")
+                guard current(self) else { return }
+                guard updated.isDash,updated.language == value else { throw AdaptiveVideoPolicy.MissingVoice() }
+                let began = ProcessInfo.processInfo.systemUptime
+                var anchor:AdaptiveVideoPolicy.VoicePreparation?
+                var preparedURL:URL?
+                while current(self) {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard AdaptiveVideoPolicy.VoicePreparation.withinBudget(start:began,now:now) else {
+                        throw Failure("配音准备超时，已保留原音轨")
+                    }
+                    if self.canStartTrackChange {
+                        self.samplePosition()
+                        let position = listening ? self.clock : self.audioTarget(self.clock)
+                        let selection = updated.selection(self.audioRequest,rate:self.rate)
+                        guard let next = selection.sound,let url = self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio).first,
+                              PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970) else {
+                            throw Failure("当前音质或倍速没有可用配音，已保留原音轨")
+                        }
+                        guard !previous.sounds.contains(where:{ $0.track.urls.contains(url) }) else {
+                            throw Failure("平台返回了原来的音轨，未切换配音")
+                        }
+                        if preparedURL != url || anchor?.stale(at:now,position:position,speed:self.rate,
+                                seek:self.seekRevision,offset:self.syncOffset) != false {
+                            standby?.stop()
+                            let candidate = self.asset(url)
+                            candidate.audioTimePitchAlgorithm = .spectral
+                            standby = VideoQualityStandby(candidate)
+                            preparedURL = url
+                            anchor = .init(start:now,position:position,speed:self.rate,seek:self.seekRevision,offset:self.syncOffset)
+                        }
+                        guard let pending = standby,!pending.failed else {
+                            throw Failure("新配音无法解码或加载，已保留原音轨")
+                        }
+                        if pending.prepared(near:position,rate:self.rate) {
+                            guard await Service.shared.playbackRevision == revision,current(self) else { return }
+                            // The actor hop may have overlapped a user seek or a rate change.
+                            self.samplePosition()
+                            let target = listening ? self.clock : self.audioTarget(self.clock)
+                            let instant = ProcessInfo.processInfo.systemUptime
+                            if self.canStartTrackChange,AdaptiveVideoPolicy.VoicePreparation.withinBudget(start:began,now:instant),
+                               anchor?.stale(at:instant,position:target,speed:self.rate,seek:self.seekRevision,offset:self.syncOffset) == false,
+                               updated.selection(self.audioRequest,rate:self.rate).sound == next,
+                               self.routeOrder(next.track.urls,preferred:self.chosenMirrors?.audio).first == url,
+                               PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970),
+                               pending.prepared(near:target,rate:self.rate),let prepared = pending.take() {
+                                let mode = self.effectiveVideoMode
+                                guard let track = mode.replacing(updated,current:self.quality,saving:self.automaticSaving,codecs:self.codecs) else {
+                                    throw Failure("所选配音不支持当前画质，已保留原音轨")
+                                }
+                                self.commitLanguage(updated,previous:previous,track:track,mode:mode,choice:selection,
+                                                    prepared:prepared,scope:scope,item:item.key)
+                                return
+                            }
+                        }
+                    }
+                    try await Task.sleep(for:.milliseconds(60))
                 }
-                let mode = self.effectiveVideoMode
-                guard let track = mode.replacing(updated,current:self.quality,saving:self.automaticSaving,codecs:self.codecs) else {
-                    throw Failure("所选配音不支持当前画质，已保留原音轨")
-                }
-                // The user may have paused, sought, or changed speed while
-                // the request was pending. Read both position and intent now.
-                self.samplePosition()
-                let resume = self.trackChangePlayIntent
-                self.cancelPreheat()
-                self.tierWork?.cancel()
-                self.initialQualityCheck = nil
-                self.streams = updated
-                if !updated.languages.isEmpty { self.languages = updated.languages }
-                self.setVideoMode(mode)
-                self.install(track:track,streams:updated,jump:self.clock,autoplay:resume,selection:selection)
             } catch {
                 guard let self,current(self) else { return }
                 self.audioHint = "配音切换失败。\(error.localizedDescription)"
             }
         }
+    }
+
+    private func commitLanguage(_ updated:Streams,previous:Streams,track:Streams.Track,mode:AdaptiveVideoPolicy.Mode,
+                                choice:Streams.AudioChoice,prepared:AVPlayerItem,scope:HistoryScope,item:String) {
+        guard let next = choice.sound,let main = player.currentItem,!expireSleepTimer(),
+              !sleepDeadlinePassed,player.status != .failed,main.status != .failed,
+              sound.status != .failed,sound.currentItem?.status != .failed else { return }
+        let resume = trackChangePlayIntent
+        let oldTrack = currentVideo,oldSound = currentAudio,oldLanguages = languages
+        let oldVideo = videoHosts,oldAudio = audioHosts
+        let picture = AdaptiveVideoPolicy.retainedPicture(previous:oldTrack,selected:track,
+            installed:(main.asset as? AVURLAsset)?.url,active:oldVideo,
+            eligible:routeOrder(track.urls,preferred:chosenMirrors?.video),now:Date.now.timeIntervalSince1970)
+        let keep = previous.isDash && !audioOnly && hasSeparateAudio && picture != nil && prepared.asset is AVURLAsset &&
+            main.status == .readyToPlay && player.status == .readyToPlay && main.error == nil && player.error == nil
+        languageTicket = nil
+        requestedLanguage = nil
+        languageWork = nil
+        cancelPreheat()
+        tierWork?.cancel()
+        initialQualityCheck = nil
+        recovery = SourceRecovery()
+        streams = updated
+        if !updated.languages.isEmpty { languages = updated.languages }
+        setVideoMode(mode)
+        if keep,let picture,let url = (prepared.asset as? AVURLAsset)?.url {
+            quality = track.id
+            currentVideo = track
+            videoHosts = picture
+            backupVariants = codecs.alternatives(updated,after:track)
+            currentAudio = next
+            audioRecovery = AudioRecovery()
+            audioHosts = routeOrder(next.track.urls,preferred:chosenMirrors?.audio)
+            audioHint = audioMessage(choice)
+            replaceAudio(url,main:main,prepared:prepared)
+        } else {
+            install(track:track,streams:updated,jump:clock,autoplay:resume,selection:choice,
+                    prepared:audioOnly ? prepared : nil,preparedAudio:audioOnly ? nil : prepared)
+        }
+        // Bind the one-shot return to the newly installed pair, not the menu
+        // that initiated the request. A later replacement invalidates it.
+        if let oldTrack,let oldSound,previous.isDash,let menu = voiceMenu,
+           (!updated.castRestricted || previous.castRestricted),(!updated.clipRestricted || previous.clipRestricted) {
+            voiceReturn = .init(menu:menu,scope:scope,item:item,previous:previous,languages:oldLanguages,
+                video:oldTrack,sound:oldSound,picture:oldVideo,audio:oldAudio,request:audioRequest,
+                listening:audioOnly,keptPicture:keep)
+        }
+    }
+
+    // Called only after looking at refusals on BOTH items. Never open an
+    // unlisted mirror or reconstruct a signed media URL during a rollback.
+    private func restoreVoiceIfNeeded(video:Bool,soundFailed:Bool) -> Bool {
+        guard let prior = voiceReturn,prior.menu == voiceMenu,prior.listening == audioOnly,
+              let library,!library.privacy.locked,!library.showLogin,owner == library.account?.id,
+              (audioOnly ? library.listener === self : library.activeVideo === self),
+              historyScope == prior.scope,prior.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              prior.item == source?.key,prior.request == audioRequest,reportedDenial == nil,
+              !interruption.active,displacedIntent == nil,!storySwitching,storyPrompt == nil,
+              !dlna.active,!dlna.busy,!player.isExternalPlaybackActive,!requestingPicture,!inPictureInPicture,
+              !prior.keptPicture || (!video && soundFailed),
+              prior.previous.selection(audioRequest,rate:rate).sound == prior.sound,
+              qualitySwitch.pending == nil,audioSwitch.pending == nil else { return false }
+        let now = Date.now.timeIntervalSince1970
+        let audio = missingMedia.alternatives(prior.audio).filter {
+            prior.sound.track.urls.contains($0) && PlaybackCDN.allowed($0,now:now) && $0 != audioHosts.first
+        }
+        let picture = missingMedia.alternatives(prior.picture).filter {
+            prior.video.urls.contains($0) && PlaybackCDN.allowed($0,now:now) &&
+                (!video || audioOnly || $0 != videoHosts.first)
+        }
+        guard let url = audio.first,let mainURL = picture.first else { return false }
+        voiceReturn = nil
+        cancelLanguageRequest()
+        let resume = !expireSleepTimer() && requestedPlay
+        streams = prior.previous
+        languages = prior.languages
+        quality = prior.video.id
+        currentVideo = prior.video
+        currentAudio = prior.sound
+        videoHosts = picture
+        audioHosts = audio
+        backupVariants = codecs.alternatives(prior.previous,after:prior.video)
+        audioHint = "新配音无法播放，正在恢复之前的音轨"
+        audioRecovery = AudioRecovery()
+        recoveryHint = nil
+        if prior.keptPicture,let main = player.currentItem,main.status == .readyToPlay,
+           player.status == .readyToPlay,(main.asset as? AVURLAsset)?.url == mainURL {
+            let suspended = !ready
+            ready = true
+            busy = false
+            replaceAudio(url,main:main)
+            if suspended,resume { player.playImmediately(atRate:rate) }
+        } else {
+            discardFailedPlayers()
+            install(video:mainURL,audio:url,jump:requestedTime,autoplay:resume)
+        }
+        return true
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -6417,6 +6586,12 @@ private final class StereoTap {
         }
         if main.status == .readyToPlay,pendingSeek == nil,
            sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
+            if voiceReturn != nil,audioSeek == nil,
+               !requestedPlay || (player.timeControlStatus == .playing &&
+                    (audioOnly || (firstFrame && sound.timeControlStatus == .playing &&
+                        abs(sound.currentTime().seconds - audioTarget(player.currentTime().seconds)) < 0.35))) {
+                voiceReturn = nil
+            }
             if initialQualityCheck != nil,firstFrame || !requestedPlay { checkInitialQuality() }
             if let track = currentVideo,let change = qualitySwitch.pending,
                qualitySwitch.commit(ifReady:audioOnly || firstFrame || player.isExternalPlaybackActive ||
@@ -6673,9 +6848,9 @@ private final class StereoTap {
                     // No delayed track lookup or rollback may reattach the old CID.
                     self.tierWork?.cancel(); self.tierWork = nil
                     self.refreshWork?.cancel(); self.refreshWork = nil
-                    self.languageWork?.cancel(); self.languageWork = nil
+                    self.cancelLanguageRequest()
                     self.mp4Work?.cancel(); self.mp4Work = nil
-                    self.changingLanguage = false; self.checkingMP4 = false
+                    self.checkingMP4 = false
                     self.compatible = false; self.priorStreams = nil; self.priorQuality = 0
                     self.timeoutRecovery.reset(); self.qualitySwitch.reset(); self.audioSwitch.reset()
                     self.pendingManualQuality = nil
@@ -8711,12 +8886,11 @@ private final class StereoTap {
         audioSeekDeadline = LocalSeekDeadline()
         abLoop = AbLoop()
         audioRecovery = AudioRecovery(); audioSeek = nil
-        languageWork?.cancel(); languageWork = nil
         projectionQuality = nil
         codecs = VideoCodecSession(); codecHint = nil
         previousCodecs = nil; pendingCodec = nil
         videoDetailSnapshot = nil
-        currentVideo = nil; currentAudio = nil; languages = []; changingLanguage = false
+        currentVideo = nil; currentAudio = nil; languages = []
         manualSound = nil
         routeAudio = PlayerRouteAudioPolicy.Session()
         supportsDeviceEffect = false

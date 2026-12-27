@@ -103,14 +103,21 @@ struct TrackControls:View {
                 Label("音质 · " + (engine.audioName ?? "选择音轨"),systemImage:"waveform")
             }.disabled(engine.changingLanguage || engine.storySwitching)
         }
-        if !engine.languages.isEmpty || !engine.language.isEmpty {
+        if let menu = engine.voiceMenu,!engine.languages.isEmpty || !engine.language.isEmpty {
             Menu {
-                language("原声",code:"")
-                ForEach(engine.languages) { option in language(option.name,code:option.id) }
+                if let value = engine.requestedLanguage {
+                    let pending = engine.languages.first { $0.id == value }?.name ?? value.or("原声")
+                    Button("取消切换至" + pending,systemImage:"xmark.circle") {
+                        engine.changeLanguage(engine.language,menu:menu)
+                    }
+                    Divider()
+                }
+                language("原声",code:"",menu:menu)
+                ForEach(engine.languages) { option in language(option.name,code:option.id,menu:menu) }
             } label: {
                 let current = engine.languages.first { $0.id == engine.language }?.name ?? engine.language.or("原声")
                 Label(engine.changingLanguage ? "正在切换配音" : "AI 配音 · " + current,systemImage:"person.wave.2")
-            }.disabled(engine.changingLanguage || engine.storySwitching || engine.storyPrompt != nil)
+            }.disabled(engine.storySwitching || engine.storyPrompt != nil)
         }
     }
     private func selection(_ name:String,id:Int) -> some View {
@@ -120,10 +127,12 @@ struct TrackControls:View {
             if engine.audioRequest == id { Label(name,systemImage:"checkmark") } else { Text(name) }
         }
     }
-    private func language(_ name:String,code:String) -> some View {
-        Button { engine.changeLanguage(code) } label: {
-            if engine.language == code { Label(name,systemImage:"checkmark") } else { Text(name) }
-        }
+    private func language(_ name:String,code:String,menu:AdaptiveVideoPolicy.VoiceMenu) -> some View {
+        Button { engine.changeLanguage(code,menu:menu) } label: {
+            if engine.language == code { Label(name,systemImage:"checkmark") }
+            else if engine.requestedLanguage == code { Label(name,systemImage:"clock") }
+            else { Text(name) }
+        }.disabled(engine.requestedLanguage == code)
     }
 }
 

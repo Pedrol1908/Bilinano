@@ -3864,5 +3864,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewState.kt",
     "app/src/main/java/com/android/purebilibili/core/filter/ContentFilterProjection.kt",
     "app/src/test/java/com/android/purebilibili/core/filter/ContentFilterProjectionTest.kt"
+  ],
+  "AdaptiveVideoPolicy.swift VideoQualityStandby.swift Transport.swift TrackControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
   ]
 }

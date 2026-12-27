@@ -507,6 +507,7 @@ ports["Transport.swift MiniPlayer.swift MiniPlayerPolicy.swift"] = "MainActivity
 ports["VideoPartSwitchPolicy.swift Transport.swift PlaybackUI.swift EpisodePanel.swift FullscreenTools.swift Network.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy PlaybackRequest VideoPlaybackUseCase NextContinuationPreheater VideoRepository"
 ports["PortraitChrome.swift ShortVideo.swift DanmakuComposerPolicy.swift PlayerTools.swift"] = "PortraitVideoPager PortraitPlayerChrome DanmakuSendDialog DanmakuComposerPolicy"
 ports["CommentBlockPolicy.swift CommentProjectionPolicy.swift Discussion.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift"] = "ContentFilterProjection CommentContentProjection VideoCommentViewModel ReplyPreviewState"
+ports["AdaptiveVideoPolicy.swift VideoQualityStandby.swift Transport.swift TrackControls.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase AudioStreamSelectionPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -514,6 +515,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "AdaptiveVideoPolicy.swift VideoQualityStandby.swift Transport.swift TrackControls.swift": ["AudioStreamSelectionPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
     "CommentBlockPolicy.swift CommentProjectionPolicy.swift Discussion.swift VideoCommentSearch.swift VideoCommentSearchPolicy.swift": ["ContentFilterProjectionTest"],
     "PortraitChrome.swift ShortVideo.swift DanmakuComposerPolicy.swift PlayerTools.swift": ["PortraitVideoPagerPolicyTest", "DanmakuComposerPolicyTest"],
     "VideoPartSwitchPolicy.swift Transport.swift PlaybackUI.swift EpisodePanel.swift FullscreenTools.swift Network.swift": ["VideoLoadRequestPolicyTest", "PlaybackRequestPolicyTest", "NextContinuationPreheaterTest"],

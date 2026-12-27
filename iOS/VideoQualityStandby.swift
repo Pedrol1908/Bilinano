@@ -1,5 +1,5 @@
 // GPL-3.0 · VideoPlaybackUseCase and AdaptiveDashTrackPolicy.
-// AVFoundation needs a separate muted owner to prepare an unselected item.
+// AVFoundation needs a separate muted owner to prepare a video or dubbing item.
 import AVFoundation
 
 @MainActor final class VideoQualityStandby {

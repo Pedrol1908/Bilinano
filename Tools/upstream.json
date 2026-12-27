@@ -1005,6 +1005,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt": "15862b2d9c135b8f4c7933c6b2dd039621ddbdd9670cc337556469bd9c1ee9af",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteVisibilityPolicyTest.kt": "def14ec69a60a1c40288294b148363bef10c97f22800e75c17d1674d468ab75c",
     "app/src/test/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrPolicyTest.kt": "4202b19c658e6f73d9b04758e31594efc198822f09a9fd536f365af64553aeb0",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt": "05669f2bee71bdd935fcf1d4e7f69790b28116beca8d5ca99de501e827f26cfd",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicyTest.kt": "5a9eaa97130cd36d874ca879899021a8c895cecffeac2e16bdab9e0550bbe7e2",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/dash/LocalDashManifestBuilderTest.kt": "7fdcbf3beddcaeb85379dc2fa32795250cf185940ffc0df78374bb280fc8ad35",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoaderTest.kt": "06ec44c3142acaf547d1b7224c058675d0d025ad6aefb6eefa377e39c96ee26b",

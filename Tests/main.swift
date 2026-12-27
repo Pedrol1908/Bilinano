@@ -19085,5 +19085,51 @@ private func checkCommentRuleRefresh701() throws {
 }
 try checkCommentRuleRefresh701()
 
+private func checkVoicePreparation701() {
+    typealias Policy = AdaptiveVideoPolicy
+    let visit = UUID(),response = UUID(),pair = UUID(),output = UUID()
+    let menu = Policy.VoiceMenu(visit:visit,response:response,pair:pair,output:output,pending:UUID())
+    let voices = [Translation(id:"en",name:"英语"),Translation(id:"ja",name:"日语")]
+    check(menu.tap("",selected:"",requested:"en",available:voices) == .cancel &&
+          menu.tap("ja",selected:"",requested:"en",available:voices) == .load,
+          "点原声可以撤销，点另一种配音直接改选")
+    check(menu.tap("en",selected:"",requested:"en",available:voices) == .ignore &&
+          menu.tap("fr",selected:"",requested:"en",available:voices) == .ignore,
+          "不重复发送请求，也不请求未提供的语言")
+    check(menu != Policy.VoiceMenu(visit:visit,response:response,pair:pair,output:output,pending:nil) &&
+          menu != Policy.VoiceMenu(visit:visit,response:response,pair:pair,output:UUID(),pending:menu.pending),
+          "旧菜单不得取消新请求或切换另一输出设备的声音")
+    let anchor = Policy.VoicePreparation(start:10,position:59,speed:1.5,seek:7,offset:100)
+    check(!anchor.stale(at:12,position:59,speed:1.5,seek:7,offset:100) &&
+          !anchor.stale(at:12,position:62,speed:1.5,seek:7,offset:100),"正常播放与暂停均保留准备结果")
+    check(anchor.stale(at:12,position:60,speed:1.5,seek:8,offset:100) &&
+          anchor.stale(at:12,position:79,speed:1.5,seek:7,offset:100) &&
+          anchor.stale(at:12,position:58,speed:1.5,seek:7,offset:100),"拖动和 AVKit 原生定位后跟随新位置")
+    check(anchor.stale(at:12,position:60,speed:2,seek:7,offset:100) &&
+          anchor.stale(at:12,position:60,speed:1.5,seek:7,offset:0),"变速或校准后重做配音准备")
+    check(Policy.VoicePreparation.withinBudget(start:10,now:17.99) &&
+          !Policy.VoicePreparation.withinBudget(start:10,now:18) &&
+          !Policy.VoicePreparation.withinBudget(start:10,now:9),"重定位不会延长总准备时限")
+    let a = "https://a.bilivideo.com/80.m4s?deadline=1300"
+    let b = "https://b.bilivideo.com/80.m4s?deadline=1500"
+    func video(_ primary:String,_ backup:[String],_ codec:String = "avc1",_ bandwidth:Int = 128000) -> Streams.Track? {
+        Streams.Track(Wire(["id":80,"baseUrl":primary,"backupUrl":backup,"bandwidth":bandwidth,"codecs":codec] as [String:Any]))
+    }
+    guard let first = video(a,[b]),let url = URL(string:a),let second = URL(string:b) else {
+        check(false,"配音画面样本创建失败"); return
+    }
+    func keep(_ next:Streams.Track?,_ now:Double = 1000) -> [URL]? {
+        guard let next else { return nil }
+        return Policy.retainedPicture(previous:first,selected:next,installed:url,
+            active:[url,second],eligible:next.urls,now:now)
+    }
+    check(keep(video(b,[a])) == [url,second] && keep(video(a,[])) == [url],
+          "换配音保留当前画面且不带回已撤销的备用地址")
+    check(keep(video(b,[])) == nil && keep(video(a,[b]),1300) == nil &&
+          keep(video(a,[],"hevc")) == nil && keep(video(a,[],"avc1",190000)) == nil,
+          "视频地址过期、被移除、编码或码率变化时需要重建画面")
+}
+checkVoicePreparation701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
