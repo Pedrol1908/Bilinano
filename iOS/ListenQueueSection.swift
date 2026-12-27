@@ -29,6 +29,7 @@ struct ListenQueueSection:View {
     private func title(_ visit:ListenQueuePolicy.Visit) -> String {
         let name:String
         switch visit.source {
+        case .nearby:name = library.nearbyListenTitle
         case .offline:name = "离线收听"
         case .watchLater:name = "稍后再看"
         case .library:name = "播放队列"
@@ -92,6 +93,24 @@ struct ListenQueueSection:View {
     var body:some View {
         let visit = library.listenVisit
         let entries = Array(library.queue.enumerated())
+        let accepting = library.listeningNearby && !library.nearbyListenConfirmed
+        if case .nearby(let id) = visit.source {
+            Section {
+                if accepting {
+                    ProgressView("正在接收播放进度").controlSize(.small)
+                }
+                Button {
+                    editMode?.wrappedValue = .inactive
+                    library.endNearbyListener(id)
+                } label: {
+                    Label(accepting ? "取消接力并返回原队列" : "结束接力并返回原队列",
+                          systemImage:"arrow.uturn.backward")
+                }
+                .accessibilityIdentifier("listen-nearby-return")
+            } footer: {
+                Text("仅在本机临时播放。重排、移除和播放顺序只在本次接力有效，原队列和下一首均保留。")
+            }
+        }
         Section {
             if entries.isEmpty { Empty("长按视频卡片，选择「加入听视频」","headphones") }
             ForEach(entries,id:\.element.key) { index,item in
@@ -111,6 +130,7 @@ struct ListenQueueSection:View {
                 }
             }
         }
+        .disabled(accepting)
         .confirmationDialog("只保留当前曲目？",isPresented:Binding(get:{ clearing != nil },set:{ if !$0 { clearing = nil } }),
                             titleVisibility:.visible,presenting:clearing) { snapshot in
             Button("移除其他曲目",role:.destructive) { library.editListenQueue(.keepCurrent,visit:snapshot) }
@@ -120,7 +140,7 @@ struct ListenQueueSection:View {
         }
         .onChange(of:visit) {
             if clearing != visit { clearing = nil }
-            if !visit.editable || visit.keys.count < 2 { editMode?.wrappedValue = .inactive }
+            if !visit.editable || visit.keys.count < 2 || accepting { editMode?.wrappedValue = .inactive }
         }
     }
 }

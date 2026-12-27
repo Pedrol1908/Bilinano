@@ -537,6 +537,11 @@ ports["Danmaku.swift HotDanmakuPolicy.swift DanmakuRenderPolicy.swift AdvancedDa
 ports["NearbyPolicy.swift NearbyDiscovery.swift NearbyIdentity.swift NearbyLink.swift NearbySession.swift NearbyHost.swift NearbyPanel.swift NearbyPlayback.swift NearbyReceive.swift NearbyPreferenceHint.swift App.swift Audio.swift ChapterControls.swift FullscreenTools.swift Library.swift MiniPlayer.swift PlaybackUI.swift PlayerSurface.swift PlayerSurfacePolicy.swift PortraitChrome.swift Transport.swift"] = "NearbyHandoffFeatureGate NearbyProtocol NearbyPlaybackBridge NearbyPlaybackProgress NearbySession NearbyIdentity NearbyTlsKeyManager NearbyDiscovery NearbyDuplexConnection NearbyConnectionFailure NearbySocketLifecycle NearbyHandoffRuntime NearbyHandoffHost NearbyDevicesPanel NearbyQrPairing NearbyReceiveStageOverlay NearbySendStageOverlay NearbyRemotePlaybackBanner VideoPlayerMenuEntries TopControlBar VideoSettingsPanel AudioModeMusicPlayer PlaylistManager"
 ports["LivePlaybackPolicy.swift Transport.swift NearbyPreferenceHint.swift"] = "LivePlayerViewModel LivePlaybackPolicy LivePlaybackPreferencesPolicy LiveModels NearbyPlaybackProgress"
 ports["NearbySendStage.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift Audio.swift"] = "NearbySendStageOverlay NearbyFlightMotion NearbyHandoffHost NearbyDevicesPanel NearbyPlaybackBridge"
+ports["NearbyListenPolicy.swift Library.swift ListenQueuePolicy.swift ListenQueueSection.swift ListenOrderControls.swift App.swift NearbyReceive.swift"] = "NearbyPlaybackBridge NearbyProtocol PlaylistManager VideoPlaybackViewModel AudioModeMusicPlayer MusicPlayerContent"
+ports["VideoQueuePolicy.swift Transport.swift NearbyPlayback.swift PlayerSurface.swift FullscreenTools.swift NearbyReceive.swift"] = "NearbyPlaybackBridge PlaylistManager NearbyPlaybackProgress NearbyHandoffHost"
+ports["NearbyFailurePolicy.swift NearbyLink.swift NearbySession.swift"] = "NearbyConnectionFailure NearbyDuplexConnection NearbySession NearbySocketLifecycle"
+ports["NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift"] = "NearbyReceiveStageOverlay NearbyRemotePlaybackBanner NearbyFlightMotion NearbyHandoffHost NearbyHandoffRuntime NearbySendStageOverlay NearbySession NearbyProtocol NearbyPlaybackProgress NearbyDevicesPanel"
+ports["AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift"] = "VideoPlaybackViewModel VideoPlayerOverlay WeakNetworkQualityDegradeBanner WeakNetworkPromptLearningPolicy NearbyPlaybackBridge"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -544,6 +549,11 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift": ["SoftwareDecodeOverloadBannerPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],
+    "NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift": ["NearbyProtocolTest", "NearbyPlaybackProgressTest"],
+    "NearbyFailurePolicy.swift NearbyLink.swift NearbySession.swift": ["NearbyConnectionFailureTest", "NearbyDuplexConnectionTest"],
+    "VideoQueuePolicy.swift Transport.swift NearbyPlayback.swift PlayerSurface.swift FullscreenTools.swift NearbyReceive.swift": ["PlaylistManagerShufflePolicyTest", "NearbyPlaybackProgressTest"],
+    "NearbyListenPolicy.swift Library.swift ListenQueuePolicy.swift ListenQueueSection.swift ListenOrderControls.swift App.swift NearbyReceive.swift": ["NearbyPlaybackProgressTest", "PlaylistManagerShufflePolicyTest", "AudioModeCollectionPlaylistPolicyTest"],
     "NearbySendStage.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift Audio.swift": ["NearbyProtocolTest", "NearbyPlaybackProgressTest"],
     "LivePlaybackPolicy.swift Transport.swift NearbyPreferenceHint.swift": ["LivePlaybackPolicyTest", "NearbyPlaybackProgressTest"],
     "NearbyPolicy.swift NearbyDiscovery.swift NearbyIdentity.swift NearbyLink.swift NearbySession.swift NearbyHost.swift NearbyPanel.swift NearbyPlayback.swift NearbyReceive.swift NearbyPreferenceHint.swift App.swift Audio.swift ChapterControls.swift FullscreenTools.swift Library.swift MiniPlayer.swift PlaybackUI.swift PlayerSurface.swift PlayerSurfacePolicy.swift PortraitChrome.swift Transport.swift": ["NearbyProtocolTest", "NearbyPlaybackProgressTest", "NearbyTlsKeyManagerTest", "NearbyDuplexConnectionTest", "NearbyConnectionFailureTest"],

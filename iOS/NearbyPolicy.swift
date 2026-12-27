@@ -188,11 +188,75 @@ enum NearbyPolicy {
             let delta = Double(latest.positionMs) - Double(positionMs)
             return latest.positionMs >= 0 && delta >= -3000 && delta <= advance + 3000
         }
+        var qualityText:String {
+            let raw = clean(qualityLabel,24)
+            if !raw.isEmpty && raw != "自动" { return raw }
+            let live = [30000:"杜比",25000:"4K",20000:"4K",10000:"原画",400:"蓝光",250:"超清",150:"高清",80:"流畅"]
+            let ordinary = [129:"HDR Vivid",127:"8K",126:"杜比视界",125:"HDR",120:"4K",116:"1080P60",
+                            112:"1080P+",100:"智能修复",80:"1080P",74:"720P60",64:"720P",32:"480P",16:"360P"]
+            return (mediaType == "live" ? live : ordinary)[qualityId] ?? ""
+        }
+        var audioText:String {
+            let raw = clean(audioQualityLabel,24)
+            if !raw.isEmpty && raw != "自动" { return raw }
+            return [30250:"杜比全景声",30251:"Hi-Res",30280:"192K",30232:"132K",30216:"64K"][audioQualityId] ?? ""
+        }
+        var languageText:String {
+            let language = clean(audioLang,16)
+            let label = clean(audioLangLabel,24)
+            return language.isEmpty || label.isEmpty ? language : label
+        }
+        func preferenceSummary(speed includeSpeed:Bool) -> String {
+            var values = [qualityText]
+            if audioQualityId == 30250 || audioQualityId == 30251 { values.append(audioText) }
+            values.append(languageText)
+            if includeSpeed,mediaType != "live",speed.isFinite,abs(speed - 1) >= 0.01 {
+                values.append(speed.formatted(.number.precision(.fractionLength(0...2))) + "×")
+            }
+            if let enabled = danmakuEnabled { values.append(enabled ? "弹幕开" : "弹幕关") }
+            return values.filter { !$0.isEmpty }.joined(separator:" · ")
+        }
         var presence:Self {
             var light = self
             light.queue = nil
             return light
         }
+    }
+    // NearbyHandoffHost samples every six seconds. Wall-clock timestamps,
+    // covers and sub-bucket progress are deliberately not part of the key.
+    struct Presence:Equatable,Sendable {
+        let key:String
+        let bucket,quality,audio:Int
+        let language:String
+        let speed:Float
+        let playing,audioOnly:Bool
+        let danmaku:Bool?
+        init(_ video:Video) {
+            key = video.key
+            bucket = video.mediaType == "live" ? 0 : video.positionMs / 5000
+            quality = video.qualityId
+            audio = video.audioQualityId
+            language = video.audioLang
+            speed = video.speed
+            playing = video.playing
+            audioOnly = video.audioOnly
+            danmaku = video.danmakuEnabled
+        }
+    }
+    static func autoReceive(enabled:Bool,pull:Bool,replaces:Bool) -> Bool {
+        enabled && !pull && !replaces
+    }
+    static func listenPort(_ raw:String) -> Int? {
+        guard (4...5).contains(raw.utf8.count),raw.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(raw),(1024...65535).contains(number) else { return nil }
+        return number
+    }
+    static func listenAddress(_ requested:String,available:[String]) -> String? {
+        let safe = available.filter { !$0.contains(":") && local($0) }
+        return safe.contains(requested) ? requested : safe.first
+    }
+    static func reconnectDelay(own:String,peer:String) -> TimeInterval {
+        !own.isEmpty && !peer.isEmpty && own < peer ? 0 : 1.8
     }
     struct Message:Codable,Sendable {
         var version = 3

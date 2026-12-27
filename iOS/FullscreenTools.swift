@@ -327,13 +327,26 @@ import SwiftUI
             result.append(action(String(format:"解除锁速 · 恢复 %g×",prior)) { $0.releaseSpeed(force:true) })
         }
         if !engine.audioOnly,!engine.usingProjection,!engine.dlna.active {
-            let selected = CompletionChoice.current()
-            let modes:[UIMenuElement] = CompletionChoice.displayOrder.map { mode in
-                let option = action(mode.title,checked:selected == mode) { $0.chooseCompletion(mode) }
-                if selected == mode { option.attributes.insert(.disabled) }
+            let selected = engine.playbackCompletion
+            let order = engine.nearbyVideoOrder
+            let shuffled = order?.shuffled == true
+            var modes:[UIMenuElement] = CompletionChoice.displayOrder.map { mode in
+                let active = !shuffled && selected == mode
+                let option = action(mode.title,checked:active) {
+                    if $0.nearbyVideoOrder == order { $0.chooseCompletion(mode) }
+                }
+                if active { option.attributes.insert(.disabled) }
                 return option
             }
-            result.append(UIMenu(title:"播完后 · " + selected.compact,children:modes))
+            if let order {
+                let option = action("随机播放",checked:shuffled) {
+                    if $0.nearbyVideoOrder == order { $0.chooseNearbyShuffle() }
+                }
+                if shuffled { option.attributes.insert(.disabled) }
+                modes.insert(option,at:0)
+            }
+            let title = (order == nil ? "播完后 · " : "本次接力 · ") + (shuffled ? "随机" : selected.compact)
+            result.append(UIMenu(title:title,children:modes))
         }
         let rates = RateChoices.display(RateChoices.menu(),current:engine.rate)
         result.append(UIMenu(title:"播放倍速",children:rates.map { speed in

@@ -104,6 +104,95 @@ import UIKit
         library.pictureOwner == nil && library.sleepFinished == nil
     }
 
+    // Capture the exact foreground user action context before showing an
+    // incoming offer. A switch of tab, audio owner, queue, item or playback
+    // intent while reading the offer must invalidate the old confirmation.
+    @MainActor struct Place {
+        let host:Transport
+        let replacesPlayback:Bool
+        let scope:HistoryScope
+        let tab:Int
+        let route,mini,seat:UUID?
+        let token:Token
+        let prior:NearbyPlayback.Binding?
+        let hasVideo:Bool
+        let queue:[String]
+        let watchingLater:Bool
+        init(_ library:Library) {
+            let active = library.activeVideo
+            let source = active ?? library.listener
+            host = source
+            scope = library.historyScope
+            tab = library.tab
+            route = library.resumedVideo?.id
+            mini = library.mini?.id
+            seat = source.seat.detail
+            token = source.nearbyReceiveToken
+            prior = source.nearbyBinding(for:library)
+            hasVideo = active != nil
+            queue = source.playlist.map(\.key)
+            watchingLater = source.watchLater
+            replacesPlayback = active != nil || source.tapPlaybackIntent || source.playing ||
+                source.busy || library.temporaryListening || (library.tab == 3 && source.source != nil)
+        }
+        func matches(_ library:Library) -> Bool {
+            guard scope == library.historyScope,tab == library.tab,
+                  route == library.resumedVideo?.id,mini == library.mini?.id,
+                  host === (library.activeVideo ?? library.listener),
+                  hasVideo == (library.activeVideo != nil),
+                  token == host.nearbyReceiveToken,host.seat.detail == seat,
+                  queue == host.playlist.map(\.key),watchingLater == host.watchLater,
+                  !host.dlna.active,!host.dlna.busy,!host.inPictureInPicture,!host.requestingPicture,
+                  !host.usingProjection,!host.player.isExternalPlaybackActive,
+                  !host.portraitPager,!host.controlsLocked else { return false }
+            if let route {
+                guard let presented = library.resumedVideo,presented.session.engine === host,
+                      route == seat,presented.session.scope == scope else { return false }
+            }
+            if hasVideo {
+                guard host.nearbyReceiverFree,prior != nil,prior == host.nearbyBinding(for:library) else { return false }
+                if let mini { return library.mini?.engine === host && host.seat.floating == mini }
+                return host.seat.ownsDetail && host.nearbyOutputAttached
+            }
+            guard route == nil,mini == nil,!host.busy else { return false }
+            return !host.tapPlaybackIntent || (prior != nil && prior == host.nearbyBinding(for:library))
+        }
+    }
+    @MainActor private struct Previous {
+        let media:Media
+        let list:[Media]
+        let order:NearbyVideoOrder?
+        let later:Bool
+        let position:Int
+        let playing:Bool
+        let route:UUID?
+        init?(_ host:Transport,library:Library) {
+            guard let source = host.source,host.nearbyReceiverFree,let binding = host.nearbyBinding(for:library)
+            else { return nil }
+            let seconds = host.player.currentTime().seconds
+            guard host.live || (seconds.isFinite && seconds >= 0 && seconds < Double(Int.max)) else { return nil }
+            media = source
+            list = host.playlist
+            order = host.nearbyVideoOrder
+            later = host.watchLater
+            position = host.live ? 0 : Int(seconds)
+            playing = binding.playing
+            route = library.resumedVideo?.id
+        }
+        func reopen(_ engine:Transport,in library:Library) {
+            // Re-resolve using local permissions. Do not retain or reinstall
+            // any of the previous stream URLs supplied by the platform.
+            engine.discardNearbyOrder()
+            engine.playlist = list
+            engine.watchLater = later
+            let cid = media.episode == 0 && media.cid > 0 ? media.cid : nil
+            engine.start(media,library:library,jump:position,part:cid,forcedPlay:playing,
+                         online:true,selectedEpisode:cid != nil)
+            engine.reinstateNearbyOrder(order)
+            engine.notice = "接力未完成，正在恢复原播放内容"
+        }
+    }
+
     @MainActor private final class Receiver {
         let library:Library
         let scope:HistoryScope
@@ -115,7 +204,9 @@ import UIKit
         var pair:UUID?
         var started = false
 
-        init(_ destination:Destination,library:Library,listen:Bool) {
+        var nearbyListenID:UUID?
+        var previous:Previous?
+        init?(_ destination:Destination,library:Library,listen:Bool,video:Video,place:Place) {
             let media = destination.media
             self.library = library
             scope = library.historyScope
@@ -123,21 +214,35 @@ import UIKit
             if listen {
                 engine = library.listener
                 seat = nil
-                library.prepareNearbyListener(media)
+                guard let id = library.prepareNearbyListener(media,video:video) else { return nil }
+                nearbyListenID = id
+                if let route = place.route,library.resumedVideo?.id == route { library.resumedVideo = nil }
             } else {
-                let transport = Transport()
-                let session = MiniSession(engine:transport,scope:library.historyScope)
-                let route = MiniResume(session:session,media:media,expanded:false)
-                seat = route.id
+                let transport:Transport
+                let route:MiniResume?
+                if place.hasVideo,place.mini == nil {
+                    guard let detail = place.seat,let saved = Previous(place.host,library:library) else { return nil }
+                    transport = place.host
+                    previous = saved
+                    seat = detail
+                    route = nil
+                } else {
+                    transport = Transport()
+                    let session = MiniSession(engine:transport,scope:library.historyScope)
+                    let next = MiniResume(session:session,media:media,expanded:false)
+                    seat = next.id
+                    transport.seat.enter(next.id)
+                    route = next
+                }
                 engine = transport
-                transport.seat.enter(route.id)
+                transport.discardNearbyOrder()
                 transport.playlist = destination.queue
+                transport.watchLater = false
                 let cid = media.episode == 0 && media.cid > 0 ? media.cid : nil
                 transport.start(media,library:library,jump:0,part:cid,forcedPlay:false,
                                 online:true,selectedEpisode:cid != nil)
-                // Reuse the normal player restoration route. DetailPlayer
-                // attaches its output without starting a second transport.
-                library.resumedVideo = route
+                transport.restoreNearbyOrder(video)
+                if let route { library.resumedVideo = route }
             }
             token = engine.nearbyReceiveToken
         }
@@ -148,11 +253,13 @@ import UIKit
                   item == nil || engine.player.currentItem === item,
                   pair == nil || engine.logPair == pair else { return false }
             if let seat {
-                return library.resumedVideo?.id == seat && engine.seat.detail == seat &&
+                let expectedRoute = previous == nil ? seat : previous?.route
+                return library.resumedVideo?.id == expectedRoute && engine.seat.detail == seat &&
                     library.activeVideo === engine && !engine.audioOnly && !engine.portraitPager
             }
             return library.listener === engine && engine.audioOnly && library.activeVideo == nil &&
-                library.resumedVideo == nil && !library.temporaryListening && library.tab == 3
+                library.resumedVideo == nil && nearbyListenID != nil &&
+                library.nearbyListenID == nearbyListenID && library.tab == 3
         }
         var preparing:Bool {
             owns && !engine.tapPlaybackIntent && engine.player.rate == 0 && engine.error == nil &&
@@ -174,7 +281,18 @@ import UIKit
         func abandon() {
             // An unrelated replacement, local play command, manual seek or
             // navigation takes ownership immediately, even on the same CID.
+            if let id = nearbyListenID {
+                library.cancelNearbyListener(id,keepingPlayback:engine.nearbyReceiveToken != token || engine.original?.key != key)
+                return
+            }
             guard owns else { return }
+            if let previous {
+                if NearbyReceive.available(library,scope:scope),engine.nearbyOutputAttached,
+                   !UserDefaults.standard.bool(forKey:"privateMode") {
+                    previous.reopen(engine,in:library)
+                } else if started,engine.tapPlaybackIntent { engine.pause() }
+                return
+            }
             if started {
                 if engine.tapPlaybackIntent { engine.pause() }
             } else if preparing && !engine.ready {
@@ -187,7 +305,8 @@ import UIKit
         }
     }
 
-    static func open(_ video:NearbyPolicy.Video,library:Library,listen:Bool,syncDanmaku:Bool,
+    static func open(_ video:NearbyPolicy.Video,library:Library,listen:Bool,syncDanmaku:Bool,place:Place,
+                     progress:@escaping @MainActor (Double) -> Void,
                      latest:@escaping @MainActor () async throws -> NearbyPolicy.Video,
                      valid:@escaping @MainActor () -> Bool) async -> Bool {
         let scope = library.historyScope
@@ -198,22 +317,14 @@ import UIKit
             !Task.isCancelled && now < deadline && valid() && available(library,scope:scope)
         }
         guard video.valid,active(),!audio || !library.temporaryListening else { return false }
-        let tab = library.tab
-        let mini = library.mini?.id
-        let prior = library.activeVideo ?? library.listener
-        let priorToken = prior.nearbyReceiveToken
         let mayOpen:@MainActor () -> Bool = {
-            active() && library.resumedVideo == nil && library.mini?.id == mini && library.tab == tab &&
-            (library.activeVideo == nil || library.mini?.engine === library.activeVideo) &&
-            (library.activeVideo ?? library.listener) === prior && prior.nearbyReceiveToken == priorToken &&
-            !prior.dlna.active && !prior.dlna.busy && !prior.inPictureInPicture &&
-            !prior.requestingPicture && !prior.usingProjection && !prior.player.isExternalPlaybackActive &&
-            (!audio || !library.temporaryListening)
+            active() && place.matches(library) && (!audio || !library.temporaryListening)
         }
+        progress(0.28)
         guard let destination = await receive(while:mayOpen,operation:{
             try await resolve(video,scope:scope)
-        }),mayOpen() else { return false }
-        let receiver = Receiver(destination,library:library,listen:audio)
+        }),mayOpen(),let receiver = Receiver(destination,library:library,listen:audio,video:video,place:place) else { return false }
+        progress(0.46)
         var confirmed = false
         defer { if !confirmed { receiver.abandon() } }
         let engine = receiver.engine
@@ -226,6 +337,7 @@ import UIKit
             do { try await Task.sleep(for:.milliseconds(120)) } catch { return false }
         }
         guard let binding = ready,active(),receiver.preparing else { return false }
+        progress(0.70)
         let committed:Video
         if live { committed = video }
         else {
@@ -238,6 +350,7 @@ import UIKit
             committed = sample
         }
         guard active(),receiver.commit(committed,binding:binding) else { return false }
+        progress(0.92)
         let started = now
         var previous:(binding:NearbyPlayback.Binding,position:Double,time:TimeInterval)?
         while active() && receiver.owns && engine.tapPlaybackIntent && engine.error == nil {
@@ -257,6 +370,9 @@ import UIKit
                     guard progress >= -0.05,progress < elapsed * Double(current.rate) + 0.45 else { return false }
                     if elapsed >= 0.16,progress >= 0.10 * Double(current.rate) {
                         guard active(),receiver.owns else { return false }
+                        if let id = receiver.nearbyListenID {
+                            guard library.confirmNearbyListener(id) else { return false }
+                        }
                         if syncDanmaku,!audio,engine.source?.episodeHidesBullets != true,
                            let enabled = committed.danmakuEnabled ?? video.danmakuEnabled,
                            (defaults.object(forKey:preference) as? Bool) == initialDM {

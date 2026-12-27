@@ -48,6 +48,155 @@ struct VideoTraversal:Codable,Equatable,Sendable {
     }
 }
 
+// NearbyPlaybackBridge.restoreQueueContext / PlaylistManager. The received
+// transport belongs to this playback session only, never the saved drawer.
+struct NearbyVideoOrder:Equatable,Sendable {
+    let scope:HistoryScope
+    let origin:ExternalPlaylistSource
+    private(set) var mode:PlaylistMode?
+    let partBV:String?
+    private let receivedParts:[Int]
+    private(set) var reversed = false
+    private(set) var resolved = false
+    private(set) var keys:[String]
+    private(set) var active:String
+    private(set) var choice:CompletionChoice?
+    private var traversal = VideoTraversal()
+    var shuffled:Bool { choice == nil && mode == .shuffle }
+    var external:String {
+        switch origin {
+        case .none:return ""
+        case .watchLater:return "WATCH_LATER"
+        case .favorite:return "FAVORITE"
+        case .space:return "SPACE"
+        case .unknown:return "UNKNOWN"
+        }
+    }
+    var completion:CompletionChoice? {
+        if let choice { return choice }
+        switch mode {
+        case .shuffle,.repeatAll:return .loop
+        case .repeatOne:return .repeatOne
+        case .sequential:return .ordered
+        case nil:return nil
+        }
+    }
+    init?(scope:HistoryScope,video:Media,entries:[Media],parts:[Int],index:Int,
+          mode:String,external:Bool,origin:String) {
+        guard VideoUpNext.eligible(video),video.cid > 0 else { return nil }
+        self.scope = scope
+        self.mode = PlaylistMode(rawValue:mode)
+        if external {
+            switch origin {
+            case "WATCH_LATER":self.origin = .watchLater
+            case "FAVORITE":self.origin = .favorite
+            case "SPACE":self.origin = .space
+            default:self.origin = .unknown
+            }
+        } else {
+            self.origin = .none
+        }
+        if entries.isEmpty {
+            guard !external,parts.indices.contains(index),parts[index] == video.cid,parts.allSatisfy({ $0 > 0 })
+            else { return nil }
+            partBV = video.bv
+            receivedParts = parts
+            keys = parts.map { String($0) }
+        } else {
+            guard entries.indices.contains(index),entries[index].key == video.key,
+                  entries.allSatisfy({ VideoUpNext.eligible($0) }) else { return nil }
+            partBV = nil
+            receivedParts = []
+            keys = entries.map(\.key)
+            resolved = true
+        }
+        guard (2...24).contains(keys.count),Set(keys).count == keys.count else { return nil }
+        active = keys[index]
+        if shuffled { traversal.reconcile(keys,active:active,editing:false) }
+    }
+    // A nearby frame may represent only a 24-part window. After the local
+    // metadata arrives, walk the real catalogue, including its omitted parts.
+    mutating func resolveParts(_ ids:[Int]) -> Bool {
+        guard partBV != nil,ids.count > 1,ids.allSatisfy({ $0 > 0 }),Set(ids).count == ids.count,
+              let cid = Int(active),ids.contains(cid) else { return false }
+        if !resolved {
+            let sample = receivedParts.compactMap { ids.firstIndex(of:$0) }
+            reversed = sample.count > 1 && zip(sample,sample.dropFirst()).allSatisfy { $0.0 > $0.1 }
+        }
+        resolved = true
+        keys = (reversed ? Array(ids.reversed()) : ids).map { String($0) }
+        if shuffled { traversal.reconcile(keys,active:active,editing:false) }
+        return true
+    }
+    mutating func reverseParts() {
+        guard partBV != nil,resolved else { return }
+        reversed.toggle()
+        keys.reverse()
+    }
+    mutating func choose(_ value:CompletionChoice) {
+        choice = value
+        traversal = VideoTraversal()
+    }
+    mutating func shuffle() {
+        guard !shuffled else { return }
+        choice = nil
+        mode = .shuffle
+        traversal = VideoTraversal()
+        traversal.reconcile(keys,active:active,editing:false)
+    }
+    private func key(for media:Media) -> String? {
+        guard VideoUpNext.eligible(media) else { return nil }
+        if let partBV {
+            guard media.bv == partBV,media.cid > 0 else { return nil }
+            return String(media.cid)
+        }
+        return keys.contains(media.key) ? media.key : media.id + "#0"
+    }
+    func owns(_ media:Media,entries:[Media],scope:HistoryScope) -> Bool {
+        self.scope == scope && key(for:media) == active &&
+            (partBV == nil ? entries.map(\.key) == keys : entries.isEmpty)
+    }
+    mutating func select(_ media:Media,entries:[Media],scope:HistoryScope,back:Bool = false) -> Bool {
+        guard self.scope == scope,let key = key(for:media),keys.contains(key),
+              partBV == nil ? entries.map(\.key) == keys : entries.isEmpty else { return false }
+        guard active != key else { return true }
+        if shuffled {
+            if back,traversal.back.last == key {
+                traversal.back.removeLast()
+                traversal.forward.append(active)
+            } else if !back,traversal.forward.last == key {
+                traversal.forward.removeLast()
+                traversal.back.append(active)
+                traversal.played.insert(key)
+            } else {
+                traversal.forward.removeAll()
+                traversal.advance(from:active,to:key,all:keys,goingBack:false)
+            }
+        }
+        active = key
+        return true
+    }
+    func step(next:Bool,automatic:Bool,mode:CompletionChoice,allowAuto:Bool) -> CompletionChoice.Action {
+        guard resolved,let index = keys.firstIndex(of:active),keys.count > 1 else { return .stop }
+        if automatic {
+            if mode == .repeatOne { return .repeatCurrent }
+            if mode == .stop || (mode == .automatic && !allowAuto) { return .stop }
+        }
+        let target:Int
+        if shuffled {
+            let key = next ? traversal.peek(current:active,wrap:true) : traversal.back.last ?? keys.last
+            guard let key,key != active,let position = keys.firstIndex(of:key) else { return .stop }
+            target = position
+        } else {
+            let candidate = index + (next ? 1 : -1)
+            guard keys.indices.contains(candidate) || mode == .loop else { return .stop }
+            target = (candidate + keys.count) % keys.count
+        }
+        if partBV != nil,let cid = Int(keys[target]) { return .part(cid) }
+        return .entry(target)
+    }
+}
+
 // DetailRelatedVisibility and FullscreenRelatedVisibility. UserDefaults
 // supplies the stored preference synchronously; the upstream default is on.
 enum RelatedVisibility {

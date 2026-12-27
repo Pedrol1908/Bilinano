@@ -384,8 +384,14 @@ private struct Shelf: Codable {
     var listeningLater:Bool { watchQueue != nil }
     private var offlineQueue:[Media]?
     var listeningOffline:Bool { offlineQueue != nil }
-    var temporaryListening:Bool { listeningOffline || listeningLater }
-    var queue: [Media] { offlineQueue ?? watchQueue ?? shelf.queue }
+    private var nearbyQueue:NearbyListenPolicy?
+    var listeningNearby:Bool { nearbyQueue != nil }
+    var nearbyListenID:UUID? { nearbyQueue?.id }
+    var nearbyListenConfirmed:Bool { nearbyQueue?.confirmed == true }
+    var nearbyListenExternal:String? { nearbyQueue?.external }
+    var nearbyListenTitle:String { nearbyQueue?.title ?? "设备接力" }
+    var temporaryListening:Bool { listeningOffline || listeningLater || listeningNearby }
+    var queue: [Media] { nearbyQueue?.rows ?? offlineQueue ?? watchQueue ?? shelf.queue }
     var terms: [String] { shelf.terms }
     var tab = 0
     private(set) var homeReturn = UUID()
@@ -668,19 +674,92 @@ private struct Shelf: Codable {
     }
     // An incoming handoff is provisional until the peer supplies its last
     // position. Never replace a temporary queue or save a peer's playlist.
-    func prepareNearbyListener(_ item:Media) {
-        guard ready,!temporaryListening,!privacy.locked,!showLogin,item.kind == .video,
-              item.episode == 0,item.cid > 0 else { return }
+    func prepareNearbyListener(_ item:Media,video:NearbyPolicy.Video) -> UUID? {
+        guard ready,!temporaryListening,!privacy.locked,!privacy.busy,!showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode"),
+              historyScope.primary == (account?.id ?? 0),
+              video.valid,video.mediaType == "video",item.kind == .video,item.episode == 0,
+              item.bv == "BV" + String(video.bvid.dropFirst(2)),item.cid == video.cid else { return nil }
+        // Rebuild from the original transfer, not the collapsed video route:
+        // a same-BV queue can contain multiple ordered, distinct parts.
+        var rows:[Media] = []
+        var external = ""
+        if let context = video.queue {
+            if context.isExternal { external = context.externalSource.or("UNKNOWN") }
+            for (index,entry) in context.items.enumerated() {
+                guard !entry.isBangumi else {
+                    message = "接力队列含有番剧或不支持的条目，本机听视频队列已保留"
+                    return nil
+                }
+                let bv = "BV" + String(entry.bvid.dropFirst(2))
+                let current = index == context.currentIndex
+                let cid = current ? item.cid : entry.cid
+                let raw = Wire(["bvid":bv,"cid":cid,
+                    "title":NearbyPolicy.clean(entry.title,120).or(current ? item.title : bv),
+                    "pic":NearbyPolicy.cover(entry.cover).or(current ? item.cover : ""),
+                    "author":NearbyPolicy.clean(entry.owner,48)])
+                guard var row = Media(raw) else { return nil }
+                row.duration = min(entry.duration,604800)
+                rows.append(row)
+            }
+        } else { rows = [item] }
+        guard let session = NearbyListenPolicy(rows:rows,index:video.queue?.currentIndex ?? 0,
+            active:item,mode:video.queue?.playMode ?? "",external:external,
+            scope:historyScope,order:listenOrder,tab:tab) else {
+            message = "接力队列重复或分 P 与当前视频不符，本机听视频队列已保留"
+            return nil
+        }
+        nearbyQueue = session
+        listenOrder = session.initialOrder
         listener.watchLater = false
         listener.start(item,library:self,audioOnly:true,jump:0,part:item.cid,forcedPlay:false,
                        online:true,selectedEpisode:true)
-        openListenTab()
+        tab = 3
+        return session.id
+    }
+    func confirmNearbyListener(_ id:UUID) -> Bool {
+        guard ready,!privacy.locked,!showLogin,activeVideo == nil,listener.audioOnly,
+              listener.ready,listener.error == nil,listener.onlineRequested,
+              listener.source?.key == listener.original?.key,
+              nearbyQueue?.confirm(id,scope:historyScope,current:listener.original?.key) == true else { return false }
+        listener.listenOrderChanged()
+        return true
+    }
+    func cancelNearbyListener(_ id:UUID,keepingPlayback:Bool = false) {
+        guard let session = nearbyQueue,session.id == id,!session.confirmed else { return }
+        if keepingPlayback {
+            // A manual pause, seek or play supersedes automatic handoff.
+            // Leave its temporary controls usable without acknowledging the peer.
+            if listener.audioOnly,listener.original?.key == session.entry,
+               nearbyQueue?.confirm(id,scope:historyScope,current:session.entry) == true {
+                listener.listenOrderChanged()
+            } else { leaveNearbyQueue(session) }
+            return
+        }
+        endWatchQueue()
+    }
+    func endNearbyListener(_ id:UUID) {
+        guard nearbyListenID == id else { return }
+        endWatchQueue()
+    }
+    private func leaveNearbyQueue(_ session:NearbyListenPolicy) {
+        guard nearbyListenID == session.id else { return }
+        nearbyQueue = nil
+        listenOrder = session.previousOrder
+        let prefs = UserDefaults.standard
+        guard tab == 3,prefs.object(forKey:"tabListen") as? Bool == false else { return }
+        switch session.previousTab {
+        case 1 where prefs.object(forKey:"tabActivity") as? Bool != false:tab = 1
+        case 2 where prefs.object(forKey:"tabHistory") as? Bool != false:tab = 2
+        case 4,5:tab = session.previousTab
+        default:tab = 0
+        }
     }
     func listenLater(_ displayed:[Media]) {
         guard account != nil,!privacy.locked else { return }
         let items = displayed.filter { $0.kind == .video }.distinct()
         guard let first = items.first else { return }
-        if listeningOffline { endWatchQueue() }
+        if listeningOffline || listeningNearby { endWatchQueue() }
         resetListenOrder()
         watchNext = nil
         watchQueue = items
@@ -693,7 +772,8 @@ private struct Shelf: Codable {
         watchNext = nil
         offlineQueue = nil
         listener.watchLater = false
-        resetListenOrder()
+        if let session = nearbyQueue { leaveNearbyQueue(session) }
+        else { resetListenOrder() }
     }
     // A cache handoff is transient. Never put the user's existing online
     // queue, bookmarks or Watch Later entries into the offline rotation.
@@ -723,10 +803,12 @@ private struct Shelf: Codable {
         } else { message = temporaryListening ? "已加入原听视频队列，结束临时播放后可见" : "已加入听视频队列" }
     }
     private var listenSource:ListenQueuePolicy.Source {
-        listeningOffline ? .offline : (listeningLater ? .watchLater : .library)
+        if let session = nearbyQueue { return .nearby(session.id) }
+        return listeningOffline ? .offline : (listeningLater ? .watchLater : .library)
     }
     private var nextListenKey:String? {
-        listeningOffline ? nil : (listeningLater ? watchNext : shelf.listenNext)
+        if let session = nearbyQueue { return session.pending }
+        return listeningOffline ? nil : (listeningLater ? watchNext : shelf.listenNext)
     }
     var listenVisit:ListenQueuePolicy.Visit {
         .init(scope:historyScope,source:listenSource,keys:queue.map(\.key),
@@ -734,7 +816,7 @@ private struct Shelf: Codable {
     }
     private func acceptsListen(_ visit:ListenQueuePolicy.Visit) -> Bool {
         ready && visit.scope.accepts(historyScope,loggedIn:account?.id) &&
-            (!temporaryListening || !privacy.locked) && visit == listenVisit
+            (!temporaryListening || !privacy.locked) && (!listeningNearby || nearbyListenConfirmed) && visit == listenVisit
     }
     func selectListenRow(_ key:String,visit:ListenQueuePolicy.Visit) {
         guard acceptsListen(visit),let item = queue.first(where:{ $0.key == key }) else { return }
@@ -751,6 +833,8 @@ private struct Shelf: Codable {
               let result = ListenQueuePolicy.edit(edit,rows:queue,visit:visit) else { return }
         switch visit.source {
         case .offline:return
+        case .nearby:
+            guard nearbyQueue?.apply(result,visit:visit) == true else { return }
         case .watchLater:
             // Only edit the local snapshot. Never mutate the remote list,
             // the persisted queue or its resume bookmark.
@@ -785,7 +869,7 @@ private struct Shelf: Codable {
         else { listenOrder.cycle() }
         // Keep temporary selections out of every later queue and history
         // write. The saved pair changes only on an explicit remembered edit.
-        if UserDefaults.standard.object(forKey:ListenOrderPolicy.rememberKey) as? Bool != false {
+        if !listeningNearby,UserDefaults.standard.object(forKey:ListenOrderPolicy.rememberKey) as? Bool != false {
             var updated = shelf
             updated.listenRepeat = listenOrder.mode.rawValue
             updated.listenShuffle = listenOrder.shuffled
@@ -799,12 +883,13 @@ private struct Shelf: Codable {
     func consumeListenNext(_ key:String) {
         if !listeningOffline { listenOrder.selected(key) }
         guard nextListenKey == key else { return }
-        if listeningLater { watchNext = nil }
+        if listeningNearby { nearbyQueue?.consume(key) }
+        else if listeningLater { watchNext = nil }
         else if !listeningOffline { shelf.listenNext = nil; save() }
     }
     private func listenStep(_ direction:Int,ended:Bool,preview:Bool)
         -> (ListenOrderPolicy.Action,ListenOrderPolicy)? {
-        guard ready,listener.canStepListening,let original = listener.original,
+        guard ready,(!listeningNearby || nearbyListenConfirmed),listener.canStepListening,let original = listener.original,
               let source = listener.source,!temporaryListening || !privacy.locked else { return nil }
         var proposed = listenOrder
         if listeningOffline {
@@ -815,7 +900,7 @@ private struct Shelf: Codable {
             return (.track(item.key),proposed)
         }
         let allowParts = !listener.offline && listener.error == nil && source.episode == 0 &&
-            source.interactive != true && source.bv == original.bv
+            source.interactive != true && source.bv == original.bv && nearbyQueue?.allowsParts(source.bv) != false
         let parts = allowParts ? listener.parts.map(\.id) : []
         guard let action = proposed.step(direction,ended:ended,keys:queue.map(\.key),current:original.key,
             pending:nextListenKey,cid:source.cid,parts:parts,
@@ -844,6 +929,16 @@ private struct Shelf: Codable {
     }
     func listen(_ item: Media,jump:Int? = nil,online:Bool = false) {
         guard !temporaryListening || (!privacy.locked && queue.contains(where:{ $0.key == item.key })) else { return }
+        if let session = nearbyQueue {
+            guard session.confirmed,session.scope.accepts(historyScope,loggedIn:account?.id),
+                  let entry = session.rows.first(where:{ $0.key == item.key }) else { return }
+            // Never silently repair a deleted CID to the first page or
+            // substitute an offline file belonging to a different queue.
+            let cid = entry.cid > 0 ? entry.cid : nil
+            listener.start(entry,library:self,audioOnly:true,jump:jump ?? 0,part:cid,
+                           forcedPlay:true,online:true,selectedEpisode:cid != nil)
+            return
+        }
         if listeningOffline,!stored.contains(where:{ $0.id == item.key && $0.playableFiles }) {
             message = "所选缓存已被移除或缺少音轨，请重新选集"
             return

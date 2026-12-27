@@ -69,10 +69,9 @@ struct NearbySendStage:View {
             }
             Text(verbatim:video.title.or(video.key)).font(.headline).lineLimit(2)
             if !compact {
-                let items = [video.audioOnly ? "听视频" : video.mediaType == "live" ? "直播" : "视频",
-                    video.qualityLabel,video.audioQualityLabel,video.audioLangLabel,
-                    video.mediaType == "live" ? "" : video.speed.formatted()+"×",
-                    video.danmakuEnabled.map { $0 ? "弹幕开" : "弹幕关" } ?? ""]
+                let type = video.mediaType == "live" ? "直播" : video.mediaType == "bangumi" ? "番剧" :
+                    video.audioOnly ? "听视频" : "视频"
+                let items = [type,video.preferenceSummary(speed:true)]
                 Text(verbatim:items.filter { !$0.isEmpty }.joined(separator:" · "))
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             }

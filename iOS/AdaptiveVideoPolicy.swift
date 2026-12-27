@@ -109,6 +109,38 @@ struct AdaptiveVideoPolicy:Sendable {
         mutating func reject(_ track:Streams.Track) { failed.insert(Key(track)) }
         func contains(_ track:Streams.Track) -> Bool { failed.contains(Key(track)) }
     }
+    // VideoPlaybackViewModel.playbackRecoveryGeneration. Reading an access
+    // log suspends even when a manual command keeps the same AVPlayerItem.
+    struct Selection:Sendable {
+        private(set) var revision = UUID()
+        mutating func changed() { revision = UUID() }
+        func permitsRetry(observed:UUID,failed:Bool) -> Bool {
+            failed || revision == observed
+        }
+    }
+
+    // A fresh language, output or signed manifest may still have the same
+    // BV, CID and quality. Only the network's learned preferences carry over.
+    struct WeakRoute:Equatable,Sendable {
+        let scope:WeakPlayback.Scope
+        let account:HistoryScope
+        let pair,response,output:UUID
+        let language:String
+        let audioRequest:Int
+        let audioID:Int?
+        let mode:Mode
+
+        // Use the very same concrete representation as changeQuality.
+        // An advertised-only tier or failed decoder is not a fallback.
+        static func choices(_ streams:Streams,current:Int,codecs:VideoCodecSession,
+                            rejected:Rejections?) -> [Int] {
+            streams.choices.compactMap { option in
+                guard option.id < current,let track = codecs.exact(streams,option.id),
+                      rejected?.contains(track) != true else { return nil }
+                return track.id
+            }
+        }
+    }
     // Language menus can outlive the AVKit item that presented them.
     struct VoiceMenu:Equatable,Sendable {
         let visit,response,pair,output:UUID

@@ -31,6 +31,7 @@ import UIKit
     @ObservationIgnored private var visit:Visit?
     @ObservationIgnored private var timer:Task<Void,Never>?
     fileprivate private(set) var card:Card?
+    var showingHint:Bool { card != nil }
     private var now:TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func received(_ video:NearbyPolicy.Video,peer:NearbyPolicy.Peer,library:Library) {
@@ -91,10 +92,10 @@ import UIKit
               engine.nearbyBinding(for:library) == request.binding else { return nil }
         if request.binding.audioOnly {
             guard engine === library.listener,library.activeVideo == nil,library.resumedVideo == nil,
-                  library.tab == 3,!library.temporaryListening else { return nil }
+                  library.tab == 3,library.listeningNearby,library.nearbyListenConfirmed else { return nil }
         } else {
-            guard library.activeVideo === engine,let seat = engine.seat.detail,
-                  let route = library.resumedVideo,route.id == seat,route.session.engine === engine else { return nil }
+            guard library.activeVideo === engine,let seat = engine.seat.detail,engine.seat.ownsDetail else { return nil }
+            if let route = library.resumedVideo,route.id != seat || route.session.engine !== engine { return nil }
         }
         return engine
     }
@@ -130,7 +131,7 @@ import UIKit
         var local:[String] = []
         var choices:[Choice] = []
         let quality = engine.live ? engine.liveQuality : engine.quality
-        let rawLabel = NearbyPolicy.clean(source.qualityLabel,24)
+        let rawLabel = source.qualityText
         if !engine.audioOnly,quality > 0 {
             let id = source.qualityId
             let localLabel = engine.live ? LiveQuality.label(quality) : (Pai.quality[quality] ?? String(quality))
@@ -150,7 +151,7 @@ import UIKit
         let audioID = source.audioQualityId
         if !engine.live,audioID > 0,let audio = engine.currentAudio,audio.id > 0,audio.id != audioID {
             let label = engine.audioOptions.first(where:{ $0.id == audioID })?.label ??
-                Pai.audioQuality[audioID] ?? NearbyPolicy.clean(source.audioQualityLabel,24).or(String(audioID))
+                Pai.audioQuality[audioID] ?? source.audioText.or(String(audioID))
             remote.append(label)
             local.append(audio.label)
             if let track = exactSound(audioID,engine:engine) {
@@ -160,7 +161,7 @@ import UIKit
         let voice = source.audioLang.trimmed
         if source.mediaType == "video",Translation.valid(voice),voice != engine.language {
             let name = engine.languages.first(where:{ $0.id == voice })?.name ??
-                NearbyPolicy.clean(source.audioLangLabel,24).or(voice)
+                source.languageText.or(voice)
             remote.append(name)
             local.append(engine.languages.first(where:{ $0.id == engine.language })?.name ?? engine.language.or("原声"))
             if exactVoice(voice,engine:engine) != nil {

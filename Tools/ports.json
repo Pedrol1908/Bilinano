@@ -4140,5 +4140,55 @@
     "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyFlightMotion.kt",
     "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyProtocolTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgressTest.kt"
+  ],
+  "NearbyListenPolicy.swift Library.swift ListenQueuePolicy.swift ListenQueueSection.swift ListenOrderControls.swift App.swift NearbyReceive.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/AudioModeMusicPlayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicPlayerContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyPlaybackBridge.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgressTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AudioModeCollectionPlaylistPolicyTest.kt"
+  ],
+  "VideoQueuePolicy.swift Transport.swift NearbyPlayback.swift PlayerSurface.swift FullscreenTools.swift NearbyReceive.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyPlaybackBridge.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgress.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyHandoffHost.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgressTest.kt"
+  ],
+  "NearbyFailurePolicy.swift NearbyLink.swift NearbySession.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbySession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyDuplexConnection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyConnectionFailure.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbySocketLifecycle.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyConnectionFailureTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyDuplexConnectionTest.kt"
+  ],
+  "NearbyReceiveStage.swift NearbyStagePolicy.swift NearbyHost.swift NearbyPanel.swift NearbySession.swift NearbyPolicy.swift NearbySendStage.swift NearbyPreferenceHint.swift NearbyReceive.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyProtocol.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgress.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbySession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyHandoffRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyHandoffHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyDevicesPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyReceiveStageOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbySendStageOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyRemotePlaybackBanner.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyFlightMotion.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyProtocolTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/nearby/NearbyPlaybackProgressTest.kt"
+  ],
+  "AdaptiveVideoPolicy.swift Transport.swift NearbyPlayback.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/WeakNetworkQualityDegradeBanner.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/WeakNetworkPromptLearningPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/nearby/NearbyPlaybackBridge.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/SoftwareDecodeOverloadBannerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
   ]
 }

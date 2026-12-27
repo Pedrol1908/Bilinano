@@ -515,6 +515,39 @@ private struct FullPlayerAuthor:View {
     }
 }
 
+private struct NearbyOrderMenu:View {
+    let engine:Transport
+    let order:NearbyVideoOrder
+    @Environment(\.scenePhase) private var phase
+    var body:some View {
+        let selected = engine.playbackCompletion
+        let shuffled = order.shuffled
+        Menu {
+            Button {
+                guard phase == .active,engine.nearbyVideoOrder == order else { return }
+                engine.chooseNearbyShuffle()
+            } label: {
+                Label("随机播放",systemImage:shuffled ? "checkmark" : "shuffle")
+            }.disabled(shuffled)
+            ForEach(CompletionChoice.displayOrder,id:\.rawValue) { value in
+                let active = !shuffled && selected == value
+                Button {
+                    guard phase == .active,engine.nearbyVideoOrder == order else { return }
+                    engine.chooseCompletion(value)
+                } label: {
+                    Label(value.title,systemImage:active ? "checkmark" : value.symbol)
+                }.disabled(active)
+            }
+        } label: {
+            Label("本次接力 · " + (shuffled ? "随机" : selected.compact),
+                  systemImage:shuffled ? "shuffle" : selected.symbol)
+        }.accessibilityLabel("本次接力播放顺序")
+            .accessibilityValue(shuffled ? "随机播放" : selected.title)
+            .accessibilityHint("只修改当前接力列表，不影响其他视频")
+            .accessibilityIdentifier("pai-nearby-playback-order")
+    }
+}
+
 private struct FullPlayerHeader:View {
     let engine:Transport
     let item:Media
@@ -643,7 +676,9 @@ private struct FullPlayerHeader:View {
     }
     @AppStorage(CompletionChoice.key) private var completionRaw = 0
     @ViewBuilder private var playbackOrderMenu:some View {
-        if engine.ready,!engine.live,!engine.audioOnly,!engine.usingProjection,!engine.dlna.active,
+        if let order = engine.nearbyVideoOrder,engine.ready,!engine.usingProjection,!engine.dlna.active {
+            NearbyOrderMenu(engine:engine,order:order)
+        } else if engine.ready,!engine.live,!engine.audioOnly,!engine.usingProjection,!engine.dlna.active,
            let key = engine.source?.key {
             let selected = CompletionChoice(rawValue:completionRaw) ?? .automatic
             Menu {
@@ -1053,6 +1088,7 @@ struct PlayerSurface: View {
                 if !privateMode,PlayerNearbyUI.available(engine,key:item.key,library:library) {
                     Button(PlayerNearbyUI.title,systemImage:PlayerNearbyUI.icon,action:openNearby)
                         .accessibilityIdentifier("pai-inline-nearby")
+                    if let order = engine.nearbyVideoOrder { NearbyOrderMenu(engine:engine,order:order) }
                 }
                 if !remote,item.kind == .video {
                     if let capture = fullActions.capture {

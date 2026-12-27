@@ -1,5 +1,69 @@
 // GPL-3.0 · NearbyHandoffHost, NearbyReceiveStageOverlay and NearbyRemotePlaybackBanner.
 import SwiftUI
+import Observation
+
+private struct NearbyWindowKey:EnvironmentKey {
+    static let defaultValue:UUID? = nil
+}
+extension EnvironmentValues {
+    var nearbyWindow:UUID? {
+        get { self[NearbyWindowKey.self] }
+        set { self[NearbyWindowKey.self] = newValue }
+    }
+}
+
+// NearbyHandoffRuntime.foregroundHosts. A second scene can share Library
+// with the first. Only the current presenter can show or answer an offer.
+@MainActor @Observable final class NearbyPresenters {
+    static let shared = NearbyPresenters()
+    private struct Host {
+        let id:UUID
+        weak var app:Library?
+    }
+    @ObservationIgnored private var hosts:[Host] = []
+    private(set) var foreground:UUID?
+    private(set) var panel:UUID?
+    private(set) var dismissed = Set<String>()
+    private var scope:HistoryScope?
+    private func attach(_ app:Library) {
+        if scope != app.historyScope { dismissed.removeAll(); scope = app.historyScope }
+        NearbySession.shared.attach(app,visible:true)
+    }
+    func show(_ id:UUID,_ app:Library) {
+        hosts.removeAll { $0.app == nil || $0.id == id }
+        hosts.append(Host(id:id,app:app))
+        foreground = id
+        attach(app)
+    }
+    func refresh(_ id:UUID,_ app:Library) {
+        if foreground == id { attach(app) }
+    }
+    func hide(_ id:UUID,_ app:Library) {
+        hosts.removeAll { $0.app == nil || $0.id == id }
+        guard foreground == id else { return }
+        foreground = hosts.last?.id
+        if let next = hosts.last?.app { attach(next) }
+        else { NearbySession.shared.attach(app,visible:false) }
+    }
+    func front(_ id:UUID?,_ app:Library) -> Bool {
+        (id == nil || id == foreground) && NearbySession.shared.owns(app)
+    }
+    func openPanel(_ id:UUID,window:UUID?,app:Library) {
+        if let window,hosts.contains(where:{ $0.id == window && $0.app === app }) { show(window,app) }
+        guard front(window,app) else { return }
+        panel = id
+        NearbySession.shared.showPanel(true)
+    }
+    func closePanel(_ id:UUID) {
+        guard panel == id else { return }
+        panel = nil
+        NearbySession.shared.showPanel(false)
+    }
+    func hideOffer(_ key:String) { dismissed.insert(key) }
+    func retire(_ pins:Set<String>) {
+        dismissed = dismissed.filter { key in pins.contains { key.hasPrefix($0 + ":") } }
+    }
+}
 
 struct NearbyDetailButton:View {
     @Environment(Library.self) private var library
@@ -23,13 +87,20 @@ struct NearbyHost:ViewModifier {
     let library:Library
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
-    private func attach() { NearbySession.shared.attach(library,visible:phase == .active) }
+    @State private var window = UUID()
+    private let presenters = NearbyPresenters.shared
+    private func attach() { presenters.refresh(window,library) }
     func body(content:Content) -> some View {
         content
             .overlay(alignment:.top) {
                 if library.resumedVideo == nil { NearbyBanner().environment(library) }
             }
-            .onChange(of:phase,initial:true) { if phase != .inactive { attach() } }
+            .environment(\.nearbyWindow,window)
+            .onChange(of:phase,initial:true) {
+                if phase == .active { presenters.show(window,library) }
+                if phase == .background { presenters.hide(window,library) }
+            }
+            .onDisappear { presenters.hide(window,library) }
             .onChange(of:library.ready) { attach() }
             .onChange(of:library.historyScope) { attach() }
             .onChange(of:library.privacy.locked) { attach() }
@@ -40,131 +111,159 @@ struct NearbyHost:ViewModifier {
 
 struct NearbyDecision:View {
     let session:NearbySession
-    @State private var listen = false
-    @State private var sync = false
+    @Environment(Library.self) private var library
+    @Environment(\.nearbyWindow) private var window
     @Environment(\.scenePhase) private var phase
+    @State private var answered:UUID?
+    private func respond(_ id:UUID,allow:Bool) {
+        guard answered != id,phase == .active,session.panel,session.decision?.id == id,
+              session.decision?.verification != nil,NearbyPresenters.shared.front(window,library) else { return }
+        answered = id
+        session.answer(allow)
+    }
     var body:some View {
-        if let question = session.decision {
+        if let question = session.decision,let verification = question.verification,session.panel {
             VStack(alignment:.leading,spacing:12) {
-                if let verification = question.verification {
-                    Label("与 \(question.peer.name) 配对",systemImage:"lock.shield")
-                        .font(.headline)
-                    Text("请在两台设备上逐组核对校验码。全部相同且确认是自己的设备后，再分别允许配对。")
-                        .font(.subheadline)
-                    let words = verification.split(separator:" ")
-                    VStack(spacing:5) {
-                        Text(verbatim:words.prefix(4).joined(separator:"  "))
-                        Text(verbatim:words.suffix(4).joined(separator:"  "))
-                    }
-                    .font(.system(.title3,design:.monospaced,weight:.bold))
-                    .minimumScaleFactor(0.65).lineLimit(1).frame(maxWidth:.infinity)
-                    .padding(.vertical,14).background(.quaternary,in:.rect(cornerRadius:14))
-                } else if let video = question.video {
-                    Label("从 \(question.peer.name) 继续播放",systemImage:PlayerNearbyUI.icon).font(.headline)
-                    HStack(spacing:12) {
-                        if !video.cover.isEmpty {
-                            Cover(video.cover).frame(width:96,height:56).clipShape(.rect(cornerRadius:10))
-                        }
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(verbatim:NearbyPolicy.clean(video.title,200).or(video.key))
-                                .font(.subheadline.bold()).lineLimit(2)
-                            Text(video.mediaType == "live" ? "直播" :
-                                 "\(Format.clock(video.positionMs / 1000))  ·  \(video.speed.formatted())×")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if video.mediaType == "video" {
-                        Picker("播放方式",selection:$listen) {
-                            Text("画面续播").tag(false)
-                            Text("继续纯听").tag(true)
-                        }.pickerStyle(.segmented)
-                    }
-                    if let enabled = video.danmakuEnabled {
-                        Toggle(enabled ? "接续时打开弹幕" : "接续时关闭弹幕",isOn:$sync)
-                    }
-                    Text("使用本机的账号和播放权限。确认本机开始播放后，才会通知原设备暂停。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                Label("与 \(question.peer.name) 配对",systemImage:"lock.shield").font(.headline)
+                Text("请在两台设备上逐组核对校验码。全部相同且确认是自己的设备后，再分别允许配对。")
+                    .font(.subheadline)
+                let words = verification.split(separator:" ")
+                VStack(spacing:5) {
+                    Text(verbatim:words.prefix(4).joined(separator:"  "))
+                    Text(verbatim:words.suffix(4).joined(separator:"  "))
                 }
+                .font(.system(.title3,design:.monospaced,weight:.bold))
+                .minimumScaleFactor(0.6).lineLimit(1).frame(maxWidth:.infinity)
+                .padding(.vertical,14).background(.quaternary,in:.rect(cornerRadius:14))
                 HStack {
-                    Button("拒绝",role:.cancel) { session.answer(false) }.buttonStyle(.bordered)
-                    Spacer()
-                    Button(question.verification != nil ? "一致，允许配对" : "接力续播") {
-                        guard phase == .active,session.decision?.id == question.id else { return }
-                        session.answer(true,listen:listen,sync:sync)
-                    }.buttonStyle(.borderedProminent).disabled(phase != .active)
-                }
+                    Button("拒绝",role:.cancel) { respond(question.id,allow:false) }.buttonStyle(.bordered)
+                    Spacer(minLength:4)
+                    Button("一致，允许配对") { respond(question.id,allow:true) }.buttonStyle(.borderedProminent)
+                }.disabled(phase != .active || answered == question.id)
             }
             .padding(.vertical,6).privacySensitive()
-            .onChange(of:question.id,initial:true) {
-                listen = question.video?.audioOnly == true && question.video?.mediaType == "video"
-                sync = false
+        }
+    }
+}
+
+private struct NearbyRemoteOffer:View {
+    let offer:NearbyStagePolicy.Offer
+    let pull:() -> Void
+    let dismiss:() -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage("reduceMotion") private var appReduced = false
+    @State private var drag = 0.0
+    private var motion:Bool { !reduced && !appReduced }
+    private var subtitle:String {
+        let video = offer.video
+        let state = video.playing ? "正在播放" : "已暂停"
+        let position = video.mediaType == "live" ? "直播" : Format.clock(video.positionMs/1000)
+        return offer.peer.name + " · " + state + " · " + position
+    }
+    private var summary:some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(verbatim:subtitle).font(.caption.weight(.medium)).foregroundStyle(.tint).lineLimit(2)
+            Text(verbatim:NearbyPolicy.clean(offer.video.title,140).or(offer.video.key))
+                .font(.subheadline.weight(.semibold)).lineLimit(2)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var actions:some View {
+        HStack(spacing:6) {
+            Button("接力",action:pull).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .fixedSize(horizontal:true,vertical:false)
+                .accessibilityIdentifier("nearby-remote-pull")
+            Button(action:dismiss) {
+                Image(systemName:"xmark").frame(width:40,height:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("关闭接力提示")
+        }
+    }
+    var body:some View {
+        VStack(spacing:6) {
+            Capsule().fill(.secondary.opacity(0.4)).frame(width:28,height:3)
+            ViewThatFits(in:.horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(spacing:9) {
+                        Cover(NearbyPolicy.cover(offer.video.cover),symbol:offer.video.audioOnly ? "headphones" : "play.fill")
+                            .frame(width:64,height:42).clipShape(.rect(cornerRadius:9))
+                        summary.frame(minWidth:119)
+                        actions
+                    }
+                }
+                VStack(alignment:.leading,spacing:8) {
+                    summary
+                    actions.frame(maxWidth:.infinity,alignment:.trailing)
+                }
             }
         }
+        .padding(.leading,12).padding(.trailing,6).padding(.vertical,9)
+        .background(.regularMaterial,in:.rect(cornerRadius:18))
+        .contentShape(.rect(cornerRadius:18))
+        .offset(y:motion ? drag : 0).opacity(motion ? 1+drag*0.005 : 1)
+        .accessibilityAction(.escape) { dismiss() }
+        .simultaneousGesture(DragGesture(minimumDistance:12,coordinateSpace:.global)
+            .onChanged { value in
+                guard motion,abs(value.translation.height) > abs(value.translation.width) else { return }
+                drag = max(-90,min(0,value.translation.height))
+            }
+            .onEnded { value in
+                if NearbyStagePolicy.closeBanner(dx:value.translation.width,dy:value.translation.height) { dismiss() }
+                withAnimation(motion ? .spring(duration:0.28,bounce:0.12) : nil) { drag = 0 }
+            })
     }
 }
 
 struct NearbyBanner:View {
     @Environment(Library.self) private var library
+    @Environment(\.nearbyWindow) private var window
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("reduceMotion") private var appReduced = false
     @AppStorage("privateMode") private var hidden = false
-    @State private var dismissed:Set<String> = []
     private let session = NearbySession.shared
-    private var offered:NearbyPolicy.Peer? {
-        guard library.activeVideo == nil,library.mini == nil,library.pictureOwner == nil else { return nil }
-        return session.peers.first { peer in
-            guard let video = session.remote[peer.pin],session.online.contains(peer.pin),
-                  video.playing,video.key != session.current?.key else { return false }
-            return !dismissed.contains(peer.pin + video.key)
-        }
+    private let presenters = NearbyPresenters.shared
+    private var current:Bool {
+        session.enabled && !session.panel && !hidden && !library.privacy.locked && !library.showLogin &&
+            phase == .active && library.ready && presenters.front(window,library)
     }
-    @ViewBuilder private var prompt:some View {
-        if session.decision != nil {
-            NearbyDecision(session:session).padding(16)
-                .background(.regularMaterial,in:.rect(cornerRadius:22))
+    private var offered:NearbyStagePolicy.Offer? {
+        guard current,library.pictureOwner == nil,!session.busy,session.receipt == nil,
+              !NearbyPreferenceHint.shared.showingHint else { return nil }
+        return NearbyStagePolicy.offer(peers:session.peers,online:session.online,remote:session.remote,
+            received:session.remoteAt,local:session.current,dismissed:presenters.dismissed)
+    }
+    @ViewBuilder private var status:some View {
+        if let receipt = session.receipt {
+            NearbyReceiptView(receipt:receipt).id(receipt.id)
         } else if session.receiving {
-            HStack {
-                ProgressView()
-                Text("正在准备接力").font(.subheadline)
-                Spacer()
-                Button("取消") { session.cancel() }
-            }.padding(14).background(.regularMaterial,in:.capsule)
-        } else {
+            ProgressView("正在准备接力").padding(12).background(.regularMaterial,in:.rect(cornerRadius:16))
+        } else if NearbyPreferenceHint.shared.showingHint {
             NearbyPreferenceBanner()
-            if !session.busy,let peer = offered,let video = session.remote[peer.pin] {
-                HStack(spacing:12) {
-                    Button {
-                        guard session.remote[peer.pin]?.key == video.key,!session.busy else { return }
-                        session.pull(peer)
-                    } label: {
-                        HStack(spacing:10) {
-                            Image(systemName:"play.circle.fill").font(.title2)
-                            VStack(alignment:.leading,spacing:2) {
-                                Text("接力续播 · \(peer.name)").font(.caption.bold())
-                                Text(verbatim:NearbyPolicy.clean(video.title,90).or(video.key))
-                                    .font(.subheadline).lineLimit(1).foregroundStyle(.primary)
-                            }
-                            Spacer(minLength:2)
-                        }
-                    }
-                    Button { dismissed.insert(peer.pin + video.key) } label: {
-                        Image(systemName:"xmark").frame(width:34,height:34)
-                    }.accessibilityLabel("关闭接力提示")
-                }.padding(12).background(.regularMaterial,in:.rect(cornerRadius:18))
-            }
+        } else if let candidate = offered {
+            NearbyRemoteOffer(offer:candidate,pull:{
+                guard let latest = offered,latest.id == candidate.id else { return }
+                session.pull(latest.peer)
+            },dismiss:{
+                guard current,offered?.id == candidate.id else { return }
+                presenters.hideOffer(candidate.id)
+            }).id(candidate.id)
         }
     }
     var body:some View {
-        if session.enabled,!session.panel,!hidden,!library.privacy.locked,!library.showLogin,
-           phase == .active,library.ready {
-            VStack(spacing:6) { prompt }
-                .frame(maxWidth:450).padding(.horizontal,14).padding(.top,6)
-                .shadow(color:.black.opacity(0.12),radius:12,y:6)
-                .privacySensitive()
-                .animation(reduce ? nil : .easeOut(duration:0.32),value:session.decision?.id)
-                .onChange(of:session.online) { _,pins in
-                    dismissed = dismissed.filter { key in pins.contains(where:{ key.hasPrefix($0) }) }
+        if current {
+            Group {
+                if let request = session.decision,request.verification == nil,let video = request.video,
+                   session.peers.contains(where:{ $0.pin == request.peer.pin }) {
+                    NearbyReceiveStage(question:request,video:video,inPanel:false).id(request.id)
+                } else {
+                    VStack(spacing:6) { status }
+                        .frame(maxWidth:460).padding(.horizontal,14).padding(.top,6)
+                        .shadow(color:.black.opacity(0.12),radius:12,y:6)
+                        .animation(reduce || appReduced ? nil : .easeOut(duration:0.24),value:session.receipt?.id)
                 }
+            }
+            .privacySensitive()
+            .onChange(of:session.online) { _,pins in presenters.retire(pins) }
         }
     }
 }

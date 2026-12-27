@@ -756,6 +756,7 @@ private final class StereoTap {
               !original.receivedQualities.contains(row.id),let current = currentVideo,
               pair == logPair,UIApplication.shared.applicationState == .active,
               tierRequest?.quality != row.id else { return }
+        selectionChanged()
         cancelPartSelection()
         cancelTierRequest()
         cancelUpgrade()
@@ -827,7 +828,12 @@ private final class StereoTap {
     func selectQuality(_ item:Streams.QualityOption,pair:UUID?) {
         guard let pair,let activePair = logPair,item.selectable,let streams,streams.response == item.response,!interruption.active,
               let library,library.activeVideo === self,historyScope == library.historyScope,
-              !library.showLogin,qualityMenu.contains(item) else { return }
+              !library.showLogin else { return }
+        if changingLanguage {
+            if pair == activePair { showFeedback(.message("正在切换配音，请稍后选择画质","clock")) }
+            return
+        }
+        guard qualityMenu.contains(item) else { return }
         if item.requestable {
             guard pair == activePair else { return }
             requestTier(item,pair:pair)
@@ -848,9 +854,8 @@ private final class StereoTap {
                automaticVideo?.rejected.isEmpty == false {
                 // A one-video opt-in does not change either global setting.
                 setVideoMode(.automatic(cap:cap,explicit:true))
-                weakOffer = nil
                 initialQualityCheck = nil
-            }
+            } else { selectionChanged() }
             showFeedback(.message("本次播放按网络和缓冲自动调整画质","checkmark.circle"))
             return
         }
@@ -1734,6 +1739,7 @@ private final class StereoTap {
         }
         let other = sound.currentItem
         let token = UUID()
+        selectionChanged()
         choosingCDN = token
         Task { @MainActor [weak self] in
             let videoStatus = await Self.mediaStatus(main)
@@ -1870,11 +1876,15 @@ private final class StereoTap {
               parts.count > 1,source.interactive != true,!source.bv.isEmpty else { return false }
         return parts.contains { $0.id == source.cid }
     }
-    var reversedParts:Bool { canReverseParts && partOrder.contains(source?.bv ?? "") }
+    var reversedParts:Bool {
+        if let order = nearbyVideoOrder,order.partBV != nil { return order.reversed }
+        return canReverseParts && partOrder.contains(source?.bv ?? "")
+    }
     var playbackParts:[Part] { reversedParts ? Array(parts.reversed()) : parts }
     func flipParts() {
         guard let source,canReverseParts,!busy,ready else { return }
-        partOrder.flip(source.bv)
+        if nearbyVideoOrder?.partBV != nil { nearbyOrder?.reverseParts() }
+        else { partOrder.flip(source.bv) }
         nextWatch = NextWatchPolicy()
         cancelPreheat()
         updateNowPlaying()
@@ -2353,6 +2363,73 @@ private final class StereoTap {
             historyScope == library?.historyScope && owner == library?.account?.id
     }
     var playlist:[Media] = []
+    private var nearbyOrder:NearbyVideoOrder?
+    @ObservationIgnored private var nearbyBackward = false
+    var nearbyVideoOrder:NearbyVideoOrder? {
+        guard let order = nearbyOrder,let source,let library,!audioOnly,!live,!offline,!portraitPager,
+              !library.privacy.locked,historyScope == library.historyScope,owner == library.account?.id,
+              order.owns(source,entries:playlist,scope:library.historyScope) else { return nil }
+        return order
+    }
+    var playbackCompletion:CompletionChoice { nearbyVideoOrder?.completion ?? CompletionChoice.current() }
+    // Called after the receiver starts this new transport but before it
+    // hands the seat to the ordinary detail page. Never import account lists.
+    func restoreNearbyOrder(_ video:NearbyPolicy.Video) {
+        guard nearbyOrder == nil,video.mediaType == "video",video.valid,!audioOnly,
+              let queue = video.queue,queue.items.count > 1,let library,let scope = historyScope,
+              library.activeVideo === self,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
+              let source,source.bv.lowercased() == video.bvid.lowercased(),source.cid == video.cid,
+              queue.items.allSatisfy({ !$0.isBangumi }) else { return }
+        if playlist.isEmpty {
+            guard queue.items.allSatisfy({ $0.bvid.lowercased() == video.bvid.lowercased() }) else { return }
+        } else {
+            guard playlist.count == queue.items.count,playlist.indices.allSatisfy({ i in
+                let item = queue.items[i]
+                return item.bvid.lowercased() == playlist[i].bv.lowercased() &&
+                    (item.cid == playlist[i].cid || (i == queue.currentIndex && item.cid == 0))
+            }) else { return }
+        }
+        guard let order = NearbyVideoOrder(scope:scope,video:source,entries:playlist,parts:queue.items.map(\.cid),
+                                          index:queue.currentIndex,mode:queue.playMode,external:queue.isExternal,
+                                          origin:queue.externalSource) else { return }
+        nearbyOrder = order
+        watchLater = order.origin == .watchLater
+        if order.partBV != nil,!parts.isEmpty { resolveNearbyParts(source) }
+    }
+    private func resolveNearbyParts(_ media:Media) {
+        guard var order = nearbyOrder,order.partBV != nil else { return }
+        guard order.partBV == media.bv,order.resolveParts(parts.map(\.id)) else {
+            discardNearbyOrder()
+            return
+        }
+        nearbyOrder = order
+    }
+    func reinstateNearbyOrder(_ saved:NearbyVideoOrder?) {
+        guard nearbyOrder == nil,let saved,let library,let source,
+              library.activeVideo === self,!audioOnly,!offline,!portraitPager,
+              historyScope == library.historyScope,owner == library.account?.id,
+              !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
+              saved.owns(source,entries:playlist,scope:library.historyScope) else { return }
+        nearbyOrder = saved
+        watchLater = saved.origin == .watchLater
+        if !parts.isEmpty { resolveNearbyParts(source) }
+    }
+    func discardNearbyOrder() {
+        guard let order = nearbyOrder else { return }
+        if order.partBV == nil,playlist.map(\.key) == order.keys {
+            playlist = []
+            if order.origin == .watchLater { watchLater = false }
+        }
+        nearbyOrder = nil
+    }
+    private func nearbyStep(next:Bool = true,automatic:Bool = true) -> CompletionChoice.Action? {
+        guard nearbyOrder != nil else { return nil }
+        guard let order = nearbyVideoOrder,!interacting else { return .stop }
+        let prefs = UserDefaults.standard
+        let auto = prefs.bool(forKey:order.origin == .none ? "continueParts" : "continueList")
+        return order.step(next:next,automatic:automatic,mode:playbackCompletion,allowAuto:auto)
+    }
     @ObservationIgnored private var queueRevision:UUID?
     @ObservationIgnored private var previousQueueKey:String?
     @ObservationIgnored private var queuePartOrigin:String?
@@ -2374,7 +2451,7 @@ private final class StereoTap {
     }
     var canShowDrawer:Bool {
         guard let source,let library else { return false }
-        return !portraitPager && !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
+        return nearbyOrder == nil && !portraitPager && !audioOnly && !offline && !live && !usingProjection && !watchLater && playlist.isEmpty &&
             !library.privacy.locked && historyScope == library.historyScope && owner == library.account?.id &&
             source.episode == 0 && source.interactive != true && story == nil && storyPrompt == nil && !storySwitching
     }
@@ -2388,7 +2465,17 @@ private final class StereoTap {
               library.activeVideo === self else { return nil }
         return iteration
     }
-    var externalDrawerTitle:String { watchLater ? "稍后再看" : "播放列表" }
+    var externalDrawerTitle:String {
+        if let order = nearbyVideoOrder {
+            switch order.origin {
+            case .watchLater:return "接力 · 稍后再看"
+            case .space:return "接力 · UP 主空间"
+            case .favorite:return "接力 · 收藏夹"
+            case .none,.unknown:return "接力播放列表"
+            }
+        }
+        return watchLater ? "稍后再看" : "播放列表"
+    }
     func selectExternal(_ video:Media,at index:Int,session:UUID) -> Bool {
         guard session == externalDrawerSession,let source,let library,ready,!busy,!controlsLocked,
               !interruption.active,error == nil,
@@ -2696,14 +2783,14 @@ private final class StereoTap {
               NextContinuation.allowed(enabled:prefs.bool(forKey:"prefetchVideo"),privateMode:prefs.bool(forKey:"privateMode"),
                   lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,audioOnly:audioOnly,portrait:portraitPager,slow:buffering)
         else { return nil }
-        let mode = CompletionChoice.current(prefs)
+        let mode = playbackCompletion
         guard mode != .stop,mode != .repeatOne else { return nil }
         // Display sorting must not reverse the publication order used for
         // end-of-video continuation, the preview card and preheating.
         let entries = playlist.isEmpty && !watchLater ? episodeGuide.continuation(source) : playlist
         let index = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let orderedParts = playbackParts
-        let action = mode.next(current:source.cid,parts:watchLater ? [] : orderedParts.map(\.id),index:index,count:entries.count,
+        let action = nearbyStep() ?? mode.next(current:source.cid,parts:watchLater ? [] : orderedParts.map(\.id),index:index,count:entries.count,
             autoParts:prefs.bool(forKey:"continueParts"),
             autoList:CompletionChoice.autoList(external:source.episode == 0 && (!playlist.isEmpty || watchLater),
                 parts:prefs.bool(forKey:"continueParts"),list:prefs.bool(forKey:"continueList")))
@@ -2829,11 +2916,25 @@ private final class StereoTap {
     }
 
     private(set) var nextWatch = NextWatchPolicy()
+    func chooseNearbyShuffle() {
+        guard ready,!busy,!live,!usingProjection,!audioOnly,!dlna.active,!dlna.busy,!controlsLocked,
+              storyPrompt == nil,nearbyVideoOrder?.shuffled == false else { return }
+        nearbyOrder?.shuffle()
+        nextWatch = NextWatchPolicy()
+        cancelPreheat()
+        showFeedback(.message(afterCurrent ? "本次仍按定时设置播完暂停" : "接力列表随机播放","shuffle"))
+        updateNowPlaying()
+    }
     func chooseCompletion(_ value:CompletionChoice) {
         guard ready,!live,!usingProjection,!audioOnly,!dlna.active,!controlsLocked,
-              storyPrompt == nil,CompletionChoice.current() != value else { return }
+              storyPrompt == nil,nearbyVideoOrder?.shuffled == true || playbackCompletion != value else { return }
         let defaults = UserDefaults.standard
-        defaults.set(value.rawValue,forKey:CompletionChoice.key)
+        if nearbyOrder != nil {
+            guard nearbyVideoOrder != nil else { return }
+            nearbyOrder?.choose(value)
+        } else {
+            defaults.set(value.rawValue,forKey:CompletionChoice.key)
+        }
         nextWatch = NextWatchPolicy()
         cancelPreheat()
         if defaults.object(forKey:OfficialVibration.master) as? Bool != false {
@@ -2843,6 +2944,25 @@ private final class StereoTap {
         updateNowPlaying()
     }
     private func watchTarget(style:Int,source:Media,mode:CompletionChoice) -> NextWatchPolicy.Target? {
+        if let step = nearbyStep() {
+            switch step {
+            case .part(let cid):
+                guard let i = parts.firstIndex(where:{ $0.id == cid }) else { return nil }
+                let part = parts[i]
+                var row = source
+                row.cid = cid
+                row.title = part.title.trimmed.or("第 \(i+1) P")
+                row.cover = part.cover.trimmed.or(source.cover)
+                row.duration = part.duration
+                row.progress = 0
+                row.viewedAt = 0
+                return .init(kind:.part(i),item:row)
+            case .entry(let i):
+                guard playlist.indices.contains(i) else { return nil }
+                return .init(kind:.playlist(i),item:playlist[i])
+            case .stop,.repeatCurrent:return nil
+            }
+        }
         let queued = upcoming.queued(after:source,mode:mode)
         if style == 2 {
             // The independent eight-second card only advertises an existing
@@ -2877,7 +2997,7 @@ private final class StereoTap {
               UIApplication.shared.applicationState == .active else {
             return .init(visit:visit,seconds:seconds,eligible:false,offer:nil)
         }
-        let mode = CompletionChoice(rawValue:UserDefaults.standard.integer(forKey:"completionChoice")) ?? .automatic
+        let mode = playbackCompletion
         let target = watchTarget(style:style,source:source,mode:mode)
         return .init(visit:visit,seconds:seconds,eligible:true,
                      offer:target.map { .init(visit:visit,mode:mode,target:$0) })
@@ -2914,7 +3034,7 @@ private final class StereoTap {
     var nextSuggestion:Media? {
         guard canShowDrawer,let source,!afterCurrent,!interacting,!abLoop.isActive else { return nil }
         let prefs = UserDefaults.standard
-        let mode = CompletionChoice(rawValue:prefs.integer(forKey:"completionChoice")) ?? .automatic
+        let mode = playbackCompletion
         let lastPart = parts.isEmpty || (reversedParts ? parts.first?.id : parts.last?.id) == source.cid
         return upcoming.next(current:source,related:recommendations,mode:mode,
             allowRelated:prefs.bool(forKey:"continueRelated"),hasNextPart:!lastPart,
@@ -4655,6 +4775,17 @@ private final class StereoTap {
             input.kind == .video && input.interactive != true && input.episodeRestriction == nil &&
             dlna.active && !dlna.busy && castState != nil && castState?.context == castContext &&
             library.privacy.locked == false
+        // Adopt the cursor only when the new item actually takes over. A
+        // cancelled part preparation must not consume a shuffle candidate.
+        if var order = nearbyOrder {
+            var next = input
+            if let part { next.cid = part }
+            if continuing,sameScope,!audioOnly,!cacheOnly,!portraitPager,
+               !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
+               order.select(next,entries:playlist,scope:library.historyScope,back:nearbyBackward) {
+                nearbyOrder = order
+            } else { discardNearbyOrder() }
+        }
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
         missingMedia.resetStalls()
         if let preparedPart { codecs = preparedPart.codecs }
@@ -4895,6 +5026,10 @@ private final class StereoTap {
         }
         if item.episode > 0 { episodeGuide = EpisodeGuide.playlist(playlist) }
         source = item
+        resolveNearbyParts(item)
+        if let order = nearbyOrder,!order.owns(item,entries:playlist,scope:library.historyScope) {
+            discardNearbyOrder()
+        }
         guard item.cid > 0 else { throw Failure("分集编号不可用") }
         guard let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         if !audioOnly { subtitles.begin(item,library:library,scope:scope) }
@@ -5428,6 +5563,7 @@ private final class StereoTap {
 
     private func recover(video:Bool,sound:Bool,error:NSError?) {
         guard ready,let main = player.currentItem,video || self.sound.currentItem != nil else { return }
+        selectionChanged()
         cancelPreheat()
         let token = iteration
         let pair = failurePair
@@ -5916,6 +6052,7 @@ private final class StereoTap {
         let mode = effectiveVideoMode,requested = audioRequest,selection = automaticVideo
         let saver = PlaybackQualityMode.saver()
         let candidate = VideoQualityStandby(asset(url))
+        selectionChanged()
         upgrade = candidate
         preparingQuality = target.id
         if explicit { showFeedback(.message("正在准备 " + qualityTitle(target.id),"hourglass")) }
@@ -5990,6 +6127,7 @@ private final class StereoTap {
                                 segments:defaults.bool(forKey:PlaybackQualityMode.segmentKey))
     }
     private func setVideoMode(_ mode:AdaptiveVideoPolicy.Mode) {
+        selectionChanged()
         cancelTierRequest()
         cancelUpgrade()
         videoMode = mode
@@ -6031,7 +6169,7 @@ private final class StereoTap {
         let resume = main.status == .readyToPlay ? trackChangePlayIntent : requestedPlay
         session.interrupt()
         session.transition = nil
-        weakOffer = nil
+        selectionChanged()
         initialQualityCheck = nil
         let track:Streams.Track
         switch action {
@@ -6233,20 +6371,32 @@ private final class StereoTap {
         rememberAutomaticChange(from:previousPair,streams:streams)
     }
 
+    @ObservationIgnored private var recoverySelection = AdaptiveVideoPolicy.Selection()
+    private var preparingSelection:Bool {
+        tierRequest != nil || upgrade != nil || choosingCDN != nil || changingLanguage
+    }
+    private func selectionChanged() {
+        recoverySelection.changed()
+        // A cancelled request can leave the same item installed. Drop its
+        // old stall evidence without recording an answer or a recovery.
+        weakTracker = WeakPlayback()
+        suspendWeakPlayback()
+    }
     @ObservationIgnored private var weakMonitor:NWPathMonitor?
-    @ObservationIgnored private var weakScope:WeakPlayback.Scope?
+    @ObservationIgnored private var weakRoute:AdaptiveVideoPolicy.WeakRoute?
     @ObservationIgnored private var weakLearning = WeakPlayback.Learning()
     @ObservationIgnored private var weakTracker = WeakPlayback()
     private(set) var weakOffer:WeakPlayback.Offer?
     private var weakNow:Int { Int(ProcessInfo.processInfo.systemUptime*1000) }
     private var weakAllowed:Bool {
-        guard partSelection == nil,ready,firstFrame,requestedPlay,!offline,!live,!audioOnly,!usingProjection,!compatible,!checkingMP4,
-              !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,
+        guard partSelection == nil,ready,!busy,firstFrame,requestedPlay,!offline,!live,!audioOnly,!usingProjection,!compatible,!checkingMP4,
+              canStartTrackChange,!preparingSelection,pendingCodec == nil,!awaitingSound,
+              !dlna.active,!dlna.busy,dlna.sessionID == nil,!player.isExternalPlaybackActive,
               !inFullScreen || customScreen != nil,
-              !controlsLocked,!interacting,!interruption.active,dragPreview == nil,pendingSeek == nil,
-              !storySwitching,storyPrompt == nil,!changingLanguage,error == nil,recoveryHint == nil,
-              displacedIntent == nil,seat.floating == nil,UIApplication.shared.applicationState == .active,
-              let library,!library.privacy.locked,library.activeVideo === self,
+              !controlsLocked,!interacting,dragPreview == nil,onlineSeek == nil,
+              !storySwitching,storyPrompt == nil,error == nil,recoveryHint == nil,reportedDenial == nil,
+              seat.floating == nil,UIApplication.shared.applicationState == .active,
+              let library,!library.privacy.locked,!library.showLogin,library.activeVideo === self,
               historyScope == library.historyScope,owner == library.account?.id,
               UserDefaults.standard.object(forKey:"weakPlaybackPrompt") as? Bool != false else { return false }
         // Do not offer a manual downgrade while an eligible automatic
@@ -6255,15 +6405,24 @@ private final class StereoTap {
         if automaticVideo?.handlingStarvation == true { return false }
         return quality > 0 && currentVideo?.id == quality
     }
-    private func weakIdentity() -> WeakPlayback.Scope? {
-        guard let source,let path = weakMonitor?.currentPath,path.status == .satisfied else { return nil }
-        return WeakPlayback.Scope(session:iteration,media:source.key,quality:quality,
+    private var weakChoices:[Int] {
+        guard let streams else { return [] }
+        return AdaptiveVideoPolicy.WeakRoute.choices(streams,current:quality,codecs:codecs,
+                                                      rejected:automaticVideo?.rejected)
+    }
+    private func weakIdentity() -> AdaptiveVideoPolicy.WeakRoute? {
+        guard let source,let pair = logPair,let historyScope,let streams,
+              let path = weakMonitor?.currentPath,path.status == .satisfied else { return nil }
+        let scope = WeakPlayback.Scope(session:iteration,media:source.key,quality:quality,
             link:path.usesInterfaceType(.cellular) ? .cellular : .wifi)
+        return .init(scope:scope,account:historyScope,pair:pair,response:streams.response,
+                     output:outputRevision,language:language,audioRequest:audioRequest,
+                     audioID:currentAudio?.id,mode:effectiveVideoMode)
     }
     private func stopWeakPlayback() {
         weakMonitor?.cancel()
         weakMonitor = nil
-        weakScope = nil
+        weakRoute = nil
         weakTracker = WeakPlayback()
         if weakOffer != nil { weakOffer = nil }
     }
@@ -6272,7 +6431,7 @@ private final class StereoTap {
         if weakOffer != nil { weakOffer = nil }
     }
     private func learnWeakPlayback(_ outcome:WeakPlayback.Outcome) {
-        guard let scope = weakScope else { return }
+        guard let scope = weakRoute?.scope else { return }
         weakLearning.record(outcome,now:Date().timeIntervalSince1970)
         if !UserDefaults.standard.bool(forKey:"privateMode") { weakLearning.save(scope.link) }
         weakOffer = nil
@@ -6284,7 +6443,7 @@ private final class StereoTap {
             if weakMonitor != nil { suspendWeakPlayback(seek:pendingSeek != nil || dragPreview != nil) }
             return
         }
-        guard let lower = WeakPlayback.lower(quality,qualities) else {
+        guard let lower = WeakPlayback.lower(quality,weakChoices) else {
             if weakMonitor != nil { stopWeakPlayback() }
             return
         }
@@ -6293,12 +6452,14 @@ private final class StereoTap {
             weakMonitor = monitor
             monitor.start(queue:DispatchQueue.global(qos:.utility))
         }
-        guard let scope = weakIdentity() else { suspendWeakPlayback(); return }
-        if weakScope != scope {
-            weakScope = scope
+        guard let route = weakIdentity() else { suspendWeakPlayback(); return }
+        if weakRoute != route {
+            if weakRoute?.scope.link != route.scope.link || weakRoute?.account != route.account {
+                weakLearning = .load(route.scope.link)
+            }
+            weakRoute = route
             weakTracker = WeakPlayback()
-            weakLearning = .load(scope.link)
-            weakOffer = nil
+            suspendWeakPlayback()
         }
         guard !weakTracker.dismissed else { return }
         let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
@@ -6313,14 +6474,19 @@ private final class StereoTap {
             if offer.quality != lower { weakOffer = nil }
             else if weakTracker.recovered(now) { learnWeakPlayback(.recovered) }
         } else if let reason,weakLearning.cooldown <= Date().timeIntervalSince1970 {
-            weakOffer = WeakPlayback.Offer(scope:scope,quality:lower,reason:reason)
+            weakOffer = WeakPlayback.Offer(scope:route.scope,quality:lower,reason:reason)
         }
     }
     func answerWeakOffer(_ offer:WeakPlayback.Offer,accept:Bool) {
-        guard weakAllowed,offer == weakOffer,offer.valid(weakIdentity(),choices:qualities),
-              weakScope == offer.scope,player.timeControlStatus != .paused else { return }
-        learnWeakPlayback(accept ? .accepted : .dismissed)
-        if accept { changeQuality(offer.quality,lock:effectiveVideoMode.cap == nil) }
+        guard offer == weakOffer else { return }
+        guard weakAllowed,let route = weakRoute,route == weakIdentity(),
+              offer.valid(route.scope,choices:weakChoices),player.timeControlStatus != .paused else {
+            suspendWeakPlayback()
+            return
+        }
+        if accept {
+            changeQuality(offer.quality,lock:effectiveVideoMode.cap == nil,receiver:nil,accepting:offer)
+        } else { learnWeakPlayback(.dismissed) }
     }
 
     private func switchStalledTrack(_ main:AVPlayerItem) -> Bool {
@@ -6331,7 +6497,7 @@ private final class StereoTap {
         let mainCandidates = mainSound ? audioHosts.count : videoHosts.count
         let active = requestedPlay && (player.timeControlStatus != .paused || main.status == .unknown)
         if mainDeadline.expired(now:now,time:player.currentTime().seconds,wantsPlay:active) {
-            return scheduleSwitch(main,video:true)
+            return scheduleSwitch(main,video:true,deadline:true)
         }
         let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || main.status == .unknown || main.isPlaybackBufferEmpty
         // Give a functioning adaptive ladder the first chance to step
@@ -6354,14 +6520,18 @@ private final class StereoTap {
             let rendering = sound.timeControlStatus == .playing && !stalled && audioSeek == nil
             let expired = soundDeadline.expired(now:now,time:sound.currentTime().seconds,
                                                 wantsPlay:playingMain,rendering:rendering)
-            if audioRetry || expired { return scheduleSwitch(main,video:false) }
+            if audioRetry || expired { return scheduleSwitch(main,video:false,deadline:expired) }
         }
         return false
     }
 
     // Finish the polling turn before replacing a player with a pending seek.
     // The new item must not inherit the stalled asset's loading queue or clock.
-    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool,outputMissing:Bool = false) -> Bool {
+    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool,outputMissing:Bool = false,deadline:Bool = false) -> Bool {
+        // Do not replace the playing pair beneath a pending route or tier.
+        // Hard deadlines and AVPlayer failures must still be able to recover.
+        guard deadline || !preparingSelection else { return false }
+        let observed = recoverySelection.revision
         let token = iteration
         let previousAudio = sound.currentItem
         let intended = requestedPlay
@@ -6381,15 +6551,17 @@ private final class StereoTap {
             let status = video ? videoStatus : audioStatus
             let affected = video ? self.player : self.sound
             let playerError = (item.error ?? affected.error) as NSError?
+            let failed = affected.status == .failed || item.status == .failed || playerError != nil
             let recovered = PlaybackCDN.recoveredWhileReadingLog(before:before,after:affected.currentTime().seconds,
                 playing:affected.timeControlStatus == .playing,bufferEmpty:item.isPlaybackBufferEmpty,
                 seeking:self.pendingSeek != nil || (!video && self.audioSeek != nil),outputMissing:outputMissing,
-                failed:affected.status == .failed || item.status == .failed || playerError != nil)
+                failed:failed)
             let paused = intended && (!self.requestedPlay ||
                 (main.status == .readyToPlay && self.player.timeControlStatus == .paused))
             if self.owner != self.library?.account?.id || SourceRecovery.classify(status:status,error:playerError) == .denied {
                 self.handleFailure(video:video,sound:!video,error:playerError,status:status)
-            } else if paused || recovered || self.seekRevision != seek || self.interruption.active ||
+            } else if !self.recoverySelection.permitsRetry(observed:observed,failed:failed) ||
+                      paused || recovered || self.seekRevision != seek || self.interruption.active ||
                       self.outputRevision != output || self.castReturnIntent != command || self.displacedIntent != nil ||
                       self.audioHandoff != nil || self.usingProjection || self.dlna.active || self.dlna.busy ||
                       self.changingLanguage || self.partSelection != nil || self.library?.privacy.locked != false {
@@ -6509,6 +6681,7 @@ private final class StereoTap {
     func changeAudio(_ request:Int,automatic:Bool = false) {
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }) else { return }
+        selectionChanged()
         audioRecovery = AudioRecovery()
         if let streams {
             samplePosition()
@@ -6610,6 +6783,7 @@ private final class StereoTap {
               let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
         let qn = effectiveVideoMode.request(current:quality,saving:automaticSaving)
         let listening = audioOnly
+        selectionChanged()
         cancelPartSelection()
         cancelTierRequest()
         cancelUpgrade()
@@ -8103,7 +8277,7 @@ private final class StereoTap {
     }
 
     func changeQuality(_ q:Int,lock:Bool = true) { changeQuality(q,lock:lock,receiver:nil) }
-    private func changeQuality(_ q:Int,lock:Bool = true,receiver:UUID?) {
+    private func changeQuality(_ q:Int,lock:Bool = true,receiver:UUID?,accepting:WeakPlayback.Offer? = nil) {
         guard ready,!busy,!usingProjection,!compatible,!checkingMP4,let streams,q != quality,!storySwitching,
               !changingLanguage,storyPrompt == nil,!controlsLocked,!offline,!live,!audioOnly,
               !dlna.busy,receiver == dlna.sessionID,let library,library.activeVideo === self,!library.privacy.locked,
@@ -8113,14 +8287,21 @@ private final class StereoTap {
             showFeedback(.message("请等当前音画切换完成后再试","clock"))
             return
         }
+        // An accepted banner counts only after the concrete destination
+        // and the ordinary track-change guards both succeeded.
+        if let accepting {
+            guard accepting == weakOffer,accepting.quality == track.id,weakAllowed,
+                  let route = weakRoute,route == weakIdentity() else { return }
+            learnWeakPlayback(.accepted)
+        }
         recovery = SourceRecovery()
         samplePosition()
         let resume = receiver == nil && trackChangePlayIntent
         let position = receiver == nil ? clock : (dlna.confirmedPosition ?? clock)
         automaticVideo?.interrupt()
         initialQualityCheck = nil
-        if receiver == nil,track.id < quality,!weakTracker.dismissed,weakAllowed,let scope = weakScope,
-           weakIdentity() == scope,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
+        if accepting == nil,receiver == nil,track.id < quality,!weakTracker.dismissed,weakAllowed,
+           let route = weakRoute,weakIdentity() == route,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
         cancelTierRequest()
         cancelUpgrade()
         if receiver == nil,lock,resume,let currentVideo,
@@ -9277,7 +9458,7 @@ private final class StereoTap {
     }
     private func continuePlayback(_ source:Media,library:Library) {
         let prefs = UserDefaults.standard
-        let mode = CompletionChoice.current(prefs)
+        let mode = playbackCompletion
         if portraitPager {
             if !interacting,historyScope == library.historyScope,library.activeVideo === self {
                 let event = UUID()
@@ -9291,7 +9472,7 @@ private final class StereoTap {
         let current = EpisodeGuide.playbackIndex(of:source,in:entries,external:!playlist.isEmpty)
         let advance = CompletionChoice.autoList(external:source.episode == 0 && (!playlist.isEmpty || watchLater),
             parts:prefs.bool(forKey:"continueParts"),list:prefs.bool(forKey:"continueList"))
-        let next = mode.next(current:source.cid,parts:watchLater ? [] : playbackParts.map(\.id),index:current,count:entries.count,
+        let next = nearbyStep() ?? mode.next(current:source.cid,parts:watchLater ? [] : playbackParts.map(\.id),index:current,count:entries.count,
                              autoParts:prefs.bool(forKey:"continueParts"),autoList:advance,
                              interacting:interacting)
         if let candidate = nextSuggestion,
@@ -9329,6 +9510,7 @@ private final class StereoTap {
     }
     func stop() { stop(retiringWith:nil) }
     private func stop(retiringWith release:PlaybackRelease?) {
+        discardNearbyOrder()
         if audioOnly,let library,library.listener === self {
             if library.audioBarSession?.id == iteration { library.clearAudioBar() }
             library.resetListenOrder()
@@ -9728,6 +9910,13 @@ private final class StereoTap {
         if audioOnly {
             return library.canStepListen(next ? 1 : -1) ? .listen : nil
         }
+        if let step = nearbyStep(next:next,automatic:false) {
+            switch step {
+            case .part(let cid):return .part(cid)
+            case .entry(let i):return playlist.indices.contains(i) ? .video(playlist[i],back:!next) : nil
+            case .stop,.repeatCurrent:return nil
+            }
+        }
         // A part precedes the playlist. Explicit remote actions can step even
         // with auto-advance disabled, but never play an unsolicited suggestion.
         if !watchLater,let i = PlayerRemoteSession.adjacent(current:parts.firstIndex { $0.id == source.cid },
@@ -9760,6 +9949,8 @@ private final class StereoTap {
         case .unavailable: return false
         case .track:
             guard let target,let library,let source else { return false }
+            nearbyBackward = !next && nearbyVideoOrder != nil
+            defer { nearbyBackward = false }
             switch target {
             case .portrait(let command):
                 // Only StoryFeed can resolve aliases, update the return visit
@@ -11707,7 +11898,7 @@ extension Transport {
                      seek:seekRevision,intent:castReturnIntent,command:inlineCommand,
                      playing:active,rate:rate,audioOnly:audioOnly,portrait:portraitPager,
                      seat:seat,watchLater:watchLater,quality:live ? liveQuality : quality,
-                     completion:CompletionChoice.current().rawValue,
+                     completion:nearbyVideoOrder?.shuffled == true ? -1 : playbackCompletion.rawValue,
                      listenMode:audioOnly ? app.listenOrder.mode.rawValue : "",
                      shuffled:audioOnly && app.listenOrder.shuffled)
     }

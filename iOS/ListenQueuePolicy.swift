@@ -2,7 +2,7 @@
 import Foundation
 
 enum ListenQueuePolicy {
-    enum Source:Equatable { case library,watchLater,offline }
+    enum Source:Equatable { case library,watchLater,offline,nearby(UUID) }
     struct Visit:Equatable {
         let scope:HistoryScope
         let source:Source

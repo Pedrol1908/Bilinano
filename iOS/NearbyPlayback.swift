@@ -49,7 +49,8 @@ import UIKit
             }
             return video.audioOnly ? nil : video
         }
-        guard library.resumedVideo == nil,library.listener.audioOnly,!library.listeningOffline,library.mini == nil else { return nil }
+        guard library.resumedVideo == nil,library.listener.audioOnly,!library.listeningOffline,library.mini == nil,
+              !library.listeningNearby || library.nearbyListenConfirmed else { return nil }
         return library.listener
     }
 
@@ -212,8 +213,10 @@ import UIKit
         if engine.audioOnly {
             let order = library.listenOrder
             mode = order.mode == .one ? order.mode.rawValue : order.shuffled ? "SHUFFLE" : order.mode.rawValue
+        } else if engine.nearbyVideoOrder?.shuffled == true {
+            mode = "SHUFFLE"
         } else {
-            switch CompletionChoice.current() {
+            switch engine.playbackCompletion {
             case .repeatOne:mode = "REPEAT_ONE"
             case .loop:mode = "REPEAT_ALL"
             default:mode = "SEQUENTIAL"
@@ -221,7 +224,8 @@ import UIKit
         }
         func window(_ entries:[Media],external:String = "",order:String? = nil) -> NearbyPolicy.Queue? {
             guard entries.count > 1,
-                  let match = EpisodeGuide.playbackIndex(of:source,in:entries,external:!external.isEmpty)
+                  let match = EpisodeGuide.playbackIndex(of:source,in:entries,
+                      external:!external.isEmpty || engine.nearbyVideoOrder != nil || engine.audioOnly)
                   else { return nil }
             let end = min(entries.count,max(0,match-6)+24)
             let begin = max(0,end-24)
@@ -230,11 +234,12 @@ import UIKit
             return NearbyPolicy.Queue.window(rows,index:match-begin,mode:order ?? mode,external:external,video:video)
         }
         if engine.audioOnly {
-            if let result = window(library.queue,external:library.listeningLater ? "WATCH_LATER" : "UNKNOWN") {
+            let origin = library.nearbyListenExternal ?? (library.listeningLater ? "WATCH_LATER" : "UNKNOWN")
+            if let result = window(library.queue,external:origin) {
                 return result
             }
         } else if !engine.playlist.isEmpty {
-            let origin = engine.watchLater ? "WATCH_LATER" : source.episode > 0 ? "" : "UNKNOWN"
+            let origin = engine.nearbyVideoOrder?.external ?? (engine.watchLater ? "WATCH_LATER" : source.episode > 0 ? "" : "UNKNOWN")
             if let result = window(engine.playlist,external:origin) { return result }
         }
         if source.episode == 0,!engine.watchLater {

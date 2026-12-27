@@ -1207,6 +1207,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/util/VideoScreenshotUtilsTest.kt": "e01a22c7df8bf4b3ddd1828f5daa73fdc971c445607a7756d06c8c2b0ac1b31f",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicyTest.kt": "ceeed4336eea557f466c12085e552f3f59624bbc4fec742ad23bd4f30c273e19",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicyTest.kt": "e83ed32ab8374c7dbd13d1b60f0567985b99b7e3048d626a4a5dea6f5f567492",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AudioModeCollectionPlaylistPolicyTest.kt": "43caef382891b36e5768544971bbc1ba9aabbb014a0cfc5d9100306de088f4ec",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/BpxPlayerTrackMergePolicyTest.kt": "763343a8b2c55a08005c4d8648838509e1d293a9450e8b1a692699356a842e19",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentPaginationPolicyTest.kt": "2be2925d60c367948ae574cc0571dff5f957d3006129c0b319d6f06b17adac06",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentReplyTargetPolicyTest.kt": "75930b8ad0b293fcf41d3a7158548635a47009ad797f685f039b3676ace0080f",

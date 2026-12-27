@@ -27,5 +27,6 @@ struct ListenOrderControls:View {
         .font(.subheadline)
         .buttonStyle(.borderless)
         .frame(minHeight:44)
+        .disabled(library.listeningNearby && !library.nearbyListenConfirmed)
     }
 }

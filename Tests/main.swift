@@ -20430,5 +20430,385 @@ do {
           Flight.seconds(velocity:-5000) == 0.21,"飞出时长跟随速度，点击按固定时长")
 }
 
+private func checkNearbyListen701() {
+    typealias Policy = NearbyListenPolicy
+    typealias Edit = ListenQueuePolicy
+    let scope = HistoryScope(primary:998)
+    let rows = [42,17,53].compactMap { value in
+        Media(Wire(["bvid":"BV0000000010","title":"分 P \(value)","cid":value]))
+    }
+    guard rows.count == 3,let other = Media(Wire(["bvid":"BV0000000011","cid":11,"title":"下一条"])) else {
+        check(false,"构造接力临时队列"); return
+    }
+    let current = rows[1]
+    var saved = ListenOrderPolicy(saved:"REPEAT_ONE",shuffle:true)
+    saved.selected("old-a")
+    saved.selected("old-b")
+    func session(_ source:[Media],index:Int = 1,mode:String = "SEQUENTIAL",external:String = "WATCH_LATER") -> Policy? {
+        Policy(rows:source,index:index,active:current,mode:mode,external:external,
+               scope:scope,order:saved,tab:5)
+    }
+    guard var queue = session(rows+[other]) else { check(false,"从接力窗口中间开始"); return }
+    let keys = queue.rows.map(\.key)
+    let command = Edit.Visit(scope:scope,source:.nearby(queue.id),keys:keys,current:current.key,pending:nil)
+    check(queue.rows == rows+[other] && queue.entry == current.key && queue.external == "WATCH_LATER" &&
+          queue.previousOrder == saved && queue.previousTab == 5 && !queue.confirmed,
+          "当前分 P、原队列播放模式和随机历史独立保存，接力尚未确认")
+    check(queue.initialOrder.mode == .sequential && !queue.initialOrder.shuffled &&
+          !queue.allowsParts(current.bv) && queue.allowsParts(other.bv),
+          "显式分 P 以发送端队列为准，单独视频保留本机分 P 自动推进")
+    guard let update = Edit.edit(.next(other.key),rows:queue.rows,visit:command) else {
+        check(false,"临时队列下一首规则"); return
+    }
+    check(!queue.apply(update,visit:command),"接力未起播之前不能提交队列调整")
+    let id = queue.id
+    check(!queue.confirm(UUID(),scope:scope,current:current.key) &&
+          !queue.confirm(id,scope:HistoryScope(primary:998),current:current.key) &&
+          !queue.confirm(id,scope:scope,current:other.key),"旧接力、其他登录会话、串集都不能确认")
+    check(queue.confirm(id,scope:scope,current:current.key) &&
+          !queue.confirm(id,scope:scope,current:current.key),"同一批接力只确认一次")
+    let old = Edit.Visit(scope:scope,source:.nearby(UUID()),keys:keys,current:current.key,pending:nil)
+    check(!queue.apply(update,visit:old) && queue.apply(update,visit:command) &&
+          queue.pending == other.key && !queue.apply(update,visit:command),"批次和列表必须都匹配才可改下一首")
+    queue.consume(current.key)
+    check(queue.pending == other.key,"切换同视频的非目标项不消耗下一首")
+    queue.consume(other.key)
+    check(queue.pending == nil && queue.previousOrder == saved && saved.history == ["old-a","old-b"],
+          "下一首只在临时队列消耗，原播放顺序和随机轨迹保持")
+    check(Edit.edit(.insertNext(other),rows:rows,visit:.init(scope:scope,source:.nearby(id),
+          keys:rows.map(\.key),current:current.key,pending:nil)) == nil,
+          "接力临时队列不接受外部本机插入操作")
+    var unknown = current
+    unknown.cid = 0
+    var episode = other
+    episode.episode = 101
+    check(session([]) == nil && session(rows,index:0) == nil && session(rows+[current]) == nil &&
+          session(rows+[unknown]) == nil && session(rows+[episode]) == nil,
+          "拒绝空窗口、错误游标、重复条目、同 BV 不明确的分 P 及混入番剧")
+    let large = (1...25).map { n -> Media in var row = current; row.cid = n; return row }
+    check(session(large,index:16) == nil && session(Array(large.prefix(24)),index:16) != nil,
+          "接力窗口最多 24 项")
+    let shuffle = session(rows,mode:"SHUFFLE",external:"UNKNOWN")?.initialOrder
+    check(shuffle?.mode == .all && shuffle?.shuffled == true && shuffle?.history.isEmpty == true &&
+          session(rows,mode:"REPEAT_ONE")?.initialOrder.mode == .one &&
+          session(rows,mode:"REPEAT_ALL")?.initialOrder.mode == .all,
+          "随机、单曲循环、列表循环按接力协议独立恢复")
+    check(session([current],index:0,mode:"",external:"")?.initialOrder == ListenOrderPolicy() &&
+          session(rows,mode:"NEW_MODE",external:"UNSUPPORTED")?.external == "UNKNOWN",
+          "无播放模式按顺序播放，未知外部队列不获得账号权限")
+}
+checkNearbyListen701()
+
+private func checkNearbyVideoOrder701() {
+    typealias Order = NearbyVideoOrder
+    let scope = HistoryScope(primary:31)
+    func video(_ index:Int) -> Media? {
+        Media(Wire(["bvid":"BV123456789\(index)","cid":100+index,"title":"Part \(index)"] as [String:Any]))
+    }
+    let rows = (0..<5).compactMap(video)
+    guard rows.count == 5 else { check(false,"ordinary nearby test media"); return }
+    func order(_ mode:String,_ source:String = "SPACE",at index:Int = 0) -> Order? {
+        Order(scope:scope,video:rows[index],entries:rows,parts:[],index:index,
+              mode:mode,external:true,origin:source)
+    }
+    func step(_ state:Order,next:Bool = true,automatic:Bool = true,allow:Bool = false) -> CompletionChoice.Action {
+        state.step(next:next,automatic:automatic,mode:state.completion ?? .automatic,allowAuto:allow)
+    }
+    guard var linear = order("SEQUENTIAL"),let repeatAll = order("REPEAT_ALL","FAVORITE",at:4),
+          let repeatOne = order("REPEAT_ONE","WATCH_LATER"),var random = order("SHUFFLE") else {
+        check(false,"nearby playlist modes must be accepted")
+        return
+    }
+    check(linear.origin == .space && linear.external == "SPACE" && step(linear) == .entry(1) &&
+          step(linear,next:false,automatic:false) == .stop,"sequential transport owns its own boundaries")
+    check(step(repeatAll) == .entry(0) && repeatAll.external == "FAVORITE",
+          "favorite queue wraps at its final row")
+    check(step(repeatOne) == .repeatCurrent && step(repeatOne,automatic:false) == .entry(1) &&
+          repeatOne.external == "WATCH_LATER","manual skip remains available while repeating one item")
+    check(linear.select(rows[4],entries:rows,scope:scope) && step(linear) == .stop,
+          "sequential end never selects an unrelated local recommendation")
+    check(!linear.select(rows[2],entries:rows,scope:HistoryScope(primary:31)) &&
+          !linear.select(rows[1],entries:Array(rows.reversed()),scope:scope),
+          "re-login or new queue invalidates the temporary order")
+    if var unrelated = video(9) {
+        unrelated.cid = 99
+        check(!linear.select(unrelated,entries:rows,scope:scope),"different media cannot inherit a handoff")
+    }
+    var visited:Set<Int> = [0]
+    var previous = 0
+    for _ in 1..<rows.count {
+        guard case .entry(let target) = step(random) else { check(false,"shuffle candidate"); return }
+        check(step(random) == .entry(target) && visited.insert(target).inserted,
+              "prompt, preheater and auto-advance agree without repeating a row")
+        check(random.select(rows[target],entries:rows,scope:scope) &&
+              step(random,next:false,automatic:false) == .entry(previous),
+              "shuffle previous follows actual playback history")
+        previous = target
+    }
+    check(visited.count == rows.count && step(random) != .entry(previous) && step(random) != .stop,
+          "a new shuffle cycle excludes its current item")
+    if case .entry(let back) = step(random,next:false,automatic:false) {
+        check(random.select(rows[back],entries:rows,scope:scope,back:true) &&
+              step(random,automatic:false) == .entry(previous),
+              "one previous command preserves the forward shuffle branch")
+    }
+    let saved = random
+    random.choose(.stop)
+    check(step(random) == .stop && !random.shuffled && saved.shuffled,
+          "manual takeover does not mutate the rollback snapshot")
+    random.choose(.automatic)
+    check(random.select(rows[0],entries:rows,scope:scope) && step(random) == .stop &&
+          step(random,allow:true) == .entry(1),
+          "manual automatic mode uses the device continuation policy")
+    random.shuffle()
+    check(random.shuffled && random.external == "SPACE","session shuffle can be chosen again without replacing its origin")
+    guard var part = Order(scope:scope,video:rows[0],entries:[],parts:[101,100,99],index:1,
+                           mode:"SEQUENTIAL",external:false,origin:"FAVORITE") else {
+        check(false,"nearby same-BV parts"); return
+    }
+    check(step(part) == .stop && part.external.isEmpty &&
+          part.resolveParts(Array(80...119)) && step(part) == .part(99) && part.reversed,
+          "a received part window recovers the complete local reverse order")
+    part.reverseParts()
+    check(step(part) == .part(101),"manual part reversal takes effect immediately")
+    check(Order(scope:scope,video:rows[0],entries:[],parts:[100,100],index:0,
+                mode:"SHUFFLE",external:false,origin:"") == nil &&
+          order("UNKNOWN","NOT_A_LIST")?.completion == nil &&
+          order("UNKNOWN","NOT_A_LIST")?.external == "UNKNOWN",
+          "malformed parts fail closed, unrecognized mode defers to the device")
+}
+checkNearbyVideoOrder701()
+
+// NearbyPlaybackProgressTest.bannerSelectionSkipsSameContentAndDismissedItemsAndPrefersPlaying
+// and flightTransformAlignsOutgoingAndIncomingAndRespectsReduceMotion (701).
+private func checkNearbyStage701() {
+    typealias P = NearbyStagePolicy
+    typealias N = NearbyPolicy
+    let main = N.Peer(id:String(repeating:"1",count:32),name:"手机",pin:String(repeating:"1",count:64),
+                      host:"192.168.1.11",port:N.port)
+    let tablet = N.Peer(id:String(repeating:"2",count:32),name:"平板",pin:String(repeating:"2",count:64),
+                        host:"192.168.1.12",port:N.port,deviceType:"tablet")
+    let peers = [main,tablet]
+    let online:Set<String> = [main.pin,tablet.pin]
+    var first = N.Video(bvid:"BV1234567890",cid:1,positionMs:1200,title:"第一部")
+    first.audioOnly = true
+    first.danmakuEnabled = false
+    var second = N.Video(bvid:"BV0987654321",cid:2,title:"第二部")
+    second.playing = false
+    var remote = [main.pin:first,tablet.pin:second]
+    func pick(_ local:N.Video?,_ hidden:Set<String> = []) -> P.Offer? {
+        P.offer(peers:peers,online:online,remote:remote,received:[main.pin:1,tablet.pin:2],
+                local:local,dismissed:hidden)
+    }
+    check(pick(nil)?.peer == main && pick(first)?.peer == tablet,"优先播放中的设备，略过与本机相同的内容")
+    let key = main.pin + ":" + first.key
+    check(pick(nil,[key])?.peer == tablet && pick(second,[key]) == nil,
+          "按设备和内容关闭接力浮条，不影响不同内容")
+    second.playing = true
+    remote[tablet.pin] = second
+    check(pick(nil)?.peer == tablet,"播放状态相同时按本机收到时间排序")
+    check(P.offer(peers:peers,online:[],remote:remote,received:[:],local:nil,dismissed:[]) == nil,
+          "断开连接后不再提供旧进度")
+    var choice = P.Choice(first)
+    choice.sync = true
+    check(choice.listen && !choice.answer(first,local:true).sync,"普通视频按对端纯听模式初始化，纯听不更改弹幕")
+    choice.listen = false
+    check(choice.answer(first,local:true).sync && !choice.answer(first,local:false).sync,
+          "只有本机偏好不同且用户勾选时才同步弹幕")
+    let live = N.Video(mediaType:"live",roomId:9,audioOnly:true)
+    check(!P.Choice(live).listen && !P.Choice(second).sync,"直播不强制纯听，新请求不继承同步勾选")
+    let id = UUID()
+    let answer = P.Reply(id:id,exit:.accept,replaces:false,choice:choice)
+    check(answer.allows(current:id,replaces:false) && !answer.allows(current:UUID(),replaces:false) &&
+          !answer.allows(current:nil,replaces:false) && !answer.allows(current:id,replaces:true),
+          "离场期间换请求或新增本机播放时旧确认失效")
+    let reject = P.Reply(id:id,exit:.reject,replaces:false,choice:choice)
+    check(reject.allows(current:id,replaces:true) && !reject.allows(current:UUID(),replaces:true),
+          "拒绝只作用于原请求")
+    check(P.drag(-12) == -12 && abs(P.drag(10000)) < 84*1.65 && P.drag(-500) == -P.drag(500),
+          "短拖直接跟随，超过缓冲区后双向阻尼")
+    check(P.reject(dx:1,dy:-84,velocity:0) && P.reject(dx:0,dy:84,velocity:0) &&
+          P.reject(dx:0,dy:-28,velocity:-750) && !P.reject(dx:0,dy:-27,velocity:-2000) &&
+          !P.reject(dx:90,dy:-84,velocity:-900) && !P.reject(dx:0,dy:.nan,velocity:0),
+          "卡片纵向拖动和快甩退回，短误触与水平滚动不回答")
+    check(P.closeBanner(dx:0,dy:-36) && !P.closeBanner(dx:0,dy:36) && !P.closeBanner(dx:50,dy:-36),
+          "浮条只接受明显向上滑动")
+    let small = P.Layout(width:290,height:390)
+    let tall = P.Layout(width:768,height:900)
+    check(small.compact && small.cardWidth == 250 && !tall.compact && tall.cardWidth == 430 &&
+          P.Layout(width:540,height:700,largeType:true).compact,"窄窗口、横屏与辅助字号切到紧凑样式")
+    func pose(_ p:Double,_ exit:P.Exit? = nil,_ out:Double = 0,_ reduced:Bool = false) -> P.Pose {
+        P.pose(progress:p,travel:300,dragY:0,exit:exit,out:out,reduced:reduced)
+    }
+    check(pose(0).y == -300 && pose(0).tilt == -14 && pose(0.6).scale == 1 &&
+          pose(0.8).alpha == 1 && pose(1).alpha == 1,"下落后保持清晰，等待用户确认")
+    check(pose(1,.accept,1).scale > 1 && pose(1,.accept,1).alpha == 0 &&
+          pose(1,.reject,1).y == -300 && pose(1,.reject,1).alpha == 0,
+          "接受扩展淡出，拒绝退回顶部")
+    check(pose(0.2,nil,0,true) == P.Pose() && pose(1,.reject,1,true) == P.Pose(),
+          "减弱动态效果时不旋转、不移动、不模糊")
+}
+checkNearbyStage701()
+
+private func checkNearbyConnectionFailure701() {
+    typealias F = NearbyFailurePolicy
+    let secret = "private-token-192.168.0.46-pairing-secret"
+    let time = NSError(domain:NSURLErrorDomain,code:URLError.timedOut.rawValue,
+                       userInfo:[NSLocalizedDescriptionKey:secret])
+    let connect = F.hint(time,stage:.connect),handshake = F.hint(time,stage:.handshake)
+    let confirm = F.hint(time,stage:.confirm)
+    check(connect.contains("连接地址超时") && handshake.contains("握手超时") && confirm.contains("确认超时"),
+          "three nearby timeout stages have independent hints")
+    check(F.hint(F(stage:.connect,reason:.timeout),stage:.confirm) == connect &&
+          F.hint(F(stage:.handshake,reason:.timeout),stage:.confirm) == handshake,
+          "session-level error handling retains the actual failing stage")
+    check(F.posix(.ECONNREFUSED,stage:.connect).hint.contains("连接被拒绝") &&
+          F.posix(.EHOSTUNREACH,stage:.connect).hint.contains("不可达") &&
+          F.posix(.EPIPE,stage:.confirm).hint.contains("关闭了连接") &&
+          F.hint(URLError(.secureConnectionFailed),stage:.connect).contains("加密握手失败"),
+          "refusal, route, EOF and TLS failures are distinct")
+    let proto = F(stage:.confirm,reason:.incompatible)
+    let underlying = NSError(domain:"local",code:8,userInfo:[NSUnderlyingErrorKey:proto as NSError,
+                                                              NSLocalizedDescriptionKey:secret])
+    let wrapped = NSError(domain:NSURLErrorDomain,code:URLError.networkConnectionLost.rawValue,
+                         userInfo:[NSUnderlyingErrorKey:underlying,NSLocalizedDescriptionKey:secret])
+    check(F.classify(wrapped,stage:.connect) == proto && F.hint(wrapped,stage:.connect) == proto.hint,
+          "known protocol failure survives transport wrapping")
+    let noAccess = NSError(domain:NSPOSIXErrorDomain,code:Int(POSIXErrorCode.EACCES.rawValue),
+                          userInfo:[NSLocalizedDescriptionKey:secret])
+    let privateTLS = NSError(domain:NSURLErrorDomain,code:URLError.serverCertificateUntrusted.rawValue,
+                            userInfo:[NSLocalizedDescriptionKey:secret])
+    let unknown = NSError(domain:secret,code:7,userInfo:[NSLocalizedDescriptionKey:secret])
+    for stage in F.Stage.allCases {
+        for error in [wrapped,time,noAccess,privateTLS,unknown] {
+            let hint = F.hint(error,stage:stage)
+            check(!hint.isEmpty && !hint.contains("private") && !hint.contains("192.168") && !hint.contains("secret"),
+                  "nearby error presentation never echoes arbitrary text, addresses or pairing tokens")
+        }
+    }
+    check(F.cancelled(CancellationError()) && F.cancelled(URLError(.cancelled)) &&
+          F.hint(CancellationError(),stage:.handshake).isEmpty &&
+          F.posix(.ECANCELED,stage:.confirm).hint.isEmpty,
+          "user cancellation stays silent and distinct from a network failure")
+    check(F.canReconnect(time) && F.canReconnect(URLError(.networkConnectionLost)) &&
+          !F.canReconnect(noAccess) && !F.canReconnect(privateTLS) && !F.canReconnect(wrapped) &&
+          !F.canReconnect(CancellationError()) && !F.canReconnect(F(stage:.confirm,reason:.declined)),
+          "only transient transport failures qualify for an idle reconnect")
+    func rejected(_ raw:String) -> F {
+        F.rejectedFrame(Data(raw.utf8),expectedID:"expected",version:3)
+    }
+    check(rejected(#"{"version":2,"id":"expected"}"#).reason == .incompatible &&
+          rejected(#"{"version":3,"id":"other"}"#).reason == .identity &&
+          rejected(#"{"version":3,"id":"expected"}"#).reason == .malformed &&
+          rejected(secret).reason == .malformed,
+          "rejected frame inspection distinguishes version, identity and malformed messages")
+    check(!rejected(#"{"version":3,"id":"other"}"#).retryable &&
+          !F(stage:.prepare,reason:.invalidCode).retryable &&
+          F(stage:.confirm,reason:.expired).hint.contains("失效"),
+          "identity and enrollment errors do not trigger automatic reconnect")
+}
+checkNearbyConnectionFailure701()
+
+private func checkNearbyState701() {
+    typealias N = NearbyPolicy
+    let addresses = ["192.168.0.2","10.0.0.3"]
+    check(N.listenAddress("10.0.0.3",available:addresses) == "10.0.0.3" &&
+          N.listenAddress("10.0.0.4",available:addresses) == "192.168.0.2" &&
+          N.listenAddress("",available:["127.0.0.1","8.8.8.8","fd00::12"]) == nil,
+          "接力只选有效的本机局域网 IPv4 地址")
+    check(N.listenPort("1024") == 1024 && N.listenPort("65535") == 65535 &&
+          N.listenPort("1023") == nil && N.listenPort("65536") == nil &&
+          N.listenPort("+8192") == nil && N.listenPort("1.0") == nil,"接力监听端口边界")
+    check(N.autoReceive(enabled:true,pull:false,replaces:false) &&
+          !N.autoReceive(enabled:true,pull:false,replaces:true) &&
+          !N.autoReceive(enabled:true,pull:true,replaces:false) &&
+          !N.autoReceive(enabled:false,pull:false,replaces:false),"已有播放和主动拉取均需确认")
+    check(N.reconnectDelay(own:"a",peer:"b") == 0 && N.reconnectDelay(own:"b",peer:"a") == 1.8,
+          "配对双方按身份错开重连")
+    var item = N.Video(bvid:"BV1xx411c7mD",cid:12,positionMs:10000)
+    let start = N.Presence(item)
+    item.updatedAtMs = 1234
+    item.positionMs = 14999
+    check(N.Presence(item) == start,"更新时间和五秒内推进不触发重复状态")
+    item.positionMs = 15000
+    check(N.Presence(item) != start,"五秒进度边界更新")
+    item.positionMs = 10000
+    item.danmakuEnabled = false
+    check(N.Presence(item) != start,"未知和已关闭的弹幕状态不同")
+    item.audioQualityId = 30251
+    item.audioLang = "ja"
+    item.qualityId = 80
+    item.qualityLabel = "自动"
+    check(item.preferenceSummary(speed:true) == "1080P · Hi-Res · ja · 弹幕关","编号回退与配音摘要")
+    item.mediaType = "live"
+    item.roomId = 1234
+    let live = N.Presence(item)
+    item.positionMs = 80000
+    check(N.Presence(item) == live && item.qualityText == "流畅","直播进度不分桶并采用直播画质表")
+    item.audioOnly = true
+    check(N.Presence(item) != live,"纯听变化必须同步")
+}
+checkNearbyState701()
+
+// Android 701 · VideoPlaybackViewModel and WeakNetworkQualityDegradeBanner.
+private func checkWeakQualitySelection701() throws {
+    typealias Policy = AdaptiveVideoPolicy
+    typealias Route = Policy.WeakRoute
+    var selection = Policy.Selection()
+    let observed = selection.revision
+    check(selection.permitsRetry(observed:observed,failed:false),
+          "current stall diagnostics may retry the affected item")
+    selection.changed()
+    check(!selection.permitsRetry(observed:observed,failed:false) &&
+          selection.permitsRetry(observed:observed,failed:true),
+          "a later manual tap retires an old stall without suppressing a failed item")
+    let pending = selection.revision
+    selection.changed()
+    check(!selection.permitsRetry(observed:pending,failed:false) &&
+          selection.permitsRetry(observed:selection.revision,failed:false),
+          "a completed second choice cannot restore a superseded retry ticket")
+
+    let scope = WeakPlayback.Scope(session:UUID(),media:"BV1:11",quality:80,link:.wifi)
+    let account = HistoryScope(primary:10,history:10)
+    let pair = UUID(),response = UUID(),output = UUID()
+    func route(_ voice:String = "",item:UUID? = nil,reply:UUID? = nil,device:UUID? = nil,
+               owner:HistoryScope? = nil,audio:Int = 30280,request:Int = Pai.autoAudio,
+               mode:Policy.Mode = .preset) -> Route {
+        Route(scope:scope,account:owner ?? account,pair:item ?? pair,response:reply ?? response,
+              output:device ?? output,language:voice,audioRequest:request,audioID:audio,mode:mode)
+    }
+    let original = route()
+    check(original == route() && original != route("en") && original != route(item:UUID()) &&
+          original != route(reply:UUID()),"same quality on a different language, item or manifest starts fresh")
+    check(original != route(device:UUID()) && original != route(audio:30232) &&
+          original != route(request:30280),"route, actual sound and requested audio isolate stall history")
+    check(original != route(mode:.manual(80)) &&
+          original != route(owner:HistoryScope(primary:10,history:10)),
+          "the same account logging in again or locking this tier cannot answer an old prompt")
+
+    func track(_ id:Int,_ codec:String) -> [String:Any] {
+        ["id":id,"codecs":codec,"baseUrl":"https://example.org/\(id).m4s","bandwidth":id*15000]
+    }
+    let dash:[String:Any] = ["video":[track(80,"avc1"),track(64,"avc1"),track(32,"hev1")],
+                             "audio":[track(30280,"mp4a")]]
+    let streams = try Streams(Wire(["dash":dash,"accept_quality":[120,80,74,64,32]]),
+                              preference:TrackPreference(first:.avc,second:.hevc),available:[.avc,.hevc])
+    var codecs = VideoCodecSession()
+    let initial = Route.choices(streams,current:80,codecs:codecs,rejected:nil)
+    let offer = WeakPlayback.Offer(scope:scope,quality:64,reason:.long)
+    check(initial == [64,32] && offer.valid(scope,choices:initial),
+          "only concrete lower DASH tiers are offered even when the API advertises more")
+    var rejected = Policy.Rejections()
+    rejected.reject(streams.select(64))
+    let remaining = Route.choices(streams,current:80,codecs:codecs,rejected:rejected)
+    check(remaining == [32] && !offer.valid(scope,choices:remaining),
+          "a failed representation invalidates an already visible downgrade action")
+    _ = codecs.fallback(streams,after:streams.select(64),second:.hevc)
+    check(Route.choices(streams,current:80,codecs:codecs,rejected:nil) == [32] &&
+          Route.choices(streams,current:32,codecs:codecs,rejected:nil).isEmpty,
+          "a failed decoder and the lowest available quality cannot be suggested as downgrades")
+}
+try checkWeakQualitySelection701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

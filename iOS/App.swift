@@ -166,7 +166,7 @@ private struct Root: View {
             Tab("首页", systemImage: "house.fill", value: 0) { Home().id(library.homeReturn) }
             if activity { Tab("动态", systemImage: "bell", value: 1) { ActivityFeed() } }
             if history { Tab("历史", systemImage: "clock.arrow.circlepath", value: 2) { PrivacyGate { History().id(library.historyScope) } } }
-            if listen { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { PrivacyGate(required:library.temporaryListening) { Listen() } } }
+            if listen || library.listeningNearby { Tab("听视频", systemImage: "music.note.square.stack", value: 3) { PrivacyGate(required:library.temporaryListening) { Listen() } } }
             Tab("我的", systemImage: "person.fill", value: 4) { Profile() }.badge(library.unread)
             Tab(value: 5, role: .search) { PrivacyGate { Search() } }
         }
@@ -176,7 +176,7 @@ private struct Root: View {
         .modifier(AudioBarHost())
         .onChange(of: activity) { if !activity && library.tab == 1 { library.tab = 0 } }
         .onChange(of: history) { if !history && library.tab == 2 { library.tab = 0 } }
-        .onChange(of: listen) { if !listen && library.tab == 3 { library.tab = 0 } }
+        .onChange(of: listen) { if !listen && !library.listeningNearby && library.tab == 3 { library.tab = 0 } }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--welcome") { showWelcome = true }

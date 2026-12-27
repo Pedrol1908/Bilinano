@@ -8,8 +8,11 @@ struct NearbyPanel:View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @Environment(\.nearbyWindow) private var window
     @AppStorage("privateMode") private var privateMode = false
     private let session = NearbySession.shared
+    private let presenters = NearbyPresenters.shared
+    @State private var panelID = UUID()
     let preferSend:Bool
     init(preferSend:Bool = true) { self.preferSend = preferSend }
     private struct SendCard {
@@ -22,14 +25,17 @@ struct NearbyPanel:View {
     @State private var name = ""
     @State private var manual = false
     @State private var input = ""
+    @State private var portInput = ""
+    @State private var editPort = false
     @State private var hint:String?
     @State private var scanning = false
     @State private var removing:Peer?
     @FocusState private var focused:Field?
-    private enum Field:Hashable { case name,code }
+    private enum Field:Hashable { case name,code,port }
 
     private var available:Bool {
-        library.ready && !privateMode && !library.privacy.locked && !library.showLogin
+        library.ready && !privateMode && !library.privacy.locked && !library.showLogin &&
+            presenters.panel == panelID && presenters.front(window,library)
     }
     private var ready:Bool {
         available && phase == .active && session.enabled && !session.busy
@@ -55,6 +61,8 @@ struct NearbyPanel:View {
         hint = nil
         scanning = false
         manual = false
+        portInput = ""
+        editPort = false
         name = ""
         editing = false
         removing = nil
@@ -106,14 +114,11 @@ struct NearbyPanel:View {
         else {
             if video.mediaType == "bangumi" { parts.append("番剧") }
             parts.append(Format.clock(video.positionMs / 1000))
-            if video.speed != 1 {
-                parts.append(Double(video.speed).formatted(.number.precision(.fractionLength(0...2))) + "×")
-            }
         }
         if !video.playing { parts.append("已暂停") }
         if video.audioOnly { parts.append("仅音频") }
-        let quality = NearbyPolicy.clean(video.qualityLabel,24)
-        if !quality.isEmpty { parts.append(quality) }
+        let preferences = video.preferenceSummary(speed:true)
+        if !preferences.isEmpty { parts.append(preferences) }
         return parts.joined(separator:" · ")
     }
     private func preview(_ video:Video,same:Bool = false) -> some View {
@@ -223,7 +228,7 @@ struct NearbyPanel:View {
                 session.setAutoAccept(flag)
             })).disabled(!ready).accessibilityIdentifier("nearby-auto-accept")
         } header: { Text("已配对设备 · \(list.count)") } footer: {
-            Text("连接后可查看对方正在播放的内容。开启自动接收后，已配对设备可以在本机开始播放，无需逐次确认。")
+            Text("开启后，空闲时自动接收已配对设备发来的播放。已有播放或主动拉取时仍要确认。")
         }
         let nearby = self.nearby
         Section {
@@ -246,6 +251,47 @@ struct NearbyPanel:View {
     }
     @ViewBuilder private var pairing:some View {
         Section {
+            if session.addresses.count > 1 {
+                Picker("本机局域网地址",selection:Binding(get:{ session.localAddress },set:{ value in
+                    guard ready,value != session.localAddress,session.addresses.contains(value),
+                          NearbyPolicy.local(value) else { return }
+                    resetEntry()
+                    session.useAddress(value)
+                })) {
+                    if !session.addresses.contains(session.localAddress) {
+                        Text("选择地址").tag(session.localAddress)
+                    }
+                    ForEach(session.addresses,id:\.self) { value in
+                        Text(verbatim:value).font(.body.monospacedDigit()).tag(value)
+                    }
+                }
+                .disabled(!ready).privacySensitive().accessibilityIdentifier("nearby-listen-address")
+                Text("切换地址会断开当前连接，旧配对码随即失效。").font(.footnote).foregroundStyle(.secondary)
+            }
+            if session.addresses.contains(session.localAddress) {
+                DisclosureGroup("本机监听端口",isExpanded:$editPort) {
+                    Text(verbatim:"当前地址 \(session.localAddress):\(session.localPort)")
+                        .font(.caption.monospacedDigit()).privacySensitive()
+                    TextField("1024 到 65535",text:$portInput)
+                        .keyboardType(.numberPad).focused($focused,equals:.port)
+                        .onChange(of:portInput) {
+                            if portInput.utf8.count > 5 { portInput = String(portInput.prefix(5)) }
+                        }
+                    HStack {
+                        Button("恢复默认") { portInput = String(NearbyPolicy.port) }
+                        Spacer()
+                        Button("应用并重新监听") {
+                            guard ready,NearbyPolicy.listenPort(portInput) != nil else { return }
+                            let value = portInput
+                            resetEntry()
+                            session.usePort(value)
+                        }.disabled(!ready || NearbyPolicy.listenPort(portInput) == nil)
+                    }.buttonStyle(.borderless)
+                    Text("仅本次开启期间有效。更换端口将断开现有连接，请在监听成功后重新生成配对码。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.disabled(!ready)
+                .onChange(of:editPort) { if editPort { portInput = String(session.localPort) } }
+            }
             Button("扫描另一台设备的二维码",systemImage:"qrcode.viewfinder") {
                 guard ready else { return }
                 resetEntry()
@@ -287,7 +333,7 @@ struct NearbyPanel:View {
             ScrollViewReader { proxy in
                 Form {
                     if available {
-                        if session.decision != nil {
+                        if session.decision?.verification != nil {
                             NearbyDecision(session:session).id("nearby-decision")
                         }
                         localSettings
@@ -304,7 +350,7 @@ struct NearbyPanel:View {
                 .onChange(of:session.decision?.id) {
                     if session.decision != nil {
                         resetEntry()
-                        proxy.scrollTo("nearby-decision",anchor:.top)
+                        if session.decision?.verification != nil { proxy.scrollTo("nearby-decision",anchor:.top) }
                     }
                 }
             }
@@ -319,6 +365,13 @@ struct NearbyPanel:View {
             }
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { close() } } }
         }
+        .overlay {
+            if available,let request = session.decision,request.verification == nil,let video = request.video,
+               session.peers.contains(where:{ $0.pin == request.peer.pin }) {
+                NearbyReceiveStage(question:request,video:video,inPanel:true).id(request.id)
+            }
+        }
+        .interactiveDismissDisabled(session.decision?.video != nil)
         .privacySensitive()
         .sheet(isPresented:$scanning) {
             NearbyScan { raw in
@@ -339,7 +392,8 @@ struct NearbyPanel:View {
             Text(verbatim:"将移除对「" + peer.name + "」的信任。再次接力前需要重新配对。")
         }
         .onAppear {
-            session.showPanel(true)
+            presenters.openPanel(panelID,window:window,app:library)
+            guard available else { close(); return }
             defer { presented = true }
             guard preferSend,!presented,ready,session.online.count == 1,let video = session.current,
                   let peer = trusted.first(where:{ session.online.contains($0.pin) }) else { return }
@@ -348,7 +402,7 @@ struct NearbyPanel:View {
         .onChange(of:session.decision?.id) { if session.decision != nil { card = nil } }
         .onChange(of:session.busy) { if !session.busy,card != nil,session.working == nil { card = nil } }
         .onChange(of:session.enabled) { if !session.enabled { card = nil } }
-        .onDisappear { resetEntry(); session.showPanel(false) }
+        .onDisappear { resetEntry(); presenters.closePanel(panelID) }
         .onChange(of:session.receiving,initial:true) { _,receiving in if receiving { close() } }
         .onChange(of:session.enabled) { if !session.enabled { resetEntry() } }
         .onChange(of:library.historyScope) { close() }
