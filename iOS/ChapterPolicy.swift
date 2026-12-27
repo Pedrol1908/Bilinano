@@ -764,6 +764,62 @@ enum SpeedHint {
     }
 }
 
+// Only the ordinary online video surface asks to enable speed locking.
+// The acknowledgement belongs to the device, dismissal to one press.
+struct SpeedLockGuide {
+    static let shownKey = "longPressSpeedLockHintShown"
+    static let closeKey = "longPressSpeedHintCloseEnabled"
+    static let duration = 5
+    enum Action:Equatable {
+        case offer(UUID),hide(UUID),unlock(UUID)
+    }
+    private(set) var token:UUID?
+    private(set) var dismissed = false
+    private var requested = false
+    private var released = false
+
+    mutating func begin(ordinary:Bool,_ prefs:UserDefaults = .standard) {
+        // A second hold during the five-second message defers that message
+        // until the next release. It must invalidate the previous buttons.
+        let deferred = requested
+        self = Self()
+        token = UUID()
+        guard ordinary,!prefs.bool(forKey:"holdLock"),
+              deferred || !prefs.bool(forKey:Self.shownKey) else { return }
+        requested = true
+        prefs.set(true,forKey:Self.shownKey)
+    }
+    mutating func end(locked:Bool) -> UUID? {
+        guard let token,!released else { return nil }
+        released = true
+        if locked { requested = false; return nil }
+        if requested { return token }
+        self = Self()
+        return nil
+    }
+    func action(pressing:Bool,locked:Bool,temporary:Bool,picture:Bool,bangumi:Bool,
+                _ prefs:UserDefaults = .standard) -> Action? {
+        guard let token,!picture else { return nil }
+        if requested,released,!pressing,!locked,!prefs.bool(forKey:"holdLock") { return .offer(token) }
+        guard !prefs.bool(forKey:SpeedHint.hiddenKey) else { return nil }
+        if locked,bangumi,released { return .unlock(token) }
+        guard pressing,!locked,!released,temporary,!dismissed,prefs.bool(forKey:Self.closeKey) else { return nil }
+        return .hide(token)
+    }
+    mutating func hide(_ id:UUID) {
+        if id == token,!released { dismissed = true }
+    }
+    mutating func expire(_ id:UUID) {
+        if released,requested,id == token { self = Self() }
+    }
+    mutating func answer(_ id:UUID,enable:Bool,_ prefs:UserDefaults = .standard) {
+        guard id == token,requested,released else { return }
+        if enable { prefs.set(true,forKey:"holdLock") }
+        prefs.set(true,forKey:Self.shownKey)
+        self = Self()
+    }
+}
+
 enum PlayerFeedback: Equatable, Sendable {
     case volume(Int,muted:Bool,raw:Double? = nil)
     case brightness(Int,raw:Double? = nil)

@@ -3032,5 +3032,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt"
+  ],
+  "ChapterPolicy.swift ChapterControls.swift Transport.swift FullscreenTools.swift PlaybackUI.swift ShortVideo.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/bangumi/ui/player/BangumiPlayerComponents.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/LongPressSpeedHintClosePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/LongPressSpeedHintSettingsPolicyTest.kt"
   ]
 }

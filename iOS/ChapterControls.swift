@@ -945,8 +945,91 @@ private struct PlaybackLayers:View {
     }
 }
 
-// AVKit's passive content overlay cannot host buttons. Only claim touches in a
-// full-screen presentation for errors, story choices or the deliberate lock.
+// Use one rectangle for layout and AVKit hit testing. Leave the native
+// transport, scrubber, dismiss gestures and all blank space untouched.
+private extension SpeedLockGuide.Action {
+    func area(in rect:CGRect) -> CGRect {
+        let size:CGSize
+        switch self {
+        case .offer: size = CGSize(width:300,height:100)
+        case .hide: size = CGSize(width:110,height:44)
+        case .unlock: size = CGSize(width:176,height:44)
+        }
+        let w = min(size.width,max(0,rect.width-24))
+        let h = min(size.height,max(0,rect.height-8))
+        let y = rect.minY + min(62,max(0,(rect.height-h)/2))
+        let x:CGFloat
+        if case .hide = self { x = rect.maxX-w-12 } else { x = rect.midX-w/2 }
+        return CGRect(x:x,y:y,width:w,height:h)
+    }
+}
+
+struct SpeedGuideLayer:View {
+    let engine:Transport
+    @AppStorage(SpeedHint.scaleKey) private var scale = 1.0
+    @AppStorage(SpeedHint.alphaKey) private var alpha = 0.5
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("reduceMotion") private var steady = false
+
+    @ViewBuilder private func control(_ action:SpeedLockGuide.Action) -> some View {
+        switch action {
+        case .offer:
+            VStack(spacing:2) {
+                Text("需要长按锁定倍速吗？")
+                    .font(.system(size:CGFloat(14*SpeedHint.scale(scale)),weight:.medium))
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                HStack(spacing:8) {
+                    Button { engine.chooseSpeedGuide(action,enable:true) } label: {
+                        Text("开启锁定").frame(maxWidth:.infinity,minHeight:44).contentShape(.rect)
+                    }.accessibilityIdentifier("speed-lock-enable")
+                    Button { engine.chooseSpeedGuide(action) } label: {
+                        Text("不再提示").frame(maxWidth:.infinity,minHeight:44).contentShape(.rect)
+                    }.accessibilityIdentifier("speed-lock-dismiss")
+                }.font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
+            }.padding(.horizontal,CGFloat(12*SpeedHint.scale(scale)))
+        case .hide:
+            Button { engine.chooseSpeedGuide(action) } label: {
+                Label("关闭提示",systemImage:"xmark.circle.fill")
+                    .frame(maxWidth:.infinity,minHeight:44).contentShape(.rect)
+            }.accessibilityLabel("关闭本次倍速提示").accessibilityIdentifier("speed-press-hide")
+        case .unlock:
+            Button { engine.chooseSpeedGuide(action) } label: {
+                Label(String(format:"%g× · 解除锁速",engine.rate),systemImage:"lock.open.fill")
+                    .frame(maxWidth:.infinity,minHeight:44).contentShape(.rect)
+            }.accessibilityIdentifier("speed-bangumi-unlock")
+        }
+    }
+    var body:some View {
+        if let action = engine.speedGuideAction {
+            GeometryReader { proxy in
+                let box = action.area(in:CGRect(origin:.zero,size:proxy.size))
+                let background = opaque || contrast == .increased ? 1.0 : 0.62*SpeedHint.alpha(alpha)
+                control(action)
+                    .buttonStyle(.plain).font(.footnote.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(.white).shadow(color:.black.opacity(0.85),radius:2,y:1)
+                    .frame(width:box.width,height:box.height)
+                    .background(.black.opacity(background),in:.rect(cornerRadius:16))
+                    .position(x:box.midX,y:box.midY)
+            }
+            .transition(reduce || steady ? .identity : .opacity)
+        }
+    }
+}
+
+// A second finger on the optional close button must not start zoom,
+// abandon a long press, or register a double tap in the AVKit host.
+@MainActor func isSpeedGuideTouch(_ touch:UITouch) -> Bool {
+    var node = touch.view
+    while let view = node {
+        if let box = view as? BranchSurface { return box.engine?.speedGuideAction != nil }
+        node = view.superview
+    }
+    return false
+}
+
+// AVKit's passive content overlay cannot host buttons.
 private final class BranchSurface:UIView {
     weak var engine:Transport?
     override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
@@ -955,6 +1038,7 @@ private final class BranchSurface:UIView {
             // Leave the edges, AVKit's close button and scrubber available.
             return Self.failureArea(bounds).contains(point)
         }
+        if let action = engine.speedGuideAction { return action.area(in:bounds).contains(point) }
         guard engine.controlsLocked || (engine.ready && engine.storyPrompt != nil) else { return false }
         return super.point(inside:point,with:event)
     }
@@ -1019,6 +1103,8 @@ private struct FullScreenChoices:View {
             BranchOverlay(engine:engine,question:question).id(question.id)
         } else if engine.controlsLocked {
             ScreenUnlock(engine:engine)
+        } else {
+            SpeedGuideLayer(engine:engine).ignoresSafeArea()
         }
     }
 }
@@ -1989,6 +2075,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if !scheduled { engine.finishScreenMove(move); leaveFullScreen() }
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+            if isSpeedGuideTouch(touch) { return false }
             if gestureRecognizer === inlineHold && gestureRecognizer.numberOfTouches > 0 {
                 // The native host has no PlayerContacts to cancel on a second finger.
                 stopInlineHold()

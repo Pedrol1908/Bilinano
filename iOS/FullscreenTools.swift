@@ -125,7 +125,7 @@ import SwiftUI
             cancelEpisode()
             mode = nil
             engine.dragPreview = nil
-            if pressing { finishPress() }
+            if pressing { engine.cancelSpeedGuide(); finishPress() }
             engine.showFeedback(nil)
         }
         hold.isEnabled = !active
@@ -296,6 +296,7 @@ import SwiftUI
         return UIMenu(title:title,children:ranges)
     }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+        if isSpeedGuideTouch(touch) { return false }
         if gestureRecognizer === track || gestureRecognizer === hold {
             if captionHit?(touch) == true { return false }
         }
@@ -499,7 +500,11 @@ import SwiftUI
         }
         guard pressing else { return }
         guard gesture.state == .began || gesture.state == .changed,engine.ready,
-              engine.source?.key == key,engine.storyPrompt == nil else { finishPress(); return }
+              engine.source?.key == key,engine.storyPrompt == nil else {
+            if gesture.state != .ended || engine.source?.key != key { engine.cancelSpeedGuide() }
+            finishPress()
+            return
+        }
         let dx = point.x-origin.x,dy = point.y-origin.y
         if startedLocked {
             guard engine.heldRate.locked else { finishPress(); return }
@@ -510,6 +515,7 @@ import SwiftUI
             return
         }
         if engine.heldRate.locked { return }
+        if gesture.state == .began { engine.beginSpeedGuide() }
         if gesture.state == .changed && !engine.heldRate.pressing { finishPress(); return }
         let locking = canLock && ScreenDrag.lock(startY:origin.y,y:point.y,height:view.bounds.height,inline:inline)
         if gesture.state == .began || abs(dx) > abs(dy) {

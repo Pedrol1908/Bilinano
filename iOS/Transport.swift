@@ -1315,6 +1315,7 @@ private final class StereoTap {
     private(set) var source: Media? {
         didSet {
             if oldValue?.key != source?.key {
+                cancelSpeedGuide()
                 enhancement.load(for:source?.key)
                 requestedFlip = VideoFlip()
                 if displayedFlip.enabled { applyFrame(force:true) }
@@ -1542,6 +1543,8 @@ private final class StereoTap {
     private(set) var quality = 0
     private(set) var rate: Float = 1
     private(set) var heldRate = HeldRate()
+    private var speedGuide = SpeedLockGuide()
+    @ObservationIgnored private var speedGuideTimer:Task<Void,Never>?
     private(set) var volume:Float = 1
     private(set) var countdown: Date?
     private var sleepMinutes:Int?
@@ -2441,6 +2444,7 @@ private final class StereoTap {
     private(set) var feedback:PlayerFeedback?
     @ObservationIgnored private var hideFeedback:Task<Void,Never>?
     func showFeedback(_ value:PlayerFeedback?,seconds:Double? = 1.1) {
+        if value?.compactSpeed == true,speedGuide.dismissed { return }
         if let value,!value.visible(hidden:UserDefaults.standard.bool(forKey:SpeedHint.hiddenKey),picture:inPictureInPicture) {
             // Hidden rate feedback must not suppress loading or cancel an
             // unrelated volume/brightness message on the same surface.
@@ -6037,6 +6041,7 @@ private final class StereoTap {
         let manual = heldRate.previous == nil && abs(rate-value) > 0.01
         let changed = rate != value
         if axis == nil || changed {
+            cancelSpeedGuide()
             heldRate = HeldRate()
             applyRate(value)
             if store { RateChoices.record(value,explicit:true) }
@@ -6057,6 +6062,56 @@ private final class StereoTap {
         guard let cue = feedback,case .fingerSpeed = cue else { return }
         showFeedback(cancelled || inPictureInPicture ? nil : cue,seconds:0.9)
     }
+    // This is entered only by an accepted touch. Programmatic speed changes
+    // and the native rate observer cannot consume the one-time introduction.
+    func beginSpeedGuide() {
+        guard let source,ready,!busy,!live,!audioOnly,!controlsLocked,!usingProjection,
+              !inPictureInPicture,!requestingPicture,!storySwitching,storyPrompt == nil,error == nil else { return }
+        speedGuideTimer?.cancel()
+        speedGuideTimer = nil
+        speedGuide.begin(ordinary:!portraitPager && !offline && source.episode == 0)
+    }
+    func cancelSpeedGuide() {
+        speedGuideTimer?.cancel()
+        speedGuideTimer = nil
+        if speedGuide.token != nil { speedGuide = SpeedLockGuide() }
+    }
+    private func endSpeedGuide() {
+        guard let id = speedGuide.end(locked:heldRate.locked) else { return }
+        speedGuideTimer?.cancel()
+        speedGuideTimer = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for:.seconds(SpeedLockGuide.duration)) } catch { return }
+            guard !Task.isCancelled,let self,self.speedGuide.token == id else { return }
+            self.speedGuide.expire(id)
+            self.speedGuideTimer = nil
+        }
+    }
+    var speedGuideAction:SpeedLockGuide.Action? {
+        guard speedGuide.token != nil,let source,ready,!busy,!live,!audioOnly,!usingProjection,
+              !controlsLocked,!requestingPicture,!storySwitching,storyPrompt == nil,error == nil,
+              !player.isExternalPlaybackActive,!dlna.active,!dlna.busy,
+              library?.privacy.locked == false else { return nil }
+        return speedGuide.action(pressing:heldRate.pressing,locked:heldRate.locked,
+            temporary:feedback?.compactSpeed == true,picture:inPictureInPicture,
+            bangumi:!offline && !portraitPager && source.episode > 0)
+    }
+    func chooseSpeedGuide(_ action:SpeedLockGuide.Action,enable:Bool = false) {
+        guard action == speedGuideAction else { return }
+        switch action {
+        case .offer(let id):
+            speedGuideTimer?.cancel()
+            speedGuideTimer = nil
+            speedGuide.answer(id,enable:enable)
+        case .hide(let id):
+            speedGuide.hide(id)
+            if feedback?.compactSpeed == true { showFeedback(nil) }
+        case .unlock:
+            releaseSpeed(force:true)
+            if UserDefaults.standard.object(forKey:"holdFeedback") as? Bool != false {
+                showFeedback(.message(String(format:"解除锁速 · %g×",rate),"lock.open.fill"))
+            }
+        }
+    }
     func pressSpeed(_ value:Float) {
         guard value.isFinite,(0.5...8).contains(value),!heldRate.locked,ready,!live else { return }
         heldRate.begin(rate)
@@ -6064,6 +6119,9 @@ private final class StereoTap {
     }
     func lockSpeed() { heldRate.lock() }
     func releaseSpeed(force:Bool = false) {
+        let wasPressing = heldRate.pressing
+        if force { cancelSpeedGuide() }
+        else if wasPressing { endSpeedGuide() }
         if let saved = heldRate.release(force:force) {
             applyRate(saved)
             if feedback?.compactSpeed == true { showFeedback(nil) }
@@ -7044,6 +7102,7 @@ private final class StereoTap {
         clearJumpSuggestion()
         recommendations = []
         heat = nil; highlights = []
+        cancelSpeedGuide()
         if let saved = heldRate.release(force:true) { rate = saved; player.defaultRate = saved }
         if let routeToken { NotificationCenter.default.removeObserver(routeToken) }
         bluetoothHistory = BluetoothPlaybackResume.RouteHistory()

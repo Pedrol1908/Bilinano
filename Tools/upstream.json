@@ -1057,6 +1057,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt": "4195533172d4f371119c494252723161a62164ddbf269563aa6797b246d8854d",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/AiSummaryTimestampLayoutPolicyTest.kt": "f3888d186cc60aaa92e0876b457a49e98410dfd8660f287af832fe1546d3df54",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibilityPolicyTest.kt": "d7f8b23e896b22890a87d3e8d9ed2eab0df8b3311508ed8c7243646e376d875c",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/LongPressSpeedHintClosePolicyTest.kt": "73646bcfe41321d786b02c6b54e051b9eec82facb50d2562c26eb735c7e56a95",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/PlayerPageBackdropPolicyTest.kt": "241d8baa268f9f4b9ec25086e514d8fe5eddeebcece1b40e8bb6235c1c744fd6",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoGestureFeedbackPolicyTest.kt": "7d82282b9010ca60852353d14e73ee9214d91196c79f5e7931f9f907ceb98423",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoHonorNavigationPolicyTest.kt": "8fb71541fadd3ea03fd1c4df7fecf6f461e1f24f37fc8949f7582607ee2a5e5e",

@@ -1020,6 +1020,9 @@ struct StoryFeed: View {
                 }
                 PlayerFeedbackLayer(engine:player).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .allowsHitTesting(false)
+                if !player.inFullScreen,!chromeModal,!engagementModal,!scrubbing,ownsSlot(row) {
+                    SpeedGuideLayer(engine:player)
+                }
             } else {
                 VStack(alignment:.leading,spacing:6) {
                     if !row.name.isEmpty { Text(row.name).font(.headline).lineLimit(1) }

@@ -4242,6 +4242,7 @@ struct DetailPlayer: View {
                 if phase == .active,allowsDetailInput,!returningVideo,!showingBas,!drawerOpen,
                    !commentsOpen,inlineDM == nil,engine.seat.detail == token,portraitPending == nil {
                     PlaybackResumeFeedback(engine:engine)
+                    if !engine.inFullScreen { SpeedGuideLayer(engine:engine) }
                 }
             }
             WindowSwipeOverlay(feedback:windowFeedback)

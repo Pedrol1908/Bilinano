@@ -14645,5 +14645,64 @@ func checkPortraitExternalPlaylist() {
 }
 checkPortraitExternalPlaylist()
 
+
+private func checkSpeedGuide957() throws {
+    let name = "speed-guide-" + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:name) else { throw Failure("锁速提示测试无法创建") }
+    defer { prefs.removePersistentDomain(forName:name) }
+    var guide = SpeedLockGuide()
+    func action(_ state:SpeedLockGuide,pressing:Bool = false,locked:Bool = false,
+                temporary:Bool = true,picture:Bool = false,bangumi:Bool = false) -> SpeedLockGuide.Action? {
+        state.action(pressing:pressing,locked:locked,temporary:temporary,picture:picture,bangumi:bangumi,prefs)
+    }
+    guide.begin(ordinary:false,prefs)
+    check(!prefs.bool(forKey:SpeedLockGuide.shownKey) && guide.end(locked:false) == nil,
+          "offline, portrait and bangumi cannot consume an ordinary video's first guide")
+    guide.begin(ordinary:true,prefs)
+    check(prefs.bool(forKey:SpeedLockGuide.shownKey) && action(guide,pressing:true) == nil &&
+          action(guide) == nil,"guide marked at start but withheld until release")
+    guard let first = guide.end(locked:false) else { throw Failure("首次锁速提示丢失") }
+    check(action(guide) == .offer(first) && action(guide,picture:true) == nil && SpeedLockGuide.duration == 5,
+          "offer for five seconds after release outside picture in picture")
+    guide.begin(ordinary:true,prefs)
+    guard let next = guide.end(locked:false) else { throw Failure("长按后未延续锁速提示") }
+    guide.expire(first)
+    guide.answer(first,enable:true,prefs)
+    check(next != first && action(guide) == .offer(next) && !prefs.bool(forKey:"holdLock"),
+          "a second gesture invalidates queued taps and timeout")
+    guide.answer(next,enable:true,prefs)
+    check(prefs.bool(forKey:"holdLock") && action(guide) == nil,"enable affects future gestures only")
+    prefs.set(false,forKey:"holdLock")
+    guide.begin(ordinary:true,prefs)
+    check(guide.end(locked:false) == nil,"turning lock off does not replay onboarding")
+    for timeout in [false,true] {
+        prefs.set(false,forKey:SpeedLockGuide.shownKey)
+        guide.begin(ordinary:true,prefs)
+        guard let id = guide.end(locked:false) else { throw Failure("锁速提示未触发") }
+        if timeout { guide.expire(id) } else { guide.answer(id,enable:false,prefs) }
+        check(action(guide) == nil && !prefs.bool(forKey:"holdLock") && prefs.bool(forKey:SpeedLockGuide.shownKey),
+              "dismissal or expiry preserves the original lock preference")
+    }
+    prefs.set(true,forKey:SpeedLockGuide.closeKey)
+    guide.begin(ordinary:false,prefs)
+    guard let close = guide.token else { throw Failure("缺少长按令牌") }
+    check(action(guide,pressing:true) == .hide(close) && action(guide,pressing:true,temporary:false) == nil,
+          "backup-only close preference applies only to a temporary speed hint")
+    guide.hide(close)
+    check(guide.dismissed && action(guide,pressing:true) == nil,"dismiss a single cue without releasing the speed")
+    guide.begin(ordinary:false,prefs)
+    check(!guide.dismissed && action(guide,pressing:true) != nil,"new hold resets dismissal")
+    prefs.set(false,forKey:SpeedLockGuide.closeKey)
+    _ = guide.end(locked:true)
+    check(action(guide,locked:true,bangumi:true) != nil && action(guide,locked:true) == nil,
+          "locked bangumi has a dedicated unlock action without enabling the hidden option")
+    prefs.set(true,forKey:SpeedHint.hiddenKey)
+    check(action(guide,locked:true,bangumi:true) == nil,"hidden bangumi cue stays hidden")
+    let profile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"longPressSpeedHintCloseEnabled":true,"longPressSpeedLockHintShown":true}}}"#.utf8))
+    check(profile[SpeedLockGuide.closeKey] as? Bool == true && profile[SpeedLockGuide.shownKey] as? Bool == true,
+          "hidden close and acknowledgement only round trip through preferences")
+}
+try checkSpeedGuide957()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
