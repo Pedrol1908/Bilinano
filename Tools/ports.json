@@ -4664,5 +4664,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift PlaybackResumeNoticePolicy.swift EpisodePanel.swift Transport.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackResumeNoticePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackResumeNoticePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
   ]
 }

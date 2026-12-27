@@ -590,6 +590,7 @@ ports["ContinuationPolicy.swift Transport.swift Recovery.swift DashPolicy.swift"
 ports["VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift FrameNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels VideoNoteTagPolicy VideoNoteEditorStatePolicy"
 ports["ChapterPolicy.swift ChapterControls.swift DanmakuRenderView.swift FullscreenTools.swift"] = "VideoPlayerOverlay VideoPlayerProgressContent ViewPointSegmentBar ViewPointSegmentBarPolicy VideoPlayerSection"
 ports["Recovery.swift Transport.swift TrackControls.swift PlayerSurface.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoPlayerSection"
+ports["VideoPartSwitchPolicy.swift PlaybackResumeNoticePolicy.swift EpisodePanel.swift Transport.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy PlaybackResumeNoticePolicy VideoPlayerSection"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -597,6 +598,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoPartSwitchPolicy.swift PlaybackResumeNoticePolicy.swift EpisodePanel.swift Transport.swift FullscreenTools.swift": ["PlaybackResumeNoticePolicyTest", "VideoLoadRequestPolicyTest", "PlaybackFirstFrameTrackerTest"],
     "Recovery.swift Transport.swift TrackControls.swift PlayerSurface.swift FullscreenTools.swift": ["PlaybackCdnFallbackPolicyTest", "PlaybackFirstFrameTrackerTest", "PiliPlayerMenuPolicyTest"],
     "ChapterPolicy.swift ChapterControls.swift DanmakuRenderView.swift FullscreenTools.swift": ["ViewPointSegmentBarPolicyTest"],
     "VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift FrameNotePolicy.swift": ["VideoNoteContentCodecTest", "VideoNoteEditorStatePolicyTest", "VideoNoteTagPolicyTest", "VideoNoteTimestampRoundTripTest"],

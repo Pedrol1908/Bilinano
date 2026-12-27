@@ -28,6 +28,26 @@ enum VideoPartSwitchPolicy {
         let cid:Int
         let seek:UInt
     }
+    // Keep only the failed intent, never an address or a prepared player.
+    // Re-selecting a note timestamp must not turn into a history resume.
+    struct Retry:Identifiable,Sendable,Equatable {
+        let id = UUID()
+        let origin:Origin
+        let target,number:Int
+        let jump:Int?
+        let afterOpening:Bool
+        var title:String {
+            let page = "P\(number)"
+            return jump.map { page + " · " + Format.clock($0) } ?? page
+        }
+        func accepts(_ current:Origin?,parts:[Part]) -> Bool {
+            guard current == origin,target > 0,target != origin.cid,number > 0,
+                  let page = parts.first(where:{ $0.id == target }),page.number == number,
+                  parts.filter({ $0.id == target }).count == 1 else { return false }
+            guard let jump else { return true }
+            return jump >= 0 && (page.duration <= 0 || jump < page.duration)
+        }
+    }
     // Page duration is sometimes absent from the detail but available
     // on the media response. Both players must use the same restart rule.
     static func startPosition(jump:Int?,local:Int,remote:Int?,duration:Double) -> Int {

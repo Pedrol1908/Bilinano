@@ -71,6 +71,24 @@ struct DetailEpisodeSelector:View {
     }
 }
 
+private struct FailedPartActions:View {
+    let engine:Transport
+    let ticket:VideoPartSwitchPolicy.Retry
+    var body:some View {
+        HStack(spacing:8) {
+            Text(ticket.title + (ticket.afterOpening ? " 未能播放" : " 载入失败"))
+                .lineLimit(2).layoutPriority(1)
+            Spacer(minLength:0)
+            Button("重试") { engine.retryPart(ticket) }
+                .accessibilityLabel("重试 " + ticket.title)
+                .accessibilityIdentifier("pai-part-retry")
+            Button { engine.dismissPartRetry(ticket) } label: {
+                Image(systemName:"xmark").frame(minWidth:40,minHeight:44)
+            }.accessibilityLabel("关闭分 P 提示")
+        }.font(.footnote).buttonStyle(.borderless).accessibilityElement(children:.contain)
+    }
+}
+
 private struct DetailPartPreview:View {
     typealias Preview = EpisodeSheetPolicy.Preview
     let engine:Transport
@@ -117,6 +135,8 @@ private struct DetailPartPreview:View {
                     if engine.source?.key == entry.key,engine.pendingPartCID == cid { engine.cancelPartSelection() }
                 }.accessibilityIdentifier("pai-part-cancel")
             }.font(.footnote).accessibilityElement(children:.contain)
+        } else if enabled,let ticket = engine.partRetry {
+            FailedPartActions(engine:engine,ticket:ticket)
         }
     }
     private func card(_ row:EpisodeGuide.Row) -> some View {
@@ -354,6 +374,9 @@ struct EpisodePanel:View {
                     sectionTabs(groups,selected:section)
                 }
                 List {
+                    if !collection,query.isEmpty,let ticket = engine.partRetry {
+                        FailedPartActions(engine:engine,ticket:ticket)
+                    }
                     if collection,query.isEmpty {
                         HStack {
                             CollectionButton(engine:engine,compact:false)

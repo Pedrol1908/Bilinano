@@ -37,6 +37,13 @@ struct PlaybackResumeNoticePolicy:Sendable {
         if saved >= 1,saved == start { target = saved }
         allowPart = maySuggestPart && (requested <= 0 || requested == source.cid)
     }
+    // Installing the player's startup position is a seek too. It belongs
+    // to this notice. A later user scrub or a different load supersedes it.
+    mutating func seek(to seconds:Double,installing:Bool,origin current:Origin?) {
+        guard origin != nil else { return }
+        guard installing,current == origin,seconds.isFinite else { self = Self(); return }
+        if let target,abs(seconds-Double(target)) > 0.001 { self.target = nil }
+    }
     mutating func metadata(_ last:Int,parts:[Int],for source:Origin) {
         guard origin == source,allowPart,!closed,last > 0,last != source.cid,parts.count > 1,
               parts.contains(source.cid),let index = parts.firstIndex(of:last),

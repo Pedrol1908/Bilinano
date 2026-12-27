@@ -2536,6 +2536,7 @@ private final class StereoTap {
     }
     var canShowResumeNotice:Bool {
         guard let current = resumeOrigin,current == resumeNotices.origin,
+              partSelection == nil,!awaitingPartOutput,pendingSeek == nil,audioSeek == nil,
               library?.activeVideo === self,seat.ownsDetail,ready,firstFrame,!busy,error == nil,
               !inPictureInPicture,!requestingPicture,!controlsLocked,!storySwitching,storyPrompt == nil,
               !usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
@@ -4741,6 +4742,23 @@ private final class StereoTap {
     @ObservationIgnored private var videoDetailSnapshot:VideoMetadata?
     @ObservationIgnored private var partSelectionWork:Task<Void,Never>?
     private var partSelection:VideoPartSwitchPolicy.Selection?
+    private var failedPart:VideoPartSwitchPolicy.Retry?
+    var partRetry:VideoPartSwitchPolicy.Retry? {
+        guard let failedPart,partPhase == .idle,!awaitingPartOutput,firstFrame,
+              !controlsLocked,canStartTrackChange,!changingLanguage,choosingCDN == nil,
+              failedPart.accepts(partOrigin,parts:parts) else { return nil }
+        return failedPart
+    }
+    func dismissPartRetry(_ ticket:VideoPartSwitchPolicy.Retry) {
+        if failedPart == ticket { failedPart = nil }
+    }
+    func retryPart(_ ticket:VideoPartSwitchPolicy.Retry) {
+        guard ticket == partRetry,let source,let library,library.activeVideo === self,
+              !expireSleepTimer(),!sleepDeadlinePassed else { return }
+        // Only run the normal preparation path. A stale menu must not fall
+        // through to beginPlayback and tear down the restored player.
+        _ = preparePart(source,library:library,cid:ticket.target,jump:ticket.jump,forced:nil,online:true)
+    }
     private struct OutgoingFailure {
         let id = UUID()
         let owner:VideoPartSwitchPolicy.Outgoing
@@ -4785,6 +4803,7 @@ private final class StereoTap {
         let previous:PartCheckpoint?
         let detail:VideoMetadata
         let network:PlaybackQualityMode.Connection
+        let jump:Int?
     }
     private var partOpening:PartOpening?
     // Output confirmation and permission to roll back have different
@@ -4852,6 +4871,15 @@ private final class StereoTap {
             player.timeControlStatus == .playing && player.rate > 0 &&
             main.tracks.contains(where:{ $0.isEnabled && $0.assetTrack?.mediaType == .video })
         if localOutputReady(main,detachedFrame:detached) {
+            if let opening = partOpening,!away,partSelection == nil,
+               opening.guardID.accepts(scope:historyScope,visit:iteration,pair:failurePair,
+                   response:streams?.response,output:outputRevision,detail:seat.detail,bv:source?.bv,
+                   cid:source?.cid,seek:seekRevision,now:ProcessInfo.processInfo.systemUptime),
+               let part = parts.first(where:{ $0.id == source?.cid }),part.number > 0,
+               library?.activeVideo === self,library?.privacy.locked == false,library?.showLogin == false,
+               UIApplication.shared.applicationState == .active,!controlsLocked {
+                showFeedback(.message("已切换至 P\(part.number)","checkmark.circle"))
+            }
             awaitingPartOutput = false
             partOpening = nil
             if firstFrame { confirmDrawerSelection() }
@@ -4888,15 +4916,20 @@ private final class StereoTap {
               opening.detail.parts.contains(where:{ $0.id == prior.item.cid }) else { return false }
         let resume = requestedPlay
         partOpening = nil
+        let failed = opening.detail.parts.first { $0.id == source?.cid }
         let replacement = PreparedPart(items:nil,detail:opening.detail,item:prior.item,streams:prior.streams,
             revision:revision,scope:opening.guardID.scope,network:opening.network,codecs:prior.codecs,
             inherited:nil,history:nil,previous:nil,returning:prior)
         beginPlayback(prior.item,library:library,jump:Int(prior.position),part:prior.item.cid,
                       continuing:true,forcedPlay:resume,online:true,selectedEpisode:true,preparedPart:replacement)
+        if let failed {
+            returningRetry = (failed,opening.jump)
+        }
         notice = "新分 P 未能正常播放，正在返回之前的分 P"
         return true
     }
 
+    private var returningRetry:(page:Part,jump:Int?)?
     private struct PreparedPart {
         let items:PartItems?
         let detail:VideoMetadata
@@ -5197,6 +5230,8 @@ private final class StereoTap {
             enabled:defaults.object(forKey:"cloudResume") as? Bool != false,jump:jump,watchLater:watchLater)
         let fields = ["bvid":target.bv,"cid":String(cid)]
         partSelection = selected
+        failedPart = nil
+        resumeNotices = PlaybackResumeNoticePolicy()
         showFeedback(.message("正在载入 P\(page.number)","hourglass"))
         partSelectionWork = Task { @MainActor [weak self,weak library] in
             defer {
@@ -5258,6 +5293,12 @@ private final class StereoTap {
             } catch is CancellationError { return }
             catch {
                 guard owns() else { return }
+                let status = (error as? Failure)?.code ?? 0
+                if SourceRecovery.classify(status:status,error:error as NSError) != .denied,
+                   VideoPartSwitchPolicy.Opening.permitsReturn(videoStatus:status,audioStatus:0),
+                   status >= 0,self.outgoingFailure == nil {
+                    self.failedPart = .init(origin:origin,target:cid,number:page.number,jump:jump,afterOpening:false)
+                }
                 self.notice = "未切换到 P\(page.number)，已保留当前分 P。\(error.localizedDescription)"
             }
         }
@@ -5416,6 +5457,11 @@ private final class StereoTap {
             }
             if self.iteration == token {
                 self.busy = false
+                if let retry = self.returningRetry,let current = self.partOrigin {
+                    self.failedPart = .init(origin:current,target:retry.page.id,number:retry.page.number,
+                                            jump:retry.jump,afterOpening:true)
+                }
+                self.returningRetry = nil
                 self.updateNowPlaying()
             }
         }
@@ -5827,7 +5873,7 @@ private final class StereoTap {
                 seek:seekRevision,began:ProcessInfo.processInfo.systemUptime)
             awaitingPartOutput = true
             partOpening = PartOpening(guardID:guardID,previous:preparedPart.previous,
-                                      detail:preparedPart.detail,network:network)
+                                      detail:preparedPart.detail,network:network,jump:jump)
         }
         if qualityMode.continuingPart,!inheritedVoice.isEmpty,result.language != inheritedVoice {
             audioHint = "此分 P 没有所选配音，已使用默认音轨。"
@@ -8073,6 +8119,7 @@ private final class StereoTap {
                 resumeNotices = PlaybackResumeNoticePolicy()
             } else if let origin = resumeOrigin,resumeNotices.target != nil,
                       pendingSeek == nil,audioSeek == nil,ready,firstFrame,!busy,
+                      !awaitingPartOutput,partSelection == nil,
                       main.status == .readyToPlay,player.status != .failed,
                       sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
                 resumeNotices.observe(main.currentTime().seconds,ready:true,for:origin)
@@ -10271,7 +10318,11 @@ private final class StereoTap {
         guard !live, value.isFinite else { return }
         choosingCDN = nil
         if bluetoothResume.waitingForOutput { cancelBluetoothResume() }
-        if resumeNotices.origin != nil { resumeNotices = PlaybackResumeNoticePolicy() }
+        if resumeNotices.origin != nil {
+            let origin = resumeOrigin
+            resumeNotices.seek(to:value,installing:resumingSource,origin:origin)
+        }
+        if !resumingSource { failedPart = nil }
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
         if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
@@ -10701,6 +10752,8 @@ private final class StereoTap {
         dragPreview = nil
         showFeedback(nil)
         obsoleteQueuePart = nil
+        failedPart = nil
+        returningRetry = nil
         resumeNotices = PlaybackResumeNoticePolicy()
         hasHDPlaybackAccess = false
         source = nil; original = nil; streams = nil; resumeSuggestion = nil

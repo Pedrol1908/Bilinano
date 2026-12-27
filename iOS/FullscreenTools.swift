@@ -451,6 +451,9 @@ import SwiftUI
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
         if let source = engine.source,engine.episodeGuide.available {
             let current = engine.episodeGuide.current(source,collection:true)
+            if let ticket = engine.partRetry {
+                result.append(action("重试 " + ticket.title) { $0.retryPart(ticket) })
+            }
             if engine.canReverseParts {
                 result.append(action("分 P 倒序播放",checked:engine.reversedParts) { $0.flipParts() })
             }

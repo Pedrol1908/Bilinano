@@ -23755,5 +23755,31 @@ private func checkNoteTimestampE2() throws {
 }
 try checkNoteTimestampE2()
 
+private func checkPartRetryE1() {
+    let scope = HistoryScope(primary:12)
+    let start = VideoPartSwitchPolicy.Origin(scope:scope,visit:UUID(),pair:UUID(),detail:UUID(),bv:"BV1test",cid:11,seek:3)
+    let newer = VideoPartSwitchPolicy.Origin(scope:scope,visit:start.visit,pair:start.pair,detail:start.detail,
+                                            bv:start.bv,cid:11,seek:4)
+    let note = VideoPartSwitchPolicy.Retry(origin:start,target:22,number:2,jump:42,afterOpening:true)
+    let row = Part(id:22,title:"P2",duration:52,number:2)
+    check(note.accepts(start,parts:[row]) && !note.accepts(newer,parts:[row]),"part retry belongs to one restored timeline")
+    check(!note.accepts(start,parts:[row,row]) &&
+          !note.accepts(start,parts:[Part(id:22,title:"P2",duration:42,number:2)]),
+          "reject ambiguous or shortened note destinations")
+    let origin = PlaybackResumeNoticePolicy.Origin(token:start.visit,scope:scope,bv:start.bv,cid:start.cid)
+    var notice = PlaybackResumeNoticePolicy()
+    notice.begin(origin,saved:19,start:19,requested:0,maySuggestPart:true,enabled:true)
+    notice.metadata(22,parts:[11,22],for:origin)
+    notice.seek(to:19,installing:true,origin:origin)
+    notice.observe(19,ready:true,for:origin)
+    check(notice.welcome?.seconds == 19 && notice.part?.cid == 22,"startup seek preserves both resume messages")
+    notice.seek(to:19,installing:false,origin:origin)
+    check(notice.origin == nil && notice.welcome == nil && notice.part == nil,"user seek cancels even at the same timestamp")
+    notice.begin(origin,saved:9,start:9,requested:0,maySuggestPart:true,enabled:true)
+    notice.seek(to:2,installing:true,origin:origin)
+    check(notice.target == nil,"replacement starting at another position cannot announce the saved second")
+}
+checkPartRetryE1()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
