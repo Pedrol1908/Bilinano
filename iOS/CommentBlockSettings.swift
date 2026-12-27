@@ -69,6 +69,7 @@ struct CommentBlockSettings: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("subReplyPreviewLikesEnabled") private var previewLikes = true
     @AppStorage("subReplyThreadedEnabled") private var replyTree = false
     @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
     @AppStorage("videoBackToTop") private var backEnabled = true
@@ -173,6 +174,8 @@ struct CommentBlockSettings: View {
                 Toggle("显示回复预览",isOn:$previewVisible)
                 if previewVisible {
                     Stepper("最多显示 \(previewLimit) 条",value:$previewLimit,in:1...10)
+                    Toggle("楼中楼预览点赞数",isOn:$previewLikes)
+                        .accessibilityIdentifier("comment-preview-likes-enabled")
                 }
             }
             detectionSettings(current.detection)

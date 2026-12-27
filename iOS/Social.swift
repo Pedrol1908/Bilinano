@@ -44,9 +44,11 @@ extension Subject {
 struct CommentPreview:Identifiable,Sendable {
     let id:String
     let content:CommentContent
+    let reaction:CommentWritePolicy.Reaction
     init(confirmed row:Remark) {
         id = row.id
         content = row.content
+        reaction = .init(liked:row.liked,disliked:row.disliked,likes:max(0,row.likes))
     }
     init?(_ raw:Wire,index:Int? = nil) {
         let value = raw.first("rpid_str","rpid")
@@ -54,6 +56,7 @@ struct CommentPreview:Identifiable,Sendable {
         else if let index { id = "inline-\(index)" }
         else { return nil }
         content = CommentContent(raw)
+        reaction = .init(liked:raw["action"].int == 1,disliked:raw["action"].int == 2,likes:content.likeCount)
     }
     static func target(limit:Int,total:Int,existing:Int) -> Int {
         min(max(1,min(10,limit)),max(total,existing))
@@ -149,9 +152,15 @@ struct CommentWritePolicy {
         var count = 0
         var revision:UInt = 0
     }
-    private struct Reaction {
+    struct Reaction:Equatable,Sendable {
         let liked,disliked:Bool
         let likes:Int
+        func toggling(positive:Bool) -> Self {
+            let next = positive && !liked
+            let count = max(0,likes)
+            let after = next == liked ? count : (next ? min(Int.max-1,count)+1 : max(0,count-1))
+            return Self(liked:next,disliked:!positive && !disliked,likes:after)
+        }
     }
     enum Change {
         case sent(Remark,known:Bool)
@@ -162,6 +171,7 @@ struct CommentWritePolicy {
     private var threads:[String:Thread] = [:]
     private var removed = Set<String>()
     private var actions:[String:Reaction] = [:]
+    private var actionOrder:[String] = []
     private(set) var revision:UInt = 0
     var hasWrites:Bool { revision != 0 || !actions.isEmpty }
     init(subject:Subject,scope:HistoryScope) {
@@ -184,9 +194,8 @@ struct CommentWritePolicy {
         let delta:Int
         switch change {
         case .reaction(let row):
-            guard !deleted(row.id) else { return nil }
-            actions[row.id] = Reaction(liked:row.liked,disliked:row.disliked,likes:max(0,row.likes))
-            return 0
+            let value = Reaction(liked:row.liked,disliked:row.disliked,likes:max(0,row.likes))
+            return store(value,id:row.id,root:parent?.id) ? 0 : nil
         case .sent(let row,let known):
             guard !deleted(row.id),row.id != parent?.id else { return nil }
             if let parent {
@@ -203,6 +212,7 @@ struct CommentWritePolicy {
         case .removed(let id):
             guard id != parent?.id,removed.insert(id).inserted else { return nil }
             actions[id] = nil
+            actionOrder.removeAll { $0 == id }
             if let parent { threads[parent.id]?.sent.removeAll { $0.id == id } }
             else {
                 threads[id] = nil
@@ -219,6 +229,19 @@ struct CommentWritePolicy {
             threads[parent.id] = entry
         }
         return delta
+    }
+    // Preview and full rows share one confirmed result. A reaction never
+    // changes a thread count or invalidates pending comment pagination.
+    mutating func store(_ result:Reaction,id:String,root:String?) -> Bool {
+        guard id != root,!deleted(id),root.map({ !deleted($0) }) ?? true else { return false }
+        actions[id] = result
+        actionOrder.removeAll { $0 == id }
+        actionOrder.append(id)
+        if actionOrder.count > 512 { actions[actionOrder.removeFirst()] = nil }
+        return true
+    }
+    func reaction(_ sample:CommentPreview) -> Reaction {
+        actions[sample.id] ?? sample.reaction
     }
     func reaction(_ original:Remark) -> Remark {
         guard let action = actions[original.id] else { return original }

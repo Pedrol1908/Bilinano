@@ -173,12 +173,38 @@ struct PictureStrip: View {
     private(set) var authoritativeCount:Int?
     private(set) var confirmed:CommentWritePolicy
     private var pendingRemovals = VideoCommentPolicy.Removals()
+    private var reactions = VideoCommentPolicy.Reactions()
+    @ObservationIgnored fileprivate var samples = VideoCommentPolicy.Samples()
+    func clearSamples() { samples = .init() }
+    func pendingReaction(_ id:String) -> CommentWritePolicy.Reaction? { reactions.value(id) }
+    fileprivate func reacting(_ id:String) -> Bool {
+        pendingReaction(id) != nil || VideoCommentPreviewCache.shared.reacting(id,elsewhere:self)
+    }
+    fileprivate func beginReaction(_ row:CommentPreview,root:String?,positive:Bool) -> VideoCommentPolicy.Reactions.Ticket? {
+        guard threadID == nil,!removingReply(row.id),!reacting(row.id),
+              root.map({ !removingReply($0) }) ?? true else { return nil }
+        return reactions.begin(row,root:root,positive:positive,writes:confirmed)
+    }
+    fileprivate func endReaction(_ ticket:VideoCommentPolicy.Reactions.Ticket) { reactions.end(ticket) }
+    fileprivate func confirmReaction(_ ticket:VideoCommentPolicy.Reactions.Ticket,share:Bool) -> Bool {
+        var writes = confirmed
+        guard reactions.confirm(ticket,writes:&writes) else { return false }
+        apply(writes,delta:0)
+        if share { VideoCommentPreviewCache.shared.reacted(ticket,from:self) }
+        return true
+    }
+    func receiveReaction(_ ticket:VideoCommentPolicy.Reactions.Ticket) {
+        var writes = confirmed
+        guard !removingReply(ticket.reply),pendingReaction(ticket.reply) == nil,
+              ticket.apply(to:&writes) else { return }
+        apply(writes,delta:0)
+    }
     func pendingDeletion(_ id:String) -> Bool { pendingRemovals.contains(id) }
     fileprivate func removingReply(_ id:String) -> Bool {
         pendingDeletion(id) || VideoCommentPreviewCache.shared.deleting(id,elsewhere:self)
     }
     fileprivate func beginRemoval(_ row:Remark,under parent:Remark?) -> VideoCommentPolicy.Removals.Ticket? {
-        guard !removingReply(row.id) else { return nil }
+        guard !removingReply(row.id),!reacting(row.id) else { return nil }
         return pendingRemovals.begin(row,under:parent,writes:confirmed)
     }
     fileprivate func endRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket) {
@@ -225,7 +251,7 @@ struct PictureStrip: View {
                 authoritativeCount = max(total,selected.items.count,reset ? 0 : (authoritativeCount ?? 0))
             }
         }
-        if reset { previewRevision &+= 1 }
+        if reset { previewRevision &+= 1; clearSamples() }
     }
     fileprivate func apply(_ writes:CommentWritePolicy,delta:Int) {
         guard writes.matches(subject,session) else { return }
@@ -236,7 +262,7 @@ struct PictureStrip: View {
         // Keep both in sync even when the write came from a detail sheet.
         page.items = writes.main(page.items,includeSends:true,started:before)
         if let secondary { secondary.items = writes.main(secondary.items,includeSends:true,started:before) }
-        if before != writes.revision { previewRevision &+= 1 }
+        if before != writes.revision { previewRevision &+= 1; clearSamples() }
         if let count = authoritativeCount ?? (expectedCount > 0 ? expectedCount : nil) {
             if delta > 0 { authoritativeCount = min(Int.max-1,count)+1 }
             if delta < 0 { authoritativeCount = max(0,count-1) }
@@ -262,6 +288,7 @@ struct PictureStrip: View {
     }
     func select(_ sort:Int) {
         guard VideoCommentPolicy.supports(sort,thread:threadID != nil),current.sort != sort else { return }
+        clearSamples()
         previewRequest = nil
         // Retain the hot preview for tablet while viewing another sort. On
         // returning to it, never reuse a request that belonged to an old visit.
@@ -795,18 +822,73 @@ struct Discussion: View {
     }
     var commentCreator = 0
     @State private var searchingComments = false
-    @State private var openedThread: Remark?
-    private func openThread(_ item:Remark) {
-        guard canAct,!working,target == nil,!confirmed.deleted(item.id) else { return }
+    private struct OpenedThread:Identifiable {
+        let id = UUID()
+        let row:Remark
+        let list:ListKey
+        let source:VideoCommentPage?
+        let route:CommentAnchor?
+        let privacy:Bool
+    }
+    @State private var openedThread:OpenedThread?
+    private func openThread(_ item:Remark,route:CommentAnchor? = nil) {
+        guard canAct,!working,!picture,target == nil,openedThread == nil,!confirmed.deleted(item.id) else { return }
+        if let route {
+            guard !privateComments,route.subject == subject,String(route.root) == item.id,
+                  !confirmed.deleted(String(route.target)),videoPage != nil else { return }
+        }
         editing = false
         if let portrait { portrait.show(item) }
-        else { openedThread = item }
+        else { openedThread = .init(row:item,list:listKey,source:videoPage,route:route,privacy:privateComments) }
+    }
+    private func ownsThread(_ visit:OpenedThread) -> Bool {
+        guard canAct,!picture,openedThread?.id == visit.id,visit.list == listKey,
+              visit.source === videoPage,visit.privacy == privateComments,!library.privacy.locked,!library.showLogin,
+              !confirmed.deleted(visit.row.id) else { return false }
+        return visit.route.map { !confirmed.deleted(String($0.target)) } ?? true
+    }
+    private func threadSheet(_ visit:OpenedThread) -> some View {
+        let jump:(Double)->Void = { time in
+            guard ownsThread(visit) else { return }
+            openedThread = nil
+            seek?(time)
+        }
+        return NavigationStack {
+            Group {
+                if ownsThread(visit) {
+                    if let route = visit.route,let source = visit.source {
+                        LocatedDiscussion(anchor:route,parentComments:source,duration:duration,creator:commentCreator,seek:jump)
+                    } else {
+                        LocatedReplyScroll { viewport in
+                            Discussion(subject:subject,root:visit.row,replyViewport:viewport,seek:jump,
+                                duration:duration,commentCreator:commentCreator,parentComments:visit.source)
+                        }
+                    }
+                }
+            }
+            .id(visit.id)
+            .navigationTitle(visit.route == nil ? "评论详情" : "定位到的回复")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("完成") { if openedThread?.id == visit.id { openedThread = nil } }
+                }
+            }.destinations()
+        }
+        .presentationDetents([.medium,.large])
+        .presentationBackground(Color.paper)
     }
     @Environment(\.commentOwner) private var commentOwner
     @AppStorage("commentRep") private var rep = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("subReplyPreviewLikesEnabled") private var previewLikes = true
     @AppStorage("commentPreviewLimit") private var previewLimit = 3
-    @State private var previews:[PreviewKey:[CommentPreview]] = [:]
+    private struct PreviewValue {
+        let rows:[CommentPreview]
+        let created = ContinuousClock.now
+        var fresh:Bool { ContinuousClock.now < created.advanced(by:.seconds(60)) }
+    }
+    @State private var previews:[PreviewKey:PreviewValue] = [:]
     @State private var previewRefused:HistoryScope?
     private struct PreviewKey:Hashable {
         let subject:Subject
@@ -837,28 +919,58 @@ struct Discussion: View {
             count:CommentPreview.target(limit:previewLimit,total:row.replies,existing:row.previews.count),
             epoch:ObjectIdentifier(page),revision:previewRevision,total:row.replies,seed:row.snippets)
     }
+    private func rememberPreview(_ rows:[CommentPreview],for key:PreviewKey) {
+        if previews.count >= 128,let oldest = previews.min(by:{ $0.value.created < $1.value.created }) {
+            previews.removeValue(forKey:oldest.key)
+        }
+        previews[key] = PreviewValue(rows:rows)
+    }
     private func loadPreview(_ item:Remark,key:PreviewKey) async {
-        guard root == nil,previewVisible,canAct,!library.privacy.locked,item.previews.count < key.count,previews[key] == nil,
+        guard root == nil,previewVisible,canAct,!library.privacy.locked,item.previews.count < key.count,previews[key]?.fresh != true,
               previewRefused != key.scope,key == previewKey(item) else { return }
         func current() -> Remark? {
-            guard !Task.isCancelled,canAct,previewVisible,!library.privacy.locked,root == nil,
+            guard !Task.isCancelled,canAct,previewVisible,!library.privacy.locked,!library.showLogin,!picture,root == nil,
+                  !privateComments,previewRefused != key.scope,
                   !confirmed.deleted(key.root),let row = page.items.first(where:{ $0.id == key.root }),
                   key == previewKey(row) else { return nil }
             return row
         }
+        let source = VideoCommentPolicy.Samples.Source(item)
+        let shared = videoPage
+        let owner = VideoCommentPolicy.Samples.Owner(subject:key.subject,scope:key.scope,sort:key.sort,
+                                                      revision:key.revision,rules:commentRules)
+        func reuse() -> Bool {
+            guard let shared,shared === videoPage,owner.rules == commentRules,
+                  let existing = shared.samples.get(source,owner:owner) else { return false }
+            let rows = confirmed.supplements(existing,for:key.root)
+            guard rows.count >= key.count else { return false }
+            rememberPreview(rows,for:key)
+            return true
+        }
+        let queue = CommentSampleRequests.shared
+        guard current() != nil,!reuse(),await queue.acquire() else { return }
+        defer { queue.release() }
+        guard current() != nil,previews[key]?.fresh != true,!reuse() else { return }
+        previews = previews.filter { $0.value.fresh }
         do {
             try Task.checkCancellation()
             let rows = try await Service.shared.previewReplies(key.subject,root:key.root,count:key.count)
             guard let live = current() else { return }
-            let supplement = confirmed.supplements(rows,for:key.root)
-            previews[key] = CommentPreview.merge(live.previews,with:supplement,excluding:key.root,limit:key.count)
+            let supplement = confirmed.supplements(rows,for:key.root).filter {
+                VideoCommentPolicy.Preview.belongs($0.content,to:key.subject,root:key.root)
+            }
+            let merged = CommentPreview.merge(live.previews,with:supplement,excluding:key.root,limit:key.count)
+            guard merged.count > live.previews.count else { return }
+            if let shared,shared === videoPage,owner.rules == commentRules,VideoCommentPolicy.Samples.Source(live) == source {
+                shared.samples.put(merged,for:source,owner:owner)
+            }
+            rememberPreview(merged,for:key)
         } catch {
-            guard let live = current() else { return }
+            guard current() != nil else { return }
             if let code = (error as? Failure)?.code,[401,403,412,429,-101,-352,-412].contains(code) {
                 previewRefused = key.scope
             }
             // The full thread remains independently accessible on a short-page error.
-            previews[key] = live.previews
         }
     }
     @AppStorage(LocalCommentRules.storage) private var commentRules = Data()
@@ -1323,6 +1435,11 @@ struct Discussion: View {
             guard location.more(key,sort:sort,found:found,cursor:privateComments ? nil : cursor.more) else { return }
             await readPage(false)
         }
+        // A failed cursor must not leave the one-shot intent running with
+        // no worker. Retrying the request is distinct from asking to jump.
+        if page === cursor,location.run == run,cursor.error != nil || readBlock != nil {
+            location.interrupt()
+        }
     }
     private typealias Projection = CommentProjectionPolicy
     private struct ProjectionInput:Equatable {
@@ -1377,12 +1494,15 @@ struct Discussion: View {
             if !evidenceOnly { visits.append(.init(index:index,threadRoot:threadRoot)) }
             rows.append(row.content.enclosing(parent))
             for child in fetched ?? row.previews where !removed(child.id) {
+                if parent == nil,subject.type == 1,!VideoCommentPolicy.Preview.belongs(child.content,to:subject,root:row.id) {
+                    continue
+                }
                 if !evidenceOnly { visits.append(.init(index:rows.count,previewOf:index)) }
                 rows.append(child.content.enclosing(parent ?? row.id))
             }
         }
         for item in items {
-            append(item,under:root?.id,including:root == nil && previewVisible ? previews[previewKey(item)] : nil)
+            append(item,under:root?.id,including:root == nil && previewVisible && !privateComments ? previews[previewKey(item)]?.rows : nil)
         }
         if let visit = dialogVisit {
             for item in visit.local { append(item,under:root?.id,evidenceOnly:true) }
@@ -1721,7 +1841,13 @@ struct Discussion: View {
         }
         .onChange(of:blocksDetailReturn) { if blocksDetailReturn { stopLocating(keepExcerpt:true) } }
         .onChange(of:library.privacy.locked || library.showLogin) {
-            if library.privacy.locked || library.showLogin { threadReading = nil; stopLocating() }
+            if library.privacy.locked || library.showLogin {
+                videoPage?.clearSamples()
+                previews.removeAll()
+                openedThread = nil
+                threadReading = nil
+                stopLocating()
+            }
         }
         .onChange(of:reduceStyle) { if reduceStyle { finishStyle() } }
         .onChange(of:threadedPreference) { _,next in
@@ -1804,6 +1930,9 @@ struct Discussion: View {
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { _,hidden in
             threadReading = nil
+            openedThread = nil
+            videoPage?.clearSamples()
+            previews.removeAll()
             if hidden || projected?.input.privacy == true {
                 privateReplyIDs.formUnion(projected?.input.rows.map(\.replyID) ?? [])
             }
@@ -1831,28 +1960,7 @@ struct Discussion: View {
             if !ids.isEmpty { sentReplies.acknowledge(Set(ids),for:floor) }
         }
         .onChange(of:picture) { if picture { conversation = nil; openedThread = nil } }
-        .sheet(item:$openedThread) { item in
-            let expected = listKey
-            let source = videoPage
-            NavigationStack {
-                LocatedReplyScroll { viewport in
-                    Discussion(subject:subject,root:item,replyViewport:viewport,seek:{ time in
-                        guard openedThread?.id == item.id,canAct,!picture,!confirmed.deleted(item.id),
-                              expected == listKey,source === videoPage else { return }
-                        openedThread = nil
-                        seek?(time)
-                    },duration:duration,commentCreator:commentCreator,parentComments:source)
-                }
-                .id(expected)
-                .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement:.confirmationAction) { Button("完成") { openedThread = nil } }
-                }.destinations()
-            }
-            .presentationDetents([.medium,.large])
-            // A solid sheet keeps the video free of any composited blur.
-            .presentationBackground(Color.paper)
-        }
+        .sheet(item:$openedThread) { visit in threadSheet(visit) }
         .sheet(isPresented:$showRules) {
             NavigationStack {
                 CommentBlockSettings().toolbar {
@@ -1861,12 +1969,14 @@ struct Discussion: View {
             }
         }
         .onChange(of:commentRules) {
+            videoPage?.clearSamples()
+            if location.run != nil { stopLocating(keepExcerpt:true) }
             revealedComments.removeAll()
             if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { self.target = nil }
         }
         .onChange(of:confirmed.revision) {
             let writes = confirmed
-            if let openedThread,writes.deleted(openedThread.id) { self.openedThread = nil }
+            if let openedThread,!ownsThread(openedThread) { self.openedThread = nil }
             if let removing,writes.deleted(removing.id) { self.removing = nil }
             if let target,writes.deleted(target.id) { self.target = nil }
             if let replyExport,writes.deleted(replyExport.reply) { self.replyExport = nil }
@@ -2070,13 +2180,75 @@ struct Discussion: View {
             }
         }
     }
+    private func sampleRows(_ item:Remark,key:PreviewKey,filter:LocalCommentFilter) -> [CommentPreview] {
+        guard previewVisible else { return [] }
+        let source = privateComments ? item.previews : (previews[key]?.rows ?? item.previews)
+        return confirmed.supplements(source,for:item.id).filter {
+            (subject.type != 1 || VideoCommentPolicy.Preview.belongs($0.content,to:subject,root:item.id)) &&
+            filter.classified($0.content,under:item.id) && !filter.blocks($0.content)
+        }
+    }
+    private func sampleCurrent(_ reply:CommentPreview?,item:Remark,key:PreviewKey,filter:LocalCommentFilter) -> Bool {
+        guard canAct,!working,!picture,!searchingComments,!showRules,target == nil,openedThread == nil,
+              !library.showLogin,!library.privacy.locked,filter.rules == LocalCommentRules.read(commentRules),
+              !confirmed.deleted(item.id),let live = page.items.first(where:{ $0.id == item.id }),
+              live.content == item.content,previewKey(live) == key else { return false }
+        let input = detectionInput(displayedRows,rules:filter.rules)
+        let latest = displayFilter(filter.rules,input:input)
+        guard latest.classified(live.content),!latest.blocks(live.content),
+              latest.projection?.decision(live.content) == filter.projection?.decision(item.content) else { return false }
+        guard let reply else { return true }
+        return latest.projection?.decision(reply.content) == filter.projection?.decision(reply.content) &&
+            sampleRows(live,key:key,filter:latest).contains { $0.id == reply.id && $0.content == reply.content }
+    }
+    @ViewBuilder private func sample(_ item:Remark,filter:LocalCommentFilter) -> some View {
+        let key = previewKey(item)
+        let rows = sampleRows(item,key:key,filter:filter)
+        let demand = previewVisible && !privateComments && !picture && !library.privacy.locked &&
+            !library.showLogin && !blocksDetailReturn && item.previews.count < key.count ? key : nil
+        Group {
+            if videoActions,videoPage != nil,portrait == nil {
+                VideoReplySample(subject:subject,parent:item,replies:rows,limit:previewLimit,creator:commentCreator,filter:filter,
+                    likes:previewLikes && !privateComments,
+                    state:{ reply in
+                        let host = changesOwner
+                        return (host?.pendingReaction(reply.id) ?? confirmed.reaction(reply),
+                                working || host?.reacting(reply.id) == true || host?.removingReply(reply.id) == true)
+                    },
+                    like:{ reply,before in
+                        Task { await reactToPreview(reply,before:before,parent:item,key:key,filter:filter) }
+                    },
+                    current:{ sampleCurrent($0,item:item,key:key,filter:filter) },
+                    open:{ reply in
+                        let route = reply.flatMap { VideoCommentPolicy.Preview.route($0,in:item,subject:subject) }
+                        openThread(item,route:privateComments ? nil : route)
+                    })
+                    .id(key)
+            } else {
+                replies(item) {
+                    VStack(alignment:.leading,spacing:6) {
+                        ForEach(Array(rows.prefix(key.count))) { snippet in
+                            if let label = filter.projection?.decision(snippet.content).label {
+                                Text(label + " · 在楼中楼查看").lineLimit(1).foregroundStyle(.secondary)
+                            } else {
+                                Text(snippet.content.name + "  " + snippet.content.body).lineLimit(2).foregroundStyle(.primary)
+                            }
+                        }
+                        Text("查看 \(max(item.replies,item.snippets.count)) 条回复 ›").foregroundStyle(.tint)
+                    }.font(.footnote).frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(10).background(.quaternary,in:.rect(cornerRadius:10))
+                }.buttonStyle(.plain)
+                .accessibilityIdentifier("comment-replies-\(item.id)")
+                .accessibilityValue("预览 \(min(key.count,rows.count)) 条")
+            }
+        }
+        .modifier(CommentSampleVisibility(key:demand,load:{ await loadPreview(item,key:$0) }))
+    }
     private func replyRowContent(_ item:Remark,filter:LocalCommentFilter,replyTo:String?,tree:Bool,
                                  choice:Binding<BpxRowChoice?>?) -> some View {
-        let key = previewKey(item)
-        let available = confirmed.supplements(previews[key] ?? item.previews,for:item.id)
-        let snippets = available.map(\.content).filter {
-            filter.classified($0,under:item.id) && !filter.blocks($0)
-        }.prefix(previewVisible ? key.count : 0)
+        let pending = changesOwner?.pendingReaction(item.id)
+        let reacted = pending ?? confirmed.reaction(CommentPreview(confirmed:item))
+        let busy = changesOwner?.reacting(item.id) == true || changesOwner?.removingReply(item.id) == true
         return HStack(alignment: .top, spacing: 10) {
             if let profile = Media.author(item.mid, item.name, item.face) {
                 NavigationLink(value: profile) {
@@ -2109,16 +2281,16 @@ struct Discussion: View {
                     Text(item.date).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
                     Button { Task { await change(item, action: .likeReply) } } label: {
-                        Label(Format.count(item.likes), systemImage: item.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    }
+                        Label(Format.count(reacted.likes), systemImage: reacted.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }.disabled(busy)
                     Button { Task { await change(item, action: .hateReply) } } label: {
-                        Image(systemName: item.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    }.accessibilityLabel("踩")
+                        Image(systemName: reacted.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    }.accessibilityLabel("踩").disabled(busy)
                     Button("回复") { beginReply(item) }.accessibilityIdentifier("reply-button-\(item.id)")
                         .disabled(inputDisabled)
                     if item.mid == library.account?.id {
                         Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
-                            .disabled(changesOwner?.removingReply(item.id) == true)
+                            .disabled(busy)
                     }
                 }.font(.caption).disabled(working || (dialogVisit != nil && page.busy))
                 if canStyleReplies,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
@@ -2128,24 +2300,7 @@ struct Discussion: View {
                         .accessibilityIdentifier("comment-dialog-"+item.id)
                 }
                 if root == nil && (item.replies > 0 || !item.snippets.isEmpty) {
-                    replies(item) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(snippets.enumerated()), id: \.offset) { _, snippet in
-                                if let label = filter.projection?.decision(snippet).label {
-                                    Text(label + " · 在楼中楼查看").lineLimit(1).foregroundStyle(.secondary)
-                                } else {
-                                    Text(snippet.name + "  " + snippet.body).lineLimit(2).foregroundStyle(.primary)
-                                }
-                            }
-                            Text("查看 \(max(item.replies,item.snippets.count)) 条回复 ›").foregroundStyle(.tint)
-                        }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10).background(.quaternary, in: .rect(cornerRadius: 10))
-                    }.buttonStyle(.plain)
-                    .accessibilityIdentifier("comment-replies-\(item.id)")
-                    .accessibilityValue("预览 \(snippets.count) 条")
-                    .task(id:previewVisible ? key : nil) {
-                        if previewVisible { await loadPreview(item,key:key) }
-                    }
+                    sample(item,filter:filter)
                 }
             }
         }.contextMenu {
@@ -2174,7 +2329,7 @@ struct Discussion: View {
     private func load(_ reset: Bool) async {
         // Explicit pagination, retry and refresh are user navigation.
         // Neither should replay an entry jump from a previous page.
-        stopLocating(keepExcerpt:!reset && location.canResume)
+        stopLocating(keepExcerpt:(!reset || page.error != nil) && (location.canResume || location.run != nil))
         if !reset,threading,!blocksDetailReturn,canAct,!page.busy,page.more != nil,
            let replyViewport,!replyViewport.moving.wrappedValue,
            let first = replyViewport.leading.wrappedValue,first != ReplyTop.head,
@@ -2297,6 +2452,44 @@ struct Discussion: View {
             }
         }
     }
+    // The preview and full row enter this one writer only after a user tap.
+    // Keep the captured page alive for its receipt if the sheet is dismissed.
+    private func reactToVideo(_ sample:CommentPreview,under root:String?,positive:Bool,
+                              owner:VideoCommentPage,user:Int) async throws -> Bool {
+        let scope = library.historyScope
+        let privacy = privateComments
+        guard !Task.isCancelled,canAct,!picture,!library.privacy.locked,!library.showLogin,
+              owner === changesOwner,owner.subject == subject,owner.session == scope,
+              scope.primary == user,library.account?.id == user,
+              let ticket = owner.beginReaction(sample,root:root,positive:positive) else { return false }
+        defer { owner.endReaction(ticket) }
+        var fields = subject.fields
+        fields["rpid"] = ticket.reply
+        fields["action"] = ticket.enable ? "1" : "0"
+        let write = VideoCommentPreviewCache.shared.beginWrite(subject)
+        defer { VideoCommentPreviewCache.shared.endWrite(write) }
+        _ = try await Service.shared.scopedRequest(positive ? .likeReply : .hateReply,fields,scope:scope)
+        guard scope == library.historyScope,library.account?.id == user else { return false }
+        return owner.confirmReaction(ticket,share:!privacy && !privateComments && !library.privacy.locked)
+    }
+    private func reactToPreview(_ reply:CommentPreview,before:CommentWritePolicy.Reaction,
+                                parent:Remark,key:PreviewKey,filter:LocalCommentFilter) async {
+        guard previewLikes,!privateComments,!Task.isCancelled,let owner = videoPage,owner === changesOwner,
+              sampleCurrent(reply,item:parent,key:key,filter:filter),confirmed.reaction(reply) == before,
+              filter.projection?.decision(reply.content).label == nil,
+              VideoCommentPolicy.Preview.route(reply,in:parent,subject:subject) != nil else { return }
+        guard let me = library.account else { library.showLogin = true; return }
+        working = true
+        defer { working = false }
+        do {
+            _ = try await reactToVideo(reply,under:parent.id,positive:true,owner:owner,user:me.id)
+        } catch {
+            if !Task.isCancelled,owner === videoPage,owner.session == library.historyScope,
+               !library.privacy.locked,!privateComments,key == previewKey(parent) {
+                failure = error.localizedDescription
+            }
+        }
+    }
     private func change(_ item: Remark, action: Endpoint) async {
         guard !Task.isCancelled,canAct,!library.privacy.locked,!confirmed.deleted(item.id) else { return }
         guard let me = library.account else { library.showLogin = true; return }
@@ -2314,6 +2507,23 @@ struct Discussion: View {
         defer { if let owner,let removal { owner.endRemoval(removal) } }
         let positive = action.url == Endpoint.likeReply.url
         let source = confirmed.reaction(displayedRows.first(where:{ $0.id == item.id }) ?? item)
+        if !deleting,subject.type == 1,let host = changesOwner {
+            do {
+                let accepted = try await reactToVideo(CommentPreview(confirmed:source),under:root?.id,
+                                                      positive:positive,owner:host,user:me.id)
+                guard accepted,!Task.isCancelled,canAct,!library.privacy.locked,key == listKey,
+                      current === page,host === changesOwner,scope == library.historyScope,
+                      !confirmed.deleted(item.id) else { return }
+                let updated = confirmed.reaction(displayedRows.first(where:{ $0.id == item.id }) ?? source)
+                if let index = page.items.firstIndex(where:{ $0.id == item.id }) { page.items[index] = updated }
+                if let index = dialogFallback.firstIndex(where:{ $0.id == item.id }) { dialogFallback[index] = updated }
+                dialogChange?(.updated(updated))
+            } catch {
+                if canAct,!Task.isCancelled,key == listKey,scope == library.historyScope,
+                   current === page,host === changesOwner,!library.privacy.locked { failure = error.localizedDescription }
+            }
+            return
+        }
         let enable = positive ? !source.liked : !source.disliked
         var params = subject.fields
         params["rpid"] = item.id

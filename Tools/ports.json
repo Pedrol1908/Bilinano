@@ -4242,5 +4242,31 @@
     "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt"
+  ],
+  "Discussion.swift VideoCommentPolicy.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentReplyPreview.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewCacheTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReplyPreviewTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentTargetRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailPresentationPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenMethodSizeStructureTest.kt"
+  ],
+  "Social.swift Discussion.swift VideoCommentPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift CommentExcerpt.swift VideoCommentPreviewCache.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentMediaPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/ReplyPreviewReactionViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyPreviewCacheTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentReplyPreviewTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentMediaPolicyTest.kt"
   ]
 }

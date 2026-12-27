@@ -78,6 +78,143 @@ enum VideoCommentPolicy {
         let root:String
         let scope:HistoryScope
     }
+    // ReplyComponents.resolveSubReplyOpenTargetId and the collapsed preview.
+    // Missing ids may still provide display text, but never a navigation key.
+    struct Preview {
+        let total,limit:Int
+        let available:Int
+        init(reported:Int,available:Int,limit:Int) {
+            self.available = max(0,available)
+            total = max(0,reported,available)
+            self.limit = min(10,max(1,limit))
+        }
+        var more:Bool { total > available }
+        var canExpand:Bool { !more && available > limit }
+        func shown(expanded:Bool) -> Int { canExpand && expanded ? available : min(limit,available) }
+        static func main(_ row:CommentContent,subject:Subject) -> Bool {
+            !row.invisible && (Int(row.replyID) ?? 0) > 0 &&
+                (row.rootID.isEmpty || row.rootID == row.replyID) &&
+                (row.replyType == 0 || row.replyType == subject.type) &&
+                (row.objectID.isEmpty || row.objectID == "0" || row.objectID == subject.id)
+        }
+        static func belongs(_ row:CommentContent,to subject:Subject,root:String) -> Bool {
+            !row.invisible && row.replyID != root &&
+                (row.rootID.isEmpty || row.rootID == root) &&
+                (row.replyType == 0 || row.replyType == subject.type) &&
+                (row.objectID.isEmpty || row.objectID == "0" || row.objectID == subject.id)
+        }
+        static func route(_ item:CommentPreview,in root:Remark,subject:Subject) -> CommentAnchor? {
+            let owner = root.content
+            guard subject.type == 1,let oid = Int(subject.id),oid > 0,
+                  let parent = Int(root.id),parent > 0,let reply = Int(item.id),reply > 0,parent != reply,
+                  String(parent) == root.id,String(reply) == item.content.replyID,
+                  main(owner,subject:subject),
+                  belongs(item.content,to:subject,root:root.id) else { return nil }
+            return CommentAnchor(type:subject.type,oid:oid,root:parent,target:reply)
+        }
+        // Message routes may recover a stale root hint. A tapped preview or
+        // search result, however, explicitly belongs to a known video floor.
+        static func matches(_ anchor:CommentAnchor,root:Remark?,target:Remark?) -> Bool {
+            guard anchor.root > 0,anchor.target > 0,anchor.root != anchor.target,let target,
+                  target.id == String(anchor.target),target.threadRoot == String(anchor.root),
+                  belongs(target.content,to:anchor.subject,root:String(anchor.root)) else { return false }
+            guard let root else { return true } // verified target-only conversation
+            return route(CommentPreview(confirmed:target),in:root,subject:anchor.subject) == anchor
+        }
+    }
+    // ReplyPreviewState.ReplyPreviewCache. Share raw supplements across this
+    // video's mounted panes only. No static cache and no display decisions.
+    struct Samples {
+        struct Owner:Equatable {
+            let subject:Subject
+            let scope:HistoryScope
+            let sort,revision:Int
+            let rules:Data
+        }
+        struct Source:Equatable {
+            let root:String
+            let total:Int
+            let selected:[CommentContent]
+            let reactions:[CommentWritePolicy.Reaction]
+            init(_ row:Remark) {
+                root = row.id
+                total = row.replies
+                selected = row.snippets
+                reactions = row.previews.map(\.reaction)
+            }
+        }
+        private struct Value {
+            let source:Source
+            let rows:[CommentPreview]
+            let expires:ContinuousClock.Instant
+        }
+        private var owner:Owner?
+        private var values:[String:Value] = [:]
+        var count:Int { values.count }
+        private mutating func use(_ request:Owner?,now:ContinuousClock.Instant) -> Bool {
+            if owner != request { values.removeAll(); owner = request }
+            guard request != nil else { return false }
+            values = values.filter { $0.value.expires > now }
+            return true
+        }
+        mutating func get(_ source:Source,owner request:Owner?,now:ContinuousClock.Instant = .now) -> [CommentPreview]? {
+            guard use(request,now:now),let entry = values[source.root] else { return nil }
+            guard entry.source == source else { values[source.root] = nil; return nil }
+            return entry.rows
+        }
+        mutating func put(_ rows:[CommentPreview],for source:Source,owner request:Owner?,
+                          now:ContinuousClock.Instant = .now) {
+            guard use(request,now:now),let request,rows.count > source.selected.count,rows.count <= 10,
+                  rows.allSatisfy({ Preview.belongs($0.content,to:request.subject,root:source.root) }) else { return }
+            values[source.root] = .init(source:source,rows:rows,expires:now.advanced(by:.seconds(60)))
+            if values.count > 128,let oldest = values.min(by:{ $0.value.expires < $1.value.expires }) {
+                values.removeValue(forKey:oldest.key)
+            }
+        }
+    }
+    // ReplyPreviewReactionViewModel: one in-flight action per reply, shared
+    // by the visible preview, floor, and conversation of this video session.
+    struct Reactions {
+        struct Ticket:Equatable {
+            let id = UUID()
+            let subject:Subject
+            let scope:HistoryScope
+            let reply:String
+            let root:String?
+            let positive:Bool
+            let result:CommentWritePolicy.Reaction
+            var enable:Bool { positive ? result.liked : result.disliked }
+            func apply(to writes:inout CommentWritePolicy) -> Bool {
+                guard writes.matches(subject,scope) else { return false }
+                return writes.store(result,id:reply,root:root)
+            }
+        }
+        private var pending:[String:Ticket] = [:]
+        func value(_ reply:String) -> CommentWritePolicy.Reaction? { pending[reply]?.result }
+        mutating func begin(_ row:CommentPreview,root:String?,positive:Bool,
+                            writes:CommentWritePolicy) -> Ticket? {
+            let subject = writes.subject
+            guard subject.type == 1,(Int(subject.id) ?? 0) > 0,writes.scope.primary > 0,
+                  let id = Int(row.id),id > 0,String(id) == row.id,row.id == row.content.replyID,
+                  !writes.deleted(row.id),pending[row.id] == nil else { return nil }
+            if let root {
+                guard (Int(root) ?? 0) > 0,!writes.deleted(root),
+                      Preview.belongs(row.content,to:subject,root:root) else { return nil }
+            } else if !Preview.main(row.content,subject:subject) { return nil }
+            let ticket = Ticket(subject:subject,scope:writes.scope,reply:row.id,root:root,positive:positive,
+                                result:writes.reaction(row).toggling(positive:positive))
+            pending[row.id] = ticket
+            return ticket
+        }
+        mutating func end(_ ticket:Ticket) {
+            if pending[ticket.reply] == ticket { pending[ticket.reply] = nil }
+        }
+        mutating func confirm(_ ticket:Ticket,writes:inout CommentWritePolicy) -> Bool {
+            guard pending[ticket.reply] == ticket,ticket.apply(to:&writes) else { return false }
+            end(ticket)
+            return true
+        }
+    }
     // VideoCommentViewModel.pendingDeletes and applyDeletedSubComment.
     // A delete belongs to the video session even when the originating
     // dialog or sort has disappeared by the time the server answers.

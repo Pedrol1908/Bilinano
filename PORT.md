@@ -459,6 +459,10 @@
 
 - 对照 VideoPlaybackPolicies.shouldRetrySubtitleLoadWithPlayerInfo 与 resolveSubtitleTrackLoadDecision，绑定同一账号、BV、CID、请求与轨道。只将可信字幕文件服务器的 HTTP 401、403、404、410 或 412 作为地址可能失效的信号。两轨共享一次正常播放器信息请求，仅地址参数已更新且轨道、语言、主机、路径仍对应时重取失败轨。播放器接口业务拒绝、限流与取消不会重试。同名字幕按稳定顺序编号，自动双语可同时加载，极少字幕的主轨由完整副轨替代。手动选择、导入与离线不自动调换。未运行或请求真实字幕。
 
+- 对照 ReplyComponents、ReplyPreviewState、CommentReplyPreview、SubReplyDetailComponents 与 TabletVideoLayout，预览区可按原楼和目标回复定位、展开和复制。定位过程中若规则更新或分页失败，会停止自动跳转。可见区同时最多补取两份预览，仅在当前 VideoCommentPage 内共享，按规则、账号、无痕、排序变化失效，最多保留 128 份，后续读取时淘汰超过 60 秒的内容。无痕、竖屏专页和缺少可靠标识时仅打开整楼。适配 iPad 热评加载和空态。
+
+- 对照 ReplyPreviewReactionViewModel 与 CommentMediaPolicy，预览点赞默认开启，可在评论设置中关闭。单条回复只允许一个在途操作，预览和楼中楼共享回执。确认失败时恢复显示，不重发写操作。表情按可见行从可信图床读取，单行超过 12 个不同图片时多余部分保留文字。未连接真实账号或执行点赞，未实测定位、缓存或表情加载。
+
 ## 0.8.54（183）联合投稿创作团队
 
 - 对照 `VideoInfoDisplayPolicy`、`VideoInfoSection` 和 `UserAvatarCornerMark`。普通视频有有效创作成员时，播放页用横滑成员栏代替重复的主 UP 与折叠名单。主 UP 优先，其他创作成员按首次出现排序。保留直播导航、计时器、分区与声明。展示成员职务、认证及会员标记，资料缺失时只从同一成员补充。仅有联合投稿标记时不生成成员。

@@ -21139,5 +21139,133 @@ private func checkCaptionTrackLoad19b() {
 }
 checkCaptionTrackLoad19b()
 
+// ReplyComponentsPolicyTest, CommentReplyPreviewTest and CommentTargetRecoveryTest.
+private func checkCommentPreviewRoute19b() throws {
+    typealias P = VideoCommentPolicy.Preview
+    let subject = Subject(id:"111",type:1)
+    func row(_ id:Int,root:Int = 0,oid:Int = 111,type:Int = 1,hidden:Bool = false) throws -> Remark {
+        let raw:[String:Any] = ["rpid":id,"root":root,"oid":oid,"type":type,"mid":77,
+            "invisible":hidden ? 1 : 0,"content":["message":"预览 \(id)"]]
+        guard let row = Remark(Wire(raw)) else { throw Failure("预览路由样本无效") }
+        return row
+    }
+    let root = try row(20),child = try row(21,root:20),unscoped = try row(22)
+    let other = try row(21,root:99),foreign = try row(21,root:20,oid:112)
+    let wrongType = try row(21,root:20,type:17),invisible = try row(21,root:20,hidden:true)
+    let badRoot = try row(20,root:15),otherFloor = try row(99)
+    let sample = CommentPreview(confirmed:child)
+    guard let route = P.route(sample,in:root,subject:subject) else { throw Failure("未得到子楼入口") }
+    check(route.subject == subject && route.root == 20 && route.target == 21 &&
+          P.route(CommentPreview(confirmed:unscoped),in:root,subject:subject)?.target == 22,
+          "正常预览与省略根编号的内嵌样本均保留点中的子回复编号")
+    check([root,other,foreign,wrongType,invisible].allSatisfy {
+        P.route(CommentPreview(confirmed:$0),in:root,subject:subject) == nil
+    } && P.route(sample,in:badRoot,subject:subject) == nil,"主楼自身、跨楼、跨视频及不可见回复不产生定位入口")
+    let missing = CommentPreview(Wire(["content":["message":"没有编号"]]),index:0)
+    check(missing != nil && missing.flatMap { P.route($0,in:root,subject:subject) } == nil,
+          "合成预览显示编号不能作为服务端回复编号")
+    check(P.matches(route,root:root,target:child) && P.matches(route,root:nil,target:child) &&
+          !P.matches(route,root:otherFloor,target:child) && !P.matches(route,root:root,target:other) &&
+          !P.matches(route,root:root,target:nil) && !P.matches(route,root:nil,target:foreign),
+          "允许已确认归属的部分对话，拒绝服务端将预览点击重定向到其他楼层或视频")
+    check(P.main(root.content,subject:subject) && !P.main(child.content,subject:subject) &&
+          !P.main(invisible.content,subject:subject) && !P.main(root.content,subject:Subject(id:"112",type:1)),
+          "热评只接收当前视频的有效主楼")
+    let complete = P(reported:5,available:5,limit:2)
+    let partial = P(reported:6,available:5,limit:2)
+    check(complete.canExpand && !complete.more && complete.shown(expanded:false) == 2 &&
+          complete.shown(expanded:true) == 5 && partial.more && !partial.canExpand &&
+          partial.shown(expanded:true) == 2,"全部已缓存时就地展开和收起，未齐时显示楼层入口")
+    check(P(reported:0,available:2,limit:0).shown(expanded:false) == 1 &&
+          P(reported:18,available:12,limit:100).shown(expanded:false) == 10 &&
+          P(reported:0,available:0,limit:3).shown(expanded:true) == 0,"预览上限保持在一至十条且不虚构回复")
+}
+try checkCommentPreviewRoute19b()
+
+// ReplyPreviewReactionViewModel and ReplyPreviewCacheTest.
+private func checkCommentPreviewReaction19b() throws {
+    typealias P = VideoCommentPolicy
+    let subject = Subject(id:"111",type:1),session = HistoryScope(primary:17)
+    func row(_ id:Int,root:Int = 0,action:Int = 0,count:Int = 2,likes:Int = 10) throws -> Remark {
+        let fields:[String:Any] = ["oid":111,"type":1,"rpid":id,"root":root,"mid":6,
+                                     "count":count,"like":likes,"action":action,"content":["message":"预览点赞"]]
+        guard let result = Remark(Wire(fields)) else { throw Failure("预览点赞样本错误") }
+        return result
+    }
+    let parent = try row(55),child = try row(56,root:55,action:2)
+    let sample = CommentPreview(confirmed:child)
+    var writes = CommentWritePolicy(subject:subject,scope:session)
+    var other = CommentWritePolicy(subject:subject,scope:HistoryScope(primary:17))
+    var reactions = P.Reactions()
+    check(sample.reaction.disliked && !sample.reaction.liked &&
+          reactions.begin(sample,root:"54",positive:true,writes:writes) == nil,
+          "预览初始点踩状态来自服务端，拒绝其他主楼的请求")
+    guard let failed = reactions.begin(sample,root:parent.id,positive:true,writes:writes)
+    else { throw Failure("无法建立预览点赞") }
+    check(failed.enable && failed.result.liked && !failed.result.disliked && failed.result.likes == 11 &&
+          reactions.begin(sample,root:parent.id,positive:false,writes:writes) == nil &&
+          !reactions.confirm(failed,writes:&other),"同一条预览与详情互斥，换登录会话后不接收旧回执")
+    reactions.end(failed)
+    check(reactions.value(child.id) == nil && writes.reaction(sample) == sample.reaction,"失败后回到原值")
+    guard let pending = reactions.begin(sample,root:parent.id,positive:true,writes:writes)
+    else { throw Failure("重试失败") }
+    reactions.end(failed)
+    check(!reactions.confirm(failed,writes:&writes) && reactions.confirm(pending,writes:&writes) &&
+          !reactions.confirm(pending,writes:&writes) && writes.reaction(child).liked &&
+          writes.reaction(sample).likes == 11 && writes.revision == 0,
+          "旧回执不能取消重试，确认结果同步到预览和楼中楼且不改变评论总数")
+    guard let undo = reactions.begin(sample,root:parent.id,positive:true,writes:writes)
+    else { throw Failure("无法取消点赞") }
+    check(!undo.enable && undo.result.likes == 10 && !undo.result.disliked &&
+          reactions.confirm(undo,writes:&writes) && !writes.reaction(child).liked,"取消点赞基于最新回执")
+    guard let deleting = reactions.begin(sample,root:parent.id,positive:true,writes:writes)
+    else { throw Failure("删除竞态样本错误") }
+    _ = writes.record(.removed(child.id),under:parent)
+    check(!reactions.confirm(deleting,writes:&writes) && writes.deleted(child.id),
+          "确认删除后丢弃晚到的点赞回执")
+    let maximum = CommentWritePolicy.Reaction(liked:false,disliked:false,likes:Int.max)
+    let minimum = CommentWritePolicy.Reaction(liked:true,disliked:false,likes:0)
+    check(maximum.toggling(positive:true).likes == Int.max && minimum.toggling(positive:false).likes == 0,
+          "异常计数不溢出、不变负数")
+    let source = P.Samples.Source(parent),changed = P.Samples.Source(try row(55,count:3))
+    let owner = P.Samples.Owner(subject:subject,scope:session,sort:1,revision:0,rules:Data())
+    let second = P.Samples.Owner(subject:subject,scope:other.scope,sort:1,revision:0,rules:Data())
+    let edited = P.Samples.Owner(subject:subject,scope:session,sort:1,revision:0,rules:Data([1]))
+    var cache = P.Samples()
+    let now = ContinuousClock.now
+    cache.put([sample],for:source,owner:owner,now:now)
+    check(cache.get(source,owner:owner,now:now.advanced(by:.seconds(59)))?.first?.id == "56" &&
+          cache.get(source,owner:owner,now:now.advanced(by:.seconds(60))) == nil,"页面共享预览的 60 秒边界")
+    cache.put([sample],for:source,owner:owner,now:now)
+    check(cache.get(changed,owner:owner,now:now) == nil && cache.count == 0,"回复总数改变时作废")
+    let replacements:[P.Samples.Owner?] = [second,edited,nil]
+    for candidate in replacements {
+        cache.put([sample],for:source,owner:owner,now:now)
+        check(cache.get(source,owner:candidate,now:now) == nil && cache.count == 0,
+              "换号、规则更改、无痕状态下旧补拉缓存均不可用")
+    }
+}
+try checkCommentPreviewReaction19b()
+
+// CommentMediaPolicy.resolveCommentEmoteSegments and ReplyComponentsPolicyTest.
+private func checkCommentEmoteSegments19b() {
+    let message = "中文🙂[doge][笑哭]未映射[未知][doge]"
+    let cdn = "https://i0.hdslb.com/bfs/emote/preview.png"
+    let map = Wire(["[doge]":["url":cdn],"[未知]":["url":"https://example.org/bfs/emote/no.png"],
+                    "[未使用]":["url":cdn]])
+    let urls = CommentEmotePolicy.images(message,metadata:map)
+    let parts = CommentEmotePolicy.segments(message,images:urls)
+    check(urls.count == 2 && urls["[doge]"]?.absoluteString == cdn && urls["[笑哭]"] != nil &&
+          urls["[未知]"] == nil && urls["[未使用]"] == nil,
+          "行内图片优先，内置表情兜底，不加载未出现或不受信的地址")
+    check(parts.map(\.text).joined() == message && parts.compactMap(\.url).count == 3 &&
+          parts.filter { $0.url == nil }.map(\.text).joined() == "中文🙂未映射[未知]",
+          "连续表情、重复表情和未知占位保留原文顺序及复制内容")
+    check(CommentEmotePolicy.segments("",images:urls).isEmpty &&
+          CommentEmotePolicy.segments(message,images:[:]).first?.text == message,
+          "空文本和缺图回退")
+}
+checkCommentEmoteSegments19b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

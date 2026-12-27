@@ -1,11 +1,59 @@
 // GPL-3.0 · CommentBlockRules, ContentFilterRules, CommentMediaPolicy and GoodsReplyFilter
 import Foundation
 
+// CommentMediaPolicy.resolveCommentEmoteSegments and rememberReplyEmoteUrls.
+// Keep the original string for filters, copying and VoiceOver. Only resolve
+// tokens found in the message, with inline metadata ahead of built-ins.
+enum CommentEmotePolicy {
+    struct Segment:Equatable,Sendable {
+        let text:String
+        let url:URL?
+    }
+    private static let fallback = [
+        "[doge]":"https://i0.hdslb.com/bfs/emote/6f8743c3c13009f4705307b2750e32f5068225e3.png",
+        "[笑哭]":"https://i0.hdslb.com/bfs/emote/500b63b2f293309a909403a746566fdd6104d498.png",
+        "[妙啊]":"https://i0.hdslb.com/bfs/emote/03c39c8eb009f63568971032b49c716259c72441.png"
+    ]
+    private static let token = try! NSRegularExpression(pattern:#"\[(.*?)\]"#)
+    static func images(_ text:String,metadata:Wire) -> [String:URL] {
+        guard text.contains("[") else { return [:] }
+        var output:[String:URL] = [:]
+        let head = String(text.prefix(1024))
+        for match in token.matches(in:head,range:NSRange(head.startIndex...,in:head)) {
+            guard output.count < 24 else { break }
+            guard let range = Range(match.range,in:head) else { continue }
+            let key = String(head[range])
+            guard key.utf8.count <= 192,output[key] == nil else { continue }
+            let raw = metadata[key]["url"].text.trimmed.or(fallback[key] ?? "")
+            guard let url = CreatorAppearance.image(raw),url.query == nil,url.path.hasPrefix("/bfs/") else { continue }
+            output[key] = url
+        }
+        return output
+    }
+    static func segments(_ text:String,images:[String:URL]) -> [Segment] {
+        guard !text.isEmpty else { return [] }
+        guard !images.isEmpty else { return [Segment(text:text,url:nil)] }
+        var parts:[Segment] = []
+        var start = text.startIndex
+        let end = text.prefix(1024).endIndex
+        for match in token.matches(in:text,range:NSRange(start..<end,in:text)) {
+            guard parts.count < 128 else { break }
+            guard let range = Range(match.range,in:text),let url = images[String(text[range])] else { continue }
+            if start < range.lowerBound { parts.append(.init(text:String(text[start..<range.lowerBound]),url:nil)) }
+            parts.append(.init(text:String(text[range]),url:url))
+            start = range.upperBound
+        }
+        if start < text.endIndex { parts.append(.init(text:String(text[start...]),url:nil)) }
+        return parts
+    }
+}
+
 struct CommentContent: Equatable, Sendable {
     let mid: Int
     let name, body: String
     let hasMedia, goods: Bool
     let emotes: Set<String>
+    let emoteImages:[String:URL]
     let replyID, parentID, objectID:String
     private(set) var rootID:String
     let replyType, created, author, level:Int
@@ -46,6 +94,7 @@ struct CommentContent: Equatable, Sendable {
         body = data["message"].text
         hasMedia = !data["pictures"].list.isEmpty || data["vote"].exists
         emotes = Set((data["emote"].valueMap ?? [:]).keys)
+        emoteImages = CommentEmotePolicy.images(body,metadata:data["emote"])
         goods = body.contains("https://gaoneng.bilibili.com/tetris") || (data["urls"].valueMap ?? [:]).values.contains { raw in
             let url = Wire(raw)
             let extra = url["extra"]

@@ -548,6 +548,8 @@ ports["CaptionPlacementPolicy.swift SubtitleUI.swift ChapterControls.swift"] = "
 ports["Transport.swift VideoPartSwitchPolicy.swift VideoQualityStandby.swift ContinuationPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoDetailSessionPolicy PlaybackFirstFrameTracker VideoPlaybackUseCase"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift"] = "PortraitVideoPager PortraitPagerSwitchPolicy PortraitMainPlayerSyncPolicy PortraitProgressSyncPolicy"
 ports["CaptionSessionPolicy.swift Catalog.swift SubtitlePolicy.swift SubtitleUI.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel BiliSubtitlePolicy PiliSubtitleSession"
+ports["Discussion.swift VideoCommentPolicy.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift"] = "ReplyComponents ReplyPreviewState CommentReplyPreview TabletVideoLayout SubReplyDetailComponents"
+ports["Social.swift Discussion.swift VideoCommentPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift CommentExcerpt.swift VideoCommentPreviewCache.swift Preferences.swift"] = "ReplyPreviewReactionViewModel ReplyComponents ReplyPreviewState CommentMediaPolicy TabletVideoLayout SettingsManager PlaybackSettingsScreen"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -555,6 +557,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Social.swift Discussion.swift VideoCommentPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift CommentExcerpt.swift VideoCommentPreviewCache.swift Preferences.swift": ["ReplyComponentsPolicyTest", "ReplyPreviewCacheTest", "CommentReplyPreviewTest", "CommentMediaPolicyTest"],
+    "Discussion.swift VideoCommentPolicy.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift": ["ReplyComponentsPolicyTest", "ReplyPreviewCacheTest", "CommentReplyPreviewTest", "CommentTargetRecoveryTest", "SubReplyDetailPresentationPolicyTest", "VideoDetailScreenMethodSizeStructureTest"],
     "CaptionSessionPolicy.swift Catalog.swift SubtitlePolicy.swift SubtitleUI.swift": ["VideoLoadRequestPolicyTest", "PiliSubtitleSessionTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift PortraitMainPlayerSyncPolicy.swift": ["PortraitPagerSwitchPolicyTest", "PortraitMainPlayerSyncPolicyTest"],
     "Transport.swift VideoPartSwitchPolicy.swift VideoQualityStandby.swift ContinuationPolicy.swift": ["PlaybackStallRecoveryPolicyTest", "PlaybackFirstFrameTrackerTest", "VideoLoadRequestPolicyTest", "VideoPlaybackUseCaseQualitySwitchTest"],

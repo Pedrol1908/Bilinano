@@ -17,6 +17,7 @@ struct LocatedDiscussion:View {
     private struct Request:Hashable {
         let scope:HistoryScope
         let anchor:CommentAnchor
+        let page,order:ObjectIdentifier?
         let attempt:Int
         let privacy,active:Bool
     }
@@ -25,7 +26,9 @@ struct LocatedDiscussion:View {
         let allowed = parentComments.map {
             $0.session == library.historyScope && $0.subject == anchor.subject && !privacy
         } ?? true
-        return Request(scope:library.historyScope,anchor:anchor,attempt:attempt,privacy:privacy,
+        return Request(scope:library.historyScope,anchor:anchor,
+                       page:parentComments.map { ObjectIdentifier($0) },
+                       order:parentComments.map { ObjectIdentifier($0.current) },attempt:attempt,privacy:privacy,
                        active:allowed && !library.privacy.locked && !library.showLogin)
     }
     private func hidden(_ row:Remark?) -> Bool {
@@ -84,6 +87,10 @@ struct LocatedDiscussion:View {
                                                                     root:String(expected.anchor.root))
                     thread = try await Service.shared.locateVideo(expected.anchor,scope:expected.scope,
                                                                  privacy:expected.privacy,local:local)
+                    if expected.page != nil,expected.anchor.target > 0,expected.anchor.root > 0,
+                       !VideoCommentPolicy.Preview.matches(expected.anchor,root:thread.root,target:thread.highlighted) {
+                        throw Failure("这条回复与当前楼层不匹配，请返回评论区刷新")
+                    }
                 } else {
                     thread = try await Service.shared.locate(expected.anchor,user:me)
                 }
@@ -178,7 +185,10 @@ private struct LocatedPartialConversation:View {
     }
     private func row(_ item:Remark,in snapshot:Publication) -> some View {
         let target = item.id == context.target.id
-        let valid = { input?.source == snapshot.input.source && !parent.confirmed.deleted(item.id) }
+        let valid = {
+            input?.source == snapshot.input.source && result?.input == snapshot.input &&
+                !parent.confirmed.deleted(item.id)
+        }
         return CommentExcerpt(row:item,parent:nil,filter:snapshot.filter,subject:context.subject,
                               scope:context.key.scope,recordable:true,current:valid) {
             VStack(alignment:.leading,spacing:6) {
@@ -211,7 +221,8 @@ private struct LocatedPartialConversation:View {
         let ticket = demand
         let expected = input
         let snapshot = result?.input.source == expected?.source ? result : nil
-        let arrived = expected != nil && snapshot?.input == expected && pages.count > 0 && !handled
+        let arrived = expected != nil && snapshot?.input == expected && pages.count > 0 && !handled &&
+            demand == nil && failure == nil
         LocatedReplyScroll { viewport in
             LazyVStack(alignment:.leading,spacing:12) {
                 if available {
@@ -222,6 +233,15 @@ private struct LocatedPartialConversation:View {
                     if let snapshot {
                         if !snapshot.rows.contains(where:{ $0.id == context.target.id }) {
                             NavigationLink("目标回复已被本机规则屏蔽，管理规则") { CommentBlockSettings() }
+                        } else if handled {
+                            Button("定位目标回复",systemImage:"scope") {
+                                guard input == snapshot.input,result?.input == snapshot.input,
+                                      !viewport.moving.wrappedValue,available else { return }
+                                viewport.reader.scrollTo(context.target.id,anchor:.center)
+                                flash = UUID()
+                            }
+                            .disabled(expected != snapshot.input || viewport.moving.wrappedValue)
+                            .accessibilityIdentifier("subreply-partial-locate")
                         }
                         ForEach(snapshot.rows) { item in row(item,in:snapshot).id(item.id) }
                     } else { ProgressView("正在更新评论显示") }
@@ -231,10 +251,12 @@ private struct LocatedPartialConversation:View {
             .scrollTargetLayout()
             .padding()
             .onChange(of:viewport.motion.wrappedValue) { handled = true; flash = nil }
+            .onChange(of:rules) { handled = true; flash = nil }
             .task(id:arrived) {
                 guard arrived,let snapshot else { return }
                 await Task.yield()
-                guard !Task.isCancelled,!handled,viewport.motion.wrappedValue == 0,input == snapshot.input else { return }
+                guard !Task.isCancelled,!handled,viewport.motion.wrappedValue == 0,!viewport.moving.wrappedValue,
+                      demand == nil,failure == nil,input == snapshot.input,result?.input == snapshot.input else { return }
                 handled = true
                 guard snapshot.rows.contains(where:{ $0.id == context.target.id }) else { return }
                 viewport.reader.scrollTo(context.target.id,anchor:.center)

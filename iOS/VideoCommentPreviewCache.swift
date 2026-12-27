@@ -50,6 +50,25 @@ import UIKit
             return page.pendingDeletion(id)
         }
     }
+    // Read pending state from other live hosts only. Do not create a second
+    // persistent action cache or retain a reply after its page disappears.
+    func reacting(_ id:String,elsewhere origin:VideoCommentPage) -> Bool {
+        live.contains {
+            guard let page = $0.page,page !== origin,page.session == origin.session,
+                  page.subject == origin.subject else { return false }
+            return page.pendingReaction(id) != nil
+        }
+    }
+    func reacted(_ ticket:VideoCommentPolicy.Reactions.Ticket,from origin:VideoCommentPage) {
+        guard ticket.subject == origin.subject,ticket.scope == origin.session,
+              !UserDefaults.standard.bool(forKey:"privateMode"),library?.historyScope == ticket.scope,
+              library?.privacy.locked == false else { return }
+        live.removeAll { $0.page == nil }
+        for page in live.compactMap(\.page) where page !== origin &&
+            page.session == ticket.scope && page.subject == ticket.subject {
+            page.receiveReaction(ticket)
+        }
+    }
     func removed(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?,from origin:VideoCommentPage) {
         guard origin.session == ticket.scope,origin.subject == ticket.subject,origin.confirmed.deleted(ticket.id) else { return }
         live.removeAll { $0.page == nil }
@@ -63,6 +82,8 @@ import UIKit
         if library !== owner { clear(); library = owner }
     }
     func clear() {
+        live.removeAll { $0.page == nil }
+        for owner in live { owner.page?.clearSamples() }
         pending.removeAll()
         entries.removeAll()
         order.removeAll()
@@ -78,6 +99,7 @@ import UIKit
     }
     func invalidate(_ subject:Subject) {
         guard subject.type == 1 else { return }
+        for owner in live where owner.page?.subject == subject { owner.page?.clearSamples() }
         for key in order.filter({ $0.subject == subject }) { remove(key) }
         pending = pending.filter { $0.key.subject != subject }
     }
@@ -141,6 +163,7 @@ import UIKit
             remaining -= value.replyID.utf8.count + value.objectID.utf8.count
             remaining -= value.rootID.utf8.count + value.parentID.utf8.count
             for emote in value.emotes { remaining -= 32 + emote.utf8.count }
+            for (key,url) in value.emoteImages { remaining -= 64 + key.utf8.count + url.absoluteString.utf8.count }
             for mention in value.mentioned.keys { remaining -= 48 + mention.utf8.count }
             guard remaining >= 0 else { return false }
             evidence.append(value)
