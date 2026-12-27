@@ -23781,5 +23781,163 @@ private func checkPartRetryE1() {
 }
 checkPartRetryE1()
 
+// LocalSponsorCommunityBackupTest: temporary local input only.
+#if canImport(SQLite3)
+import SQLite3
+#endif
+#if canImport(zlib)
+import zlib
+#endif
+private func checkSponsorBackupE2() {
+    check(SponsorBackupTable.tableName("database/sponsorTimes.csv") &&
+          SponsorBackupTable.tableName("sponsorTimes_1234.sqlite3") &&
+          SponsorBackupTable.tableName("database.sql") &&
+          !SponsorBackupTable.tableName("others.csv") && !SponsorBackupTable.tableName("sponsorTimes_bad.db"),
+          "the picker reads only supported sponsorTimes ZIP entries")
+    let fixture = #"""
+    videoID,cid,UUID,startTime,endTime,category,actionType,votes,hidden,shadowHidden,description
+    BV1Z4k6zNEY1,101,mute,205,231,sponsor,mute,4,0,0,"含,逗号
+    和换行""内容"""
+    BV1Z4k6zNEY1,,legacy,14,37,sponsor,skip,4,0,0,
+    BV1Z4k6zNEY1,101,hidden,90,100,sponsor,skip,10,1,0,
+    BV1Z4k6zNEY1,101,shadow,90,100,sponsor,skip,10,0,1,
+    BV1Z4k6zNEY1,101,bad,90,100,sponsor,skip,-2,0,0,
+    BV1Z4k6zNEY1,202,point,10,10,poi_highlight,,0,f,false,
+    BV1Z4k6zNEY1,202,whole,0,0,exclusive_access,,0,0,0,
+    BV1Z4k6zNEY1,202,invalid,10,11,poi_highlight,skip,1,0,0,
+    BV1Z4k6zNEY1,-1,part,0,1,sponsor,skip,1,0,0,
+    BV1Z4k6zNEY1,1,nonfinite,nan,1,sponsor,skip,1,0,0,
+    AV111,101,foreign,1,2,sponsor,skip,1,0,0,
+    """#
+    do {
+        var rows = [SponsorBackupTable.Entry]()
+        try SponsorBackupTable.readText(Data(fixture.utf8)) { rows.append($0) }
+        check(rows.map { $0.segment.uuid } == ["mute","legacy","point","whole"],
+              "quoted multiline CSV filters hidden, shadow-banned, ineligible and non-BV entries")
+        guard rows.count == 4 else { return }
+        let first = rows[0].segment
+        check(first.action == "mute" && first.local && first.communityBackup && first.server == nil &&
+              first.sourceLabel(offline:true) == "本地社区备份" && rows[1].cid == 0 &&
+              rows[2].segment.end == 11 && rows[3].segment.action == "full",
+              "backup rows are local-only and use the upstream POI and whole-video defaults")
+        var config = SponsorBlockConfig()
+        config.enabled = true
+        config.dataSourceMode = .hybrid
+        config.userID = String(repeating:"a",count:32)
+        config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+        config.localAutoDetectEnabled = false
+        var item = Media()
+        item.bv = rows[0].bv
+        item.cid = rows[0].cid
+        var library = LocalSponsorLibrary()
+        let playback = OfflineSponsorPolicy.playback(item,remote:[],library:library,chapters:[],duration:250,config:config,backup:[first])
+        check(playback == [first] && SponsorBlockClient.feedbackRequest(.vote(true),row:first,config:config,offline:false) == nil,
+              "offline playback without detection can use a local backup, never an upstream vote")
+        var chapter = first
+        chapter.communityBackup = false
+        chapter.chapter = true
+        var rule = chapter
+        rule.chapter = false
+        rule.rule = true
+        check(SponsorResolution.segments(remote:[],local:[chapter,first],config:config,duration:250) == [first] &&
+              SponsorResolution.segments(remote:[],local:[first,rule],config:config,duration:250) == [rule],
+              "backup evidence ranks above chapters and below an explicit creator rule")
+        library.suppress(first,for:item,now:100)
+        check(library.visible([first],for:item,config:config).isEmpty &&
+              OfflineSponsorPolicy.playback(item,remote:[],library:library,chapters:[],duration:250,config:config,backup:[first]).isEmpty,
+              "local suppression also filters cached playback")
+        let bad = Data("videoID,UUID,startTime,endTime,category\nbad,\"unterminated".utf8)
+        check((try? SponsorBackupTable.readText(bad) { _ in }) == nil,"a malformed quoted record stops the import")
+    } catch { check(false,"community backup text fixture: \(error)") }
+}
+checkSponsorBackupE2()
+
+#if canImport(SQLite3)
+private final class SponsorBackupFixtureE2:@unchecked Sendable {
+    private let finished = DispatchSemaphore(value:0)
+    private var results:[(Bool,String)] = []
+    private func makeSQLite(_ source:URL) throws {
+        var handle:OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open(source.path,&handle) == SQLITE_OK,let handle,
+              sqlite3_exec(handle,"CREATE TABLE sponsorTimes (videoID TEXT, UUID TEXT, startTime REAL, endTime REAL, category TEXT)",nil,nil,nil) == SQLITE_OK,
+              sqlite3_exec(handle,"INSERT INTO sponsorTimes VALUES ('BV1Z4k6zNEY1','legacy',15.5,20,'sponsor')",nil,nil,nil) == SQLITE_OK
+        else { throw Failure("无法创建 SQLite 样本") }
+    }
+    #if canImport(zlib)
+    private func zip(_ csv:Data) -> Data {
+        var data = Data()
+        func put(_ value:Int,_ size:Int = 2) {
+            for offset in 0..<size { data.append(UInt8(truncatingIfNeeded:value >> (offset*8))) }
+        }
+        let name = Data("database/sponsorTimes.csv".utf8)
+        let crc = csv.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            Int(crc32(0,raw.bindMemory(to:Bytef.self).baseAddress,uInt(raw.count)))
+        }
+        func common() {
+            put(20); put(0); put(0); put(0); put(0); put(crc,4)
+            put(csv.count,4); put(csv.count,4); put(name.count); put(0)
+        }
+        put(0x04034b50,4); common(); data.append(name); data.append(csv)
+        let central = data.count
+        put(0x02014b50,4); put(20); common(); put(0); put(0); put(0); put(0,4); put(0,4); data.append(name)
+        let size = data.count-central
+        put(0x06054b50,4); put(0); put(0); put(1); put(1); put(size,4); put(central,4); put(0)
+        return data
+    }
+    #endif
+    private func exercise() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let store = SponsorCommunityBackup(location:root.appendingPathComponent("installed.db"))
+        let bv = "BV1Z4k6zNEY1",source = root.appendingPathComponent("table")
+        try makeSQLite(source)
+        let initial = try await store.install(source)
+        let unscoped = try await store.query(bv,cid:101,includeUnscoped:true)
+        let exact = try await store.query(bv,cid:101,includeUnscoped:false)
+        results.append((initial == 1 && unscoped.first?.startMs == 15500 && exact.isEmpty,
+                        "a legacy SQLite entry is not silently offered on another part"))
+        let sql = "-- PostgreSQL database dump\nCOPY public.\"sponsorTimes\" (\"videoID\", \"cid\", \"UUID\", \"startTime\", \"endTime\", category) FROM stdin;\n\(bv)\t101\tpg\t35\t40\tsponsor\n\\."
+        try Data(sql.utf8).write(to:source)
+        let installed = try await store.install(source)
+        try Data("invalid,header".utf8).write(to:source)
+        let rejected = try? await store.install(source)
+        let kept = try await store.query(bv,cid:101,includeUnscoped:false)
+        results.append((installed == 1 && rejected == nil && kept.first?.uuid == "pg" && kept.first?.startMs == 35000,
+                        "a failed replacement leaves the PostgreSQL COPY import usable"))
+        #if canImport(zlib)
+        var csv = "videoID,cid,UUID,startTime,endTime,category\n\(bv),101,one,1,8,sponsor\n\(bv),,legacy,9,16,sponsor\n"
+        for i in 0..<2001 { csv += "BV1xx411c7mD,22,row\(i),2,6,sponsor\n" }
+        csv += "\(bv),101,one,10,18,sponsor\n"
+        try zip(Data(csv.utf8)).write(to:source)
+        let imported = try await store.install(source)
+        let amount = try await store.count()
+        let first = try await store.query(bv,cid:101,includeUnscoped:true)
+        let foreign = try await store.query(bv,cid:202,includeUnscoped:false)
+        let badge = try await store.hasSponsor(bv,suppressed:[])
+        results.append((imported == 2003 && amount == 2003 && first.map(\.uuid) == ["one","legacy"] &&
+                        foreign.isEmpty && badge,"ZIP import deduplicates UUIDs outside the personal library limit"))
+        #endif
+        try await store.remove()
+        let removed = try await store.count()
+        results.append((removed == 0,"removing the backup does not require a personal library reset"))
+    }
+    func run() {
+        Task.detached {
+            defer { self.finished.signal() }
+            do { try await self.exercise() }
+            catch { self.results.append((false,"local community backup fixture: \(error)")) }
+        }
+        guard finished.wait(timeout:.now()+15) == .success else {
+            check(false,"community backup local fixtures timed out")
+            return
+        }
+        for (passed,message) in results { check(passed,message) }
+    }
+}
+SponsorBackupFixtureE2().run()
+#endif
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

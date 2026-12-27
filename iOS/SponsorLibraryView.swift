@@ -91,6 +91,11 @@ struct SponsorLibraryView: View {
             } footer: {
                 Text("本机共用，包含视频标题、BV、分 P、UP 主和屏蔽记录。导出的文件不包含登录资料。")
             }
+            Section {
+                NavigationLink("社区片段备份") { SponsorBackupManager() }
+            } footer: {
+                Text("社区备份单独保存，不随本地 JSON 导出或清空。")
+            }
             Section("UP 主规则 · \(library.upRules.count)") {
                 if let item = current, item.mid > 0 {
                     NavigationLink("当前 UP 主 · " + item.name.or(String(item.mid))) {
@@ -195,6 +200,71 @@ extension SponsorSegment {
         if action != "full" { value += " " + SponsorBlockContribution.formatTime(startMs) }
         if coversRange { value += " – " + SponsorBlockContribution.formatTime(endMs) }
         return value
+    }
+}
+
+private struct SponsorBackupManager:View {
+    @State private var total:Int?
+    @State private var picker = false
+    @State private var confirm = false
+    @State private var operation:Task<Void,Never>?
+    @State private var message:String?
+
+    private func change(_ url:URL?) {
+        guard operation == nil else { return }
+        message = nil
+        operation = Task { @MainActor in
+            defer { operation = nil }
+            do {
+                if let url {
+                    let count = try await SponsorCommunityBackup.shared.install(url)
+                    total = count
+                    message = "已导入 \(count) 个片段。"
+                } else {
+                    try await SponsorCommunityBackup.shared.remove()
+                    total = 0
+                    message = "已移除社区备份。"
+                }
+            } catch is CancellationError { message = "操作已取消。" }
+            catch { message = error.localizedDescription }
+        }
+    }
+    var body:some View {
+        Form {
+            Section {
+                if let total { LabeledContent("已导入片段",value:String(total)) }
+                if operation != nil {
+                    ProgressView("正在处理备份")
+                    Button("取消操作") { operation?.cancel() }
+                } else {
+                    Button("选择备份文件",systemImage:"square.and.arrow.down") { picker = true }
+                    if total != 0 { Button("移除社区备份",role:.destructive) { confirm = true } }
+                }
+                if let message { Text(message).font(.footnote) }
+            } footer: {
+                Text("支持 sponsorTimes CSV、SQLite、PostgreSQL 文本和包含片段表的 ZIP。新备份导入成功后才会替换旧备份。")
+            }
+            Section("怎样使用备份") {
+                Text("选择“仅本地”或“远程优先”。没有可用社区片段时，会按 BV 和分 P 读取本机备份。")
+                Text("未标注分 P 的旧记录只用于在线播放的第一分 P。离线播放要求 CID 完全一致。")
+                Text("反馈只修改本机标注或屏蔽记录，不会改写原始文件，也不会上传备份。")
+            }
+        }
+        .navigationTitle("社区片段备份")
+        .task {
+            do {
+                let count = try await SponsorCommunityBackup.shared.count()
+                if operation == nil,!Task.isCancelled { total = count }
+            } catch { message = error.localizedDescription }
+        }
+        .fileImporter(isPresented:$picker,allowedContentTypes:[.data]) { result in
+            do { change(try result.get()) }
+            catch { if (error as? CocoaError)?.code != .userCancelled { message = error.localizedDescription } }
+        }
+        .confirmationDialog("移除本机的社区片段备份？",isPresented:$confirm,titleVisibility:.visible) {
+            Button("移除备份",role:.destructive) { change(nil) }
+        }
+        .onDisappear { operation?.cancel() }
     }
 }
 

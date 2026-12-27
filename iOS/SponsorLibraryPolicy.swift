@@ -67,11 +67,12 @@ extension LocalSponsorLibrary {
     mutating func suppress(_ row: SponsorSegment, for item: Media, now: Int) {
         guard !row.uuid.trimmed.isEmpty,!item.bv.isEmpty,item.cid > 0 else { return }
         let key = LocalSponsorPolicy.fingerprint(category:row.category,startMs:row.startMs,endMs:row.endMs)
-        if row.local {
+        if row.local && !row.communityBackup {
             segments.removeAll { $0.id == row.uuid && $0.bvid == item.bv && ($0.cid == 0 || $0.cid == item.cid) }
         }
         suppressed.removeAll { $0.bvid == item.bv && $0.cid == item.cid && $0.fingerprint == key }
-        suppressed.insert(SuppressedSponsorSegment(bvid:item.bv,cid:item.cid,segmentId:row.uuid,localID:row.local,
+        let id = row.communityBackup ? row.identity : row.uuid
+        suppressed.insert(SuppressedSponsorSegment(bvid:item.bv,cid:item.cid,segmentId:id,localID:row.local,
                                                    fingerprint:key,createdAtMs:now),at:0)
         suppressed = Array(suppressed.prefix(LocalSponsorPolicy.suppressedLimit))
     }
@@ -93,13 +94,13 @@ extension LocalSponsorLibrary {
               SponsorBlockContribution.actions(category).contains(row.action),
               !LocalSponsorPolicy.isSuppressed(suppressed,bvid:item.bv,cid:item.cid,segment:row)
         else { throw Failure("本地片段已变化或不支持该类别") }
-        if let saved = segments.first(where:{ $0.id == row.uuid }) {
+        if !row.communityBackup,let saved = segments.first(where:{ $0.id == row.uuid }) {
             guard saved.bvid == item.bv,saved.cid == item.cid || saved.cid == 0,
                   saved.category == row.category,saved.actionType == row.action,
                   saved.startMs == row.startMs,saved.endMs == row.endMs else { throw Failure("本地片段已变化") }
             try changeCategory(row.uuid,to:category,now:now)
         } else {
-            guard row.chapter || row.rule || row.inferred != nil else { throw Failure("该片段已移除") }
+            guard row.communityBackup || row.chapter || row.rule || row.inferred != nil else { throw Failure("该片段已移除") }
             // A generated interval has no persistent record. Override this
             // occurrence without altering the creator's rule for other videos.
             let draft = SponsorSegmentDraft(startMs:row.startMs,endMs:row.endMs,category:category,actionType:row.action)
@@ -156,9 +157,10 @@ actor SponsorStore {
     private let file = SponsorFile(url:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("BiliPai/sponsor_block_local_library.json"))
     private var badgeLibrary: LocalSponsorLibrary?
     func read() throws -> LocalSponsorLibrary { try file.read() }
-    func hasSponsor(_ bvid:String) throws -> Bool {
+    func hasSponsor(_ bvid:String) async throws -> Bool {
         if badgeLibrary == nil { badgeLibrary = try file.read() }
-        return badgeLibrary?.hasSponsor(bvid) == true
+        if badgeLibrary?.hasSponsor(bvid) == true { return true }
+        return try await SponsorCommunityBackup.shared.hasSponsor(bvid,suppressed:badgeLibrary?.suppressed ?? [])
     }
     private func updateBadges(_ library:LocalSponsorLibrary) {
         badgeLibrary = library
@@ -193,13 +195,14 @@ enum SponsorResolution {
     // source before comparing confidence. Community rows are accepted first.
     private static func priority(_ row:SponsorSegment) -> Int {
         if row.rule { return 90 }
+        if row.communityBackup { return 80 }
         if row.chapter { return 70 }
         switch row.inferred {
         case .summary:return 60
         case .comments:return 55
         case .bullets:return 50
         case .subtitles:return 45
-        case nil:return row.server == nil ? 100 : 80
+        case nil:return 100
         }
     }
     private static func precedes(_ a:SponsorSegment,_ b:SponsorSegment,minimum:Double) -> Bool {

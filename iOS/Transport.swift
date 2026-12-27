@@ -9714,7 +9714,7 @@ private final class StereoTap {
     }
     // A new part owns its own cursor, draft and request. Library edits only refresh local rows.
     @ObservationIgnored private var sponsorInference = SponsorInference()
-    @ObservationIgnored private var sponsorInput:(target:SponsorDraftTarget,library:LocalSponsorLibrary)?
+    @ObservationIgnored private var sponsorInput:(target:SponsorDraftTarget,library:LocalSponsorLibrary,backup:[SponsorSegment])?
     @ObservationIgnored private var sponsorAI:Task<Void,Never>?
     @ObservationIgnored private var requestedSponsorAI = false
     @ObservationIgnored private var sponsorCaptionJob:Task<Void,Never>?
@@ -9751,6 +9751,7 @@ private final class StereoTap {
         let library = input.library
         let visible = library.visible(remoteSegments,for:item,config:config)
         var local = config.localEnabled ? library.query(item,duration:duration) : []
+        if visible.isEmpty,config.localEnabled { local += input.backup }
         if visible.isEmpty,config.localEnabled,config.localAutoDetectEnabled != false {
             let inferred = sponsorInference.rows(official:officialChapters,duration:duration,config:config)
             local += library.visible(inferred,for:item,config:config)
@@ -9942,7 +9943,12 @@ private final class StereoTap {
                 guard !Task.isCancelled,self.iteration == token,self.draftTarget == context,self.offline,
                       self.localCopy?.id == cached.id,self.sponsorConfig == config else { return }
             } else {
-                self.sponsorInput = (context,library)
+                let first = self.parts.first?.id == item.cid
+                let backup = (try? await SponsorCommunityBackup.shared.playback(item,
+                    remote:self.remoteSegments,library:library,config:config,firstPart:first)) ?? []
+                guard !Task.isCancelled,self.iteration == token,self.draftTarget == context,
+                      self.sponsorConfig == config,!self.offline else { return }
+                self.sponsorInput = (context,library,backup)
                 self.resolveOnlineSponsor()
                 return
             }

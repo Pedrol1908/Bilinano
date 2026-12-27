@@ -4673,5 +4673,18 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackResumeNoticePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
+  ],
+  "SponsorCommunityBackupPolicy.swift SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift Transport.swift CacheTransfer.swift OfflineSponsorPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineSponsorPlayback.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorDetector.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorCommunityBackup.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorCommunityBackupTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorDetectorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
   ]
 }

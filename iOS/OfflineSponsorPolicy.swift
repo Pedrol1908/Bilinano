@@ -123,10 +123,14 @@ enum OfflineSponsorPolicy {
     }
 
     static func playback(_ item:Media,remote:[SponsorSegment],library:LocalSponsorLibrary,
-                         chapters:[Chapter],duration:Double,config:SponsorBlockConfig) -> [SponsorSegment] {
+                         chapters:[Chapter],duration:Double,config:SponsorBlockConfig,
+                         backup:[SponsorSegment] = []) -> [SponsorSegment] {
         guard config.enabled else { return [] }
         let rows = eligible(item,config:config) ? library.visible(remote,for:item,config:config) : []
         var local = config.localEnabled ? library.query(item,duration:duration) : []
+        if rows.isEmpty,config.localEnabled {
+            local += library.visible(backup.filter { $0.local && $0.communityBackup },for:item,config:config)
+        }
         if config.localEnabled,rows.isEmpty,config.localAutoDetectEnabled != false,config.localDetectChaptersEnabled != false {
             local += library.visible(detected(chapters,duration:duration),for:item,config:config)
         }
@@ -145,6 +149,7 @@ extension SponsorBlockConfig {
 
 extension SponsorSegment {
     func sourceLabel(offline:Bool) -> String {
+        if communityBackup { return "本地社区备份" }
         if let inferred { return inferred.rawValue }
         if chapter { return "章节识别" }
         if rule { return "UP 规则" }

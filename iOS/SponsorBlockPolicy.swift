@@ -301,11 +301,13 @@ struct SponsorSegment: Equatable, Sendable {
     var votes = 0
     var inferred:SponsorInference.Source? = nil
     var confidence:Double? = nil
+    var communityBackup = false
     var coversRange: Bool { action == "skip" || action == "mute" }
     var startMs: Int { SponsorBlockContribution.ms(start) ?? 0 }
     var endMs: Int { SponsorBlockContribution.ms(end) ?? 0 }
     var identity: String {
         let value = uuid.isEmpty ? "\(category)-\(action)-\(startMs)-\(endMs)" : uuid
+        if communityBackup { return "backup:" + value }
         return local ? "local:" + value : value
     }
     var title: String { SponsorBlock.category(category)?.title ?? category }
@@ -688,7 +690,8 @@ enum LocalSponsorPolicy {
         let value = fingerprint(category:segment.category,startMs:segment.startMs,endMs:segment.endMs)
         return suppressed.contains { item in
             item.bvid == bvid && (item.cid == 0 || cid == 0 || item.cid == cid) &&
-                (item.fingerprint == value || (!item.segmentId.isEmpty && item.segmentId == segment.uuid &&
+                (item.fingerprint == value || (!item.segmentId.isEmpty &&
+                    item.segmentId == (segment.communityBackup ? segment.identity : segment.uuid) &&
                     (item.localID == nil || item.localID == segment.local)))
         }
     }

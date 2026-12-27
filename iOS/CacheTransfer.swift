@@ -283,8 +283,12 @@ enum CacheTransfer {
         if copy.resources?.hasSponsorSnapshot == true,OfflineSponsorPolicy.eligible(copy.item,config:config) {
             remote = snapshot(copy.folder,for:copy.item,config:config,name:OfflineSponsorPolicy.attachment(copy)) ?? []
         }
+        // OfflineSponsorPlayback requires an exact CID, even for P1.
+        let backup = (try? await SponsorCommunityBackup.shared.playback(copy.item,
+            remote:remote,library:library,config:config,firstPart:false)) ?? []
+        guard !Task.isCancelled else { return [] }
         return OfflineSponsorPolicy.playback(copy.item,remote:remote,library:library,
-                      chapters:copy.resources?.chapters ?? [],duration:duration,config:config)
+                      chapters:copy.resources?.chapters ?? [],duration:duration,config:config,backup:backup)
     }
     static func captions(_ copy:SavedVideo,track:CaptionTrack? = nil) async throws -> [Subtitle] {
         let tracks = copy.resources?.availableCaptions ?? []
