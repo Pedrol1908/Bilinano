@@ -1817,6 +1817,17 @@ private final class StereoTap {
         guard let plan = playbackCDN,!dlna.active,!dlna.busy else { return [] }
         return cdnMeasurements.rows(plan,path:path,now:now)
     }
+    private func measuredRoutes(for item:Media,scope:HistoryScope,path:NWPath?,
+                                track:Streams.Track,sound:Streams.Sound?,eligible:[URL],audio:[URL],
+                                wall:TimeInterval) -> (video:[URL],audio:[URL])? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !audioOnly,!live,!offline,item.kind == .video,item.episode == 0,item.interactive != true,
+              let library,library.activeVideo === self,historyScope == scope,scope == library.historyScope,
+              !library.privacy.locked,!library.showLogin,owner == library.account?.id,
+              let path,let pick = cdnMeasurements.recommendation(on:path,scope:scope.session,now:now) else { return nil }
+        return pick.prefer(pictures:track.urls,sounds:sound?.track.urls ?? [],eligibleVideo:eligible,
+            eligibleAudio:audio,wall:wall,cooling:{ self.cdnHealth.cooling($0,item:item.key,session:scope.session,now:now) })
+    }
     func measureCDN(_ identity:PlaybackCDN.Identity,path:NWPath) async {
         await cdnMeasurements.measure(identity,path:path) { [weak self] in
             guard let self,self.canMeasureCDN else { return nil }
@@ -5399,9 +5410,14 @@ private final class StereoTap {
             let total = Double(streams.duration > 0 ? streams.duration : target.duration)
             let position = VideoPartSwitchPolicy.startPosition(jump:jump,local:saved,remote:remote,duration:total)
             let now = Date.now.timeIntervalSince1970
-            let pictures = routes.candidates(video.urls,audio:false,now:now)
+            var pictures = routes.candidates(video.urls,audio:false,now:now)
             let soundURLs = choice.sound?.track.urls ?? []
-            let sounds = routes.candidates(soundURLs,audio:true,now:now)
+            var sounds = routes.candidates(soundURLs,audio:true,now:now)
+            if let ranked = measuredRoutes(for:target,scope:scope,path:path,track:video,sound:choice.sound,
+                                           eligible:pictures,audio:sounds,wall:now) {
+                pictures = ranked.video
+                sounds = ranked.audio
+            }
             guard let first = pictures.first,choice.sound == nil || !sounds.isEmpty else {
                 let missing = (pictures.isEmpty ? video.urls : []) + (sounds.isEmpty ? soundURLs : [])
                 guard routes.renewIfExpired(missing,now:now) else {
@@ -6111,8 +6127,12 @@ private final class StereoTap {
             if prepared.routes.renewed { _ = recovery.renewExpired() }
         }
         missingMedia.begin(part:item.key,session:scope.session)
-        let warmVideo = missingMedia.preferred(track.urls).first ?? track.url
-        let warmAudio = missingMedia.preferred(choice.sound?.track.urls ?? [],audio:true).first
+        let warmVideos = missingMedia.preferred(track.urls)
+        let warmSounds = missingMedia.preferred(choice.sound?.track.urls ?? [],audio:true)
+        let ranked = measuredRoutes(for:item,scope:scope,path:probe?.currentPath,track:track,sound:choice.sound,
+                                     eligible:warmVideos,audio:warmSounds,wall:Date.now.timeIntervalSince1970)
+        let warmVideo = ranked?.video.first ?? warmVideos.first ?? track.url
+        let warmAudio = ranked?.audio.first ?? warmSounds.first
         let confirmedNext = preparedNext?.part == item.key && network.canReusePreheat &&
             preparedNext?.streams.response == result.response ? preparedNext : nil
         func preparedItem(_ asset:AVURLAsset?,_ url:URL?,_ buffered:AVPlayerItem?) -> AVPlayerItem? {
@@ -6180,8 +6200,13 @@ private final class StereoTap {
             finalChoice = result.selection(audioRequest,rate:rate)
             routeAudio.handled()
             let wall = Date.now.timeIntervalSince1970
-            let videos = items.routes.candidates(selected.urls,audio:false,now:wall)
-            let sounds = items.routes.candidates(finalChoice.sound?.track.urls ?? [],audio:true,now:wall)
+            var videos = items.routes.candidates(selected.urls,audio:false,now:wall)
+            var sounds = items.routes.candidates(finalChoice.sound?.track.urls ?? [],audio:true,now:wall)
+            if let priority = measuredRoutes(for:item,scope:scope,path:items.path.currentPath,track:selected,
+                sound:finalChoice.sound,eligible:videos,audio:sounds,wall:wall) {
+                videos = priority.video
+                sounds = priority.audio
+            }
             guard let video = videos.first,finalChoice.sound == nil || !sounds.isEmpty,
                   !result.isDash || result.sounds.isEmpty || finalChoice.sound != nil else {
                 throw Failure("分 P 的可用音视频线路已变化，请重新选集")
@@ -6199,8 +6224,19 @@ private final class StereoTap {
                 pair = items
             }
         }
-        let preparedVideo = pair?.picture ?? (keepWarm && selected == track ? main : nil)
-        let preparedSound = pair?.audio ?? (keepWarm ? separate : nil)
+        // History and capabilities crossed awaits since warming. Re-read
+        // the network before handing a prepared AVPlayerItem to the player.
+        if preparedPart == nil,chosenMirrors == nil {
+            let videos = routeOrder(selected.urls,preferred:nil)
+            let sounds = routeOrder(finalChoice.sound?.track.urls ?? [],preferred:nil,audio:true)
+            partRoutes = measuredRoutes(for:item,scope:scope,path:probe?.currentPath,track:selected,sound:finalChoice.sound,
+                eligible:videos,audio:sounds,wall:Date.now.timeIntervalSince1970)
+        }
+        let finalVideo = partRoutes?.video.first ?? routeOrder(selected.urls,preferred:chosenMirrors?.video).first
+        let finalAudio = partRoutes?.audio.first ?? routeOrder(finalChoice.sound?.track.urls ?? [],
+                                                                preferred:chosenMirrors?.audio,audio:true).first
+        let preparedVideo = pair?.picture ?? (keepWarm && selected == track && warmVideo == finalVideo ? main : nil)
+        let preparedSound = pair?.audio ?? (keepWarm && warmAudio == finalAudio ? separate : nil)
         if let video = confirmedNext?.video,preparedVideo?.asset === video { warmPicture = preparedVideo }
         if let audio = confirmedNext?.audio,preparedSound?.asset === audio { warmSound = preparedSound }
         if let returning {

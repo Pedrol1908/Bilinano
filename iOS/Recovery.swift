@@ -363,6 +363,47 @@ struct PlaybackCDN {
 enum PlaybackCDNSample {
     static let bytes = 32 * 1024
     static let cooldown:TimeInterval = 600
+    // CdnSpeedTest.RESULT_TTL_MS. Result rows have their own, shorter
+    // probe cooldown. A recommendation stores no URL or signed fields.
+    struct Recommendation:Equatable,Sendable {
+        let host:String
+        let at:TimeInterval
+        func current(now:TimeInterval,automatic:Bool,privateMode:Bool) -> Bool {
+            let age = now-at
+            return automatic && !privateMode && age.isFinite && age >= 0 && age < 1800
+        }
+        // Rank only an original video URL that is still offered. Its
+        // companion is the matching audio index, or the base sound if
+        // that index was absent in the response. Never restore a retired
+        // sound just because the picture was fast in an earlier test.
+        func prefer(pictures:[URL],sounds:[URL],eligibleVideo:[URL],eligibleAudio:[URL],
+                    wall:TimeInterval,cooling:(URL)->Bool) -> (video:[URL],audio:[URL])? {
+            guard !host.isEmpty,wall.isFinite,wall > 0 else { return nil }
+            for (index,picture) in pictures.enumerated() {
+                guard picture.host?.lowercased() == host,eligibleVideo.contains(picture),
+                      PlaybackCDN.allowed(picture,now:wall),!cooling(picture) else { continue }
+                let paired = sounds.indices.contains(index) ? sounds[index] : sounds.first
+                var audio = eligibleAudio
+                if let paired {
+                    guard audio.contains(paired),PlaybackCDN.allowed(paired,now:wall),!cooling(paired) else { continue }
+                    audio = [paired] + audio.filter { $0 != paired }
+                }
+                return ([picture] + eligibleVideo.filter { $0 != picture },audio)
+            }
+            return nil
+        }
+        static func best(_ rows:[(host:String,result:Result,at:TimeInterval)],now:TimeInterval) -> Self? {
+            var best:(host:String,speed:Int,latency:Int,at:TimeInterval)?
+            for row in rows {
+                guard row.result.status == 206,let speed = row.result.kbps,speed > 0,
+                      let latency = row.result.latencyMS,latency >= 0,!row.host.isEmpty,
+                      now >= row.at,now-row.at < PlaybackCDNSample.cooldown else { continue }
+                if let top = best,top.speed > speed || (top.speed == speed && top.latency <= latency) { continue }
+                best = (row.host.lowercased(),speed,latency,row.at)
+            }
+            return best.map { Self(host:$0.host,at:$0.at) }
+        }
+    }
     enum HTTP:String,Sendable,Equatable {
         case h1 = "HTTP/1.1",h2 = "HTTP/2",h3 = "HTTP/3"
         static func observed(_ token:String?) -> Self? {

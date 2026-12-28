@@ -25046,5 +25046,39 @@ private func checkPlaybackCDNPreference392() {
 }
 checkPlaybackCDNPreference392()
 
+private func checkCDNRank392() {
+    typealias Sample = PlaybackCDNSample
+    typealias Pick = Sample.Recommendation
+    let a = Sample.Result(status:206,latencyMS:180,kbps:1000)
+    let b = Sample.Result(status:206,latencyMS:110,kbps:1000)
+    let missing = Sample.Result(status:403,latencyMS:10,kbps:5000)
+    guard let selected = Pick.best([("a.bilivideo.com",a,5),("B.bilivideo.com",b,5),("c.bilivideo.com",missing,5)],now:6),
+          let p = URL(string:"https://a.bilivideo.com/p.m4s?deadline=140"),
+          let q = URL(string:"https://b.bilivideo.com/p.m4s?deadline=140"),
+          let s = URL(string:"https://a.bilivideo.com/s.m4s?deadline=140"),
+          let t = URL(string:"https://b.bilivideo.com/s.m4s?deadline=105") else {
+        check(false,"测速推荐数据"); return
+    }
+    check(selected.host == "b.bilivideo.com" &&
+          selected.current(now:1804,automatic:true,privateMode:false) &&
+          !selected.current(now:1805,automatic:true,privateMode:false) &&
+          !selected.current(now:6,automatic:false,privateMode:false) &&
+          !selected.current(now:6,automatic:true,privateMode:true) &&
+          Pick.best([("b.bilivideo.com",b,5)],now:605) == nil,
+          "同速优先低延迟，测速冷却与推荐有效期分开，固定偏好和无痕不套用")
+    let both = selected.prefer(pictures:[p,q],sounds:[s,t],eligibleVideo:[p,q],eligibleAudio:[s,t],
+                               wall:103,cooling:{ _ in false })
+    check(both?.video == [q,p] && both?.audio == [t,s],"测速优先调整同一对原音视频地址")
+    let shared = selected.prefer(pictures:[p,q],sounds:[s],eligibleVideo:[p,q],eligibleAudio:[s],
+                                 wall:103,cooling:{ _ in false })
+    check(shared?.video == [q,p] && shared?.audio == [s],"单音轨仍可随多个视频节点播放")
+    for code in 0..<4 {
+        let choice = selected.prefer(pictures:[p,q],sounds:[s,t],eligibleVideo:code == 0 ? [p] : [p,q],
+            eligibleAudio:code == 1 ? [s] : [s,t],wall:code == 2 ? 105 : 100,cooling:{ code == 3 && $0 == q })
+        check(choice == nil,"已失效、过期和冷却地址均不使用测速推荐")
+    }
+}
+checkCDNRank392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

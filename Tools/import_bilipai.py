@@ -611,6 +611,7 @@ ports["VideoPartSwitchPolicy.swift Transport.swift Network.swift"] = "VideoPlayb
 ports["CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies BiliSubtitlePolicy PiliSubtitleSession VideoDetailScreenStateHolder PortraitVideoPager"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift"] = "PortraitVideoPager PortraitWifiPreloadQueue PortraitPrefetchWindowExecutor PortraitVideoLoadPolicy"
 ports["DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnUrlClassifier SettingsManager VideoPlaybackViewModel VideoRepository PortraitWifiPreloadQueue NextContinuationPreheater"
+ports["PlaybackCDNDiagnostics.swift Recovery.swift Transport.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnSpeedTest VideoPlaybackViewModel CdnRangeRequest"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -618,6 +619,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackCDNDiagnostics.swift Recovery.swift Transport.swift": ["CdnRegionPolicyTest", "CdnOptimizationPolicyTest", "CdnRangeRequestTest", "PlaybackCdnFallbackPolicyTest"],
     "DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift": ["CdnRegionPolicyTest", "CdnOptimizationPolicyTest", "NextContinuationPreheaterTest", "PlaybackCdnFallbackPolicyTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift": ["PortraitPrefetchWindowExecutorTest", "PortraitVideoLoadPolicyTest", "PortraitVideoPagerPolicyTest"],
     "CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift": ["VideoLoadRequestPolicyTest", "PiliSubtitleSessionTest", "BiliSubtitlePolicyTest"],

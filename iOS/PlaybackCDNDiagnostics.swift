@@ -103,6 +103,13 @@ private final class CDNRangeReader:NSObject,URLSessionDataDelegate,@unchecked Se
     private var session:UUID?
     private var samples:[String:Policy.Record] = [:]
     private var running = false
+    private var preferred:Policy.Recommendation?
+    func recommendation(on path:NWPath,scope:UUID,now:TimeInterval) -> Policy.Recommendation? {
+        guard path.status == .satisfied,path == network,scope == session,let preferred,
+              preferred.current(now:now,automatic:PlaybackCDNPreference.saved().id == "auto",
+                                privateMode:UserDefaults.standard.bool(forKey:"privateMode")) else { return nil }
+        return preferred
+    }
     func rows(_ plan:PlaybackCDN,path:NWPath,now:TimeInterval) -> [Policy.Row] {
         plan.probeTargets.map { target in
             let saved = session == target.option.identity.session && path == network ? samples[target.host] : nil
@@ -118,6 +125,7 @@ private final class CDNRangeReader:NSObject,URLSessionDataDelegate,@unchecked Se
         if network != path || session != identity.session {
             network = path
             session = identity.session
+            preferred = nil
             samples.removeAll()
         }
         for target in selected.probeTargets {
@@ -132,6 +140,14 @@ private final class CDNRangeReader:NSObject,URLSessionDataDelegate,@unchecked Se
             if samples.count >= 64,let oldest = samples.min(by:{ $0.value.at < $1.value.at }) { samples[oldest.key] = nil }
             samples[target.host] = Policy.Record(at:ProcessInfo.processInfo.systemUptime,result:result)
         }
+        // A cancelled or superseded scan is not a fresh recommendation.
+        guard !Task.isCancelled,let last = plan(),last.options.first?.identity == identity,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { return }
+        let readings = last.probeTargets.compactMap { target -> (host:String,result:Policy.Result,at:TimeInterval)? in
+            guard let row = samples[target.host] else { return nil }
+            return (target.host,row.result,row.at)
+        }
+        preferred = Policy.Recommendation.best(readings,now:ProcessInfo.processInfo.systemUptime)
     }
 }
 
@@ -205,7 +221,7 @@ struct PlaybackCDNDiagnostics:View {
                     }.disabled(!engine.canMeasureCDN)
                 }
             }
-            Text("手动检测最多 3 个视频节点，每个请求 32 KiB。结果在同一网络保留 10 分钟。测速协议与速率仅适用于检测请求，不代表实际播放连接或音轨。")
+            Text("手动检测最多 3 个视频节点，每个请求 32 KiB。检测结果保留 10 分钟。自动优选在同一网络与账号会话内最多参考 30 分钟，只调整新视频已提供的线路。测速结果不代表实际播放速度。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .buttonStyle(.borderless)

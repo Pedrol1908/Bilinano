@@ -403,6 +403,7 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRangeRequest.kt": "77b3d3df8a88eb2dc3f17a2e5582d8bc2b09e887f5e851cc5bfa96a9f1327849",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPlugin.kt": "9738f2297475020ebb3c64572ccf852048af4864b59830ddd0c9621109525651",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPolicy.kt": "af6f9170caeeda24f23c217adbc074c39c08ca60fabd922041e8fb48dac8ea48",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnSpeedTest.kt": "06f503fcc14f1c62a8596d8a6ffb13b4a038736e3d5c1bae0433553edddc0de2",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferControls.kt": "230d008eb29c3ac99296ef831cdaa2a047e7df0ef8880651db6dae6d1abcbfea",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPanel.kt": "cdceca7de57a94294dcbc249204f78de13b0d54491ad7745b4c4d6e42a88a046",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPolicy.kt": "28a36d36a125ed5d42200a85ef6c560dc0a4a5ee1a3487377a006df1c970d172",
