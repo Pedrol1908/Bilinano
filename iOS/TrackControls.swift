@@ -18,7 +18,27 @@ struct SoundPreference:View {
     }
 }
 
+struct PlaybackCDNPreferenceMenu:View {
+    let engine:Transport
+    @AppStorage(PlaybackCDNPreference.key) private var stored = "auto"
+    var body:some View {
+        if engine.canSetPlaybackCDN,let pair = engine.logPair {
+            let current = PlaybackCDNPreference.read(stored)
+            Menu {
+                ForEach(PlaybackCDNPreference.choices) { item in
+                    Button { engine.setPlaybackCDN(item,for:pair) } label: {
+                        if item == current { Label(item.title,systemImage:"checkmark") }
+                        else { Text(item.title) }
+                    }
+                }
+            } label: { Label("下次载入 · " + current.title,systemImage:"slider.horizontal.3") }
+            .accessibilityIdentifier("playback-cdn-default")
+        }
+    }
+}
+
 struct TrackSettings:View {
+    @AppStorage(PlaybackCDNPreference.key) private var cdn = "auto"
     @AppStorage("defaultAudio") private var audio = Pai.followLastAudio
     @AppStorage("firstCodec") private var first = VideoCodec.hevc.rawValue
     @AppStorage("secondCodec") private var second = VideoCodec.avc.rawValue
@@ -40,6 +60,13 @@ struct TrackSettings:View {
                 }))
             } footer: {
                 Text("这里的设置对下一次播放和新建的下载生效。播放时也能在播放设置中直接切换当前画质提供的编码，并记为首选。优先使用设备支持的编码，优先级相同时选择码率较低的版本。")
+            }
+            Section {
+                Picker("默认播放线路",selection:Binding(get:{ PlaybackCDNPreference.read(cdn).id },set:{ cdn = $0 })) {
+                    ForEach(PlaybackCDNPreference.choices) { option in Text(option.title).tag(option.id) }
+                }.accessibilityIdentifier("settings-playback-cdn")
+            } footer: {
+                Text("下次获取音视频时生效。自动优选与备用 URL 保留正常地址的下发顺序。指定节点只用于可切换的 UPOS 媒体，Akamai 仅使用平台提供的地址。可在播放器内临时切换当前线路。")
             }
         }.navigationTitle("音质与视频编码")
     }
@@ -75,9 +102,11 @@ struct PlaybackCDNMenu:View {
     let engine:Transport
     var body:some View {
         let rows = engine.cdnOptions
-        if !rows.isEmpty {
+        if !rows.isEmpty || engine.canSetPlaybackCDN {
             Menu {
+                PlaybackCDNPreferenceMenu(engine:engine)
                 if let identity = rows.first?.identity {
+                    Divider()
                     Button { engine.chooseNextCDN(identity) } label: {
                         Label("切换到下一条线路",systemImage:"arrow.triangle.2.circlepath")
                     }

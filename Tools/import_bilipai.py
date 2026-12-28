@@ -610,6 +610,7 @@ ports["VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift Fullscreen
 ports["VideoPartSwitchPolicy.swift Transport.swift Network.swift"] = "VideoPlaybackViewModel VideoRepository VideoPlaybackPolicies PlaybackQualityMode NetworkUtils VideoPlaybackUseCase"
 ports["CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies BiliSubtitlePolicy PiliSubtitleSession VideoDetailScreenStateHolder PortraitVideoPager"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift"] = "PortraitVideoPager PortraitWifiPreloadQueue PortraitPrefetchWindowExecutor PortraitVideoLoadPolicy"
+ports["DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnUrlClassifier SettingsManager VideoPlaybackViewModel VideoRepository PortraitWifiPreloadQueue NextContinuationPreheater"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -617,6 +618,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift": ["CdnRegionPolicyTest", "CdnOptimizationPolicyTest", "NextContinuationPreheaterTest", "PlaybackCdnFallbackPolicyTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift": ["PortraitPrefetchWindowExecutorTest", "PortraitVideoLoadPolicyTest", "PortraitVideoPagerPolicyTest"],
     "CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift": ["VideoLoadRequestPolicyTest", "PiliSubtitleSessionTest", "BiliSubtitlePolicyTest"],
     "VideoPartSwitchPolicy.swift Transport.swift Network.swift": ["VideoLoadRequestPolicyTest", "PlaybackQualityModeTest", "PlaybackRequestPolicyTest", "PlaybackStallRecoveryPolicyTest"],

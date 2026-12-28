@@ -1176,7 +1176,7 @@ actor Service {
         try validateSession(key.scope,version:revision)
         let payload = try decode(response.0)
         try Streams.requireAccess(payload)
-        let preference = TrackPreference(first:key.first,second:key.second,audio:key.audio)
+        let preference = TrackPreference(first:key.first,second:key.second,audio:key.audio,cdn:key.cdn)
         let streams = try Streams(payload,preference:preference)
         let audio = streams.selection(key.audio,rate:key.speed)
         guard !streams.needsSound(audio,listen:false) else { throw CancellationError() }

@@ -13,6 +13,7 @@ enum NextContinuation {
         var discoveryQuality:Int { continuingPart && quality > 0 ? quality : Streams.initialQuality(quality) }
         let audio:Int
         let first,second:VideoCodec
+        let cdn:String?
         let speed:Float
         init(scope:HistoryScope,source:String,target:String,quality:Int,preference:TrackPreference,speed:Float,
              saving:Bool = false,continuingPart:Bool = false) {
@@ -25,6 +26,7 @@ enum NextContinuation {
             audio = preference.audio
             first = preference.first
             second = preference.second
+            cdn = preference.cdn
             self.speed = speed
         }
         func reusable(for current:Key,revision:Int,currentRevision:Int,created:TimeInterval,now:TimeInterval) -> Bool {

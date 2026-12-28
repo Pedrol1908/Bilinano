@@ -25012,5 +25012,39 @@ private func checkPortraitNext701() {
 }
 checkPortraitNext701()
 
+private func checkPlaybackCDNPreference392() {
+    typealias Pref = PlaybackCDNPreference
+    check(Pref.choices.count == 23 && Set(Pref.choices.map(\.id)).count == 23 &&
+          Pref.read("unsupported").id == "auto","上游 701 线路设置按固定编号读取")
+    guard let primary = URL(string:"https://upos-sz-mirrorali.bilivideo.com/upgcxcode/1/video.m4s?deadline=500&label=a%2Bb%2Fc"),
+          let secondary = URL(string:"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/video.m4s?deadline=500"),
+          let voice = URL(string:"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/audio.m4s?deadline=500"),
+          let akamai = URL(string:"https://upos-hz-mirrorakam.akamaized.net/upgcxcode/1/video.m4s"),
+          let resource = URL(string:"https://v.bilivideo.com/v1/resource/upgcxcode/x.m4s"),
+          let other = URL(string:"https://example.org/upgcxcode/1/video.m4s")
+    else { check(false,"线路选项样本"); return }
+    let supplied = [primary,secondary]
+    for id in ["auto","base_url","backup_url","akamai"] {
+        check(Pref.read(id).ordered(supplied,now:100) == supplied,"常规下发顺序不旋转，也不补造 Akamai")
+    }
+    check(Pref.read("akamai").ordered(supplied+[akamai],now:100) == [akamai]+supplied,
+          "Akamai 保留原始地址")
+    let fixed = Pref.read("08c")
+    let video = fixed.ordered(supplied,now:100)
+    let audio = fixed.ordered([voice],now:100)
+    check(video.first?.host == "upos-sz-mirror08c.bilivideo.com" && video.first?.host == audio.first?.host &&
+          video.first?.query == primary.query && Array(video.dropFirst()) == supplied && audio.last == voice,
+          "固定线路同时处理标准视频和音频，保留原始查询串与备用地址")
+    check(fixed.ordered([resource,akamai,other],now:100) == [resource,akamai,other] &&
+          fixed.ordered(supplied,now:501) == supplied,"不迁移资源地址、其他域、已过期链接或 Akamai")
+    let scope = HistoryScope(primary:1)
+    func key(_ cdn:String) -> NextContinuation.Key {
+        .init(scope:scope,source:"one",target:"two",quality:80,preference:TrackPreference(cdn:cdn),speed:1)
+    }
+    check(!key("ali").reusable(for:key("cos"),revision:5,currentRevision:5,created:1,now:2),
+          "修改全局线路后不接管旧的下一分 P 预热轨道")
+}
+checkPlaybackCDNPreference392()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -394,13 +394,21 @@ import SwiftUI
                 }))
             }
             let cdn = engine.cdnOptions
-            if let identity = cdn.first?.identity {
-                let next = action("切换到下一条线路") { $0.chooseNextCDN(identity) }
-                let lines = cdn.map { row in
-                    action(row.title,checked:row.current) { $0.chooseCDN(row) }
+            var routes:[UIMenuElement] = []
+            if engine.canSetPlaybackCDN {
+                let preferred = PlaybackCDNPreference.saved()
+                let settings = PlaybackCDNPreference.choices.map { choice in
+                    action(choice.title,checked:choice == preferred) { $0.setPlaybackCDN(choice,for:pair) }
                 }
-                result.append(UIMenu(title:"播放线路 · CDN",children:[next] + lines))
+                routes.append(UIMenu(title:"下次载入 · " + preferred.title,children:settings))
             }
+            if let identity = cdn.first?.identity {
+                routes.append(action("切换到下一条线路") { $0.chooseNextCDN(identity) })
+                for row in cdn {
+                    routes.append(action(row.title,checked:row.current) { $0.chooseCDN(row) })
+                }
+            }
+            if !routes.isEmpty { result.append(UIMenu(title:"播放线路 · CDN",children:routes)) }
             if let menu = engine.trackMenu,engine.codecOptions.count > 1 {
                 result.append(UIMenu(title:"首选视频编码",children:engine.codecOptions.map { option in
                     action(option.title,checked:option == engine.currentCodec) { $0.changeCodec(option,menu:menu) }

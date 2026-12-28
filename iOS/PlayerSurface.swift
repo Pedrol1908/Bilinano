@@ -1070,9 +1070,11 @@ private struct FullPlayerHeader:View {
         switch entry {
         case .cdn:
             let rows = engine.cdnOptions
-            if !rows.isEmpty {
+            if !rows.isEmpty || engine.canSetPlaybackCDN {
                 Menu {
+                    PlaybackCDNPreferenceMenu(engine:engine)
                     if let identity = rows.first?.identity {
+                        Divider()
                         Button {
                             guard canSelectTrack(visit) else { return }
                             reveal()

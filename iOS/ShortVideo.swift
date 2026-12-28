@@ -335,6 +335,7 @@ struct StoryFeed: View {
     @AppStorage("defaultAudio") private var preloadAudio = Pai.followLastAudio
     @AppStorage("lastAudio") private var preloadLastAudio = 0
     @AppStorage("firstCodec") private var preloadCodec = VideoCodec.hevc.rawValue
+    @AppStorage(PlaybackCDNPreference.key) private var preloadCDN = "auto"
     @AppStorage("secondCodec") private var preloadFallback = VideoCodec.avc.rawValue
     @State private var manipulating = false
     @State private var chromeVisible = true
@@ -879,7 +880,7 @@ struct StoryFeed: View {
         let qualitySaver:Int
         let extended,mobile,ready:Bool
         let audio:Int
-        let firstCodec,secondCodec:String
+        let firstCodec,secondCodec,cdn:String
         let rate:Float
     }
     private var windowIntent:WindowIntent? {
@@ -896,7 +897,7 @@ struct StoryFeed: View {
                      cellularQuality:cellularQuality,automaticQuality:automaticQuality,qualitySaver:qualitySaver,
                      extended:prefetchVideo,mobile:mobileMetadata,ready:player.ready && !player.busy && !player.buffering,
                      audio:TrackPreference.requested(preloadAudio,last:preloadLastAudio),
-                     firstCodec:preloadCodec,secondCodec:preloadFallback,rate:speed)
+                     firstCodec:preloadCodec,secondCodec:preloadFallback,cdn:preloadCDN,rate:speed)
     }
     private func refreshPortraitWindow() {
         guard ownsPlayer else { return }

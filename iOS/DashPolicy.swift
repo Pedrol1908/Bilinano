@@ -141,10 +141,92 @@ struct PlaybackQualityMode:Equatable,Sendable {
     }
 }
 
+// CdnRegionPolicy.PlaybackCdnPreference and CdnUrlClassifier. The
+// preferences store carries an upstream identifier only, never a URL.
+// Keep the input order for BASE_URL and BACKUP_URL when all entries
+// are regular, just like CdnRegionPolicyTest's stable-server-order case.
+struct PlaybackCDNPreference:Identifiable,Equatable,Sendable {
+    static let key = "playback_cdn_preference"
+    let id:String
+    let title:String
+    private let host:String?
+    private init(id:String,title:String,host:String?) {
+        self.id = id; self.title = title; self.host = host
+    }
+    static let choices:[Self] = [
+        .init(id:"auto",title:"自动优选",host:nil),
+        .init(id:"base_url",title:"基础URL",host:nil),
+        .init(id:"backup_url",title:"备用URL",host:nil),
+        .init(id:"ali",title:"ali（阿里云）",host:"upos-sz-mirrorali.bilivideo.com"),
+        .init(id:"alib",title:"alib（阿里云）",host:"upos-sz-mirroralib.bilivideo.com"),
+        .init(id:"alio1",title:"alio1（阿里云）",host:"upos-sz-mirroralio1.bilivideo.com"),
+        .init(id:"cos",title:"cos（腾讯云）",host:"upos-sz-mirrorcos.bilivideo.com"),
+        .init(id:"cosb",title:"cosb（腾讯云，VOD加速类型）",host:"upos-sz-mirrorcosb.bilivideo.com"),
+        .init(id:"coso1",title:"coso1（腾讯云）",host:"upos-sz-mirrorcoso1.bilivideo.com"),
+        .init(id:"hw",title:"hw（华为云，融合CDN）",host:"upos-sz-mirrorhw.bilivideo.com"),
+        .init(id:"hwb",title:"hwb（华为云，融合CDN）",host:"upos-sz-mirrorhwb.bilivideo.com"),
+        .init(id:"hwo1",title:"hwo1（华为云，融合CDN）",host:"upos-sz-mirrorhwo1.bilivideo.com"),
+        .init(id:"08c",title:"08c（华为云，融合CDN）",host:"upos-sz-mirror08c.bilivideo.com"),
+        .init(id:"08h",title:"08h（华为云，融合CDN）",host:"upos-sz-mirror08h.bilivideo.com"),
+        .init(id:"08ct",title:"08ct（华为云，融合CDN）",host:"upos-sz-mirror08ct.bilivideo.com"),
+        .init(id:"tf_hw",title:"tf_hw（华为云）",host:"upos-tf-all-hw.bilivideo.com"),
+        .init(id:"tf_tx",title:"tf_tx（腾讯云）",host:"upos-tf-all-tx.bilivideo.com"),
+        .init(id:"akamai",title:"Akamai 海外（原始地址）",host:"upos-hz-mirrorakam.akamaized.net"),
+        .init(id:"cf1ov",title:"cf1ov（Cloudflare海外）",host:"upos-sz-mirrorcf1ov.bilivideo.com"),
+        .init(id:"aliov",title:"aliov（阿里云海外）",host:"upos-sz-mirroraliov.bilivideo.com"),
+        .init(id:"cosov",title:"cosov（腾讯云海外）",host:"upos-sz-mirrorcosov.bilivideo.com"),
+        .init(id:"hwov",title:"hwov（华为云海外）",host:"upos-sz-mirrorhwov.bilivideo.com"),
+        .init(id:"hk_bcache",title:"hk_bcache（Bilibili海外）",host:"cn-hk-eq-bcache-01.bilivideo.com"),
+    ]
+    static func read(_ raw:String?) -> Self {
+        choices.first { $0.id == raw } ?? choices[0]
+    }
+    static func saved(_ defaults:UserDefaults = .standard) -> Self { read(defaults.string(forKey:key)) }
+    static func akamai(_ url:URL) -> Bool {
+        let name = url.host?.lowercased() ?? ""
+        return name == "akamaized.net" || name.hasSuffix(".akamaized.net")
+    }
+    // Do not project an Akamai URL, a resource path, a proxy or an
+    // arbitrary URL onto another host. The selected UPOS host is fixed
+    // by the catalogue. Keep the exact encoded path and query.
+    private func portable(_ url:URL,now:TimeInterval) -> URL? {
+        guard let host,id != "akamai",PlaybackCDN.allowed(url,now:now,trackRetry:true),
+              !Self.akamai(url),var parts = URLComponents(url:url,resolvingAgainstBaseURL:false),
+              parts.percentEncodedPath.hasPrefix("/upgcxcode/"),
+              !parts.percentEncodedPath.split(separator:"/").contains(where:{
+                  let name = String($0).removingPercentEncoding
+                  return name == "." || name == ".." || name?.contains("/") == true
+              }) else { return nil }
+        let original = parts.percentEncodedPath,query = parts.percentEncodedQuery
+        parts.host = host
+        guard let target = parts.url,parts.percentEncodedPath == original,parts.percentEncodedQuery == query,
+              target.host?.lowercased() == host,PlaybackCDN.allowed(target,now:now) else { return nil }
+        return target
+    }
+    func ordered(_ urls:[URL],now:TimeInterval) -> [URL] {
+        let original = MediaRoute.ordered(urls)
+        guard host != nil else { return original }
+        let first:URL?
+        if id == "akamai" {
+            first = original.first { Self.akamai($0) && PlaybackCDN.allowed($0,now:now) }
+        } else {
+            first = original.lazy.compactMap { self.portable($0,now:now) }.first
+        }
+        guard let first else { return original }
+        return [first] + original.filter { $0 != first }
+    }
+}
+
 struct TrackPreference:Sendable,Codable {
     var first:VideoCodec = .hevc
     var second:VideoCodec = .avc
     var audio:Int = Pai.autoAudio
+    var cdn:String? = nil
+    static func playback(_ defaults:UserDefaults = .standard) -> Self {
+        var value = saved(defaults)
+        value.cdn = PlaybackCDNPreference.saved(defaults).id
+        return value
+    }
     static func requested(_ preference:Int,last:Int) -> Int {
         let id = preference == Pai.followLastAudio ? last : preference
         return id > 0 ? id : Pai.autoAudio
@@ -188,8 +270,13 @@ struct Translation:Sendable,Identifiable,Equatable {
 struct Streams: Sendable {
     struct Track: Identifiable, Sendable, Equatable {
         let id: Int
-        let urls: [URL]
+        fileprivate(set) var urls: [URL]
         var url: URL { urls[0] }
+        func routed(_ preference:PlaybackCDNPreference,now:TimeInterval) -> Self {
+            var copy = self
+            copy.urls = preference.ordered(urls,now:now)
+            return copy
+        }
         let bandwidth: Int
         let codecID: Int
         let codec: String
@@ -232,7 +319,7 @@ struct Streams: Sendable {
     }
     struct Sound:Identifiable,Sendable,Equatable {
         enum Kind:Int,Sendable { case lossless,dolby,standard }
-        let track:Track
+        fileprivate(set) var track:Track
         let kind:Kind
         var id:Int { track.id }
         var label:String {
@@ -324,7 +411,10 @@ struct Streams: Sendable {
         advertised = supported.union(info["accept_quality"].list.compactMap { $0.actionCount.intValue }.filter { $0 > 0 })
         languages = Translation.read(info["ai_audio"])
         language = info["cur_language"].exists ? info["cur_language"].text.trimmed : requestedLanguage
+        let cdn = PlaybackCDNPreference.read(preference.cdn)
+        let now = Date.now.timeIntervalSince1970
         let candidates = dash["video"].list.compactMap(Track.init).filter { $0.id > 0 }
+            .map { $0.routed(cdn,now:now) }
         receivedQualities = Set(candidates.map(\.id))
         let video = candidates.filter { track in
             guard let family = VideoCodec.family(track.codec) else { return track.codec.isEmpty }
@@ -341,7 +431,11 @@ struct Streams: Sendable {
             var seen = Set<Int>()
             variants = video
             choices = video.filter { seen.insert($0.id).inserted }
-            sounds = Sound.read(dash)
+            sounds = Sound.read(dash).map { sound in
+                var choice = sound
+                choice.track = sound.track.routed(cdn,now:now)
+                return choice
+            }
             duration = dash["duration"].int
         } else if let raw = info["durl"].list.first, let single = Track(raw) {
             guard info["durl"].list.count == 1 else { throw Failure("暂不支持多段 FLV，请在官方页面打开") }
