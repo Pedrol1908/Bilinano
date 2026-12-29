@@ -26846,5 +26846,77 @@ private func checkCaptionClock703(_ item:Media) {
 }
 checkCaptionClock703(guideCurrent)
 
+private func checkDanmakuLayerContacts703() {
+    typealias Map = BulletHitMap
+    let map = Map(),owner = map.replaceWindow(),rev = UUID(),scene = UUID()
+    let size = CGSize(width:300,height:180),point = CGPoint(x:64,y:42)
+    let top = CGRect(x:36,y:31,width:100,height:10)
+    let first = Bullet(text:"近处",id:"81"),other = Bullet(text:"另一行",id:"82")
+    let high = Map.Hit(rect:top,row:first)
+    let low = Map.Hit(rect:CGRect(x:36,y:45,width:100,height:15),row:other)
+    let block = CGRect(x:40,y:30,width:60,height:11.5)
+    let at = CGPoint(x:64,y:36)
+    let hot = HotDanmakuPolicy.Hit(rect:block,row:first,action:.like)
+    let send = HotDanmakuPolicy.Hit(rect:block,row:first,action:.repeatText)
+    let button = Map.Button(scene:scene,node:1,rect:block,start:3,end:6,milliseconds:1234)
+    let otherButton = Map.Button(scene:scene,node:2,rect:block,start:3,end:6,milliseconds:7777)
+    func publishButtons(_ items:[Map.Button],_ stamp:UInt64) {
+        map.publishButtons(items,media:4,issued:stamp,revision:rev,size:size,owner:owner)
+    }
+    func publishHot(_ hits:[HotDanmakuPolicy.Hit],_ stamp:UInt64) {
+        map.publishHot(hits,at:4,revision:rev,size:size,owner:owner,issued:stamp)
+    }
+    func down() -> String? {
+        guard let id = map.capture(point,at:2,revision:rev,size:size,overlayTime:4) else { return nil }
+        defer { map.release(id) }
+        return map.confirm(id,revision:rev,size:size,media:4)?.id
+    }
+    map.publish([low,high],at:2,revision:rev,size:size,owner:owner,issued:1)
+    check(down() == first.id,"近距离选中最近的普通行")
+    publishButtons([button],2)
+    check(down() == other.id,"正偏移期间 BAS 遮住最近文字边缘，应命中另一条可见行")
+    publishButtons([],3)
+    publishHot([hot],4)
+    check(down() == other.id,"近处被热词按钮遮住时，不冻结按钮下方的普通行")
+    func like() -> Map.HotPress? { map.captureHot(at,at:4,revision:rev,size:size) }
+    func finish(_ item:Map.HotPress) -> Bool { map.confirmHot(item,at,at:4,revision:rev,size:size) }
+    guard let a = like() else { check(false,"热词按下"); return }
+    check(like() === a && finish(a),"手势避让探测使用同一热词按压")
+    publishHot([send],5)
+    publishHot([hot],6)
+    check(!finish(a),"点赞短暂换成跟发，原手势不能继续")
+    guard let b = like() else { check(false,"热词可重新点按"); return }
+    publishButtons([button],7)
+    publishButtons([],8)
+    check(!finish(b),"BAS 在双击等待期间遮挡过热词时放弃旧点按")
+    publishHot([],9)
+    publishButtons([button],10)
+    func bas() -> Map.Press? { map.captureButton(at,at:4,revision:rev,size:size) }
+    func action(_ press:Map.Press) -> Map.Action? {
+        map.confirmButton(press,point:at,at:4,revision:rev,size:size,duration:12)
+    }
+    guard let c = bas() else { check(false,"BAS 按下"); return }
+    check(bas() === c,"手势避让探测保留 BAS 原始触点")
+    publishButtons([button,otherButton],11)
+    publishButtons([button],12)
+    check(action(c) == nil,"抬手前被另一目标遮住，恢复原画面后仍须重新点按")
+    guard let d = bas() else { check(false,"BAS 再次按下"); return }
+    check(action(d) == .seek(1.234),"按下与抬起为同一可见按钮")
+    publishButtons([],13)
+    check(map.currentButton(d,revision:rev,size:size,media:4),"正常抬手后动画结束，允许完成单击判定")
+    publishHot([hot],14)
+    publishHot([],15)
+    check(!map.currentButton(d,revision:rev,size:size,media:4),"单击判定期间换过热词，旧按钮目的地失效")
+    publishButtons([button],16)
+    guard let e = bas() else { check(false,"BAS 在字幕出现前可点"); return }
+    let label = CaptionPlacementPolicy.Owner(mount:UUID(),session:UUID(),size:size,portrait:false,
+        full:true,top:false,locked:true,mode:3,primary:"zh",secondary:"en")
+    let cover = CaptionPlacementPolicy.Hit(owner:label,box:block)
+    map.publish([],at:2,revision:rev,size:size,owner:owner,issued:17,captions:cover)
+    map.publish([],at:2,revision:rev,size:size,owner:owner,issued:18)
+    check(action(e) == nil,"按压期间字幕短暂遮挡后不执行旧跳转")
+}
+checkDanmakuLayerContacts703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

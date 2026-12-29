@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P05 对照 DanmakuManager.captureTap、DanmakuClickPolicy、BasDanmakuOverlay 与 RenderEngine。近距离点按先排除被 BAS 按钮、热词或字幕遮挡的文字位置，再选仍可见的弹幕。点赞、跟发和 BAS 跳转绑定原始触点，按住时出现遮挡或换成其他目标，即使恢复原画面也取消旧操作。checkDanmakuLayerContacts703 已写，未执行。
+
 - P04 对照 PlaybackPositionState、SubtitlePositionTimeline、BiliSubtitlePolicy 和 PiliSubtitleSession。进出全屏、竖屏、切换输出或回到前台重新读取暂停画面时间。双语字幕、逐词高亮、列表跳转和定时刷新统一使用带偏移的毫秒位置。字幕列表区分电视与本机时间轴，过期的会话、字幕版本和越界时间不能跳转。checkCaptionClock703 已写，未执行。
 
 - P01/P02 对照 703 VideoPlaybackViewModel.refreshPlaybackAudio、refreshingMediaSource 和 CDN 重选。普通视频重新取流时，内嵌、自定义与系统全屏可修改恢复位置、快进快退和恢复后的播放意图。取消旧音画定位，拖动沿用重试点、手选画质和手动跳过语义，未向故障播放器发起新定位。更换账号会话、输出、访次、分 P、页面或播放组合后旧入口失效。checkRenewalControl703 已写，未编译或运行。
