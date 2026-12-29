@@ -39,10 +39,141 @@ struct DrawerActions:View {
     }
 }
 
+struct LandscapeUploadVisit:Equatable {
+    let source:Media
+    let author:Media
+    let scope:HistoryScope
+    let revision:UUID
+    let seat:UUID
+    static func == (lhs:Self,rhs:Self) -> Bool {
+        lhs.scope == rhs.scope && lhs.seat == rhs.seat && lhs.revision == rhs.revision &&
+            lhs.source.key == rhs.source.key && lhs.author.mid == rhs.author.mid
+    }
+    @MainActor init?(_ engine:Transport,library:Library,seat:UUID) {
+        guard let item = engine.source,item.kind == .video,item.episode == 0,item.mid > 0,
+              item.cid > 0,!item.name.trimmed.isEmpty,
+              let owner = Media.author(item.mid,item.name,item.avatar) else { return nil }
+        source = item
+        author = owner
+        self.seat = seat
+        scope = library.historyScope
+        revision = engine.subtitles.identity
+        guard valid(engine,library:library) else { return nil }
+    }
+    @MainActor func valid(_ engine:Transport,library:Library) -> Bool {
+        engine.inFullScreen && engine.ready && !engine.busy && engine.detailConfirmed &&
+            !engine.live && !engine.audioOnly && !engine.offline && !engine.portraitPager &&
+            !engine.inPictureInPicture && !engine.requestingPicture && !engine.controlsLocked &&
+            !engine.storySwitching && engine.storyPrompt == nil && !engine.dlna.active && !engine.dlna.busy &&
+            !engine.usingProjection && engine.error == nil && engine.seat.detail == seat &&
+            engine.source?.key == source.key && engine.source?.mid == author.mid &&
+            engine.subtitles.identity == revision && library.activeVideo === engine &&
+            library.ready && !library.privacy.locked && !library.showLogin &&
+            scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
+}
+
+private struct LandscapeUploadRows:View {
+    let visit:LandscapeUploadVisit
+    let engine:Transport
+    @Binding var feed:UPPreviewPolicy.Uploads
+    let choose:(LandscapeUploadVisit,Media) -> Void
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @State private var request:UUID?
+    @State private var failed = false
+    @State private var nearEnd = false
+    private var active:Bool { phase == .active && visit.valid(engine,library:library) }
+    private func load(retry:Bool = false) {
+        guard active,request == nil,feed.next != nil,retry || !failed else { return }
+        failed = false
+        request = UUID()
+    }
+    private func fetch(_ token:UUID) async {
+        defer { if request == token { request = nil } }
+        guard active,request == token,let page = feed.next,
+              let fields = feed.fields(for:visit.author,page:page) else { return }
+        do {
+            let response = try await Service.shared.scopedRequest(.getSpaceVideos,fields,scope:visit.scope,signed:true)
+            guard !Task.isCancelled,request == token,active,feed.next == page else { return }
+            failed = !feed.receive(response,author:visit.author,page:page)
+        } catch {
+            guard !Task.isCancelled,request == token,active else { return }
+            failed = true
+        }
+    }
+    private func row(_ item:Media) -> some View {
+        let current = item.bv == visit.source.bv
+        return Button {
+            guard active,feed.canSelect(item,source:visit.source,author:visit.author) else { return }
+            choose(visit,item)
+        } label: {
+            HStack(spacing:10) {
+                Cover(item.cover).frame(width:100,height:60).clipShape(.rect(cornerRadius:7))
+                    .overlay(alignment:.bottomTrailing) {
+                        if item.duration > 0 {
+                            Text(Format.clock(item.duration)).font(.caption2.monospacedDigit())
+                                .padding(3).background(.black.opacity(0.72),in:.rect(cornerRadius:4)).padding(3)
+                        }
+                    }
+                VStack(alignment:.leading,spacing:6) {
+                    Text(item.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                    HStack(spacing:8) {
+                        if current { Label("正在播放",systemImage:"waveform").foregroundStyle(.tint) }
+                        else if item.views > 0 { Label(Format.count(item.views),systemImage:"play.rectangle") }
+                        if item.date > 0 {
+                            Text(UPPreviewPolicy.relative(item.date,now:Int(Date.now.timeIntervalSince1970)))
+                        }
+                    }.font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.padding(8).contentShape(Rectangle())
+                .background(current ? Color.accentColor.opacity(0.17) : .clear,in:.rect(cornerRadius:10))
+        }
+        .disabled(current || !active || !PortraitDetailPolicy.playable(item))
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier("player-owner-video-" + item.bv)
+    }
+    var body:some View {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:6) {
+                HStack {
+                    Text(visit.author.name).font(.subheadline.bold()).lineLimit(1)
+                    Spacer()
+                    if let total = feed.total { Text("\(total) 个投稿").font(.caption).foregroundStyle(.secondary) }
+                }.padding(.horizontal,8)
+                ForEach(Array(feed.rows.enumerated()),id:\.element.bv) { index,video in
+                    row(video).onAppear { if feed.prefetch(after:index) { load() } }
+                }
+                Group {
+                    if failed {
+                        Button(feed.rows.isEmpty ? "投稿加载失败，点击重试" : "更多投稿加载失败，点击重试") {
+                            load(retry:true)
+                        }.accessibilityIdentifier("player-owner-retry")
+                    } else if request != nil { ProgressView("正在加载投稿") }
+                    else if feed.next != nil { Button("加载更多投稿") { load() } }
+                    else if feed.rows.isEmpty { Text("这位 UP 主还没有投稿") }
+                }.font(.footnote).frame(maxWidth:.infinity,minHeight:44)
+                    .onAppear { nearEnd = true }
+                    .onDisappear { nearEnd = false }
+            }.padding(10)
+        }
+        .onChange(of:active,initial:true) { _,value in
+            if !value { request = nil }
+            else if feed.rows.isEmpty || nearEnd { load() }
+        }
+        .task(id:request) { if let request { await fetch(request) } }
+        .onDisappear { request = nil }
+    }
+}
+
 struct PlayerDrawer:View {
     let engine:Transport
     @Binding var open:Bool
     var chaptersFirst = false
+    var uploadsFirst = false
+    var uploads:LandscapeUploadVisit? = nil
+    var chooseUpload:((LandscapeUploadVisit,Media) -> Void)? = nil
+    @State private var feed = UPPreviewPolicy.Uploads()
     @State private var selected = 0
     @AppStorage(RelatedVisibility.key) private var showRelated = true
     private var related:[Media] {
@@ -54,8 +185,10 @@ struct PlayerDrawer:View {
     private var queue:[Media] { external ? engine.playlist : engine.upcoming.items }
     private var queueTitle:String { (external ? engine.externalDrawerTitle : "待播") + " \(queue.count)" }
     private var tabs:[Int] {
-        RelatedVisibility.tabs(showRelated,available:engine.canShowDrawer,queue:!queue.isEmpty,
+        var tabs = RelatedVisibility.tabs(showRelated,available:engine.canShowDrawer,queue:!queue.isEmpty,
                                external:external,chapters:!engine.chapters.isEmpty)
+        if uploads != nil,chooseUpload != nil { tabs.append(3) }
+        return tabs
     }
     private var current:Int { tabs.contains(selected) ? selected : (tabs.first ?? 2) }
     var body:some View {
@@ -66,7 +199,7 @@ struct PlayerDrawer:View {
                     HStack(spacing:14) {
                         ForEach(tabs,id:\.self) { tab in
                             Button { selected = tab } label: {
-                                Text(["相关推荐",queueTitle,"章节 \(engine.chapters.count)"][tab])
+                                Text(["相关推荐",queueTitle,"章节 \(engine.chapters.count)","UP 投稿"][tab])
                                     .lineLimit(1).minimumScaleFactor(0.7)
                                     .font(.subheadline.weight(.semibold)).frame(height:44)
                                     .foregroundStyle(current == tab ? Color.white : .white.opacity(0.55))
@@ -82,7 +215,10 @@ struct PlayerDrawer:View {
                         }.accessibilityLabel("关闭播放面板")
                     }.padding(.horizontal,16)
                     Divider().overlay(.white.opacity(0.14))
-                    if current == 2 { chapterList }
+                    if current == 3,let uploads,let chooseUpload {
+                        LandscapeUploadRows(visit:uploads,engine:engine,feed:$feed,choose:chooseUpload)
+                            .id(uploads.revision)
+                    } else if current == 2 { chapterList }
                     else if current == 1,let session = engine.externalDrawerSession,let source = engine.source {
                         externalList(engine.playlist,source:source,session:session)
                     } else { videos(current == 1 ? queue : related) }
@@ -97,7 +233,12 @@ struct PlayerDrawer:View {
                 .accessibilityAction(.escape) { open = false }
             }
         }.onAppear {
-            selected = chaptersFirst && tabs.contains(2) ? 2 : !related.isEmpty ? 0 : !queue.isEmpty ? 1 : (tabs.last ?? 0)
+            if uploadsFirst,tabs.contains(3) { selected = 3 }
+            else if chaptersFirst,tabs.contains(2) { selected = 2 }
+            else { selected = !related.isEmpty ? 0 : !queue.isEmpty ? 1 : (tabs.first ?? 0) }
+        }.onChange(of:uploads) { old,_ in
+            feed = UPPreviewPolicy.Uploads()
+            if old != nil,selected == 3 { open = false }
         }.onChange(of:tabs,initial:true) { _,available in
             if available.isEmpty { open = false }
             else if !available.contains(selected) { selected = available[0] }

@@ -821,6 +821,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/AiSummarySection.kt": "7e693f8f11d3b7b3dd4871ce45d5093edab631337573c93071a037e0104684a2",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/DanmakuViewportHost.kt": "79dfccbbffcc32ee8e9afc53aa2fca9332681b66a7022efecf6b08d38bd876ea",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/FullscreenRelatedVisibility.kt": "d6d92451f2cb4bb69f470f582da74721b3fabbbc48991f51e14d9d68c97620c7",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/LandscapeUpVideosDrawerContent.kt": "3472a18d24a9ba626e87526805c91ba32d60f987e897eb3596fc6c11e95f341a",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/OwnerDecoratedAvatar.kt": "9b0325d92e4bee114fcd5d6dd8e7289bcad7263c1eebab7a6717a69d79a962a9",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PartResumeNoticeChip.kt": "321f47a8e4a83f8e2f0032e0814d6cce0f2f385a8fe8aa641ffee2e0814c595d",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/PlaybackResumeFeedback.kt": "708737b653658226340d06d2e887815067a778820b6972ad568b893451ff8b03",

@@ -4950,5 +4950,16 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/NextWatchOverlay.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/next/NextWatchSuggestionTest.kt"
+  ],
+  "UPPreviewPolicy.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeEndDrawerLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/LandscapeUpVideosDrawerContent.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeEndDrawerLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheetPolicyTest.kt"
   ]
 }

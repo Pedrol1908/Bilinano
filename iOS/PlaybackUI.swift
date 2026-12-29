@@ -2723,6 +2723,7 @@ struct DetailPlayer: View {
         return engine.recommendations
     }
     @State private var chapterDrawer = false
+    @State private var uploadDrawer = false
     @State private var drawerOpen = false
     @State private var commentsOpen = false
     @State private var commentsLeft = false
@@ -3642,7 +3643,8 @@ struct DetailPlayer: View {
         .allowsHitTesting(inlineDM == nil)
         .overlay {
             if drawerOpen {
-                PlayerDrawer(engine:engine,open:$drawerOpen,chaptersFirst:chapterDrawer)
+                PlayerDrawer(engine:engine,open:$drawerOpen,chaptersFirst:chapterDrawer,
+                             uploadsFirst:uploadDrawer,uploads:landscapeUploads,chooseUpload:selectLandscapeUpload)
                     .transition(.move(edge:.trailing).combined(with:.opacity))
             } else if commentsOpen,let page = landscapePage {
                 LandscapeComments(engine:engine,page:page,mediaKey:entry.key,count:commentTotal,
@@ -3667,7 +3669,7 @@ struct DetailPlayer: View {
         }
         .onChange(of:landscapePage != nil) { if landscapePage == nil { commentsOpen = false } }
         .onChange(of:drawerOpen) {
-            if drawerOpen { commentsOpen = false } else { chapterDrawer = false }
+            if drawerOpen { commentsOpen = false } else { chapterDrawer = false; uploadDrawer = false }
         }
         .overlay {
             if let confirmation,confirmation.target == target?.id {
@@ -4251,6 +4253,47 @@ struct DetailPlayer: View {
             .onChange(of:expanded) { if !expanded { headerSettings = false; portraitDiscussion = false } }
     }
 
+    private var landscapeUploads:LandscapeUploadVisit? {
+        guard expanded,custom,landscapeBounds,!drawerUnavailable,!leavingDetail else { return nil }
+        return LandscapeUploadVisit(engine,library:library,seat:token)
+    }
+    private func selectLandscapeUpload(_ visit:LandscapeUploadVisit,_ video:Media) {
+        guard phase == .active,drawerOpen,landscapeUploads == visit,visit.valid(engine,library:library),
+              !commentsOpen,portraitPending == nil,relatedRoute == nil,descriptionRoute == nil,
+              video.mid == visit.author.mid,video.bv != visit.source.bv,
+              PortraitDetailPolicy.playable(video) else { return }
+        drawerOpen = false
+        if engine.canShowDrawer {
+            engine.start(video,library:library,jump:0,part:video.cid > 0 ? video.cid : nil,
+                         continuing:true,forcedPlay:true)
+        } else {
+            // Preserve the originating watch-later or external playlist.
+            expanded = false
+            descriptionRoute = .video(video,nil)
+        }
+    }
+    private var openLandscapeUploads:((Int) -> Void)? {
+        guard let visit = landscapeUploads else { return nil }
+        return { mid in
+            guard mid == visit.author.mid,phase == .active,acceptsInput,
+                  landscapeUploads == visit,visit.valid(engine,library:library) else { return }
+            chapterDrawer = false
+            uploadDrawer = true
+            drawerOpen = true
+        }
+    }
+    private var landscapeFollow:((Int,Bool?) -> Void)? {
+        guard let visit = landscapeUploads,showOwnerFollow,!privateOwnerMode,
+              visit.author.mid != library.account?.id,library.account == nil || reactions?.follows != nil else { return nil }
+        return { mid,state in
+            guard mid == visit.author.mid,phase == .active,acceptsInput,landscapeUploads == visit,
+                  visit.valid(engine,library:library),!actionBusy,!privateOwnerMode,showOwnerFollow else { return }
+            guard library.account != nil else { library.showLogin = true; return }
+            guard let state,state == reactions?.follows,let request = target,request.video.mid == mid else { return }
+            if state { unfollow = request }
+            else { Task { await change(request,follow:true) } }
+        }
+    }
     private var headerActions:PlayerHeaderActions {
         let key = entry.key, session = library.historyScope.session
         // A system menu can outlive the frame, the current part or the login.
@@ -4266,7 +4309,7 @@ struct DetailPlayer: View {
                       engine.ready,!engine.chapters.isEmpty,phase == .active,engine.seat.detail == token else { return }
                 chapterDrawer = true
                 drawerOpen = true
-            },enhance:{
+            },openUploads:openLandscapeUploads,followOwner:landscapeFollow,enhance:{
                 guard key == engine.source?.key,session == library.historyScope.session,entry.kind == .video,
                       custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }

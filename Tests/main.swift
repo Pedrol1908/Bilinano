@@ -11222,6 +11222,27 @@ func checkUPPreview() {
     stranger.mid = 99
     let selected = P.videos([stranger,current,other,other],author:author,excluding:current.bv)
     check(selected.count == 1 && selected.first?.key == other.key,"UP preview only seeds unique other uploads from this creator")
+    var uploads = P.Uploads()
+    func page(_ rows:[[String:Any]],_ number:Int) -> Wire {
+        Wire(["page":["pn":number,"count":3],"list":["vlist":rows]])
+    }
+    let own:[String:Any] = ["mid":105,"bvid":current.bv,"title":"A"]
+    let second:[String:Any] = ["mid":105,"bvid":other.bv,"title":"B"]
+    check(uploads.fields(for:author,page:1) == ["mid":"105","pn":"1","ps":"20","order":"pubdate"] &&
+          uploads.fields(for:author,page:2) == nil,"横屏投稿按发布时间分批请求，不跳页")
+    check(!uploads.receive(page([own],2),author:author,page:1) &&
+          !uploads.receive(page([["bvid":current.bv,"mid":99]],1),author:author,page:1) &&
+          uploads.rows.isEmpty && uploads.next == 1,"响应页码或 UP 主不符不写入，原页可以重试")
+    check(uploads.receive(page([own,own,second],1),author:author,page:1) &&
+          uploads.rows.map(\.bv) == [current.bv,other.bv] && uploads.prefetch(after:0) && uploads.next == 2,
+          "同一 UP 主按 BV 去重，末尾预取下一页")
+    if let first = uploads.rows.first,let last = uploads.rows.last {
+        check(!uploads.canSelect(first,source:current,author:author) &&
+              uploads.canSelect(last,source:current,author:author) &&
+              !uploads.canSelect(stranger,source:current,author:author),"当前投稿及其他 UP 主的行不触发换片")
+    }
+    check(uploads.receive(page([own,second],2),author:author,page:2) && uploads.next == nil &&
+          !uploads.prefetch(after:1) && uploads.rows.count == 2,"整页重复时停止自动请求")
     var deck = PortraitDeck()
     deck.append([current])
     check(deck.selectUpload(stranger,from:current.key,owner:author.mid) == nil,"wrong owner cannot navigate")

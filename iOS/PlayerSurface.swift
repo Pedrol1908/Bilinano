@@ -616,6 +616,8 @@ struct PlayerHeaderActions {
     let capture:(() -> Void)?
     let perform:(PlayerHeaderItem) -> Void
     let openChapters:() -> Void
+    let openUploads:((Int) -> Void)?
+    let followOwner:((Int,Bool?) -> Void)?
     let enhance:() -> Void
     let choose:(FullscreenMenu.Item) -> Void
     let playerExtension:(BpxPlayerActions,BpxPlayerActions.Choice) -> Void
@@ -788,33 +790,59 @@ private struct FullPlayerHeading:View {
     }
 }
 
-// LandscapeUpInfo is informational only. The badge never intercepts an
-// adjustment gesture and the original offline player never loads a remote image.
+// TopControlBar.LandscapeTopBarAuthorCluster. Only the visible buttons
+// intercept touches. Offline playback keeps the non-network badge.
 private struct FullPlayerAuthor:View {
     let item:Media
     let engine:Transport
+    let actions:PlayerHeaderActions
+    let reveal:() -> Void
     @Environment(Library.self) private var library
+    private func badge(_ name:String) -> some View {
+        HStack(spacing:6) {
+            if !engine.offline,let face = CreatorAppearance.image(item.avatar) {
+                Cover(face.absoluteString,symbol:"person.fill").frame(width:26,height:26).clipShape(.circle)
+            } else {
+                Image(systemName:"person.crop.circle.fill").font(.system(size:24)).frame(width:26,height:26)
+            }
+            Text(name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth:120,alignment:.leading)
+        }.frame(minHeight:44).contentShape(Rectangle())
+    }
     var body:some View {
         let name = item.name.trimmed
         if item.kind == .video,item.episode == 0,!name.isEmpty,!library.privacy.locked,
            library.activeVideo === engine,engine.source?.key == item.key {
-            HStack(spacing:8) {
-                if !engine.offline,let face = CreatorAppearance.image(item.avatar) {
-                    Cover(face.absoluteString,symbol:"person.fill")
-                        .frame(width:28,height:28).clipShape(.circle)
+            HStack(spacing:6) {
+                if let open = actions.openUploads,item.mid > 0 {
+                    Button { reveal(); open(item.mid) } label: { badge(name) }
+                        .accessibilityLabel("查看 " + name + " 的投稿")
+                        .accessibilityIdentifier("pai-landscape-owner")
                 } else {
-                    Image(systemName:"person.crop.circle.fill").font(.system(size:24))
-                        .frame(width:28,height:28)
+                    badge(name).accessibilityElement(children:.ignore).accessibilityLabel(Text("UP 主 "+name))
+                        .accessibilityIdentifier("pai-landscape-owner").allowsHitTesting(false)
                 }
-                Text(name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth:120,alignment:.leading)
+                if let follow = actions.followOwner {
+                    let state = actions.reactions?.follows
+                    Button {
+                        reveal()
+                        follow(item.mid,state)
+                    } label: {
+                        Text(state == true ? "已关注" : "关注")
+                            .font(.caption.bold()).lineLimit(1).padding(.horizontal,10).frame(height:28)
+                            .background(state == true ? Color.white.opacity(0.16) : Color.accentColor,in:Capsule())
+                            .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                    }
+                    .disabled(actions.busy)
+                    .accessibilityLabel((state == true ? "取消关注" : "关注") + name)
+                    .accessibilityIdentifier("pai-landscape-owner-follow")
+                }
             }
+            .buttonStyle(.plain)
             .fixedSize(horizontal:true,vertical:false)
-            .padding(.horizontal,8).padding(.vertical,6)
+            .padding(.horizontal,8)
             .background(.black.opacity(0.50),in:Capsule())
-            .accessibilityElement(children:.ignore).accessibilityLabel(Text("UP 主 "+name))
-            .accessibilityIdentifier("pai-landscape-owner")
-            .allowsHitTesting(false)
+            .allowsHitTesting(actions.openUploads != nil || actions.followOwner != nil)
         }
     }
 }
@@ -1726,9 +1754,8 @@ struct PlayerSurface: View {
             engine.storyPrompt != nil || engine.feedback != nil || PlayerZoom.zoomed(engine.zoomScale)
         if let y = PlayerOverlayMetrics.authorY(width:Double(size.width),height:Double(size.height),
             topTimeline:position == 2,blocked:blocked) {
-            FullPlayerAuthor(item:item,engine:engine)
-                .padding(.top,CGFloat(y)).padding(.leading,14)
-                .allowsHitTesting(false)
+            FullPlayerAuthor(item:item,engine:engine,actions:fullActions,reveal:reveal)
+                .padding(.top,max(CGFloat(y),CGFloat(engine.bulletChrome.top)+4)).padding(.leading,14)
         }
     }
     private func display(_ size:CGSize,layout:PlayerShots.Layout?,request:PlayerShots.Owner?) -> some View {
