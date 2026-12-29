@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 切换配音失败时按原分 P、原语言和当前倍速回退，先尝试仍可用的旧音画线路。合法地址全部过期时在本次剩余额度内重取原配音，保留原画质、最新定位和暂停。异步返回须对应原授权、输出和会话，原有限制不能因回退放宽。依据 VideoPlaybackViewModel.changeAudioLanguage、recoverFailedTrack 与 VideoPlaybackUseCase。新增 checkVoiceReturn703，未运行。
+
 - 换分 P 前只保留原播放队列中属于已选画质与配音、且未失效的音画线路。回退前与安装前分别按当下有效期选择，原线路到期可用其同轨备用。回退仍绑定会话、播放配置、上一个已显示分 P 和原进度，不恢复被用户暂停的播放。参考 VideoPlaybackViewModel.switchPage、recoverFailedTrack 和 VideoPlaybackPolicies。新增 checkPartRoutes703，未运行。
 
 - 按 SettingsManager、VideoNoteVisibilityPolicy 加入默认开启的显示视频笔记开关，应用于视频简介、详情菜单与全屏入口。按 VideoSupplementSection、VideoContentSection、TabletVideoLayout 接入官方网页编辑器，登录后主动打开，保留会话内未保存草稿，网页不传草稿与账号数据。截图和总结中的手动创建独立保留。新增 checkVideoNoteEntry703，未运行。

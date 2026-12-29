@@ -26353,5 +26353,41 @@ private func checkPartRoutes703() {
 }
 checkPartRoutes703()
 
+private func checkVoiceReturn703() throws {
+    let first = "https://a.bilivideo.com/zh.m4s?deadline=4000000100"
+    let backup = "https://b.bilivideo.com/zh.m4s?deadline=4000000200"
+    let movie = "https://a.bilivideo.com/81.m4s?deadline=4000000300"
+    func manifest(_ voice:String,restricted:Bool = false) throws -> Streams {
+        let video:[String:Any] = ["id":80,"codecs":"avc1","baseUrl":movie]
+        let sound:[String:Any] = ["id":30280,"baseUrl":first,"backupUrl":[backup]]
+        let data:[String:Any] = ["dash":["video":[video],"audio":[sound]],"cur_language":voice,
+                               "no_cast":restricted ? 1 : 0]
+        return try Streams(Wire(data),available:[.avc])
+    }
+    let old = try manifest("zh")
+    let new = try manifest("en")
+    let limited = try manifest("en",restricted:true)
+    let guardID = PlaybackReissue.VoiceFallback(previous:old,attempted:new)
+    guard let voice = old.sounds.first,let track = old.variants.first else {
+        check(false,"原配音与画面样本"); return
+    }
+    check(guardID.accepts(old) && !guardID.accepts(new) &&
+          !PlaybackReissue.VoiceFallback(previous:old,attempted:limited).accepts(old),
+          "不把其他配音或解除投屏限制的旧清单作为回退目标")
+    func plan(_ now:Double,_ missing:MissingMediaFiles = .init()) -> PlaybackReissue.ReturnRoutes {
+        guardID.resolve(old,track:track,sound:voice,video:track.urls,audio:voice.track.urls,missing:missing,now:now)
+    }
+    check(plan(4000000100) == .ready(video:[track.url],audio:[URL(string:backup)!]),
+          "回退原配音时只用原语种仍有效的地址")
+    check(plan(4000000200) == .expired,"原配音合法地址全部到期才重取")
+    var failed = MissingMediaFiles()
+    for host in ["a","b"] {
+        failed.stalled(URL(string:"https://\(host).bilivideo.com/zh.m4s?deadline=123"),audio:true)
+    }
+    check(plan(4000000200,failed) == .unavailable,
+          "失败文件不能只换过期参数再次使用，也不能冒充有效的续期目标")
+}
+try checkVoiceReturn703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

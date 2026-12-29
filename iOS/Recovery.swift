@@ -722,6 +722,30 @@ enum PlaybackReissue {
             return .expired
         }
     }
+    // Changing the voice reloads just the active CID. Rolling back must
+    // neither pick another voice nor lift restrictions added on this CID.
+    struct VoiceFallback {
+        let language:String
+        let restrictedCast,restrictedClip:Bool
+        init(previous:Streams,attempted:Streams) {
+            language = previous.language
+            restrictedCast = previous.castRestricted || attempted.castRestricted
+            restrictedClip = previous.clipRestricted || attempted.clipRestricted
+        }
+        func accepts(_ candidate:Streams) -> Bool {
+            candidate.isDash && candidate.language == language && !candidate.sounds.isEmpty &&
+                (!restrictedCast || candidate.castRestricted) && (!restrictedClip || candidate.clipRestricted)
+        }
+        func resolve(_ candidate:Streams,track:Streams.Track,sound:Streams.Sound,
+                     video:[URL],audio:[URL],missing:MissingMediaFiles,now:TimeInterval) -> ReturnRoutes {
+            guard accepts(candidate),candidate.variants.contains(track),candidate.sounds.contains(sound) else {
+                return .unavailable
+            }
+            let pictures = missing.remaining(video.filter { track.urls.contains($0) },audio:false)
+            let voices = missing.remaining(audio.filter { sound.track.urls.contains($0) },audio:true)
+            return .resolve(video:pictures,audio:voices,requiresAudio:true,now:now)
+        }
+    }
     // A part switch changes the active missing-file list. Capture only
     // still-eligible URLs that were in the outgoing player's own queues.
     // Do not repopulate that queue from the full manifest on return.
