@@ -2638,8 +2638,10 @@
   ],
   "CaptionClockPolicy.swift CaptionPlaybackClock.swift SubtitleUI.swift SubtitlePolicy.swift Transport.swift ChapterControls.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
     "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodec.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlay.kt",
     "app/src/main/java/com/android/purebilibili/core/player/PlaybackPositionTimeline.kt",
     "app/src/main/java/com/android/purebilibili/core/player/PlaybackPositionState.kt",
@@ -3484,8 +3486,21 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxBuiltinCatalog.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentMention.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxComposerPolicyTest.kt",
     "plugins/bpx-cookbook/comment-formatter.bpx.js"
+  ],
+  "AbLoopPolicy.swift SponsorLibraryPolicy.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/VideoAbLoopPolicy.kt"
+  ],
+  "PlaybackIssueNotice.swift Recovery.swift PlaybackUI.swift ChapterControls.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlaybackCdnDiagnostics.kt"
   ],
   "PlayerSurface.swift PlayerSurfacePolicy.swift PlaybackUI.swift Transport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
@@ -5026,8 +5041,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentMentionInsertPolicy.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentMention.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentMentionTest.kt",
     "core-data/src/test/java/com/android/purebilibili/core/network/CommentPostRequestTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/PostedCommentVisibilityTest.kt",

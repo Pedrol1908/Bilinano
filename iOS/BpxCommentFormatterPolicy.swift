@@ -111,14 +111,19 @@ enum BpxCommentFormatterPolicy {
     // Lives only as long as this input field. Never replace manual edits,
     // newly inserted mentions, a published draft or another reply's text.
     struct History {
-        private var steps:[(before:Draft,after:Draft)] = []
+        typealias Mention = CommentMentionPolicy.Mention
+        private struct Step {
+            let before,after:Draft
+            let previous,current:[Mention]
+        }
+        private var steps:[Step] = []
         var count:Int { steps.count }
-        func undoTarget(_ text:String) -> Draft? {
-            guard let last = steps.last,last.after.matches(text) else { return nil }
+        func undoTarget(_ text:String,mentions:[Mention] = []) -> Draft? {
+            guard let last = steps.last,last.after.matches(text),last.current == mentions else { return nil }
             return last.before
         }
-        mutating func invalidateIfChanged(_ text:String) {
-            if let last = steps.last,!last.after.matches(text) { steps.removeAll() }
+        mutating func invalidateIfChanged(_ text:String,mentions:[Mention] = []) {
+            if !steps.isEmpty,undoTarget(text,mentions:mentions) == nil { steps.removeAll() }
         }
         mutating func apply(_ action:Action,original:Draft,approved:Draft,current:String) -> Bool {
             guard original.matches(current),
@@ -126,17 +131,25 @@ enum BpxCommentFormatterPolicy {
             return applyApproved(original:original,approved:approved,current:current,undo:action == .undo)
         }
         mutating func applyApproved(original:Draft,approved:Draft,current:String,undo:Bool) -> Bool {
-            guard original.matches(current) else { return false }
+            edit(original:original,approved:approved,current:current,mentions:[],undo:undo) != nil
+        }
+        // CommentInputDialog keeps the picker identities alongside the
+        // original TextFieldValue. Extensions only supply text. In particular
+        // they cannot turn a typed @name into a notification for that user.
+        mutating func edit(original:Draft,approved:Draft,current:String,mentions:[Mention],
+                           undo:Bool) -> [Mention]? {
+            guard original.matches(current),mentions.allSatisfy({ $0.matches(current) }) else { return nil }
             if undo {
-                guard undoTarget(current) == approved else { return false }
-                steps.removeLast()
-            } else {
-                guard approved != original else { return false }
-                invalidateIfChanged(current)
-                steps.append((original,approved))
-                if steps.count > maxUndo { steps.removeFirst(steps.count-maxUndo) }
+                guard undoTarget(current,mentions:mentions) == approved else { return nil }
+                return steps.removeLast().previous
             }
-            return true
+            guard approved != original else { return nil }
+            invalidateIfChanged(current,mentions:mentions)
+            let updated = CommentMentionPolicy.edited(mentions,before:current,after:approved.text,
+                cursor:NSMaxRange(approved.selection))
+            steps.append(Step(before:original,after:approved,previous:mentions,current:updated))
+            if steps.count > maxUndo { steps.removeFirst(steps.count-maxUndo) }
+            return updated
         }
     }
 }

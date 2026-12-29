@@ -14,7 +14,8 @@ struct BpxCommentFormatterSetting:View {
 
 struct BpxCommentFormatter:View {
     private typealias Policy = BpxCommentFormatterPolicy
-    @Binding var text:String
+    let editor:VideoReplyDraft
+    private var text:String { editor.text }
     @Binding var selection:TextSelection?
     let focus:FocusState<Bool>.Binding
     let scope:HistoryScope
@@ -30,6 +31,7 @@ struct BpxCommentFormatter:View {
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
     @State private var history = Policy.History()
+    @State private var historyOwner:ReplyThreadPolicy.DraftVersion?
     @State private var panel:Visit?
     @State private var restore:Policy.Draft?
     @State private var issue:String?
@@ -39,6 +41,7 @@ struct BpxCommentFormatter:View {
         let parent:String
         let reply:Bool
         let draft:Policy.Draft
+        let editorVersion:ReplyThreadPolicy.DraftVersion
         let undo:Policy.Draft?
         let source:BpxComposerPage?
         let tools:BpxComposerCatalog?
@@ -55,7 +58,8 @@ struct BpxCommentFormatter:View {
     }
     private var stickers:Bool { pictures != nil && page != nil && !privateMode }
     private var allowed:Bool {
-        (enabled || installed || stickers) && !privateMode && !library.privacy.locked && !library.showLogin &&
+        (enabled || installed || stickers) && editor.pending == nil &&
+            !privateMode && !library.privacy.locked && !library.showLogin &&
             scope.primary > 0 && scope.accepts(library.historyScope,loggedIn:library.account?.id) && current()
     }
     private func open(extensionPanel:Bool,stickerPanel:Bool = false) {
@@ -81,38 +85,42 @@ struct BpxCommentFormatter:View {
             issue = "选区已变化，请重新选择。"
             return
         }
-        history.invalidateIfChanged(text)
+        if !sameEditor(historyOwner) { history = Policy.History() }
+        history.invalidateIfChanged(text,mentions:editor.mentions)
         restore = focus.wrappedValue ? draft : nil
-        panel = Visit(scope:scope,parent:parent,reply:reply,draft:draft,undo:history.undoTarget(text),
+        panel = Visit(scope:scope,parent:parent,reply:reply,draft:draft,editorVersion:editor.version,
+                      undo:history.undoTarget(text,mentions:editor.mentions),
                       source:page,tools:tools,stickers:stickerPanel,attachmentOwner:pictures.map { ObjectIdentifier($0) })
         focus.wrappedValue = false
     }
     private func invalidate() {
         history = Policy.History()
+        historyOwner = nil
         restore = nil
         issue = nil
         panel = nil
     }
+    private func sameEditor(_ expected:ReplyThreadPolicy.DraftVersion?) -> Bool {
+        // Photos are managed separately. A text undo must never revert an
+        // attachment, and an attached sticker does not delete undo history.
+        guard let expected else { return false }
+        return expected.session == editor.session && expected.revision == editor.version.revision
+    }
     private func apply(_ visit:Visit,_ action:Policy.Action,_ approved:Policy.Draft) {
-        guard enabled,visit.tools == nil,!visit.stickers,panel?.id == visit.id,phase == .active,allowed,visit.scope == scope,
-              visit.parent == parent,visit.reply == reply,
-              history.apply(action,original:visit.draft,approved:approved,current:text) else {
-            if panel?.id == visit.id { invalidate() }
-            return
-        }
-        restore = approved
-        panel = nil
-        selection = nil
-        text = approved.text
+        guard enabled,visit.tools == nil,!visit.stickers,
+              Policy.preview(action,draft:visit.draft,undo:visit.undo).replacement == approved else { return }
+        applyExtension(visit,approved,undo:action == .undo)
     }
     private func owns(_ visit:Visit) -> Bool {
-        guard panel?.id == visit.id,allowed,
+        guard panel?.id == visit.id,allowed,sameEditor(visit.editorVersion),
               visit.scope == scope,visit.parent == parent,visit.reply == reply,
-              let source = visit.source,source == page,visit.draft.matches(text) else { return false }
+              visit.source == page,visit.draft.matches(text) else { return false }
         if visit.stickers {
-            guard stickers,let pictures,visit.attachmentOwner == ObjectIdentifier(pictures) else { return false }
+            guard visit.source != nil,stickers,let pictures,visit.attachmentOwner == ObjectIdentifier(pictures) else { return false }
+        } else if let tools = visit.tools {
+            guard visit.source != nil,phase == .active,tools.revision == BpxLocalTrackStore.revision else { return false }
         } else {
-            guard phase == .active,let tools = visit.tools,tools.revision == BpxLocalTrackStore.revision else { return false }
+            guard phase == .active,enabled else { return false }
         }
         // The text field can clear its selection on resigning focus. If a
         // selection remains, it must still point at the reviewed range.
@@ -125,14 +133,19 @@ struct BpxCommentFormatter:View {
         return true
     }
     private func applyExtension(_ visit:Visit,_ approved:Policy.Draft,undo:Bool) {
-        guard phase == .active,owns(visit),history.applyApproved(original:visit.draft,approved:approved,current:text,undo:undo) else {
+        var next = history
+        guard phase == .active,owns(visit),
+              let mentions = next.edit(original:visit.draft,approved:approved,current:text,
+                                       mentions:editor.mentions,undo:undo),
+              editor.applyComposer(approved,mentions:mentions,expected:visit.editorVersion) else {
             if panel?.id == visit.id { invalidate() }
             return
         }
+        history = next
+        historyOwner = editor.version
         restore = approved
         panel = nil
         selection = nil
-        text = approved.text
     }
     private func attach(_ visit:Visit,_ image:DraftPhoto,expected:[UUID]) -> Bool {
         guard phase == .active,owns(visit),let pictures,visit.attachmentOwner == ObjectIdentifier(pictures),
@@ -209,9 +222,9 @@ struct BpxCommentFormatter:View {
         .onChange(of:page) { invalidate() }
         .onChange(of:phase) { if phase == .background { invalidate() } }
         .onChange(of:allowed) { if !allowed { invalidate() } }
-        .onChange(of:text) {
-            history.invalidateIfChanged(text)
-            if let panel,!panel.draft.matches(text) { invalidate() }
+        .onChange(of:editor.version) {
+            if let panel,!sameEditor(panel.editorVersion) { invalidate() }
+            else if historyOwner != nil,!sameEditor(historyOwner) { invalidate() }
         }
     }
 }

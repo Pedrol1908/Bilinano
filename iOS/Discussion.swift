@@ -989,6 +989,15 @@ private struct ReplyPagingTrigger:View {
         text = next
         revision = UUID()
     }
+    func applyComposer(_ edit:BpxCommentFormatterPolicy.Draft,mentions restored:[CommentMentionPolicy.Mention],
+                       expected:ReplyThreadPolicy.DraftVersion) -> Bool {
+        guard pending == nil,session == expected.session,revision == expected.revision,
+              restored.allSatisfy({ $0.matches(edit.text) }) else { return false }
+        text = edit.text
+        mentions = restored
+        revision = UUID()
+        return true
+    }
     func insert(_ users:[CommentMentionPolicy.User],cursor:Int,expected:ReplyThreadPolicy.DraftVersion) -> Int? {
         guard version == expected,pending == nil,!users.isEmpty,users.allSatisfy({ $0.uid > 0 }),
               let edit = CommentMentionPolicy.inserting(users.map(\.name),in:text,cursor:cursor) else { return nil }

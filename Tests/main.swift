@@ -27195,5 +27195,33 @@ private func checkSponsorLoop703() {
 }
 checkSponsorLoop703()
 
+private func checkComposerMentionUndo703() {
+    typealias Policy = BpxCommentFormatterPolicy
+    typealias Mention = CommentMentionPolicy.Mention
+    let first = Mention(start:0,user:.init(name:"甲",uid:31))
+    let second = Mention(start:3,user:.init(name:"甲",uid:87))
+    let moved = Mention(start:0,user:second.user)
+    guard let full = Policy.Draft("@甲 @甲 文",selection:NSRange(location:0,length:3)),
+          let shortened = Policy.Draft("@甲 文",selection:NSRange(location:0,length:0)),
+          let plain = Policy.Draft("文"),let typed = Policy.Draft("@甲 文")
+    else { check(false,"评论排版样本"); return }
+    var history = Policy.History()
+    check(history.edit(original:full,approved:shortened,current:full.text,mentions:[first,second],undo:false) == [moved],
+          "删除第一个同名提及时，用新光标识别仍在草稿中的第二个人")
+    check(history.undoTarget(shortened.text,mentions:[first]) == nil &&
+          history.edit(original:shortened,approved:full,current:shortened.text,mentions:[first],undo:true) == nil &&
+          history.count == 1,"文字相同而提及对象变更后不能覆盖新编辑")
+    check(history.edit(original:shortened,approved:plain,current:shortened.text,mentions:[moved],undo:false) == [] &&
+          history.undoTarget(plain.text) == shortened,"撤销前保留原选区和被移除的提及")
+    check(history.edit(original:plain,approved:shortened,current:plain.text,mentions:[],undo:true) == [moved] &&
+          history.edit(original:shortened,approved:full,current:shortened.text,mentions:[moved],undo:true) == [first,second] &&
+          history.count == 0,"连续撤销准确还原原来的两条同名提及")
+    check(history.edit(original:plain,approved:typed,current:plain.text,mentions:[],undo:false) == [],
+          "脚本生成的昵称不会凭空增加账号绑定")
+    check(history.edit(original:typed,approved:plain,current:"其他草稿",mentions:[],undo:true) == nil,
+          "延迟确认不能覆盖其他草稿")
+}
+checkComposerMentionUndo703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

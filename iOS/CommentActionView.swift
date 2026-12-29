@@ -200,11 +200,11 @@ struct CommentVisibilitySheet:View {
 struct CommentMentionField:View {
     let draft:VideoReplyDraft
     private var text:String { draft.text }
-    private func binding(useCaret:Bool) -> Binding<String> {
+    private var binding:Binding<String> {
         Binding(get:{ text },set:{ next in
             guard enabled,current(),!library.privacy.locked,!library.showLogin,
                   scope == library.historyScope,draft.pending == nil else { return }
-            draft.replace(next,oldEnd:useCaret && selection != nil ? cursor : nil)
+            draft.replace(next,oldEnd:selection != nil ? cursor : nil)
         })
     }
     let focus:FocusState<Bool>.Binding
@@ -265,12 +265,12 @@ struct CommentMentionField:View {
     }
     var body:some View {
         HStack(alignment:.bottom,spacing:5) {
-            TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:binding(useCaret:true),selection:$selection,axis:.vertical)
+            TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:binding,selection:$selection,axis:.vertical)
                 .lineLimit(reply ? 3...8 : 1...6)
                 .textFieldStyle(.roundedBorder).focused(focus)
                 .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
             if enabled,scope.primary > 0,!privateMode {
-                BpxCommentFormatter(text:binding(useCaret:false),selection:$selection,focus:focus,scope:scope,
+                BpxCommentFormatter(editor:draft,selection:$selection,focus:focus,scope:scope,
                                     parent:parent,reply:reply,replyToName:replyToName,current:{ permitted && picker == nil },
                                     pictures:pictures)
                 Button(action:open) {
