@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 按 VideoCommentViewModel.setSubReplySortMode、applyDeletedSubComment 和 SubReplySortPolicy，楼中楼分页进行中可以换排序，旧列表菜单和旧游标不再接管新列表。删除确认绑定账号、列表、来源及展示实例，删除已定位的子回复后仅在原排序和阅读位置没变时恢复相邻回复。播放页双栏与弹窗之间切换时沿用已知主楼。扩展 `checkReplySheetReturn701`，尚未执行，独立路由缺主楼时不猜测目标。
+
 - 按 VideoPlayerSubtitleControls、PiliSubtitleSession 和 PiliSubtitleTools，为字幕面板接入按 BV 与分 P 单独选择字号。可跟随全局偏好、固定标准或固定大号。手选平台字幕与导入字幕时恢复两个槽位的原顺序，平台轨道按键与语言绑定新地址。目录返回前保留导入预览、字号和偏移，沿用当前账号会话内 24 项缓存。`checkCaptionPartSize703` 待执行，未实测系统全屏切回。
 
 - 手动获取平台已列出但未返回线路的画质时，详情、全屏和竖屏菜单均可取消。按请求、音画实例和当前目录绑定按钮。沿用 VideoPlaybackViewModel.requestQuality 在切分 P、切配音期间拦截旧菜单的行为。按原 15 秒预算等待网络和至多一次断线恢复，保留用户选择的档位，授权拒绝、取消、返回不同 BV/CID 或配音时不重试。未运行 `checkTierRead703`，未实测权益与网络切换。

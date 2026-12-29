@@ -1089,6 +1089,19 @@ struct Discussion: View {
         let privacy:Bool
         let memory:ReplyThreadVisitMemory?
     }
+    // A live LocatedDiscussion already owns its sibling list. Removing
+    // its highlight should leave that list mounted. After moving from the
+    // tablet column to a sheet (or back), start directly at the known root
+    // instead of sending a new request for a deleted child.
+    private struct ThreadMount<Content:View>:View {
+        @State private var routed:Bool
+        private let content:(Bool) -> Content
+        init(routed:Bool,@ViewBuilder content:@escaping (Bool) -> Content) {
+            _routed = State(initialValue:routed)
+            self.content = content
+        }
+        var body:some View { content(routed) }
+    }
     @State private var openedThread:OpenedThread?
     @Environment(\.sideReplyColumn) private var sideReplyColumn
     private var inlineFloor:SideReplyContent.Panel? {
@@ -1128,15 +1141,17 @@ struct Discussion: View {
             if !inline { openedThread = nil }
             seek?(time)
         }
+        let routeAvailable = visit.route.map { !confirmed.deleted(String($0.target)) } ?? false
         return NavigationStack {
-            Group {
+            ThreadMount(routed:routeAvailable) { routed in
                 if ownsThread(visit) {
-                    if let route = visit.route,let source = visit.source {
+                    if routed,let route = visit.route,let source = visit.source {
                         LocatedDiscussion(anchor:route,parentComments:source,duration:duration,creator:commentCreator,
                                           seek:jump,threadMemory:visit.memory)
                     } else {
                         LocatedReplyScroll { viewport in
-                            Discussion(subject:subject,root:visit.row,replyViewport:viewport,seek:jump,
+                            let live = visit.source?.selected.items.first(where:{ $0.id == visit.row.id }) ?? visit.row
+                            Discussion(subject:subject,root:live,replyViewport:viewport,seek:jump,
                                 duration:duration,commentCreator:commentCreator,parentComments:visit.source,
                                 threadMemory:visit.memory)
                         }
@@ -1144,7 +1159,7 @@ struct Discussion: View {
                 }
             }
             .id(visit.id)
-            .navigationTitle(visit.route == nil ? "评论详情" : "定位到的回复")
+            .navigationTitle(routeAvailable ? "定位到的回复" : "评论详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if inline {
@@ -1282,7 +1297,9 @@ struct Discussion: View {
     @State private var folds = ReplyThreadPolicy.Folds()
     private var foldContext:ReplyThreadPolicy.Folds.Context? {
         guard canStyleReplies,let root else { return nil }
-        let target = removedHighlight ? nil : highlighted?.id
+        let target:String? = highlighted.flatMap { row in
+            removedHighlight || removedInFloor.contains(row.id) || confirmed.deleted(row.id) ? nil : row.id
+        }
         return .init(floor:.init(subject:subject,root:root.id,scope:library.historyScope),target:target)
     }
     @State private var departingStyle:Bool?
@@ -1593,6 +1610,7 @@ struct Discussion: View {
         }
     }
     @State private var localSort:Int?
+    @State private var sortVisit = UUID()
     private var videoPage:VideoCommentPage? {
         guard highlighted == nil,let initial,initial.threadID == root?.id,initial.session == library.historyScope,
               initial.subject == subject else { return nil }
@@ -1602,10 +1620,17 @@ struct Discussion: View {
         videoPage?.current.sort ?? localSort ?? floorMemory?.visit.order ??
             VideoCommentPolicy.defaultSort(thread:root != nil && subject.type == 1)
     }
-    private var sortBlocked:Bool { working || !canAct || (canStyleReplies && page.busy && location.run == nil) }
+    // VideoCommentViewModel.setSubReplySortMode cancels an in-flight
+    // DetailList fetch, including a passive append. The replacement list
+    // must not wait for the old cursor or accept its late pages.
+    private var sortBlocked:Bool {
+        working || !canAct || picture || dialogVisit != nil || conversation != nil ||
+            removing != nil || target != nil || library.privacy.locked || library.showLogin
+    }
     private var sortBinding:Binding<Int> {
-        Binding(get:{ sort },set:{ value in
-            guard !sortBlocked,value != sort,
+        let visit = listKey
+        return Binding(get:{ sort },set:{ value in
+            guard visit == listKey,!sortBlocked,value != sort,
                   VideoCommentPolicy.supports(value,thread:root != nil) else { return }
             if let replyViewport {
                 stopLocating()
@@ -1616,6 +1641,7 @@ struct Discussion: View {
             else {
                 // Invalidate requests before SwiftUI starts the next list task.
                 standalone = CursorPage()
+                sortVisit = UUID()
                 localSort = value
                 floorMemory?.visit.select(value,for:floor)
             }
@@ -1628,10 +1654,11 @@ struct Discussion: View {
         let highlighted:String?
         let sort:Int
         let owner:ObjectIdentifier?
+        let orderVisit:UUID?
     }
     private var listKey:ListKey {
         ListKey(scope:library.historyScope,subject:subject,root:root?.id,highlighted:highlighted?.id,sort:sort,
-            owner:videoPage.map { ObjectIdentifier($0.current) })
+            owner:videoPage.map { ObjectIdentifier($0.current) },orderVisit:videoPage == nil ? sortVisit : nil)
     }
     private var entryKey:VideoCommentPolicy.Entry.Key? {
         guard replyViewport != nil,dialogVisit == nil,let root,let highlighted,
@@ -1706,15 +1733,17 @@ struct Discussion: View {
         return .init(context:context,cursor:ObjectIdentifier(page),source:parentComments.map { ObjectIdentifier($0) },
                      sort:sort,motion:replyViewport.motion.wrappedValue,privacy:privateComments)
     }
-    private func rememberThread(_ visible:[ReplyThreadPolicy.Row]) {
-        guard let owner = readingOwner,let replyViewport,!replyViewport.moving.wrappedValue else {
-            threadReading = nil
-            return
-        }
-        threadReading = .init(owner:owner,first:replyViewport.leading.wrappedValue,visible:visible)
+    private func bookmark(_ visible:[ReplyThreadPolicy.Row]) -> ReplyThreadPolicy.Reading? {
+        guard let owner = readingOwner,let replyViewport,!replyViewport.moving.wrappedValue else { return nil }
+        return .init(owner:owner,first:replyViewport.leading.wrappedValue,visible:visible)
+    }
+    private var retiredTarget:String? {
+        guard let id = threadReading?.owner.context.target,confirmed.deleted(id) else { return nil }
+        return id
     }
     private var threadReturn:ThreadReturn? {
-        guard let saved = threadReading,!blocksDetailReturn,readingOwner == saved.owner,
+        guard let saved = threadReading,!blocksDetailReturn,let owner = readingOwner,
+              saved.matches(owner,removedTarget:retiredTarget),
               !page.busy,location.run == nil,focusToken == nil else { return nil }
         return ThreadReturn(bookmark:saved.id,revision:confirmed.revision,rules:commentRules,count:page.items.count)
     }
@@ -1724,10 +1753,11 @@ struct Discussion: View {
         await Task.yield()
         guard !Task.isCancelled,threadReturn == request,let saved = threadReading,let owner = readingOwner,
               let replyViewport else { return }
+        let removed = retiredTarget
         threadReading = nil
         guard !replyViewport.moving.wrappedValue,
               let destination = saved.destination(owner:owner,first:replyViewport.leading.wrappedValue,
-                                                  tree:tree,visible:visible) else { return }
+                                                  tree:tree,visible:visible,removedTarget:removed) else { return }
         replyViewport.reader.scrollTo(destination,anchor:.top)
     }
     private struct Arrival:Equatable {
@@ -1980,7 +2010,23 @@ struct Discussion: View {
     }
     @State private var working = false
     @State private var failure: String?
-    @State private var removing: Remark?
+    private struct Removal {
+        let item:Remark
+        let list:ListKey
+        let cursor:ObjectIdentifier
+        let source:ObjectIdentifier?
+        let presentation:UUID
+        let privacy:Bool
+    }
+    @State private var removalPresentation = UUID()
+    @State private var removing:Removal?
+    private func currentRemoval(_ request:Removal) -> Bool {
+        request.presentation == removalPresentation && request.list == listKey &&
+            request.cursor == ObjectIdentifier(page) && request.source == changesOwner.map(ObjectIdentifier.init) &&
+            request.privacy == privateComments &&
+            !working && canAct && !picture && !library.privacy.locked && !library.showLogin &&
+            !confirmed.deleted(request.item.id) && request.item.mid == library.account?.id
+    }
     private func measuredComment(_ item:Remark,index:Int,filter:LocalCommentFilter,
                                  replyTo:String? = nil,tree:Bool = false) -> some View {
         VStack(alignment:.leading,spacing:16) {
@@ -2332,11 +2378,13 @@ struct Discussion: View {
             if scene != .active { stopLocating(keepExcerpt:true) }
         }
         .onChange(of:conversation != nil || showRules) { _,presented in
-            if presented { rememberThread(branches) }
+            if presented { threadReading = bookmark(branches) }
         }
         .onChange(of:blocksDetailReturn) { if blocksDetailReturn { stopLocating(keepExcerpt:true) } }
         .onChange(of:library.privacy.locked || library.showLogin) {
             if library.privacy.locked || library.showLogin {
+                removalPresentation = UUID()
+                removing = nil
                 videoPage?.clearSamples()
                 previews.removeAll()
                 openedThread = nil
@@ -2448,6 +2496,8 @@ struct Discussion: View {
         .onChange(of:canExportReply) { if !canExportReply { replyExport = nil } }
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { _,hidden in
+            removalPresentation = UUID()
+            removing = nil
             stopLocating(keepExcerpt:true)
             clearPrivateDrafts()
             threadReading = nil
@@ -2507,7 +2557,7 @@ struct Discussion: View {
         .onChange(of:confirmed.revision) {
             let writes = confirmed
             if let openedThread,!ownsThread(openedThread) { self.openedThread = nil }
-            if let removing,writes.deleted(removing.id) { self.removing = nil }
+            if let removing,writes.deleted(removing.item.id) { self.removing = nil }
             if let target,writes.deleted(target.id) { replySession = nil }
             if let replyExport,writes.deleted(replyExport.reply) { self.replyExport = nil }
             if let highlighted,writes.deleted(highlighted.id) {
@@ -2538,6 +2588,7 @@ struct Discussion: View {
         .problem($failure)
         .onChange(of:listKey) { _,_ in
             postVisit = UUID()
+            removing = nil
             visibilityTarget = nil
             conversation = nil
             openedThread = nil
@@ -2553,9 +2604,20 @@ struct Discussion: View {
             publishing?.cancel(); standaloneDraft.clear(); replySession = nil; openedThread = nil
             previews.removeAll(); previewRefused = nil; undo = nil; removing = nil
         }
-        .onDisappear { postVisit = UUID(); publishing?.cancel() }
-        .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
-            Button("删除评论", role: .destructive) { Task { await change(item, action: .deleteReply) } }
+        .onDisappear {
+            postVisit = UUID()
+            removalPresentation = UUID()
+            removing = nil
+            publishing?.cancel()
+        }
+        .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { request in
+            Button("删除评论", role: .destructive) {
+                let saved = bookmark(branches)
+                Task {
+                    guard currentRemoval(request) else { return }
+                    await change(request.item,action:.deleteReply,reading:saved)
+                }
+            }
         }
     }
     private func clearPrivateDrafts() {
@@ -2900,6 +2962,9 @@ struct Discussion: View {
         let pending = changesOwner?.pendingReaction(item.id)
         let reacted = pending ?? confirmed.reaction(CommentPreview(confirmed:item))
         let busy = changesOwner?.reacting(item.id) == true || changesOwner?.removingReply(item.id) == true
+        let deletion = Removal(item:item,list:listKey,cursor:ObjectIdentifier(page),
+                               source:changesOwner.map { ObjectIdentifier($0) },
+                               presentation:removalPresentation,privacy:privateComments)
         return HStack(alignment: .top, spacing: 10) {
             if let profile = Media.author(item.mid, item.name, item.face) {
                 NavigationLink(value: profile) {
@@ -2934,7 +2999,7 @@ struct Discussion: View {
                 CommentReactionBar(id:item.id,reaction:reacted,busy:busy,replyDisabled:inputDisabled,
                     owned:item.mid == library.account?.id,like:{ Task { await change(item,action:.likeReply) } },
                     dislike:{ Task { await change(item,action:.hateReply) } },reply:{ beginReply(item) },
-                    remove:{ removing = item })
+                    remove:{ if currentRemoval(deletion) { removing = deletion } })
                     .disabled(working || (dialogVisit != nil && page.busy))
                 if canStyleReplies,item.id != root?.id,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
                     Button("查看对话",systemImage:"bubble.left.and.bubble.right") {
@@ -3186,7 +3251,7 @@ struct Discussion: View {
             }
         }
     }
-    private func change(_ item: Remark, action: Endpoint) async {
+    private func change(_ item: Remark, action: Endpoint,reading:ReplyThreadPolicy.Reading? = nil) async {
         guard !Task.isCancelled,canAct,!library.privacy.locked,!confirmed.deleted(item.id) else { return }
         guard let me = library.account else { library.showLogin = true; return }
         guard !working,portrait?.beginWrite() != false else { return }
@@ -3243,6 +3308,7 @@ struct Discussion: View {
             if deleting {
                 if removal == nil,!record(.removed(item.id),under:parent) { return }
                 if parent != nil {
+                    if let reading { threadReading = reading }
                     sentReplies.acknowledge([item.id],for:floor)
                     if floor != nil { removedInFloor.insert(item.id) }
                     dialogFallback.removeAll { $0.id == item.id }

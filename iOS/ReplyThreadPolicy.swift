@@ -323,8 +323,20 @@ enum ReplyThreadPolicy {
             self.index = index
             order = visible.map(\.id)
         }
-        func destination(owner current:Owner,first:String?,tree:[Row],visible:[Row]) -> String? {
-            guard owner == current,!visible.isEmpty else { return nil }
+        // A confirmed removal retires a routed highlight, but its surviving
+        // siblings still belong to the same open list. Never generalise that
+        // exception to a different route, order, account or touch generation.
+        func matches(_ current:Owner,removedTarget:String? = nil) -> Bool {
+            if owner == current { return true }
+            guard let removedTarget,owner.context.target == removedTarget,current.context.target == nil,
+                  owner.context.floor == current.context.floor,owner.cursor == current.cursor,
+                  owner.source == current.source,owner.sort == current.sort,owner.motion == current.motion,
+                  owner.privacy == current.privacy else { return false }
+            return true
+        }
+        func destination(owner current:Owner,first:String?,tree:[Row],visible:[Row],
+                         removedTarget:String? = nil) -> String? {
+            guard matches(current,removedTarget:removedTarget),!visible.isEmpty else { return nil }
             let anchor = order[index]
             let live = Set(visible.map(\.id))
             if live.contains(anchor) { return first == anchor ? nil : anchor }

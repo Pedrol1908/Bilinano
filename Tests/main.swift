@@ -20941,6 +20941,19 @@ private func checkReplySheetReturn701() throws {
                   owner(session,sort:1),owner(session,motion:3),owner(session,privacy:true),owner(session,replaced:true)]
     check(others.allSatisfy { saved.destination(owner:$0,first:nil,tree:tree,visible:tree) == nil },
           "更换登录会话、楼层、入口、排序、滚动代次、无痕状态或视频页面后旧位置作废")
+    guard let routed = Reading(owner:owner(session,target:"12"),first:"12",visible:tree) else { throw Failure("缺少定位回复") }
+    let rest = tree.filter { $0.id != "12" }
+    check(routed.destination(owner:current,first:nil,tree:rest,visible:rest) == nil &&
+          routed.destination(owner:current,first:nil,tree:rest,visible:rest,removedTarget:"11") == nil &&
+          routed.destination(owner:current,first:nil,tree:rest,visible:rest,removedTarget:"12") == "13" &&
+          routed.destination(owner:current,first:"13",tree:rest,visible:rest,removedTarget:"12") == nil,
+          "只有明确删除定位目标时才可移除高亮并返回近邻，已在近邻时保留偏移")
+    check(!routed.matches(owner(session,motion:3),removedTarget:"12") &&
+          !routed.matches(owner(session,sort:1),removedTarget:"12") &&
+          !routed.matches(owner(session,root:"20"),removedTarget:"12") &&
+          !routed.matches(owner(session,replaced:true),removedTarget:"12") &&
+          !routed.matches(owner(session,target:"13"),removedTarget:"12"),
+          "删除目标后，过期手势、排序、主楼、页面或新的定位目标不可继承旧阅读位置")
 }
 try checkReplySheetReturn701()
 
