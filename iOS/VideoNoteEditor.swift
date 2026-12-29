@@ -169,6 +169,16 @@ enum VideoNotePlayback {
         case current(seconds:Int)
         case part(cid:Int,number:Int,seconds:Int)
     }
+    enum Route:Equatable,Sendable {
+        case stream,cache,onlineFallback
+        var explanation:String {
+            switch self {
+            case .stream:return "将在线播放，准备期间可以取消。"
+            case .cache:return "将打开本机缓存。"
+            case .onlineFallback:return "本机缓存不完整或时长不符。确认后将联网播放，原缓存会保留。"
+            }
+        }
+    }
     // A CID can be selected again before the old editor disappears. Only
     // the exact tap that opened the progress panel may cancel that load.
     struct Transfer:Equatable,Sendable {
@@ -180,27 +190,50 @@ enum VideoNotePlayback {
             guard current == origin else { return .close }
             return token == pending ? .preparing : .stay
         }
+        func canRetry(_ retry:VideoPartSwitchPolicy.Retry,current:Session?,stamp:VideoNoteStamp) -> Bool {
+            let source = retry.origin
+            return origin == current && source.scope == origin.scope && source.visit == origin.playback &&
+                source.detail == origin.detail && source.bv == origin.bv && source.cid == origin.cid &&
+                origin.receiver == nil && retry.preparation == token && !retry.afterOpening &&
+                retry.target == stamp.cid && retry.number == number && retry.jump == stamp.seconds
+        }
     }
     static func stamp(cid:Int,pages:[Int],seconds:Int) -> VideoNoteStamp? {
         guard cid > 0 else { return nil }
         let index = pages.firstIndex(of:cid)
-        guard pages.isEmpty || index != nil else { return nil }
+        guard pages.isEmpty || (index != nil && pages.lastIndex(of:cid) == index) else { return nil }
         let time = max(0,seconds)
         return VideoNoteStamp(seconds:time,cid:cid,index:index ?? 0,cidCount:max(1,pages.count),
                               label:VideoNote.stamp(time))
     }
-    static func destination(_ stamp:VideoNoteStamp,current:Int,duration:Double,parts:[Part]) -> Destination? {
-        guard current > 0,stamp.cid > 0,stamp.seconds >= 0 else { return nil }
+    enum Unavailable:String,Error,Equatable {
+        case invalid = "此时间点缺少有效的视频编号或播放秒数。"
+        case changed = "播放页、设备或分 P 列表已变化，请重新选取时间点。"
+        case missing = "当前选集里找不到此分 P，已保留笔记中的原时间点。"
+        case duplicate = "选集中有重复的分 P 编号，无法确定要打开的内容。"
+        case unknown = "还没有取得这段视频的时长，请稍后再试。"
+        case outside = "此时间点已超出目标分 P 的播放时长。"
+        case receiver = "请先停止投屏，再从笔记切换分 P。"
+        case busy = "播放器暂时不能跳转。请等待当前操作完成，再点一次时间点。"
+    }
+    static func resolve(_ stamp:VideoNoteStamp,current:Int,duration:Double,parts:[Part]) -> Result<Destination,Unavailable> {
+        guard current > 0,stamp.cid > 0,stamp.seconds >= 0 else { return .failure(.invalid) }
         if stamp.cid == current {
-            guard VideoSummaryPolicy.target(stamp.seconds,duration:duration) != nil else { return nil }
-            return .current(seconds:stamp.seconds)
+            guard duration.isFinite,duration > 0 else { return .failure(.unknown) }
+            guard VideoSummaryPolicy.target(stamp.seconds,duration:duration) != nil else { return .failure(.outside) }
+            return .success(.current(seconds:stamp.seconds))
         }
-        guard parts.contains(where:{ $0.id == current }),
-              let index = parts.firstIndex(where:{ $0.id == stamp.cid }),
-              parts.lastIndex(where:{ $0.id == stamp.cid }) == index,
-              stamp.seconds < parts[index].duration else { return nil }
+        guard let source = parts.firstIndex(where:{ $0.id == current }) else { return .failure(.changed) }
+        guard let index = parts.firstIndex(where:{ $0.id == stamp.cid }) else { return .failure(.missing) }
+        guard parts.lastIndex(where:{ $0.id == stamp.cid }) == index,
+              parts.lastIndex(where:{ $0.id == current }) == source else { return .failure(.duplicate) }
         let part = parts[index]
-        return .part(cid:part.id,number:part.number > 0 ? part.number : index + 1,seconds:stamp.seconds)
+        guard part.duration > 0 else { return .failure(.unknown) }
+        guard stamp.seconds < part.duration else { return .failure(.outside) }
+        return .success(.part(cid:part.id,number:part.number > 0 ? part.number : index + 1,seconds:stamp.seconds))
+    }
+    static func destination(_ stamp:VideoNoteStamp,current:Int,duration:Double,parts:[Part]) -> Destination? {
+        try? resolve(stamp,current:current,duration:duration,parts:parts).get()
     }
 }
 

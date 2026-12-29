@@ -15,8 +15,8 @@ struct VideoNoteSheet: View {
     var timestampProvider:(() -> VideoNoteStamp?)? = nil
     @State private var playback:VideoNotePlayback.Session?
     @State private var jump:Jump?
-    @State private var transfer:VideoNotePlayback.Transfer?
-    @State private var failedPart:Int?
+    @State private var transfer:Movement?
+    @State private var failedPart:Movement?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var preview = false
     @State private var sidePreview = false
@@ -28,6 +28,14 @@ struct VideoNoteSheet: View {
         let index:Int
         let stamp:VideoNoteStamp
         let destination:VideoNotePlayback.Destination?
+        var title = ""
+        var failure:VideoNotePlayback.Unavailable? = nil
+        var route:VideoNotePlayback.Route? = nil
+    }
+    private struct Movement {
+        let task:VideoNotePlayback.Transfer
+        let request:Jump
+        var title:String { "P\(task.number) · " + VideoNote.stamp(request.stamp.seconds) }
     }
     @State private var edits = VideoNoteDraftState()
     @State private var summaryToken = UUID()
@@ -129,15 +137,15 @@ struct VideoNoteSheet: View {
             }
             .alert(item:$jump) { request in
                 if case let .part(_,number,seconds)? = request.destination {
-                    let text = dirty || unverified
-                        ? "切换分 P 时会暂存本次登录会话的草稿。载入期间可以取消跳转。"
-                        : "将切换至对应分 P。载入期间可以取消跳转。"
+                    let tip = (dirty || unverified ? "本次登录期间会保留草稿。" : "") +
+                        (request.route?.explanation ?? "将切换至对应分 P。")
+                    let text = request.title.isEmpty ? tip : request.title + "\n" + tip
                     return Alert(title:Text("跳转到 P\(number) · \(VideoNote.stamp(seconds))？"),
                         message:Text(text),primaryButton:.default(Text("跳转")) { follow(request) },
                         secondaryButton:.cancel(Text("取消")))
                 }
                 return Alert(title:Text("暂时无法跳转"),
-                    message:Text("请确认分 P 仍可播放、时间点在视频时长内，并且播放设备没有变化。"),
+                    message:Text((request.failure ?? .changed).rawValue),
                     dismissButton:.default(Text("知道了")))
             }
         }
@@ -149,7 +157,7 @@ struct VideoNoteSheet: View {
             case .preparing:break
             case .stay:
                 self.transfer = nil
-                failedPart = transfer.number
+                failedPart = transfer
             case .close:
                 self.transfer = nil
                 stopEditing()
@@ -158,6 +166,7 @@ struct VideoNoteSheet: View {
         .onDisappear { cancelTransfer(); finishEdit() }
         .onChange(of:editor) {
             if let applied,editor != applied.document { self.applied = nil }
+            if let failedPart,!contains(failedPart.request) { self.failedPart = nil }
         }
         .onChange(of:edits.origins) {
             styles = .init()
@@ -183,30 +192,67 @@ struct VideoNoteSheet: View {
     private var transferState:VideoNotePlayback.Transfer.State? {
         guard let transfer else { return nil }
         let engine = library.activeVideo
-        return transfer.state(engine?.videoNoteSession(for:item),pending:engine?.pendingPartToken)
+        return transfer.task.state(engine?.videoNoteSession(for:item),pending:engine?.pendingPartToken)
     }
     private func cancelTransfer() {
         guard let transfer else { return }
         self.transfer = nil
         if let engine = library.activeVideo,
-           transfer.state(engine.videoNoteSession(for:item),pending:engine.pendingPartToken) == .preparing {
-            engine.cancelPartSelection()
+           transfer.task.state(engine.videoNoteSession(for:item),pending:engine.pendingPartToken) == .preparing {
+            engine.cancelPartRequest(transfer.task.token)
         }
+    }
+    private func contains(_ request:Jump) -> Bool {
+        editor.blocks.indices.contains(request.index) && editor.blocks[request.index] == .stamp(request.stamp)
+    }
+    private func retryFor(_ movement:Movement) -> VideoPartSwitchPolicy.Retry? {
+        guard current,phase == .active,transfer == nil,!saving,!refreshing,!removing,
+              failedPart?.task == movement.task,contains(movement.request),
+              let engine = library.activeVideo,let retry = engine.partRetry,
+              movement.task.canRetry(retry,current:engine.videoNoteSession(for:item),stamp:movement.request.stamp),
+              VideoNotePlayback.destination(movement.request.stamp,current:movement.task.origin.cid,
+                  duration:engine.surfaceDuration,parts:engine.parts) == movement.request.destination
+        else { return nil }
+        return retry
+    }
+    private func retryJump(_ movement:Movement,ticket:VideoPartSwitchPolicy.Retry) {
+        guard ticket == retryFor(movement),let engine = library.activeVideo else { return }
+        engine.retryPart(ticket)
+        guard let token = engine.pendingPartToken,token != movement.task.token,
+              engine.pendingPartCID == ticket.target else { return }
+        failedPart = nil
+        transfer = Movement(task:.init(origin:movement.task.origin,token:token,number:ticket.number),
+                            request:movement.request)
+    }
+    private func status(_ transfer:Movement) -> String {
+        guard let progress = library.activeVideo?.pendingPartProgress,progress.id == transfer.task.token else {
+            return "正在载入"
+        }
+        return progress.stage.rawValue
     }
     @ViewBuilder private var transferBar:some View {
         if let transfer {
             HStack {
                 ProgressView()
-                Text("正在载入 P\(transfer.number)")
+                VStack(alignment:.leading) {
+                    Text(verbatim:transfer.title).monospacedDigit()
+                    Text(status(transfer)).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("取消跳转") { cancelTransfer() }
                     .accessibilityIdentifier("note-cancel-part")
             }.padding().background(.regularMaterial)
         } else if let failedPart {
-            HStack {
-                Text("未跳转到 P\(failedPart)，可以继续编辑或重新点选时间点。").font(.callout)
-                Spacer()
-                Button("关闭提示") { self.failedPart = nil }
+            VStack(alignment:.leading,spacing:6) {
+                Text("未跳转到 \(failedPart.title)，可以继续编辑。").font(.callout)
+                HStack {
+                    if let ticket = retryFor(failedPart) {
+                        Button("重试此时间点") { retryJump(failedPart,ticket:ticket) }
+                            .accessibilityIdentifier("note-retry-part")
+                    }
+                    Spacer()
+                    Button("关闭提示") { self.failedPart = nil }
+                }
             }.padding().background(.regularMaterial)
         }
     }
@@ -535,28 +581,50 @@ struct VideoNoteSheet: View {
         } else if stamp.cidCount > 1,stamp.index >= 0,stamp.index < stamp.cidCount {
             prefix = "P\(stamp.index + 1) · "
         }
-        return prefix + "[" + stamp.label + "]"
+        let clock = VideoNote.stamp(stamp.seconds)
+        let label = stamp.label.trimmed
+        return prefix + "[" + (label.isEmpty || label == clock ? clock : label + " · " + clock) + "]"
     }
 
     private func selectStamp(_ stamp:VideoNoteStamp,at index:Int) {
-        guard current,phase == .active,!saving,!removing,!refreshing,
+        guard current,phase == .active,!saving,!removing,!refreshing,transfer == nil,
               editor.blocks.indices.contains(index),editor.blocks[index] == .stamp(stamp) else { return }
-        var destination:VideoNotePlayback.Destination?
-        if let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback {
-            destination = VideoNotePlayback.destination(stamp,current:playback.cid,
-                duration:engine.surfaceDuration,parts:engine.parts)
+        failedPart = nil
+        guard let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback else {
+            jump = Jump(index:index,stamp:stamp,destination:nil,failure:.changed)
+            return
         }
-        let request = Jump(index:index,stamp:stamp,destination:destination)
-        if case .current? = destination { follow(request) }
-        else { jump = request }
+        switch VideoNotePlayback.resolve(stamp,current:playback.cid,duration:engine.surfaceDuration,parts:engine.parts) {
+        case .failure(let reason):jump = Jump(index:index,stamp:stamp,destination:nil,failure:reason)
+        case .success(let destination):
+            var request = Jump(index:index,stamp:stamp,destination:destination)
+            if case .current = destination { follow(request); return }
+            guard playback.receiver == nil else {
+                jump = Jump(index:index,stamp:stamp,destination:nil,failure:.receiver)
+                return
+            }
+            request.title = engine.parts.first(where:{ $0.id == stamp.cid })?.title ?? ""
+            request.route = engine.noteSource(stamp,item:item,session:playback)
+            jump = request
+        }
     }
 
     private func follow(_ request:Jump) {
         guard current,phase == .active,!saving,!removing,!refreshing,transfer == nil,
-              editor.blocks.indices.contains(request.index),editor.blocks[request.index] == .stamp(request.stamp) else { return }
+              contains(request) else { return }
         guard let playback,let destination = request.destination,let engine = library.activeVideo,
-              engine.followVideoNote(request.stamp,item:item,session:playback,destination:destination) else {
-            jump = Jump(index:request.index,stamp:request.stamp,destination:nil)
+              engine.videoNoteSession(for:item) == playback,
+              VideoNotePlayback.destination(request.stamp,current:playback.cid,duration:engine.surfaceDuration,
+                  parts:engine.parts) == destination else {
+            jump = Jump(index:request.index,stamp:request.stamp,destination:nil,failure:.changed)
+            return
+        }
+        if case .part = destination,engine.noteSource(request.stamp,item:item,session:playback) != request.route {
+            selectStamp(request.stamp,at:request.index)
+            return
+        }
+        guard engine.followVideoNote(request.stamp,item:item,session:playback,destination:destination,route:request.route) else {
+            jump = Jump(index:request.index,stamp:request.stamp,destination:nil,failure:.busy)
             return
         }
         failedPart = nil
@@ -564,7 +632,7 @@ struct VideoNoteSheet: View {
            let token = engine.pendingPartToken,engine.videoNoteSession(for:item) == playback {
             // Preserve the focused draft and scroll position until the old
             // part releases ownership. No automatic save or retry.
-            transfer = .init(origin:playback,token:token,number:number)
+            transfer = Movement(task:.init(origin:playback,token:token,number:number),request:request)
             return
         }
         // A same-part seek or synchronous handoff has no pending request.

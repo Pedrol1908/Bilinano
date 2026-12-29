@@ -42,6 +42,7 @@ enum VideoPartSwitchPolicy {
         let target,number:Int
         let jump:Int?
         let afterOpening:Bool
+        var preparation:UUID? = nil
         var title:String {
             let page = "P\(number)"
             return jump.map { page + " · " + Format.clock($0) } ?? page
@@ -59,6 +60,12 @@ enum VideoPartSwitchPolicy {
     static func startPosition(jump:Int?,local:Int,remote:Int?,duration:Double) -> Int {
         if let jump { return max(0,jump) }
         return PlayerRestart.position(Double(max(0,remote ?? local)),duration:duration) ?? 0
+    }
+    // An explicit timestamp must still exist in the newly issued playurl.
+    // Unknown length is common before preroll and cannot disprove a jump.
+    static func fits(_ jump:Int?,duration:Double) -> Bool {
+        guard let jump else { return true }
+        return jump >= 0 && duration.isFinite && duration >= 0 && (duration == 0 || Double(jump) < duration)
     }
     // VideoPlaybackViewModel.recoverPlaybackSource. The old item's error
     // may belong to a pair that will be replaced by the selected part.

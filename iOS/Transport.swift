@@ -1274,8 +1274,17 @@ private final class StereoTap {
         return .init(scope:historyScope,playback:iteration,detail:seat.detail,receiver:dlna.sessionID,
                      aid:source.aid,bv:source.bv,cid:source.cid)
     }
+    func noteSource(_ stamp:VideoNoteStamp,item:Media,session:VideoNotePlayback.Session) -> VideoNotePlayback.Route? {
+        guard videoNoteSession(for:item) == session,stamp.cid != session.cid,let library else { return nil }
+        var target = item
+        target.cid = stamp.cid
+        guard let copy = library.stored.first(where:{ $0.id == target.key }) else { return .stream }
+        guard copy.item.bv == session.bv,copy.item.cid == stamp.cid,copy.playableFiles,
+              VideoPartSwitchPolicy.fits(stamp.seconds,duration:Double(copy.item.duration)) else { return .onlineFallback }
+        return .cache
+    }
     func followVideoNote(_ stamp:VideoNoteStamp,item:Media,session:VideoNotePlayback.Session,
-                         destination:VideoNotePlayback.Destination) -> Bool {
+                         destination:VideoNotePlayback.Destination,route:VideoNotePlayback.Route? = nil) -> Bool {
         guard UIApplication.shared.applicationState == .active,videoNoteSession(for:item) == session,
               let library,let source,ready,!busy,error == nil,!controlsLocked,!storySwitching,storyPrompt == nil,
               !interruption.active,displacedIntent == nil,partPhase == .idle,
@@ -1289,9 +1298,18 @@ private final class StereoTap {
         case .part(let cid,_,let seconds):
             // Use the regular part preparation path, including the local
             // copy fallback. Never seek the outgoing CID or change a cast.
-            guard partOrigin != nil,let detail = videoDetailSnapshot,
-                  detail.media.bv == session.bv,detail.parts.contains(where:{ $0.id == cid }) else { return false }
-            start(source,library:library,jump:seconds,part:cid,continuing:true,selectedEpisode:true)
+            guard partOrigin != nil,let detail = videoDetailSnapshot,detail.media.aid == session.aid,
+                  detail.media.bv == session.bv,
+                  VideoNotePlayback.destination(stamp,current:source.cid,duration:surfaceDuration,
+                      parts:detail.parts) == destination else { return false }
+            guard let route,route == noteSource(stamp,item:item,session:session) else { return false }
+            if route == .cache {
+                beginPlayback(source,library:library,jump:seconds,part:cid,continuing:true,cacheOnly:true,selectedEpisode:true)
+            } else {
+                // A refused preparation must never tear down the current page.
+                guard preparePart(source,library:library,cid:cid,jump:seconds,forced:nil,online:route == .onlineFallback),
+                      pendingPartCID == cid else { return false }
+            }
         }
         return true
     }
@@ -5504,6 +5522,9 @@ private final class StereoTap {
             let saved = remember ? max(0,library.savedPosition(target)) : 0
             let remote = mayRead ? progress.flatMap { HistoryScope.resumeSeconds($0,cid:target.cid) } : nil
             let total = Double(streams.duration > 0 ? streams.duration : target.duration)
+            guard VideoPartSwitchPolicy.fits(jump,duration:total) else {
+                throw Failure("目标视频的时长已变化，此时间点无法播放")
+            }
             let position = VideoPartSwitchPolicy.startPosition(jump:jump,local:saved,remote:remote,duration:total)
             let now = Date.now.timeIntervalSince1970
             var pictures = routes.candidates(video.urls,audio:false,now:now)
@@ -5788,6 +5809,12 @@ private final class StereoTap {
                 }
                 let (items,network,preparedStreams,progress) = preparedOutput
                 guard owns(),let latest = self.partSelection,!self.expireSleepTimer() else { return }
+                if let jump {
+                    guard let current = self.parts.first(where:{ $0.id == cid }),current.number == page.number,
+                          VideoPartSwitchPolicy.fits(jump,duration:Double(current.duration)) else {
+                        throw Failure("分 P 列表或时长已变化，请重新选取时间点")
+                    }
+                }
                 let resolved = PreparedPart(items:items,detail:detail,item:target,streams:preparedStreams,revision:revision,
                     scope:origin.scope,network:network,codecs:partCodecs,inherited:inherited,history:progress,
                     previous:self.partCheckpoint(before:target,revision:revision),returning:nil)
@@ -5805,7 +5832,8 @@ private final class StereoTap {
                 if SourceRecovery.classify(status:status,error:reason as NSError) != .denied,
                    VideoPartSwitchPolicy.Opening.permitsReturn(videoStatus:status,audioStatus:0),
                    status >= 0,self.outgoingFailure == nil {
-                    self.failedPart = .init(origin:origin,target:cid,number:page.number,jump:jump,afterOpening:false)
+                    self.failedPart = .init(origin:origin,target:cid,number:page.number,jump:jump,
+                                            afterOpening:false,preparation:selected.id)
                 }
                 self.notice = "未切换到 P\(page.number)，已保留当前分 P。\(reason.localizedDescription)"
             }

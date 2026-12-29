@@ -25723,5 +25723,34 @@ private func checkStallPath703() {
 }
 checkStallPath703()
 
+private func checkNoteTransfers703() {
+    typealias P = VideoNotePlayback
+    typealias S = VideoPartSwitchPolicy
+    let scope = HistoryScope(primary:72)
+    let source = S.Origin(scope:scope,visit:UUID(),pair:UUID(),detail:UUID(),bv:"BV1xx411c7mD",cid:10,seek:6)
+    let session = P.Session(scope:scope,playback:source.visit,detail:source.detail,receiver:nil,aid:9,bv:source.bv,cid:10)
+    let move = P.Transfer(origin:session,token:UUID(),number:3)
+    let stamp = VideoNoteStamp(seconds:0,cid:30,index:1,cidCount:2,label:"回看")
+    let a = Part(id:10,title:"原版",duration:50,number:1)
+    let b = Part(id:30,title:"补充",duration:10,number:3)
+    func resolve(_ rows:[Part]) -> Result<P.Destination,P.Unavailable> {
+        P.resolve(stamp,current:10,duration:50,parts:rows)
+    }
+    check(resolve([a,b]) == .success(.part(cid:30,number:3,seconds:0)) &&
+          resolve([a]) == .failure(.missing) && resolve([a,a,b]) == .failure(.duplicate) &&
+          resolve([a,Part(id:30,title:"未知",duration:0)]) == .failure(.unknown) &&
+          P.stamp(cid:10,pages:[10,30,10],seconds:0) == nil,"703 笔记按当前分 P 归属解析，不猜测重复目标")
+    let ticket = S.Retry(origin:source,target:30,number:3,jump:0,afterOpening:false,preparation:move.token)
+    var superseded = ticket
+    superseded.preparation = UUID()
+    let noJump = S.Retry(origin:source,target:30,number:3,jump:nil,afterOpening:false,preparation:move.token)
+    check(move.canRetry(ticket,current:session,stamp:stamp) && !move.canRetry(superseded,current:session,stamp:stamp) &&
+          !move.canRetry(noJump,current:session,stamp:stamp) && !move.canRetry(ticket,current:nil,stamp:stamp),
+          "703 重试只接受本次笔记跳转，零秒不能转成历史进度")
+    check(S.fits(0,duration:0.1) && S.fits(nil,duration:0) && !S.fits(5,duration:5) &&
+          !S.fits(1,duration:.nan) && !S.fits(-1,duration:10),"703 重取播放源后按实际时长拒绝无效时间点")
+}
+checkNoteTransfers703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
