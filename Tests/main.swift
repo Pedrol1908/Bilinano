@@ -26129,5 +26129,21 @@ private func checkReturnRoutes703() {
 }
 checkReturnRoutes703()
 
+private func checkReturnSound703(_ catalog:Streams) {
+    guard let backup = Streams.Sound(Wire(["id":30216,"baseUrl":"https://old.bilivideo.com/old.m4s"])),
+          let lossless = catalog.selection(30251).sound else { check(false,"原音质构造"); return }
+    let prior = PlaybackReissue.sound(backup,in:catalog,request:Pai.autoAudio,rate:1)
+    check(prior.sound?.id == 30216 && prior.sound?.track.url != backup.track.url &&
+          prior.reason == .unavailable,"原先稳定的备用音质只从当前响应取新地址")
+    let fast = PlaybackReissue.sound(lossless,in:catalog,request:30251,rate:2)
+    check(fast.sound?.id == 30280 && fast.reason == .speed,"切换期间提速后，回退也遵守高清音轨速度上限")
+    check(PlaybackReissue.sound(lossless,in:catalog,request:30251,rate:1.5).sound == lossless,
+          "允许的最大倍速保留原无损")
+    let otherKind = Streams.Sound(Wire(["id":30216,"baseUrl":"https://a.bilivideo.com/test","codecs":"flac"]))
+    check(PlaybackReissue.sound(otherKind,in:catalog,request:Pai.autoAudio,rate:1).sound?.id == 30280,
+          "相同编号但不同音频类型不能当作原音轨")
+}
+checkReturnSound703(allStreams)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

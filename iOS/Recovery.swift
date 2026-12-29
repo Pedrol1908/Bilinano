@@ -691,6 +691,17 @@ enum PlaybackReissue {
     static func routes(_ ordered:[URL],now:TimeInterval) -> [URL] {
         ordered.filter { PlaybackCDN.allowed($0,now:now) || PlaybackCDN.allowed($0,now:now,trackRetry:true) }
     }
+    // The old selection can itself have been a fallback. Match its ID and
+    // audio kind within this response, never an old signature. A higher
+    // rate still takes precedence over Hi-Res.
+    static func sound(_ stable:Streams.Sound?,in streams:Streams,request:Int,rate:Float) -> Streams.AudioChoice {
+        let normal = streams.selection(request,rate:rate)
+        guard let stable,stable.kind == .standard || rate <= Pai.premiumAudioSpeed,
+              let current = streams.sounds.first(where:{ $0.id == stable.id && $0.kind == stable.kind }) else {
+            return normal
+        }
+        return .init(sound:current,reason:normal.sound == current ? normal.reason : .unavailable)
+    }
     // Check both tracks at the time of rollback. A still-valid alternate is
     // preferable to another playurl request. A malformed address or an absent
     // track alone must never consume the expiry refresh allowance.

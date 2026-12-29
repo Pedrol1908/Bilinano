@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 音质切换失败后保留可用的原画面，单独重装有效的声音线路。已降级的音轨按旧编号和类型在当前响应中查找，倍速优先；原音质没有可用首地址时还可沿用有效备用，需重开两轨时复用限次恢复。对应 VideoPlaybackViewModel.applyAudioQualityForRoute、refreshPlaybackAudio、recoverFailedTrack。新增 checkReturnSound703，未运行。
+
 - 画质或编码切换失败时，先排除本轮缺失和卡死的文件，再独立选取原画质的有效音画地址。普通 DASH 必需轨道确实过期才共用一次重新取流机会，限定当前会话、分 P、配音、输出设备和原画质。缺轨或非法地址不能触发续期，回退时沿用用户暂停和睡眠定时。对应 VideoPlaybackViewModel.recoverFailedTrack、requestQuality 与 PlayUrlCachePolicy。新增 checkReturnRoutes703，未运行。
 
 - 画质、编码或需要更换视频的配音切换失败时，前台还没有首帧则回到切换点，切换期间的主动定位优先，保留零秒和亚秒。画面已经显示、后台播放或保留原画面的音轨切换沿用实际位置。切换后的暂停确认也检查独立音轨与校准位置的误差，不发播放命令。`checkTrackReturn703` 待执行，尚未实测 AVKit 定位、画中画与分轨失败。
