@@ -649,12 +649,16 @@ ports["DashPolicy.swift Recovery.swift Transport.swift PlaybackIssuePolicy.swift
 ports["FullscreenTools.swift PlayerSurfacePolicy.swift EpisodePanel.swift TrackControls.swift"] = "BottomControlBar AudioQualitySelectionMenu PlayerEpisodeMenu VideoPlaybackViewModel"
 ports["AdaptiveVideoPolicy.swift Transport.swift Recovery.swift PlayerSurfacePolicy.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase VideoPlaybackPolicies VideoPlayerState"
 ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.swift Transport.swift Recovery.swift ShortVideo.swift"] = "PlaybackCdnDiagnostics VideoPlayerSection VideoPlaybackPolicies VideoPlaybackViewModel VideoPlayerState"
+ports["FullscreenActionCountPolicy.swift PlayerSurface.swift ChapterControls.swift Preferences.swift"] = "FullscreenActionCountSettings PlayerActionCountBadge TopControlBar VideoSettingsPanel"
+ports["LargeScreenDetailPolicy.swift PlaybackUI.swift"] = "AppMiuixSegmentedControl VideoDetailPhoneContent"
+ports["Preferences.swift PlaybackBandwidthPolicy.swift"] = "PlaybackSettingsScreen SettingsModels SettingsManager"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "LargeScreenDetailPolicy.swift PlaybackUI.swift": ["AppMiuixNonGlassTabGesturePolicyTest"],
     "PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift PlaybackNetworkSettings.swift Transport.swift Account.swift Library.swift": ["PlaybackMediaCachePolicyTest","PlaybackMediaCacheRepairTest","DownloadQueuePolicyTest"],
     "PlaybackLifetimePolicy.swift MiniPlayerPolicy.swift MiniPlayer.swift Transport.swift": ["PlaybackWindowVisibilityTest","PlaybackPowerPolicyTest"],
     "PlayerKeyboardPolicy.swift Controls.swift PlaybackUI.swift": ["PlayerKeyboardPolicyTest"],

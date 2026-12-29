@@ -2338,6 +2338,102 @@ private struct DetailReturnGesture:UIGestureRecognizerRepresentable {
     }
 }
 
+// A tab strip which fits its row selects continuously under the finger.
+// Give up before recognition on vertical drags and at the system back edge.
+@MainActor private final class DetailTabRecognizer:UIGestureRecognizer {
+    var region:DetailTabDrag.Region?
+    var selected = 0
+    private var finger:UITouch?
+    private var track:DetailTabDrag?
+    private(set) var selection:Int?
+    override func shouldBeRequiredToFail(by other:UIGestureRecognizer) -> Bool {
+        guard isEnabled,let container = other.view,view?.isDescendant(of:container) == true,
+              !(other is UIScreenEdgePanGestureRecognizer) else { return false }
+        return other is UIPanGestureRecognizer || other is DetailReturnRecognizer
+    }
+    private func abort() {
+        selection = nil
+        state = state == .possible ? .failed : .cancelled
+    }
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard finger == nil,touches.count == 1,let touch = touches.first,let region,
+              let sample = DetailTabDrag(region:region,down:touch.location(in:nil),selected:selected)
+        else { abort(); return }
+        finger = touch
+        track = sample
+    }
+    override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard let finger,touches.contains(finger),var sample = track else { abort(); return }
+        let decision = sample.move(finger.location(in:nil),within:region)
+        track = sample
+        switch decision {
+        case .waitForDirection:break
+        case .surrender:abort()
+        case .claim(let id):
+            selection = id
+            state = state == .possible ? .began : .changed
+        }
+    }
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard let finger,touches.contains(finger),let track,track.dragging,track.region == region
+        else { abort(); return }
+        selection = nil
+        state = .ended
+    }
+    override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent) { abort() }
+    override func reset() {
+        super.reset()
+        finger = nil
+        track = nil
+        selection = nil
+    }
+}
+
+private struct DetailTabGesture:UIGestureRecognizerRepresentable {
+    let region:DetailTabDrag.Region?
+    let selected:Int
+    let select:(Int) -> Void
+    func makeUIGestureRecognizer(context:Context) -> DetailTabRecognizer {
+        let recognizer = DetailTabRecognizer(target:nil,action:nil)
+        recognizer.cancelsTouchesInView = true
+        updateUIGestureRecognizer(recognizer,context:context)
+        return recognizer
+    }
+    func updateUIGestureRecognizer(_ recognizer:DetailTabRecognizer,context:Context) {
+        recognizer.region = region
+        recognizer.selected = selected
+        if recognizer.isEnabled != (region != nil) { recognizer.isEnabled = region != nil }
+    }
+    func handleUIGestureRecognizerAction(_ recognizer:DetailTabRecognizer,context:Context) {
+        guard recognizer.state == .began || recognizer.state == .changed,
+              recognizer.region == region,let id = recognizer.selection else { return }
+        select(id)
+    }
+}
+
+private struct DetailTabSpans:PreferenceKey {
+    static let defaultValue:[Int:ClosedRange<CGFloat>] = [:]
+    static func reduce(value:inout [Int:ClosedRange<CGFloat>],nextValue:() -> [Int:ClosedRange<CGFloat>]) {
+        value.merge(nextValue()) { _,new in new }
+    }
+}
+
+private struct DetailTabStrip:ViewModifier {
+    let owner:String?
+    let mode:LargeScreenDetailPolicy.Mode
+    let host:CGRect
+    let rtl:Bool
+    let selected:Int
+    let select:(Int) -> Void
+    @State private var spans = DetailTabSpans.defaultValue
+    func body(content:Content) -> some View {
+        let region = owner.map { DetailTabDrag.Region(owner:$0,mode:mode,host:host,rtl:rtl,spans:spans) }
+        content.contentShape(Rectangle())
+            .onPreferenceChange(DetailTabSpans.self) { spans = $0 }
+            .gesture(DetailTabGesture(region:region,selected:selected,select:select))
+    }
+}
+
 private struct DetailDragTransform:ViewModifier {
     let motion:FreeDragReturn.Motion
     func body(content:Content) -> some View {
@@ -5501,6 +5597,7 @@ struct DetailPlayer: View {
             // Changing reply counts should not move the adjacent tab, even
             // when the first count arrives after the toolbar is visible.
             ZStack {
+                Text(title).font(.subheadline.bold()).lineLimit(1).hidden().accessibilityHidden(true)
                 if reserve { Text("评论 999.9万").font(.subheadline.bold()).hidden().accessibilityHidden(true) }
                 Text(title).font(.subheadline.weight(selected == id ? .bold : .medium))
                     .lineLimit(1).minimumScaleFactor(0.74)
@@ -5510,10 +5607,17 @@ struct DetailPlayer: View {
             .overlay(alignment:.bottom) {
                 if selected == id { Capsule().fill(Color.accentColor).frame(width:22,height:3) }
             }
+        }.background {
+            GeometryReader { proxy in
+                let rect = proxy.frame(in:.global)
+                if rect.width > 0,rect.minX.isFinite,rect.maxX.isFinite {
+                    Color.clear.preference(key:DetailTabSpans.self,value:[id:rect.minX...rect.maxX])
+                }
+            }
         }.accessibilityAddTraits(selected == id ? .isSelected : [])
             .accessibilityIdentifier("pai-tab-\(id)").id(id)
     }
-    private func detailTabs(_ mode:LargeScreenDetailPolicy.Mode,selected:Int) -> some View {
+    private func detailTabRow(_ mode:LargeScreenDetailPolicy.Mode,selected:Int) -> some View {
         HStack(spacing:12) {
             if !engine.live {
                 if mode.hasIntroTab { pageTab("简介",0,selected:selected) }
@@ -5529,6 +5633,23 @@ struct DetailPlayer: View {
                 pageTab("笔记",2,selected:selected)
             }
         }.fixedSize(horizontal:true,vertical:false)
+    }
+    private var detailTabOwner:String? {
+        guard entryActive,phase == .active,allowsDetailInput,!holdInlineReading,!engine.storySwitching,
+              !engine.requestingPicture,!engine.live,!engine.controlsLocked,!returnVoiceOver,
+              engine.seat.detail == token,engine.source?.key == entry.key else { return nil }
+        // Do not include the selected tab. Sliding back in the same gesture
+        // is valid until the session, video, layout or set of tabs changes.
+        return "\(token)/\(library.historyScope.session)/\(entry.key)"
+    }
+    private func detailTabs(_ mode:LargeScreenDetailPolicy.Mode,selected:Int) -> some View {
+        let owner = detailTabOwner
+        return detailTabRow(mode,selected:selected)
+            .modifier(DetailTabStrip(owner:owner,mode:mode,host:playerHostBounds,
+                rtl:returnLayout == .rightToLeft,selected:selected) { id in
+                    guard let owner,owner == detailTabOwner,mode == detailLayout(playerHostSize).mode else { return }
+                    area = id
+                })
     }
     private func detailActions(covered:Bool) -> some View {
         HStack(spacing:12) {
@@ -5564,12 +5685,17 @@ struct DetailPlayer: View {
                 detailActions(covered:covered)
             }
             VStack(spacing:0) {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal,showsIndicators:false) {
-                        detailTabs(mode,selected:selected)
+                // Moving the toolbar actions to a second line does not imply
+                // that the tabs themselves need a horizontal scroll view.
+                ViewThatFits(in:.horizontal) {
+                    detailTabs(mode,selected:selected).padding(.trailing,engine.live ? 0 : -DetailTabDrag.fitTolerance)
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal,showsIndicators:false) {
+                            detailTabRow(mode,selected:selected)
+                        }
+                        .onChange(of:selected,initial:true) { proxy.scrollTo(selected,anchor:.center) }
                     }
-                    .onChange(of:selected,initial:true) { proxy.scrollTo(selected,anchor:.center) }
-                }
+                }.frame(maxWidth:.infinity,alignment:.leading)
                 detailActions(covered:covered).frame(maxWidth:.infinity,alignment:.trailing)
             }
         }

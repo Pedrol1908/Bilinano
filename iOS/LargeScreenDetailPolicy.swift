@@ -2,6 +2,61 @@
 // TabletVideoLayoutPolicy and TabletVideoLayout (BiliPai 700).
 import Foundation
 
+// AppMiuixSizedTabs (704). IDs need not be contiguous. SwiftUI supplies the
+// physical intervals after localization, Dynamic Type and RTL layout.
+struct DetailTabDrag {
+    static let fitTolerance:CGFloat = 0.5
+    struct Region:Equatable {
+        let owner:String
+        let mode:LargeScreenDetailPolicy.Mode
+        let host:CGRect
+        let rtl:Bool
+        let spans:[Int:ClosedRange<CGFloat>]
+        func target(_ x:CGFloat) -> Int? {
+            guard x.isFinite else { return nil }
+            var closest:Int?
+            var distance = CGFloat.infinity
+            var center:CGFloat = 0
+            for (id,span) in spans {
+                if span.contains(x) { return id }
+                let mid = (span.lowerBound + span.upperBound) / 2
+                let d = abs(x - mid)
+                if d < distance || (d == distance && (rtl ? mid > center : mid < center)) {
+                    closest = id
+                    distance = d
+                    center = mid
+                }
+            }
+            return closest
+        }
+    }
+    enum Decision:Equatable { case waitForDirection, surrender, claim(Int?) }
+    let region:Region
+    let down:CGPoint
+    private(set) var dragging = false
+    private var previous:Int
+    init?(region:Region,down:CGPoint,selected:Int) {
+        let leading = region.rtl ? region.host.maxX - down.x : down.x - region.host.minX
+        guard region.host.contains(down),leading >= 24,region.spans.count > 1,
+              region.spans[selected] != nil else { return nil }
+        self.region = region
+        self.down = down
+        previous = selected
+    }
+    mutating func move(_ point:CGPoint,within current:Region?) -> Decision {
+        guard region == current,point.x.isFinite,point.y.isFinite else { return .surrender }
+        if !dragging {
+            let x = abs(point.x - down.x),y = abs(point.y - down.y)
+            if y > 10,y > x { return .surrender }
+            guard x > 10 else { return .waitForDirection }
+            dragging = true
+        }
+        guard let id = region.target(point.x),id != previous else { return .claim(nil) }
+        previous = id
+        return .claim(id)
+    }
+}
+
 // LargeScreenInWindowFullscreenMotion. The destination view is laid out
 // once. Only its presentation scale, translation and corner radius change.
 struct TabletFullscreenMotion:Equatable,Sendable,Identifiable {

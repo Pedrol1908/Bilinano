@@ -906,6 +906,7 @@ private struct FullPlayerHeader:View {
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("danmaku") private var bullets = true
     var options = PlayerHeaderOptions()
+    var counts = FullscreenActionCountOptions()
 
     private var positionURL:URL? {
         guard !engine.offline,engine.ready,engine.source?.key == item.key else { return nil }
@@ -999,6 +1000,28 @@ private struct FullPlayerHeader:View {
                 .disabled(disabled(slot))
                 .accessibilityLabel(title)
                 .accessibilityIdentifier(slot == .comment ? "pai-comments" : slot == .related ? "pai-drawer" : "pai-" + slot.rawValue)
+        }
+    }
+    // Keep the same 40-point slot and hit area with or without a count.
+    // Overflow entries continue to use the unadorned menu controls.
+    @ViewBuilder private func headerControl(_ slot:PlayerHeaderItem) -> some View {
+        let button = control(slot).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
+        if let count = FullscreenActionCountPolicy(slot),counts.binding(count).wrappedValue,
+           engine.source?.key == item.key,
+           let value = count.value(item,reactions:actions.reactions,owner:library.account?.id,
+                                   session:library.historyScope.session) {
+            button.overlay(alignment:.topTrailing) {
+                Text(verbatim:Format.stat(value))
+                    .font(.system(size:10,weight:.semibold)).monospacedDigit()
+                    .foregroundStyle(.white).shadow(color:.black.opacity(0.9),radius:2,y:0.5)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width:40,height:12,alignment:.trailing)
+                    .offset(y:-2)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .accessibilityValue(Text(verbatim:count.title + " " + String(value)))
+        } else {
+            button
         }
     }
     private func quickButton(_ entry:FullscreenMenu.Item) -> some View {
@@ -1293,7 +1316,7 @@ private struct FullPlayerHeader:View {
             }
             Spacer(minLength:4)
             ForEach(layout.row,id:\.self) { slot in
-                control(slot).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())
+                headerControl(slot)
             }
             if let shortcut = layout.shortcut {
                 quickButton(shortcut).labelStyle(.iconOnly).frame(width:40,height:40).contentShape(Rectangle())

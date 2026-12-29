@@ -27475,5 +27475,82 @@ private func checkTransferReadout704() {
 }
 checkTransferReadout704()
 
+// 704 · FullscreenActionCountSettings, PlayerActionCountBadge and TopControlBar.
+private func checkFullscreenActionCounts704() {
+    typealias Count = FullscreenActionCountPolicy
+    check(Count.allCases.map(\.rawValue) == ["show_fullscreen_like_count","show_fullscreen_coin_count",
+         "show_fullscreen_favorite_count","show_fullscreen_share_count","show_fullscreen_comment_count"],
+          "704 full-screen count visibility has independent Android keys")
+    check(Set(Count.allCases.map(\.rawValue)).isDisjoint(with:PlayerHeaderItem.allCases.map(\.rawValue)),
+          "hiding a count cannot hide a button")
+    check(PlayerHeaderItem.priority.compactMap { Count($0) } == [.comment,.like,.coin,.favorite,.share],
+          "only five eligible full-screen actions receive a badge")
+    guard var video = Media(Wire(["bvid":"BV1234567890","aid":34,"cid":56,"title":"Counts"])) else {
+        check(false,"full-screen counts video fixture"); return
+    }
+    video.actionStats = VideoActionStats(Wire(["like":9999,"coin":81,"favorite":0,"share":0,"reply":12]))
+    video.commentCount = 30
+    func values(_ item:Media) -> [Int?] {
+        Count.allCases.map { $0.value(item,reactions:nil,owner:nil,session:nil) }
+    }
+    check(values(video) == [9999,81,0,0,12],"show real zero including shares and prefer known reply totals")
+    let session = UUID()
+    guard let target = ActionTarget(video,owner:9,session:session) else {
+        check(false,"full-screen counts reaction target"); return
+    }
+    var reactions = VideoResponseState(target,Wire(["like":0,"coin":0,"favorite":0]))
+    reactions.applyCoin(added:2,personalTotal:2,alsoLike:true)
+    reactions.applyFavorite(true)
+    var part = video
+    part.cid = 57
+    check(Count.allCases.map { $0.value(part,reactions:reactions,owner:9,session:session) } == [10000,83,1,0,12],
+          "confirmed totals follow the same video across parts without leaking personal coin counts")
+    check(Count.coin.value(video,reactions:reactions,owner:9,session:UUID()) == 81 &&
+          Count.like.value(video,reactions:reactions,owner:10,session:session) == 9999,
+          "do not use reactions from another login")
+    part.aid = 99
+    check(Count.like.value(part,reactions:reactions,owner:9,session:session) == 9999,
+          "a different video does not inherit reaction totals")
+    video.actionStats = VideoActionStats(Wire(["like":-1,"coin":"bad","favorite":true,"reply":-1]))
+    check(values(video).allSatisfy { $0 == nil },"invalid and missing totals do not produce zero badges")
+    video.actionStats = nil
+    check(values(video) == [nil,nil,nil,nil,30],"known comment total remains available without stat fields")
+    video.commentCount = -1
+    check(values(video).allSatisfy { $0 == nil },"reject invalid comment fallback")
+}
+checkFullscreenActionCounts704()
+
+private func checkDetailTabs704() {
+    let host = CGRect(x:0,y:0,width:408,height:800)
+    let spans:[Int:ClosedRange<CGFloat>] = [0:0...144,1:168...408]
+    let row = DetailTabDrag.Region(owner:"video",mode:.phone,host:host,rtl:false,spans:spans)
+    let rtl = DetailTabDrag.Region(owner:"video",mode:.phone,host:host,rtl:true,spans:[1:0...240,0:264...408])
+    let moved = DetailTabDrag.Region(owner:"video",mode:.phone,host:host,rtl:false,spans:[0:0...144,1:168...391])
+    let other = DetailTabDrag.Region(owner:"next",mode:.phone,host:host,rtl:false,spans:spans)
+    let limit = 320 + DetailTabDrag.fitTolerance
+    check(160 <= limit && 320.4 <= limit && 420 > limit,"704 tabs scroll only past the fitting tolerance")
+    check([-20,72,150].allSatisfy { row.target(CGFloat($0)) == 0 },"704 first interval, gap and leading overflow")
+    check([180,300,500].allSatisfy { row.target(CGFloat($0)) == 1 },"704 second interval and trailing overflow")
+    check(rtl.target(258) == 0 && rtl.target(120) == 1 && rtl.target(-10) == 1,"704 mirrored physical intervals")
+    check(DetailTabDrag(region:row,down:CGPoint(x:23,y:200),selected:0) == nil &&
+          DetailTabDrag(region:rtl,down:CGPoint(x:390,y:200),selected:0) == nil,"704 yield both system back edges")
+    let down = CGPoint(x:72,y:200)
+    guard var drag = DetailTabDrag(region:row,down:down,selected:0) else {
+        check(false,"704 begin drag on a visible tab")
+        return
+    }
+    var vertical = drag
+    check(vertical.move(CGPoint(x:84,y:215),within:row) == .surrender,"704 vertical intent hands off")
+    check(drag.move(CGPoint(x:82,y:200),within:row) == .waitForDirection,"704 preserve tap at slop")
+    check(drag.move(CGPoint(x:83,y:211),within:row) == .claim(nil),"704 diagonal favors horizontal without reselecting")
+    check(drag.move(CGPoint(x:180,y:211),within:row) == .claim(1),"704 enter comments")
+    check(drag.move(CGPoint(x:240,y:300),within:row) == .claim(nil),"704 held tab sends no duplicate")
+    check(drag.move(CGPoint(x:72,y:250),within:row) == .claim(0),"704 slide back to introduction")
+    check(drag.move(CGPoint(x:181,y:250),within:moved) == .surrender,"704 changed measurements cancel drag")
+    check(drag.move(CGPoint(x:181,y:250),within:other) == .surrender &&
+          drag.move(CGPoint(x:181,y:250),within:nil) == .surrender,"704 stale media and disabled input cancel drag")
+}
+checkDetailTabs704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

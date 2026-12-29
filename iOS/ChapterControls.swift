@@ -457,8 +457,27 @@ struct FullscreenMenuEditor:View {
     }
 }
 
+struct FullscreenActionCountOptions:DynamicProperty {
+    @AppStorage(FullscreenActionCountPolicy.like.rawValue) private var like = true
+    @AppStorage(FullscreenActionCountPolicy.coin.rawValue) private var coin = true
+    @AppStorage(FullscreenActionCountPolicy.favorite.rawValue) private var favorite = true
+    @AppStorage(FullscreenActionCountPolicy.share.rawValue) private var share = true
+    @AppStorage(FullscreenActionCountPolicy.comment.rawValue) private var comment = true
+
+    func binding(_ count:FullscreenActionCountPolicy) -> Binding<Bool> {
+        switch count {
+        case .like:return $like
+        case .coin:return $coin
+        case .favorite:return $favorite
+        case .share:return $share
+        case .comment:return $comment
+        }
+    }
+}
+
 struct PlayerHeaderSettings:View {
     private var options = PlayerHeaderOptions()
+    private var counts = FullscreenActionCountOptions()
     private func toggles(_ items:[PlayerHeaderItem]) -> some View {
         ForEach(items,id:\.self) { item in
             Toggle(isOn:options.binding(item)) {
@@ -478,8 +497,19 @@ struct PlayerHeaderSettings:View {
             } footer: {
                 Text("仅显示当前视频支持的操作。宽度不足时，已开启的按钮会移到更多菜单。")
             }
+            Section {
+                ForEach(FullscreenActionCountPolicy.allCases,id:\.self) { count in
+                    Toggle(count.title,isOn:counts.binding(count))
+                        .accessibilityIdentifier(count.rawValue)
+                }
+            } header: {
+                Text("全屏互动数量")
+            } footer: {
+                Text("在全屏顶栏按钮右上方显示总数。关闭数字会保留按钮。没有返回数量时不显示。")
+            }
             Button("恢复默认显示") {
                 for item in PlayerHeaderItem.allCases { UserDefaults.standard.removeObject(forKey:item.rawValue) }
+                for count in FullscreenActionCountPolicy.allCases { UserDefaults.standard.removeObject(forKey:count.rawValue) }
             }
         }.navigationTitle("全屏顶部按钮").navigationBarTitleDisplayMode(.inline)
     }

@@ -5182,5 +5182,21 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlaybackCdnDiagnostics.kt"
+  ],
+  "FullscreenActionCountPolicy.swift PlayerSurface.swift ChapterControls.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerActionCountBadge.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/FullscreenActionCountSettings.kt"
+  ],
+  "LargeScreenDetailPolicy.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPhoneContent.kt",
+    "design-system/src/main/java/com/android/purebilibili/core/ui/renderer/miuix/AppMiuixSegmentedControl.kt",
+    "design-system/src/test/java/com/android/purebilibili/core/ui/renderer/miuix/AppMiuixNonGlassTabGesturePolicyTest.kt"
+  ],
+  "Preferences.swift PlaybackBandwidthPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt"
   ]
 }
