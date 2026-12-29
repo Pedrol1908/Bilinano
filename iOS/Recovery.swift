@@ -722,6 +722,35 @@ enum PlaybackReissue {
             return .expired
         }
     }
+    // retryWithCodecFallback keeps the selected part, language, quality
+    // and output permissions. A newly signed alias of the undecodable file
+    // isn't a new representation, even if the advertised codec changed.
+    struct Decoder {
+        let failed:Streams.Track
+        let families:[VideoCodec]
+        let language:String
+        let castRestricted,clipRestricted:Bool
+        init(failed:Streams.Track,families:[VideoCodec],original:Streams) {
+            self.failed = failed
+            self.families = families
+            language = original.language
+            castRestricted = original.castRestricted
+            clipRestricted = original.clipRestricted
+        }
+        func track(in updated:Streams,eligible:(URL) -> Bool) -> Streams.Track? {
+            guard updated.isDash,updated.language == language,
+                  !castRestricted || updated.castRestricted,!clipRestricted || updated.clipRestricted else { return nil }
+            let retired = Set(failed.urls.compactMap(MissingMediaFiles.key))
+            for family in families where family != VideoCodec.family(failed.codec) && family != .dolby {
+                if let candidate = updated.variants.first(where:{ row in
+                    row.id == failed.id && VideoCodec.family(row.codec) == family &&
+                        retired.isDisjoint(with:row.urls.compactMap(MissingMediaFiles.key)) &&
+                        row.urls.contains(where:eligible)
+                }) { return candidate }
+            }
+            return nil
+        }
+    }
     // Changing the voice reloads just the active CID. Rolling back must
     // neither pick another voice nor lift restrictions added on this CID.
     struct VoiceFallback {

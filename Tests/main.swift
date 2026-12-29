@@ -26488,5 +26488,41 @@ private func checkPlaybackRetry703() {
 }
 checkPlaybackRetry703()
 
+private func checkDecoderRead703() throws {
+    func row(_ family:String,_ path:String,qn:Int = 80) -> [String:Any] {
+        ["id":qn,"codecs":family,"baseUrl":"https://media.bilivideo.com/"+path]
+    }
+    func manifest(_ rows:[[String:Any]],language:String = "en") throws -> Streams {
+        let data:[String:Any] = ["dash":["video":rows],"cur_language":language]
+        return try Streams(Wire(data),available:[.avc,.hevc,.av1])
+    }
+    let old = try manifest([row("av01","broken?deadline=50")])
+    let failed = old.select(80)
+    let fresh = try manifest([row("av01","new-av1"),row("avc1","safe"),
+                              row("hev1","alternative"),row("avc1","small",qn:32)])
+    var codecs = VideoCodecSession()
+    let families = codecs.replacements(old,after:failed,second:.hevc,supported:[.avc,.hevc,.av1])
+    let plan = PlaybackReissue.Decoder(failed:failed,families:families,original:old)
+    let repeated = codecs.replacements(old,after:failed,second:.hevc,supported:[.avc,.hevc,.av1])
+    check(families == [.hevc,.avc] && repeated.isEmpty && codecs.failed == [.av1],
+          "同一解码故障仅重取一次，保留设备支持的次选编码和 AVC")
+    check(plan.track(in:old,eligible:{ _ in true }) == nil &&
+          plan.track(in:fresh,eligible:{ _ in true })?.codec == "hev1" &&
+          plan.track(in:fresh,eligible:{ $0.lastPathComponent != "alternative" })?.codec == "avc1",
+          "原清单缺轨时使用新清单，次选线路不可用才转 AVC")
+    let changed = try manifest([row("avc1","safe")],language:"ja")
+    let aliases = try manifest([row("hev1","broken?deadline=999"),row("avc1","low",qn:32)])
+    check(plan.track(in:changed,eligible:{ _ in true }) == nil &&
+          plan.track(in:aliases,eligible:{ _ in true }) == nil,
+          "不接入其他配音、换签的失败文件或低于用户选择的档位")
+    var limited = VideoCodecSession()
+    let only = limited.replacements(old,after:failed,second:.hevc,supported:[.avc])
+    check(only == [.avc],"不要求设备使用不支持的次选编码")
+    var duplicate = VideoCodecSession()
+    let avc = duplicate.replacements(old,after:failed,second:.avc,supported:[.avc,.hevc])
+    check(avc == [.avc],"次选 AVC 与保底 AVC 去重")
+}
+try checkDecoderRead703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

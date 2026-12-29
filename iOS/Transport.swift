@@ -7122,17 +7122,65 @@ private final class StereoTap {
     private func recoverDecoder(_ error:NSError?) -> Bool {
         guard !offline,!live,!compatible,!audioOnly,let streams,streams.isDash,let currentVideo,let broken = currentCodec,
               Self.decoderFailed(error) else { return false }
-        guard let track = codecs.fallback(streams,after:currentVideo,second:TrackPreference.saved().second),
-              let other = VideoCodec.family(track.codec) else {
-            finishRecovery("无法解码 \(broken.title) 画面，当前画质没有可用的备选编码。请尝试兼容播放或更改编码设置",code:error?.code ?? 0)
+        let families = codecs.replacements(streams,after:currentVideo,second:TrackPreference.saved().second,
+                                            supported:VideoCodec.available)
+        let failure = "无法解码 \(broken.title) 画面，当前画质没有可用的备选编码。请尝试兼容播放或更改编码设置"
+        guard canReturnToLocalTrack,let source,!families.isEmpty else {
+            finishRecovery(failure,code:error?.code ?? 0)
             return true
         }
-        let resume = requestedPlay
-        let position = requestedTime
+        let plan = PlaybackReissue.Decoder(failed:currentVideo,families:families,original:streams)
+        if installDecoder(plan,using:streams) { return true }
+        // One fresh read per failed family. No retries for an entitlement
+        // response, an interactive branch or a different episode.
+        guard source.kind == .video,source.episode == 0,source.episodeRestriction == nil,
+              source.interactive != true,source.cid > 0,source.bv.hasPrefix("BV"),
+              !dlna.active,!requestingPicture,qualitySwitch.pending == nil,audioSwitch.pending == nil else {
+            finishRecovery(failure,code:error?.code ?? 0)
+            return true
+        }
+        refreshSource(source,returning:.decoder(plan))
+        return true
+    }
+    private func installDecoder(_ plan:PlaybackReissue.Decoder,using updated:Streams) -> Bool {
+        guard canReturnToLocalTrack,currentVideo == plan.failed,let source,let scope = historyScope,
+              let broken = VideoCodec.family(plan.failed.codec),codecs.failed.contains(broken) else { return false }
+        let wall = Date.now.timeIntervalSince1970
+        let uptime = ProcessInfo.processInfo.systemUptime
+        func eligible(_ url:URL,audio:Bool) -> Bool {
+            #if DEBUG && targetEnvironment(simulator)
+            if testingMedia,url.absoluteString.hasPrefix(SampleTransfer.origin) { return true }
+            #endif
+            return !missingMedia.remaining([url],audio:audio).isEmpty &&
+                !cdnHealth.cooling(url,item:source.key,session:scope.session,now:uptime) &&
+                !PlaybackReissue.routes([url],now:wall).isEmpty
+        }
+        guard let track = plan.track(in:updated,eligible:{ eligible($0,audio:false) }),
+              let other = VideoCodec.family(track.codec),!codecs.failed.contains(other) else { return false }
+        let video = routeOrder(track.urls,preferred:chosenMirrors?.video).filter { eligible($0,audio:false) }
+        let choice = PlaybackReissue.sound(currentAudio,in:updated,request:audioRequest,rate:rate)
+        let audio = routeOrder(choice.sound?.track.urls ?? [],preferred:chosenMirrors?.audio,audio:true)
+            .filter { eligible($0,audio:true) }
+        guard let url = video.first,choice.sound == nil || !audio.isEmpty,
+              currentAudio == nil || choice.sound != nil else { return false }
+        let resume = !expireSleepTimer() && requestedPlay && !interruption.active && !queuedAudioPause
+        let at = requestedTime
+        let keep = currentAudio == choice.sound && canKeepMirrorAudio(audio)
+        codecs.choose(other)
+        streams = updated
+        if !updated.languages.isEmpty { languages = updated.languages }
+        currentVideo = track
+        quality = track.id
+        currentAudio = choice.sound
+        audioHint = audioMessage(choice)
+        videoHosts = video
+        audioHosts = audio
+        backupVariants = codecs.alternatives(updated,after:track)
+        busy = false
+        discardFailedPlayers(retainingSound:keep)
         codecHint = "\(broken.title) 解码失败，改用 \(other.title)"
         recoveryHint = codecHint
-        discardFailedPlayers()
-        install(track:track,streams:streams,jump:position,autoplay:resume)
+        install(video:url,audio:audio.first,jump:at,autoplay:resume,retainingSound:keep)
         return true
     }
     // AVURLAsset keeps the Wi-Fi-only options used for background warming.
@@ -7153,6 +7201,7 @@ private final class StereoTap {
         return true
     }
     private enum TrackReturn {
+        case decoder(PlaybackReissue.Decoder)
         case quality(TrackSwitchGate<Streams.Track>.Pending,automatic:Bool,reason:QualitySwitchFailure.Reason)
         case audio(Streams.Track,stable:Streams.Sound?)
         case voice(VoiceReturn)
@@ -7162,6 +7211,7 @@ private final class StereoTap {
         }
         var picture:Streams.Track {
             switch self {
+            case .decoder(let plan): return plan.failed
             case .quality(let change,_,_): return change.previous
             case .audio(let track,_): return track
             case .voice(let prior): return prior.video
@@ -7169,6 +7219,7 @@ private final class StereoTap {
         }
         func selection(in streams:Streams,request:Int,rate:Float) -> Streams.AudioChoice {
             switch self {
+            case .decoder: return streams.selection(request,rate:rate)
             case .audio(_,let stable): return PlaybackReissue.sound(stable,in:streams,request:request,rate:rate)
             case .quality: return streams.selection(request,rate:rate)
             case .voice(let prior):
@@ -7187,6 +7238,7 @@ private final class StereoTap {
     private func reportReturn(_ previous:TrackReturn) {
         guard canReturnToLocalTrack,error == nil,!awaitingSound,quality == previous.picture.id else { return }
         switch previous {
+        case .decoder:break
         case .audio: notice = "音轨切换失败，正在恢复之前的音质设置"
         case .voice:
             confirmingLanguage = true
@@ -7430,6 +7482,12 @@ private final class StereoTap {
     }
 
     private func applyRenewal(_ updated:Streams,quality qn:Int,returning:TrackReturn? = nil) throws {
+        if case .decoder(let plan)? = returning {
+            guard installDecoder(plan,using:updated) else {
+                throw Failure("重新获取后仍没有可解码的同档画面和音轨，请切换画质或选择兼容播放")
+            }
+            return
+        }
         let mode = effectiveVideoMode
         let priorVoice = returning?.originalVoice
         let rejected = language == updated.language ? automaticVideo?.rejected : nil
@@ -7544,7 +7602,8 @@ private final class StereoTap {
         player.pause(); sound.pause()
         playing = false; ready = false; buffering = false; busy = true
         stage = "refresh"
-        if voice != nil { recoveryHint = "原配音地址已过期，正在重新获取" }
+        if case .decoder? = returning { recoveryHint = "解码失败，正在重新获取同画质的备选编码" }
+        else if voice != nil { recoveryHint = "原配音地址已过期，正在重新获取" }
         else { recoveryHint = expired ? "播放地址已过期，正在重新获取" : "正在重新获取播放地址" }
         refreshWork?.cancel()
         refreshWork = Task { [weak self] in

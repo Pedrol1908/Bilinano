@@ -707,11 +707,23 @@ struct VideoCodecSession:Sendable {
             return !failed.contains(family)
         }
     }
+    // VideoCodecSessionPolicy.resolveNextVideoCodecFallback. Block the
+    // actual failed family before requesting another manifest. An old item
+    // cannot consume a second recovery or change the user's saved setting.
+    mutating func replacements(_ streams:Streams,after current:Streams.Track,second:VideoCodec,
+                               supported:Set<VideoCodec>) -> [VideoCodec] {
+        guard streams.isDash,let broken = VideoCodec.family(current.codec),streams.variants.contains(current),
+              failed.insert(broken).inserted else { return [] }
+        if preferred == broken { preferred = nil }
+        var seen = failed
+        return [second,VideoCodec.avc].filter {
+            $0 != .dolby && supported.contains($0) && seen.insert($0).inserted
+        }
+    }
     mutating func fallback(_ streams:Streams,after current:Streams.Track,second:VideoCodec) -> Streams.Track? {
-        guard streams.isDash,let broken = VideoCodec.family(current.codec),streams.variants.contains(current) else { return nil }
-        failed.insert(broken)
+        let families = replacements(streams,after:current,second:second,supported:Set(VideoCodec.allCases))
         let choices = alternatives(streams,after:current)
-        for codec in [second,VideoCodec.avc] where codec != .dolby && !failed.contains(codec) {
+        for codec in families {
             if let track = choices.first(where:{ VideoCodec.family($0.codec) == codec }) {
                 preferred = codec
                 return track
