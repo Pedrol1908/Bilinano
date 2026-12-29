@@ -617,8 +617,16 @@ struct DanmakuLane {
     var start:Double?
     var width = 0.0
     var reverse = false
+    var held = false
+    static func center(in bounds:CGRect,width:CGFloat,progress:Double,reverse:Bool) -> CGFloat? {
+        guard bounds.minX.isFinite,bounds.maxX.isFinite,bounds.size.width > 0,width.isFinite,width > 0,
+              progress.isFinite,progress >= 0,progress < 1 else { return nil }
+        let travel = (bounds.width + width) * CGFloat(progress)
+        let x = reverse ? bounds.minX - width/2 + travel : bounds.maxX + width/2 - travel
+        return x.isFinite ? x : nil
+    }
     func accepts(at time:Double,width next:Double,reverse incoming:Bool,viewport:Double,duration:Double) -> Bool {
-        guard time.isFinite,duration.isFinite,duration > 0,viewport > 0,next >= 0 else { return false }
+        guard !held,time.isFinite,duration.isFinite,duration > 0,viewport.isFinite,viewport > 0,next.isFinite,next >= 0 else { return false }
         guard let start else { return true }
         let elapsed = time - start
         if elapsed >= duration { return true }

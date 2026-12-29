@@ -1564,8 +1564,7 @@ struct BulletOverlay: View {
         // Capture a value in this frame. Reading @State from a late Canvas
         // callback would accidentally publish with the new window's owner.
         let currentOwner = current && hitWindow?.map === hits ? hitWindow?.owner : nil
-        let budget = (prepared?.standard.count ?? 0) + (prepared?.advanced.count ?? 0)
-        let owner = acceptsTap && DanmakuInteractionPolicy.shouldPerformHitTest(budget) ? currentOwner : nil
+        let owner = acceptsTap ? currentOwner : nil
         let buttonOwner = acceptsTap && advanced ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
             revision:hotVoteRevision,canSend:hotCanSend,counts:animateCounts ? hotCounts : nil) : nil
@@ -1616,10 +1615,8 @@ struct BulletOverlay: View {
                 prepared?.advanced.trimCache()
                 prepared = next
             }
-            if acceptsTap || showHot,let hits,let prepared,
-               let token = hits.replaceWindow(visibleItemCount:prepared.standard.count + prepared.advanced.count,
-                    hotAllowed:showHot,buttonsAllowed:acceptsTap && advanced && prepared.advanced.count > 0) {
-                hitWindow = (hits,token)
+            if acceptsTap || showHot,let hits,prepared != nil {
+                hitWindow = (hits,hits.replaceWindow())
             }
         }
         .onDisappear { hotCounts.clear(); releaseHits(); releaseTimeline() }
@@ -1697,7 +1694,15 @@ struct BulletOverlay: View {
                             CGPoint(x:-diagonal,y:diagonal),CGPoint(x:diagonal,y:diagonal)]
             }
         }
-        let frozen = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner) : nil
+        let held = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner) : nil
+        let frozen = held.flatMap { item -> BulletHitMap.Hit? in
+            guard item.rect.intersects(drawable) else { return nil }
+            if let lane = item.lane {
+                guard occupied.indices.contains(lane) else { return nil }
+                occupied[lane].held = true
+            } else if timing.isPinned(item.row.mode) { fixed[item.row.mode] = .infinity }
+            return item
+        }
         let normal = DanmakuTypeface.weight(face)
         let emphasized = DanmakuTypeface.weight(max(8,face)) // preserve plugin emphasis
         func styled(_ row:Bullet) -> Text {
@@ -1726,6 +1731,7 @@ struct BulletOverlay: View {
         }
         for row in timeline.active(at:cursor,duration:timing.lookback) {
             if bar.layout.hides(row) { continue }
+            if let frozen,row == frozen.row { continue }
             let pinned = timing.isPinned(row.mode)
             guard let progress = timing.progress(cursor - row.start,pinned:pinned) else { continue }
             let backwards = row.mode == 6
@@ -1738,6 +1744,7 @@ struct BulletOverlay: View {
             let metrics = resolved.measure(in:CGSize(width:6000,height:120))
             guard band.height >= metrics.height else { continue }
             let center:CGPoint
+            var laneIndex:Int?
             if pinned {
                 fixed[row.mode] = row.start + timing.pinned
                 let wanted:Double
@@ -1752,21 +1759,20 @@ struct BulletOverlay: View {
                     $0.accepts(at:row.start,width:width,reverse:backwards,viewport:viewport,duration:timing.scroll)
                 }) else { continue }
                 occupied[lane] = DanmakuLane(start:row.start,width:width,reverse:backwards)
-                let distance = bounds.width + metrics.width
-                let x = bounds.width + metrics.width/2 - distance * CGFloat(progress)
+                laneIndex = lane
+                guard let x = DanmakuLane.center(in:bounds,width:metrics.width,progress:progress,reverse:backwards) else { continue }
                 let wanted = band.top + (liveStyle.map { (Double(lane)+0.5) * $0.line } ??
                     (Double(lane+1) * 23 * fontScale))
                 guard let y = band.center(wanted,textHeight:metrics.height) else { continue }
-                center = CGPoint(x:row.mode == 6 ? bounds.maxX-x : bounds.minX+x,y:y)
+                center = CGPoint(x:x,y:y)
             }
-            if let frozen,row == frozen.row { continue }
+            let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
+            let clipped = rect.intersection(drawable)
+            guard !clipped.isEmpty else { continue }
             paintText(row,resolved,at:center,width:metrics.width)
             visibleCount += 1
             if owner != nil {
-                let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
-                let hit = rect.insetBy(dx:-2,dy:-3)
-                let clipped = hit.intersection(drawable)
-                if !clipped.isEmpty { drawn.append(.init(rect:clipped,row:row,textCenter:center)) }
+                drawn.append(.init(rect:clipped,row:row,textCenter:center,lane:laneIndex))
             }
         }
         if let frozen,frozen.rect.intersects(drawable) {
@@ -1774,11 +1780,12 @@ struct BulletOverlay: View {
             let label = standard.resolve(styled(frozen.row))
             paintText(frozen.row,label,at:center,width:label.measure(in:CGSize(width:6000,height:120)).width)
             // The player may stay paused after dismissal without another frame.
-            drawn.append(.init(rect:frozen.rect.intersection(drawable),row:frozen.row,textCenter:center))
+            drawn.append(.init(rect:frozen.rect.intersection(drawable),row:frozen.row,textCenter:center,lane:frozen.lane))
             visibleCount += 1
         }
         if let owner {
-            hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement,issued:issued)
+            hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement,issued:issued,
+                          area:drawable,density:displayScale)
         }
         renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special,hotActive:hot != nil)
     }

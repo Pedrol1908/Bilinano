@@ -44,6 +44,7 @@ final class BulletHitMap:@unchecked Sendable {
         // The tappable fragment may be clipped at the scrolling boundary.
         // Freeze at the authored text center, never at the clipped midpoint.
         var textCenter:CGPoint? = nil
+        var lane:Int? = nil
         var center:CGPoint { textCenter ?? CGPoint(x:rect.midX,y:rect.midY) }
     }
     // BasDanmakuOverlay consumes a tap only when both ends hit the
@@ -204,7 +205,8 @@ final class BulletHitMap:@unchecked Sendable {
     // One canvas owns the map. A late frame or onDisappear from the prior
     // window must neither repopulate nor clear its successor's rectangles.
     private var owner:UUID?
-    private var visibleItemCount = 0
+    private var touchArea:CGRect = .zero
+    private var density:CGFloat = 1
     private func resetLocked() {
         hits = []
         hotFrame = nil
@@ -214,16 +216,11 @@ final class BulletHitMap:@unchecked Sendable {
         lastIssued = 0
         selection = nil
         owner = nil
-        visibleItemCount = 0
+        touchArea = .zero
     }
-    func replaceWindow(visibleItemCount:Int,hotAllowed:Bool = false,buttonsAllowed:Bool = false) -> UUID? {
+    func replaceWindow() -> UUID {
         lock.withLock {
             resetLocked()
-            self.visibleItemCount = visibleItemCount
-            // BAS already publishes at most 24 buttons and hot actions at
-            // most six. Neither searches the standard scrolling timeline.
-            guard visibleItemCount >= 0,hotAllowed || buttonsAllowed ||
-                  DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return nil }
             let token = UUID()
             owner = token
             return token
@@ -236,16 +233,20 @@ final class BulletHitMap:@unchecked Sendable {
         }
     }
     func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize,owner:UUID? = nil,
-                 mask:MaskDrawing.Placement? = nil,issued:UInt64 = 0) {
+                 mask:MaskDrawing.Placement? = nil,issued:UInt64 = 0,area:CGRect? = nil,density:CGFloat = 1) {
         lock.withLock {
             // Canvas callbacks can complete in reverse order within the same
             // segment. Use draw order, not media time, so rewinds still work.
-            guard self.owner == owner,issued >= lastIssued,
-                  DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount) else { return }
+            guard self.owner == owner,issued >= lastIssued else { return }
             lastIssued = issued
-            if self.revision != revision || self.size != size { selection = nil }
+            let canvas = CGRect(origin:.zero,size:size)
+            let viewport = area.map { $0.intersection(canvas) } ?? canvas
+            let allowed = DanmakuInteractionPolicy.shouldPerformHitTest(drawn.count)
+            if self.revision != revision || self.size != size || touchArea != viewport || !allowed { selection = nil }
+            touchArea = viewport
+            self.density = density.isFinite ? max(1,density) : 1
             visibility = mask
-            self.hits = drawn
+            self.hits = allowed ? drawn : []
             self.time = time
             self.revision = revision
             self.size = size
@@ -253,8 +254,7 @@ final class BulletHitMap:@unchecked Sendable {
     }
     func capture(_ point:CGPoint,at time:Double,revision:UUID,size:CGSize,overlayTime:Double? = nil) -> UUID? {
         lock.withLock {
-            guard DanmakuInteractionPolicy.shouldPerformHitTest(visibleItemCount),
-                  selection?.confirmed != true else { return nil }
+            guard selection?.confirmed != true else { return nil }
             selection = nil
             // Standard rows can have a configured time offset. Their clock
             // must not be used to query the BAS or hot layer above them.
@@ -263,8 +263,24 @@ final class BulletHitMap:@unchecked Sendable {
                       hotLocked(point,at:overlayTime,revision:revision,size:size) == nil else { return nil }
             }
             guard self.revision == revision,self.size == size,abs(self.time-time) < 0.4,
-                  CGRect(origin:.zero,size:size).contains(point),visibility?.allows(point) != false,
-                  let hit = hits.last(where:{ $0.rect.contains(point) }) else { return nil }
+                  touchArea.contains(point),visibility?.allows(point) != false else { return nil }
+            // Later rows paint above earlier rows. Preserve that order for
+            // exact hits and ties, otherwise use the closest visible glyph box.
+            var best:Hit?
+            var nearest = CGFloat.infinity
+            for item in hits.reversed() {
+                let rect = item.rect.intersection(touchArea)
+                let distance = DanmakuInteractionPolicy.distance(point,to:rect,density:density)
+                guard distance < nearest else { continue }
+                if distance > 0,let visibility {
+                    let edge = CGPoint(x:min(rect.maxX,max(rect.minX,point.x)),y:min(rect.maxY,max(rect.minY,point.y)))
+                    guard visibility.allows(edge) else { continue }
+                }
+                best = Hit(rect:rect,row:item.row,textCenter:item.center,lane:item.lane)
+                nearest = distance
+                if distance == 0 { break }
+            }
+            guard let hit = best else { return nil }
             let target = Capture(hit:hit)
             selection = target
             return target.id
@@ -319,10 +335,21 @@ enum DanmakuInteractionPolicy {
                 CGRect(origin:.zero,size:size).contains(position)
         }
     }
-    // DanmakuManager counts the entire filtered, merged timeline, including
-    // special rows. The few rectangles painted in a frame are not this budget.
+    // 703 DanmakuClickPolicy bounds the synchronous scan of this frame.
+    // Cached segments and the independently bounded BAS/hot layers do not count.
     static func shouldPerformHitTest(_ visibleItemCount:Int) -> Bool {
         (0...8_000).contains(visibleItemCount)
+    }
+    static func distance(_ point:CGPoint,to rect:CGRect,density:CGFloat) -> CGFloat {
+        guard point.x.isFinite,point.y.isFinite,density.isFinite,density >= 1,
+              !rect.isNull,!rect.isInfinite,rect.size.width > 0,rect.size.height > 0,
+              rect.minX.isFinite,rect.minY.isFinite,rect.maxX.isFinite,rect.maxY.isFinite else { return .infinity }
+        let dx = max(0,rect.minX-point.x,point.x-rect.maxX)
+        let dy = max(0,rect.minY-point.y,point.y-rect.maxY)
+        // Upstream thresholds are physical pixels. Layout and taps use points.
+        guard dx <= min(20/density,max(6/density,rect.height*0.25)),
+              dy <= min(24/density,max(6/density,rect.height*0.35)) else { return .infinity }
+        return dx*dx+dy*dy
     }
 
     private static let timestamp = try? NSRegularExpression(
@@ -367,7 +394,7 @@ enum DanmakuInteractionPolicy {
     }
 }
 
-// DanmakuTapAnchor, resolveDanmakuToolbarPosition and DanmakuToolbarBubbleShape (701).
+// DanmakuTapAnchor, resolveDanmakuToolbarPosition and DanmakuToolbarBubbleShape (703).
 // All inputs share one window coordinate space. The rectangle returned in
 // frame is window-relative. The path points and body are local to that frame.
 struct DanmakuToolbarPlacement:Equatable,Sendable {
@@ -397,11 +424,11 @@ struct DanmakuToolbarPlacement:Equatable,Sendable {
               press.x.isFinite,press.y.isFinite,valid(CGRect(origin:.zero,size:size)) else { return nil }
         let bounds = visible.insetBy(dx:gap,dy:gap)
         guard size.width <= bounds.width,size.height <= bounds.height else { return nil }
-        // Keep the original touch-down X when a split window clips the row.
-        // A measured toolbar that cannot clear the row falls back to the menu.
-        let x = min(bounds.maxX-size.width,max(bounds.minX,press.x-size.width/2))
-        let below = row.maxY + gap
-        let above = row.minY - size.height - gap
+        let ink = row.intersection(visible)
+        let anchor = min(ink.maxX,max(ink.minX,press.x))
+        let x = min(bounds.maxX-size.width,max(bounds.minX,anchor-size.width/2))
+        let below = ink.maxY + gap
+        let above = ink.minY - size.height - gap
         let pointsUp = below <= bounds.maxY-size.height
         guard pointsUp || above >= bounds.minY else { return nil }
         let frame = CGRect(origin:CGPoint(x:x,y:pointsUp ? below : above),size:size)
@@ -410,7 +437,7 @@ struct DanmakuToolbarPlacement:Equatable,Sendable {
         let radius = min(body.height/2,size.width/4)
         let half = min(arrow * 2/3,size.width/8)
         let clearance = radius + half
-        let center = min(size.width-clearance,max(clearance,press.x-frame.minX))
+        let center = min(size.width-clearance,max(clearance,anchor-frame.minX))
         let edge = pointsUp ? body.minY : body.maxY
         return Self(frame:frame,body:body,radius:radius,pointsUp:pointsUp,
                     tip:CGPoint(x:center,y:pointsUp ? 0 : size.height),

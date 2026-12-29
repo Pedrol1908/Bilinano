@@ -4993,5 +4993,22 @@
     "app/src/main/java/com/android/purebilibili/core/util/UserSexText.kt",
     "app/src/main/java/com/android/purebilibili/core/ui/CompositionLocals.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt"
+  ],
+  "DanmakuInteractionPolicy.swift DanmakuRenderPolicy.swift PlaybackUI.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicy.kt",
+    "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/render/layer/scroll/ScrollLine.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/engine/ReverseScrollLayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/CommandDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuTapAnchor.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/DanmakuActionToolbar.kt",
+    "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/touch/DanmakuHitTest.kt",
+    "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/render/RenderEngine.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuActionToolbarPolicyTest.kt",
+    "danmaku-engine/src/test/java/com/bytedance/danmaku/render/engine/touch/DanmakuHitTestTest.kt",
+    "danmaku-engine/src/test/java/com/bytedance/danmaku/render/engine/render/layer/scroll/ScrollLinePauseAndHitTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/ReverseScrollLayerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayPolicyTest.kt"
   ]
 }

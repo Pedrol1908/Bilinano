@@ -22,6 +22,15 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
     let start:Int
     let duration:Int
     var attention = 0
+    var icon = ""
+    var triple:Bool { attention == 1 || attention == 2 }
+    static func attentionIcon(_ raw:String) -> String {
+        guard raw.utf8.count <= 2048,let url = raw.trimmed.secureURL,
+              let host = url.host?.lowercased(),url.user == nil,url.password == nil,
+              url.port == nil || url.port == 443,url.scheme == "https",!url.path.isEmpty,
+              ["hdslb.com","biliimg.com"].contains(where:{ host == $0 || host.hasSuffix("."+$0) }) else { return "" }
+        return url.absoluteString
+    }
     var x = 0.0
     var y = 0.0
     var xRatio:Double?
@@ -173,6 +182,7 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
         }
         if kind == .attention,let ext {
             item.attention = integer(ext,"type") ?? 0
+            item.icon = attentionIcon(ext["icon"].text)
             item.x = real(ext,"posX") ?? 0
             item.y = real(ext,"posY") ?? 0
             if let x = real(ext,"posX_2"),let y = real(ext,"posY_2") {

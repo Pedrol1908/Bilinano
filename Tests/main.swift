@@ -6469,7 +6469,7 @@ do {
         let map = BulletHitMap()
         let revision = UUID(),scene = UUID(),point = CGPoint(x:60,y:55)
         let size = CGSize(width:300,height:160)
-        guard let owner = map.replaceWindow(visibleItemCount:2) else { throw Failure("无弹幕窗口") }
+        let owner = map.replaceWindow()
         let rect = CGRect(x:30,y:30,width:130,height:50)
         let low = Target(scene:scene,node:0,rect:rect,start:1,end:3,milliseconds:0)
         let high = Target(scene:scene,node:1,rect:rect,start:1,end:3,milliseconds:21250)
@@ -6506,7 +6506,7 @@ do {
               "a confirmed release survives double-tap arbitration only in its original viewport")
         check(map.captureButton(point,at:2,revision:revision,size:size) == nil,"the first empty frame clears old targets")
         publish([high],5)
-        _ = map.replaceWindow(visibleItemCount:2)
+        _ = map.replaceWindow()
         publish([high],6)
         check(confirm(point) == nil && !map.currentButton(held,revision:revision,size:size),
               "old owner cannot reactivate a touch")
@@ -8310,7 +8310,7 @@ private func checkBasNavigation() throws {
           "no season, episode or restricted playback substitution")
     let map = BulletHitMap(),scene = UUID(),revision = UUID(),size = CGSize(width:300,height:180)
     let rect = CGRect(x:20,y:20,width:100,height:48),point = CGPoint(x:42,y:40)
-    guard let owner = map.replaceWindow(visibleItemCount:1) else { throw Failure("没有 BAS 窗口") }
+    let owner = map.replaceWindow()
     func publish(_ link:Link,_ frame:UInt64) {
         let row = BulletHitMap.Button(scene:scene,node:1,rect:rect,start:0,end:3,milliseconds:nil,label:rect,link:link)
         map.publishButtons([row],media:1,issued:frame,revision:revision,size:size,owner:owner)
@@ -8652,7 +8652,7 @@ do {
     let special = TimedDanmakuWindow([1,9]) { (Double($0),Double($0)+1) }
     let frame = special.sample(at:1.5)
     check(special.count == 2 && frame.items == [1] && frame.next == 9,"count the entire advanced window")
-    check(!policy.shouldPerformHitTest(7_999 + special.count),"off-screen advanced items count toward the budget")
+    check(policy.shouldPerformHitTest(7_999 + frame.items.count),"off-screen advanced items are never scanned for a tap")
     special.trimCache()
     check(special.nextStart == 1 && special.count == 2 && frame.items == [1],"trim resets cursors and keeps in-flight values intact")
     check(special.active(at:1.6) == [1] && special.active(at:9.1) == [9],"rebuild after trim, even at an adjacent timestamp")
@@ -8662,14 +8662,15 @@ do {
     let rect = CGRect(x:0,y:0,width:20,height:20)
     let first = BulletHitMap.Hit(rect:rect,row:Bullet(text:"first",id:"1"))
     let next = BulletHitMap.Hit(rect:rect,row:Bullet(text:"next",id:"2"))
-    let initial = hits.replaceWindow(visibleItemCount:8_000)!
+    let initial = hits.replaceWindow()
     hits.publish([first],at:1,revision:revision,size:size,owner:initial)
     let pending = hits.capture(point,at:1,revision:revision,size:size)!
-    let dense = hits.replaceWindow(visibleItemCount:8_001)
-    check(dense == nil && hits.confirm(pending,revision:revision,size:size) == nil,"dense replacement drops a pending menu")
+    let dense = hits.replaceWindow()
+    hits.publish(Array(repeating:first,count:8_001),at:1,revision:revision,size:size,owner:dense)
+    check(hits.confirm(pending,revision:revision,size:size) == nil,"dense replacement drops a pending menu")
     hits.publish([first],at:1,revision:revision,size:size,owner:initial)
     check(hits.capture(point,at:1,revision:revision,size:size) == nil,"late draw cannot restore a dense window's hit map")
-    let current = hits.replaceWindow(visibleItemCount:1)!
+    let current = hits.replaceWindow()
     hits.publish([next],at:1,revision:revision,size:size,owner:current)
     hits.publish([first],at:1,revision:revision,size:size,owner:initial)
     hits.clear(owner:initial)
@@ -11160,10 +11161,7 @@ func checkHotDanmaku() {
           "hot danmaku distinguishes confirmed per-ID counts from merged totals")
     let map = BulletHitMap(),revision = UUID(),size = CGSize(width:320,height:200)
     let point = CGPoint(x:35,y:12)
-    guard let owner = map.replaceWindow(visibleItemCount:4) else {
-        check(false,"hot map window fixture")
-        return
-    }
+    let owner = map.replaceWindow()
     let hit = Hot.Hit(rect:CGRect(x:24,y:0,width:22,height:30),row:ranked[0],action:.like)
     map.publishHot([hit],at:1,revision:revision,size:size,owner:owner,issued:10)
     guard let press = map.captureHot(point,at:1,revision:revision,size:size) else {
@@ -17658,7 +17656,7 @@ private func checkNativeCanvasPress701() {
           "no touch across a new login, missing source or outside the canvas")
     let map = BulletHitMap()
     let rect = CGRect(x:12,y:13,width:80,height:19)
-    guard let token = map.replaceWindow(visibleItemCount:2) else { check(false,"canvas owner"); return }
+    let token = map.replaceWindow()
     map.publish([.init(rect:rect,row:a),.init(rect:rect,row:b)],at:2,revision:page.revision,size:size,owner:token)
     guard let id = map.capture(point,at:2,revision:page.revision,size:size) else { check(false,"captured"); return }
     map.publish([.init(rect:rect,row:a)],at:2.3,revision:page.revision,size:size,owner:token)
@@ -17667,7 +17665,9 @@ private func checkNativeCanvasPress701() {
     map.release(id)
     check(map.frozen(revision:page.revision,size:size,owner:token) == nil &&
           map.capture(point,at:3,revision:page.revision,size:size) == nil,"release unfreezes and old frames expire")
-    check(map.replaceWindow(visibleItemCount:8_001) == nil,"dense windows leave the gesture to AVKit")
+    let burst = Array(repeating:BulletHitMap.Hit(rect:rect,row:a),count:8_001)
+    map.publish(burst,at:3,revision:page.revision,size:size,owner:token)
+    check(map.capture(point,at:3,revision:page.revision,size:size) == nil,"dense frames leave the gesture to AVKit")
 }
 checkNativeCanvasPress701()
 
@@ -19535,7 +19535,7 @@ private func checkCaptionDanmakuHit701() {
           "701 弹幕点击按半径 2 点和 300 毫秒判断，不能跨定位或转屏")
     let map = BulletHitMap()
     let revision = UUID()
-    guard let token = map.replaceWindow(visibleItemCount:2) else { check(false,"701 弹幕命中窗口未创建"); return }
+    let token = map.replaceWindow()
     let previous = Bullet(start:25,text:"旧帧",id:"701")
     let current = Bullet(start:24.9,text:"回退",id:"702")
     map.publish([.init(rect:lower.box,row:current)],at:24.9,revision:revision,size:size,owner:token,issued:20)
@@ -21692,7 +21692,7 @@ private func checkDanmakuToolbarPlacement81() {
     check(leading?.frame.origin == CGPoint(x:16,y:81) && leading?.pointsUp == true &&
           leading?.tip == CGPoint(x:21,y:0) && leading?.left == CGPoint(x:17,y:6),
           "leftEdge_keepsToolbarInsidePlayerRatherThanWindow and clears the rounded corner")
-    let trailing = Placement.resolve(player:player,safe:window,row:CGRect(x:20,y:190,width:100,height:25),
+    let trailing = Placement.resolve(player:player,safe:window,row:CGRect(x:230,y:190,width:100,height:25),
                                      press:CGPoint(x:329,y:200),size:size)
     check(trailing?.frame.origin == CGPoint(x:124,y:144) && trailing?.pointsUp == false &&
           trailing?.tip == CGPoint(x:179,y:40) && trailing?.right == CGPoint(x:183,y:34),
@@ -22887,14 +22887,9 @@ private func checkBasHitLayers701() {
                               locked:true,mode:3,primary:"zh",secondary:"en")
     let captions = Captions.Hit(owner:owner,box:CGRect(x:110,y:5,width:86,height:16),
                                second:CGRect(x:78,y:35,width:41,height:25))
-    check(map.replaceWindow(visibleItemCount:8_001) == nil &&
-          map.replaceWindow(visibleItemCount:-1,buttonsAllowed:true) == nil,
-          "invalid or dense ordinary windows cannot enable unbounded item scans")
-    guard let dense = map.replaceWindow(visibleItemCount:8_001,buttonsAllowed:true) else {
-        check(false,"a bounded BAS scene must survive a dense scrolling timeline")
-        return
-    }
-    map.publish([.init(rect:button.rect,row:text)],at:4,revision:revision,size:size,owner:dense)
+    let dense = map.replaceWindow()
+    let burst = Array(repeating:BulletHitMap.Hit(rect:button.rect,row:text),count:8_001)
+    map.publish(burst,at:4,revision:revision,size:size,owner:dense)
     map.publishButtons([button],media:2,issued:1,revision:revision,size:size,owner:dense)
     check(map.capture(point,at:4,revision:revision,size:size) == nil,
           "enabling the independent BAS map does not re-enable ordinary rows above 8000 items")
@@ -22917,10 +22912,7 @@ private func checkBasHitLayers701() {
     map.publishButtons(Array(repeating:button,count:25),media:2,issued:2,revision:revision,size:size,owner:dense)
     check(map.captureButton(point,at:2,revision:revision,size:size) == nil,
           "a supersized publisher cannot exceed the 24-button budget")
-    guard let token = map.replaceWindow(visibleItemCount:3,hotAllowed:true,buttonsAllowed:true) else {
-        check(false,"construct three-layer canvas")
-        return
-    }
+    let token = map.replaceWindow()
     map.publish([.init(rect:button.rect,row:text)],at:4,revision:revision,size:size,owner:token)
     map.publishHot([hot],at:2,revision:revision,size:size,owner:token,issued:3)
     guard let like = map.captureHot(point,at:2,revision:revision,size:size) else {
@@ -25318,6 +25310,48 @@ private func checkCommentMetadata703() {
     check(entry?.locationBadge == "北京" && entry?.sexBadge == "男","行模型按上游来源提供独立标签")
 }
 checkCommentMetadata703()
+
+private func checkDanmakuFrame703() {
+    typealias Tap = DanmakuInteractionPolicy
+    let map = BulletHitMap(),owner = map.replaceWindow(),revision = UUID()
+    let size = CGSize(width:320,height:180),area = CGRect(x:30,y:10,width:260,height:140)
+    let a = BulletHitMap.Hit(rect:CGRect(x:30,y:12,width:120,height:20),row:Bullet(text:"上",id:"1"),lane:0)
+    let b = BulletHitMap.Hit(rect:CGRect(x:30,y:40,width:120,height:20),row:Bullet(text:"下",id:"2"),lane:1)
+    func publish(_ items:[BulletHitMap.Hit],_ issued:UInt64) {
+        map.publish(items,at:1,revision:revision,size:size,owner:owner,issued:issued,area:area,density:2)
+    }
+    func pick(_ x:CGFloat,_ y:CGFloat) -> String? {
+        guard let token = map.capture(CGPoint(x:x,y:y),at:1,revision:revision,size:size) else { return nil }
+        defer { map.release(token) }
+        return map.confirm(token,revision:revision,size:size)?.id
+    }
+    publish([a,b],1)
+    check(pick(90,33) == "1" && pick(90,38) == "2" && pick(90,36) == "2",
+          "行间优先近者，同距优先后绘制项")
+    check(pick(29,26) == nil && pick(153,26) == "1" && pick(156,26) == nil &&
+          pick(80,8) == nil && Tap.distance(.zero,to:.null,density:2).isInfinite,
+          "水平容差受区域和密度约束，不截获字幕及留白")
+    publish(Array(repeating:a,count:8001),3)
+    publish([b],2)
+    check(pick(80,25) == nil && pick(80,50) == nil,"密集帧关闭普通点按，晚到的旧帧不能恢复")
+    publish([b],4)
+    check(pick(80,50) == "2","同窗口下一帧恢复，无需重载整段弹幕")
+    let edge = CGRect(x:-90,y:30,width:160,height:18)
+    let bubble = DanmakuToolbarPlacement.resolve(player:area,safe:area,row:edge,
+        press:CGPoint(x:74,y:39),size:CGSize(width:90,height:40))
+    check(bubble.map { $0.frame.minX + $0.tip.x } == 70,"触点修正到被裁切文字的可见边缘")
+    let forward = DanmakuLane.center(in:area,width:60,progress:0.25,reverse:false)
+    let reverse = DanmakuLane.center(in:area,width:60,progress:0.25,reverse:true)
+    check(forward == 240 && reverse == 80 && DanmakuLane.center(in:area,width:60,progress:.nan,reverse:true) == nil,
+          "左右滚动关于可见区域中心对称，忽略异常时钟")
+    var lane = DanmakuLane(start:0,width:60,reverse:true,held:true)
+    check(!lane.accepts(at:9,width:20,reverse:true,viewport:260,duration:5),"选中时保留反向滚动行")
+    lane.held = false
+    check(lane.accepts(at:9,width:20,reverse:true,viewport:260,duration:5),"解除选中后允许新弹幕进入")
+    check(CommandDanmaku.attentionIcon("https://i0.hdslb.com/a.jpg").hasSuffix("/a.jpg") &&
+          CommandDanmaku.attentionIcon("https://hdslb.com.invalid/a.jpg").isEmpty,"关注头像仅从平台图片域名加载")
+}
+checkDanmakuFrame703()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

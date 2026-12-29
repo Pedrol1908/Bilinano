@@ -1,4 +1,4 @@
-// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 701).
+// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 703).
 import SwiftUI
 
 struct CommandDanmakuOverlay:View {
@@ -128,9 +128,9 @@ private struct CommandDanmakuCard:View {
         case .grade: requested = 194
         case .vote: requested = 144
         case .attention:
-            let follow = 66+36*max(0,scale-1)
-            let actions = item.attention == 1 ? 132 : (item.attention == 2 ? 140+follow : 52+follow)
-            requested = CGFloat(actions+42)
+            let slots:CGFloat = item.triple ? 132 : (allowFollow ? 44 : 132)
+            let follow:CGFloat = item.attention != 1 && allowFollow ? followWidth+8 : 0
+            requested = slots+follow+44
         default: requested = 220
         }
         return min(requested,box.width)
@@ -145,31 +145,51 @@ private struct CommandDanmakuCard:View {
     private func icon(_ symbol:String,_ name:String,_ action:CommandDanmakuOverlay.Action,
                       active:Bool,blocked:Bool) -> some View {
         Button { choose(action) } label: {
-            Image(systemName:symbol).frame(maxWidth:.infinity,minHeight:32).contentShape(Rectangle())
+            Image(systemName:symbol).frame(width:44,height:32).contentShape(Rectangle())
                 .foregroundStyle(active ? Color.pink : Color.white)
         }
         .disabled(busy || blocked)
         .accessibilityLabel(Text(verbatim:name))
     }
-    private var attention:some View {
-        HStack(spacing:3) {
-            if item.attention == 1 || item.attention == 2 {
-                icon("hand.thumbsup.fill",reactions?.liked == true ? "已点赞" : "点赞",.like,
-                     active:reactions?.liked == true,blocked:loggedIn && reactions?.liked != false)
-                icon("c.circle.fill","投币",.coin,active:(reactions?.coins ?? 0)>0,blocked:false)
-                icon("star.fill","收藏",.favorite,active:reactions?.favorite == true,blocked:false)
+    private var followWidth:CGFloat { CGFloat(66+36*max(0,scale-1)) }
+    private var attentionButtons:some View {
+        HStack(spacing:8) {
+            if item.triple {
+                HStack(spacing:0) {
+                    icon("hand.thumbsup.fill",reactions?.liked == true ? "已点赞" : "点赞",.like,
+                         active:reactions?.liked == true,blocked:loggedIn && reactions?.liked != false)
+                    icon("c.circle.fill","投币",.coin,active:(reactions?.coins ?? 0)>0,blocked:false)
+                    icon("star.fill","收藏",.favorite,active:reactions?.favorite == true,blocked:false)
+                }
             } else if !allowFollow {
-                Text(verbatim:item.title).lineLimit(2)
+                Text(verbatim:item.title).lineLimit(2).multilineTextAlignment(.center).frame(width:132)
             } else {
-                Image(systemName:"person.crop.circle.fill").accessibilityHidden(true)
+                Group {
+                    if item.icon.isEmpty { Image(systemName:"person.crop.circle.fill") }
+                    else { Cover(item.icon,symbol:"person.crop.circle.fill").frame(width:24,height:24).clipShape(Circle()) }
+                }.frame(width:44,height:32).accessibilityHidden(true)
             }
             if item.attention != 1,allowFollow {
-                Button(reactions?.follows == true ? "已关注" : "关注") { choose(.follow) }
-                    .padding(.horizontal,6).frame(minHeight:30)
-                    .background(Color.pink.opacity(0.8),in:.capsule)
-                    .disabled(busy || (loggedIn && reactions?.follows != false))
+                let followed = reactions?.follows == true
+                let waiting = loggedIn && reactions?.follows == nil
+                Button { choose(.follow) } label: {
+                    HStack(spacing:4) {
+                        if !followed && !waiting { Image(systemName:"plus").accessibilityHidden(true) }
+                        Text(followed ? "已关注" : "关注").lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                    .frame(width:followWidth,height:32,alignment:.center).contentShape(.rect)
+                    .background(followed ? Color.white.opacity(0.2) : Color.pink.opacity(0.8),in:.capsule)
+                }.disabled(busy || waiting || followed)
+                    .accessibilityValue(waiting ? "正在读取关注状态" : (followed ? "已关注" : "未关注"))
             }
         }
+    }
+    private var attention:some View {
+        ViewThatFits(in:.horizontal) {
+            attentionButtons.fixedSize(horizontal:true,vertical:false)
+            ScrollView(.horizontal,showsIndicators:false) { attentionButtons }
+                .scrollBounceBehavior(.basedOnSize,axes:.horizontal)
+        }.frame(maxWidth:.infinity,alignment:.center).frame(height:32)
     }
     private var grade:some View {
         VStack(alignment:.leading,spacing:2) {
@@ -220,7 +240,7 @@ private struct CommandDanmakuCard:View {
     var body:some View {
         VStack(alignment:.leading,spacing:2) {
             HStack(spacing:2) {
-                heading.frame(maxWidth:.infinity,alignment:.leading)
+                heading.frame(maxWidth:.infinity,alignment:item.kind == .attention ? .center : .leading)
                     .frame(maxHeight:(item.kind == .grade || item.kind == .vote) ? 38 : nil)
                 Button(action:close) {
                     Image(systemName:"xmark").font(.caption.bold()).frame(width:30,height:32).contentShape(Rectangle())
