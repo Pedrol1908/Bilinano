@@ -25966,5 +25966,38 @@ private func checkTierRead703() {
 }
 checkTierRead703()
 
+private func checkCaptionPartSize703() {
+    typealias Size = CaptionShelf.TextSize
+    check(Size.preference.usesLargeText(defaultLarge:true) && !Size.preference.usesLargeText(defaultLarge:false) &&
+          !Size.standard.usesLargeText(defaultLarge:true) && Size.large.usesLargeText(defaultLarge:false),
+          "字幕字号可按分 P 覆盖或跟随偏好")
+    let zh = CaptionTrack(id:"zh",language:"zh",label:"中文",ai:false,url:URL(string:"https://i0.hdslb.com/subtitle/zh"))
+    let en = CaptionTrack(id:"en",language:"en",label:"EN",ai:false,url:URL(string:"https://i0.hdslb.com/subtitle/en?v=1"))
+    let local = CaptionTrack(id:"import",language:"",label:"A.srt",ai:false)
+    let lines = [Subtitle(start:1,end:2,text:"A")]
+    var fresh = en
+    fresh.url = URL(string:"https://i0.hdslb.com/subtitle/en?v=2")
+    func saved(_ first:CaptionTrack,_ second:CaptionTrack,_ mode:CaptionMode) -> CaptionShelf.Document {
+        .init(tracks:[en,zh,local],lines:[local.id:lines,en.id:lines],first:first,second:second,
+              requested:mode,offset:0.2,local:false,explicit:true,textSize:.large)
+    }
+    let doc = saved(en,local,.bilingual)
+    let preview = doc.resolve(options:[],offline:false)
+    check(doc.cues == [local.id:lines] && preview?.0 == local && preview?.2 == .primary && doc.textSize == .large,
+          "目录到达前只显示导入正文，保留本集字号")
+    let resumed = doc.pending(offset:-0.45,textSize:.standard)
+    let pair = resumed.resolve(options:[zh,fresh],offline:false,preferred:"zh")
+    check(resumed.textSize == .standard && resumed.offset == -0.45 && pair?.0 == fresh && pair?.1 == local && pair?.2 == .bilingual,
+          "混合字幕重入保留手选原文，不被默认中文接管")
+    let hidden = saved(local,en,.off).resolve(options:[zh,fresh],offline:false)
+    check(hidden?.0 == local && hidden?.1 == fresh && hidden?.2 == .off,"关闭后仍可恢复两个槽位")
+    let single = saved(local,en,.secondary).resolve(options:[zh,fresh],offline:false)
+    check(single?.0 == local && single?.1 == fresh && single?.2 == .secondary,"重入时隐藏的主字幕不能取代手选副字幕")
+    let mismatch = CaptionTrack(id:en.id,language:"fr",label:"FR",ai:false,url:fresh.url)
+    let changed = doc.resolve(options:[mismatch],offline:false)
+    check(changed?.0 == local && changed?.1 == nil && changed?.2 == .primary,"相同键换语言不会误接入原字幕槽位")
+}
+checkCaptionPartSize703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

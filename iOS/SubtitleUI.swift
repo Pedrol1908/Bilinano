@@ -158,6 +158,13 @@ enum SubtitleFontRegistry {
     private var selection = UUID()
     var message:String?
     private var shift = 0.0
+    var textSize:CaptionShelf.TextSize = .preference {
+        didSet {
+            guard textSize != oldValue else { return }
+            timingRevision = UUID()
+            paintedLines = nil
+        }
+    }
     var offset:Double {
         get { shift }
         set { shift = CaptionShelf.offset(newValue) }
@@ -179,6 +186,7 @@ enum SubtitleFontRegistry {
         tracks = saved.tracks
         lines = saved.cues
         offset = saved.offset
+        textSize = saved.textSize
         if let restored = saved.resolve(options:[],offline:false) {
             primary = restored.0
             secondary = restored.1
@@ -198,9 +206,9 @@ enum SubtitleFontRegistry {
         if let library,let key = activeDocument,let shelfGeneration,
            key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
            !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode") {
-            let document = restoring?.pending(offset:offset) ?? CaptionShelf.Document(
+            let document = restoring?.pending(offset:offset,textSize:textSize) ?? CaptionShelf.Document(
                 tracks:tracks,lines:lines,first:primary,second:secondary,
-                requested:request.wanted,offset:offset,local:copy != nil,explicit:explicitSelection)
+                requested:request.wanted,offset:offset,local:copy != nil,explicit:explicitSelection,textSize:textSize)
             library.captionShelf.save(document,for:key,generation:shelfGeneration)
         }
         forgetDocument()
@@ -219,6 +227,7 @@ enum SubtitleFontRegistry {
         copy = nil; tracks = []; lines = [:]; primary = nil; secondary = nil
         explicitSelection = false
         request = CaptionRequest(); busy = false; message = nil; offset = 0; initialized = false
+        textSize = .preference
     }
 
     func prepare(_ options:[CaptionTrack], preferred:String, saved:SavedVideo?, muted:Bool) {
@@ -252,7 +261,7 @@ enum SubtitleFontRegistry {
         if let restored = savedDocument?.resolve(options:options,offline:saved != nil,preferred:preferred) {
             primary = restored.0
             secondary = restored.1 ?? options.first(where:{ $0.id != restored.0.id })
-            apply(restored.2,explicit:savedDocument?.hasNativeChoice == true)
+            apply(restored.2,explicit:savedDocument?.explicit == true)
             return
         }
         if primary != nil && !imports.isEmpty {
@@ -805,7 +814,8 @@ struct CaptionOverlay: View {
                       style:CaptionPlacementPolicy.Appearance,owner:CaptionPlacementPolicy.Owner,
                       width:CGFloat,budget:CGFloat) -> some View {
         let shadow = style.glassText(glassEnabled && !external)
-        let preferred = style.pointSize(width:width,large:big,prominent:prominent,
+        let large = session.textSize.usesLargeText(defaultLarge:big)
+        let preferred = style.pointSize(width:width,large:large,prominent:prominent,
                                        glass:glassEnabled,fullscreen:fullScreen && !portrait,external:external)
         let size = min(preferred,max(9,budget/1.3))
         return OutlinedCaption(text:cue.text,palette:style.palette,stroke:shadow ? 0 : style.stroke,size:size,
@@ -905,7 +915,7 @@ struct CaptionAppearance: View {
                     ForEach(CaptionAuto.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
                 }
                 Toggle("逐字高亮",isOn:$words)
-                Toggle("大号字幕",isOn:$big)
+                Toggle("默认使用大号字幕",isOn:$big)
                 tone(.text)
                 tone(.stroke)
                 Toggle("放在视频顶部",isOn:$top)
@@ -1049,6 +1059,14 @@ struct CaptionPanel:View {
                 }
                 CaptionPositionSettings(portrait:engine.portraitPager)
                 Section {
+                    Picker("本集字幕字号",selection:Binding(get:{ session.textSize },set:{ value in
+                        if current(token) { session.textSize = value }
+                    })) {
+                        ForEach(CaptionShelf.TextSize.allCases,id:\.rawValue) { size in
+                            Text(size.label).tag(size)
+                        }
+                    }
+                    .accessibilityIdentifier("caption-part-text-size")
                     Stepper(String(format:"时间偏移 %+.3f 秒",session.offset),value:offset,in:-60...60,step:0.1)
                     Slider(value:offset,in:-60...60,step:0.001)
                         .accessibilityLabel("字幕时间偏移")

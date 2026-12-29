@@ -167,6 +167,21 @@ struct CaptionRequest {
 }
 
 struct CaptionShelf {
+    // VideoPlayerSubtitleControls and PiliSubtitleSession store large text
+    // per video part. Keep the existing app preference as the initial value.
+    enum TextSize:Int,CaseIterable,Sendable {
+        case preference,standard,large
+        var label:String {
+            switch self {
+            case .preference: return "跟随字幕偏好"
+            case .standard: return "标准"
+            case .large: return "大号"
+            }
+        }
+        func usesLargeText(defaultLarge:Bool) -> Bool {
+            self == .preference ? defaultLarge : self == .large
+        }
+    }
     struct Key:Hashable,Sendable {
         let scope:HistoryScope
         let bv:String
@@ -183,23 +198,27 @@ struct CaptionShelf {
         let tracks:[CaptionTrack]
         let cues:[String:[Subtitle]]
         private(set) var offset:Double
+        private(set) var textSize:TextSize
         let firstID:String?
         let secondID:String?
         let mode:CaptionMode?
         let local:Bool
+        let explicit:Bool
 
         // BiliSubtitlePolicy.buildSubtitleTrackKey already excludes the URL
         // query. Keep only those keys for explicit native choices. Reopen
         // with the current manifest and download the selected cues afresh.
         private struct NativeChoice {
-            let first:String?
-            let second:String?
+            typealias Key = CaptionLoadPolicy.Binding.Track
+            let first:Key?
+            let second:Key?
             let mode:CaptionMode
 
             init?(first:CaptionTrack?,second:CaptionTrack?,mode:CaptionMode) {
-                func key(_ track:CaptionTrack?) -> String? {
-                    guard let track,track.url != nil,track.file == nil else { return nil }
-                    return track.id
+                func key(_ track:CaptionTrack?) -> Key? {
+                    guard let track,!track.id.isEmpty,track.url != nil,track.file == nil,
+                          !BpxPlayerTrackPolicy.isExternal(track) else { return nil }
+                    return Key(track)
                 }
                 self.first = key(first)
                 self.second = key(second)
@@ -207,10 +226,19 @@ struct CaptionShelf {
                 if self.first == nil && self.second == nil { return nil }
             }
 
-            func match(_ options:[CaptionTrack]) -> (CaptionTrack,CaptionTrack?,CaptionMode)? {
-                let native = options.filter { $0.url != nil && $0.file == nil }
-                let a = native.first { $0.id == first }
-                let b = native.first { $0.id == second && $0.id != a?.id }
+            func match(_ options:[CaptionTrack],imports:[CaptionTrack],firstID:String?,secondID:String?)
+                -> (CaptionTrack,CaptionTrack?,CaptionMode)? {
+                let native = options.filter { $0.url != nil && $0.file == nil && !BpxPlayerTrackPolicy.isExternal($0) }
+                let a = native.first { Key($0) == first }
+                let b = native.first { Key($0) == second && $0.id != a?.id }
+                // Re-open a manually chosen mixed pair before consulting
+                // defaults. Keep the hidden slot when only one side is on.
+                if firstID != nil || secondID != nil {
+                    guard let left = a ?? imports.first(where:{ $0.id == firstID }),
+                          let right = b ?? imports.first(where:{ $0.id == secondID }),
+                          left.id != right.id else { return nil }
+                    return (left,right,mode)
+                }
                 if let a {
                     if mode == .secondary && b == nil { return nil }
                     return (a,b,mode.available(primary:true,secondary:b != nil))
@@ -225,7 +253,7 @@ struct CaptionShelf {
         var hasNativeChoice:Bool { native != nil }
 
         init(tracks:[CaptionTrack],lines:[String:[Subtitle]],first:CaptionTrack?,second:CaptionTrack?,
-             requested:CaptionMode,offset:Double,local:Bool,explicit:Bool = false) {
+             requested:CaptionMode,offset:Double,local:Bool,explicit:Bool = false,textSize:TextSize = .preference) {
             // No native cue bodies, remote URLs, file indices or SavedVideo references.
             let imports = tracks.filter { $0.file == nil && $0.url == nil && !BpxPlayerTrackPolicy.isExternal($0) && lines[$0.id] != nil }
             self.tracks = imports
@@ -233,6 +261,8 @@ struct CaptionShelf {
             for track in imports { imported[track.id] = lines[track.id] }
             cues = imported
             self.offset = CaptionShelf.offset(offset)
+            self.textSize = textSize
+            self.explicit = explicit
             self.local = local
             let selected = first.flatMap { imported[$0.id] != nil || (local && $0.file != nil) ? $0.id : nil }
             let companion = second.flatMap { imported[$0.id] != nil || (local && $0.file != nil) ? $0.id : nil }
@@ -243,22 +273,24 @@ struct CaptionShelf {
             let keepFirst = selected != nil && (requested.first || requested == .off)
             let keepSecond = companion != nil && (requested.second || requested == .off)
             mode = keepFirst || keepSecond ? requested : nil
-            native = explicit && !local && !keepFirst && !keepSecond
+            native = explicit && !local
                 ? NativeChoice(first:first,second:second,mode:requested) : nil
         }
 
         // A user can return and leave before the manifest arrives. A single
         // visible import is only a preview of the previous two-track choice.
-        func pending(offset seconds:Double) -> Self {
+        func pending(offset seconds:Double,textSize:TextSize? = nil) -> Self {
             var copy = self
             copy.offset = CaptionShelf.offset(seconds)
+            if let textSize { copy.textSize = textSize }
             return copy
         }
 
         // Rebind offline IDs against the current file list. Imported documents
         // are shared for the same BV/CID even when the playback source changes.
         func resolve(options:[CaptionTrack],offline:Bool,preferred:String = "") -> (CaptionTrack,CaptionTrack?,CaptionMode)? {
-            if let native { return offline ? nil : native.match(options) }
+            if !offline,let native,
+               let exact = native.match(options,imports:tracks,firstID:firstID,secondID:secondID) { return exact }
             guard let mode else { return nil }
             let files = local && offline ? options.filter { $0.file != nil && $0.url == nil } : []
             let available = tracks + files
@@ -268,7 +300,10 @@ struct CaptionShelf {
             // slot from the new defaults without swapping an imported second
             // track into the first slot or retaining an old online URL.
             let companion = !offline && mode == .bilingual
-                ? CaptionTrack.defaults(options.filter { $0.url != nil && $0.file == nil },preferred:preferred).0 : nil
+                ? CaptionTrack.defaults(options.filter {
+                    $0.url != nil && $0.file == nil && !BpxPlayerTrackPolicy.isExternal($0) &&
+                    $0.id != native?.first?.key && $0.id != native?.second?.key
+                },preferred:preferred).0 : nil
             if let first {
                 let partner = second ?? (companion?.id != first.id ? companion : nil)
                 if mode == .secondary && partner == nil { return nil }

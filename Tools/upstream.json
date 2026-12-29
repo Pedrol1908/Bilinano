@@ -850,6 +850,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt": "a3a6151282d3715b2bd4eb9e2ec2cfc498c78eedbacefbd906ee79d1e18b5f54",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionSuccessOverlay.kt": "8d57d1ae8335b77a9fc3d39e1a1ae9a81f450bcbec4442af25376ddb7d61b36e",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSubtitleControlCallbacks.kt": "b606630a8d982a9fc6ae0cd99e7adcf411f3c3f177728c4388611fa97004c83c",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSubtitleControls.kt": "ff64fb47b6ea63d87e4e61030c16a02dae40e6f63c70cf43dca046861f4c4398",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSurfaceRecoveryEffects.kt": "d21b637851b2c8394bf6395b5ee237d24a780ab174845c2539ccf816cc7f649b",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerTopBarPolicy.kt": "af65cfb6af10178360684f9f6b6a76b39fbf7eabd811ec50707fee2ea3692144",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerZoomGestureModifier.kt": "1c2030e3b2e47e3914a79e87473635a1842c74d09c18d1be1930adf45f63c869",
