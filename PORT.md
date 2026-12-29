@@ -1,8 +1,10 @@
-# BiliPai 0.15.7 与 iOS 0.8.55 源码功能对照
+# BiliPai 0.15.8 与 iOS 0.8.55 源码功能对照
 
-上游为 [jay3-yy/BiliPai 的 81e7764](https://github.com/jay3-yy/BiliPai/tree/81e7764559f81e22c4dcdf8d7380c0d554cd33cd)，版本 0.15.7（703）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 c4e5bdb](https://github.com/jay3-yy/BiliPai/tree/c4e5bdbaa6cefe453be4de3e2812898a1e00494a)，版本 0.15.8（704）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
 ## 0.8.55 源码进度
+
+- [上游 703 到 704](https://github.com/jay3-yy/BiliPai/compare/81e7764559f81e22c4dcdf8d7380c0d554cd33cd...c4e5bdbaa6cefe453be4de3e2812898a1e00494a) 共 6 个提交、88 个文件。相邻源码已快进，Android 子模块已从个人镜像按 SHA 取得。新增播放限速及缓存上限、评论与简介阅读样式、画中画与外接键盘调整等。先更新来源及派生资源，以下逐项记录 iOS 接入情况。未运行复核、构建和测试。
 
 - P10 对照 VideoFreeAiChatController、VideoFreeAiChatSheet、AiModelProtocol。伴读可切换模型支持的思考强度，同模型只改此项保留温度、对话和附图。未配置时给设置入口，发送前预览信息、字幕、历史、附图和服务主机，确认一次只对应本次内容。变更服务、技能或字幕授权后取消原请求。断线不自动重发，可重新编辑问题。checkCompanion703 已写，未执行，未调用真实模型。
 
