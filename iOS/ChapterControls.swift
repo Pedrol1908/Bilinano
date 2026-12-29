@@ -2240,6 +2240,11 @@ struct NativePlayer: UIViewControllerRepresentable {
         private weak var viewport:PlayerViewport?
         private let contacts = PlayerContacts(target:nil,action:nil)
         private var pair:ViewportGesture?
+        private var commandGesture:UUID?
+        private func releaseCommands() {
+            if let commandGesture { engine.endCommandGesture(commandGesture) }
+            commandGesture = nil
+        }
         private var pairKey:String?
         private var pairVisit:ChapterSurfaceVisit?
         private var pairSize = CGSize.zero
@@ -2350,6 +2355,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             contacts.onFinish = { [weak self] time,cancel in self?.endPair(at:time,cancelled:cancel) }
         }
         private func beginPair(_ start:ViewportGesture.Sample,at time:Double) {
+            releaseCommands()
             guard let host = viewport?.viewIfLoaded else { return }
             pairVisit = contactVisit
             pairKey = pairVisit?.key
@@ -2361,6 +2367,9 @@ struct NativePlayer: UIViewControllerRepresentable {
                 // Continue tracking movement to reject drags as chapter taps.
                 pair = ViewportGesture(start:start,scale:1,canZoom:false,axis:0)
                 return
+            }
+            if engine.ownsDisplay(controller),!engine.portraitPager {
+                commandGesture = engine.beginCommandGesture()
             }
             engine.resumeZoomGesture()
             pairRate = engine.rate
@@ -2388,6 +2397,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             }
         }
         private func endPair(at time:Double,cancelled:Bool) {
+            defer { releaseCommands() }
             defer { pair = nil; pairKey = nil; pairVisit = nil; portraitActivity() }
             guard let pair,let visit = pairVisit,visit.current(engine) else { chapterTaps = ChapterTap(); return }
             let valid = !cancelled && pairValid
@@ -2848,6 +2858,7 @@ struct NativePlayer: UIViewControllerRepresentable {
             if current { engine.inFullScreen = false }
         }
         func uninstall() {
+            releaseCommands()
             rowToolbar?.close()
             hdr.stop()
             if engine.portraitPager {

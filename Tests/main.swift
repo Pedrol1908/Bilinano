@@ -25844,5 +25844,41 @@ private func checkBpxManaged703() {
 }
 checkBpxManaged703()
 
+private func checkCommandVisits703() {
+    typealias Card = CommandDanmaku
+    let source = BulletWindow.Source(session:UUID(),key:"A",cid:11,offline:false,aid:10)
+    let detail = UUID(),output = UUID()
+    var contacts = Card.Contacts()
+    let card = Card(id:"cmd",kind:.attention,title:"UP",start:1000,duration:3000)
+    var state = CommandDanmakuSession()
+    state.install([card],for:source)
+    func visit(_ window:UUID,_ track:UUID,_ seek:UInt = 0,_ full:Bool = false,_ custom:Bool = true) -> Card.Visit {
+        .init(source:source,detail:window,output:track,input:contacts.revision,seek:seek,full:full,custom:custom)
+    }
+    let first = visit(detail,output)
+    check(state.allows(card,from:first,current:first,touchAt:1) &&
+          !state.allows(card,from:first,current:first,touchAt:4) &&
+          !state.allows(card,from:first,current:first,touchAt:.nan) &&
+          state.allows(card,from:first,current:first),
+          "command requires active card on touch but gives the user time to read the confirmation")
+    let changed = [visit(UUID(),output),visit(detail,UUID()),visit(detail,output,1),
+                   visit(detail,output,0,true),visit(detail,output,0,false,false)]
+    check(changed.allSatisfy { !state.allows(card,from:first,current:$0) } &&
+          !state.allows(card,from:first,current:nil),
+          "window, output, seek, fullscreen, display mode and covered surface invalidate the previous card")
+    let old = contacts.begin()
+    let next = contacts.begin()
+    contacts.end(old)
+    check(contacts.held,"late release cannot re-enable cards during a newer pinch")
+    contacts.end(next)
+    let fresh = visit(detail,output)
+    check(!contacts.held && !state.allows(card,from:first,current:fresh) &&
+          state.allows(card,from:fresh,current:fresh,touchAt:2),
+          "post-pinch cards require a new touch even at unchanged video time")
+    state.close(card)
+    check(!state.allows(card,from:fresh,current:fresh),"dismissed cards cannot accept a delayed action")
+}
+checkCommandVisits703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -3018,21 +3018,22 @@ struct DetailPlayer: View {
         return DetailReadingHost(session:readingSession,content:content)
     }
     @AppStorage("dmInteractiveCommands") private var interactivePrompts = true
-    private var commandVisit:BulletWindow.Source? {
+    private var commandVisit:CommandDanmaku.Visit? {
         guard danmaku,interactivePrompts,ownsEntry,allowsDetailInput,!showingBas,!returningVideo,
-              phase == .active,engine.seat.detail == token,!engine.busy else { return nil }
-        return engine.commandSource
+              phase == .active,engine.seat.detail == token,!engine.busy,
+              !custom || engine.inFullScreen == expanded,
+              let visit = engine.commandVisit(custom:custom),visit.source.scope == library.historyScope,
+              visit.source.key == entry.key else { return nil }
+        return visit
     }
-    @ViewBuilder private var commandOverlay:some View {
-        if let source = commandVisit {
-            let canFollow = showOwnerFollow && !privateOwnerMode && entry.mid > 0 && entry.mid != library.account?.id
-            CommandDanmakuOverlay(engine:engine,current:source,reactions:reactions,busy:actionBusy,
-                                   allowFollow:canFollow,landscapeWindow:landscapeBounds,confirmed:confirmCommand)
-        }
+    private var commandOverlay:CommandDanmakuOverlay? {
+        guard let visit = commandVisit else { return nil }
+        let canFollow = showOwnerFollow && !privateOwnerMode && entry.mid > 0 && entry.mid != library.account?.id
+        return CommandDanmakuOverlay(engine:engine,visit:visit,reactions:reactions,busy:actionBusy,
+                                     allowFollow:canFollow,landscapeWindow:landscapeBounds,confirmed:confirmCommand)
     }
     private func currentCommand(_ prompt:CommandDanmakuOverlay.Prompt) -> Bool {
-        commandVisit == prompt.source && engine.seekRevision == prompt.seek &&
-        engine.commandCards.contains(prompt.card) && prompt.source.scope == library.historyScope
+        engine.commandCards.allows(prompt.card,from:prompt.visit,current:commandVisit)
     }
     private func confirmCommand(_ prompt:CommandDanmakuOverlay.Prompt) {
         guard currentCommand(prompt) else { return }
@@ -4773,7 +4774,8 @@ struct DetailPlayer: View {
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
                         fullActions:headerActions,openPortraitFeed:canEnterPortraitFeed ? { _ = enterPortraitFeed() } : nil,
                         watchCovered:covered || detailModal || returningVideo || leavingDetail ||
-                            portraitPending?.shared == true || engine.awaitingPortraitOutput || showingBas)
+                            portraitPending?.shared == true || engine.awaitingPortraitOutput || showingBas,
+                        commands:covered ? nil : commandOverlay)
                         .id(entry.key)
                 }
             }
@@ -4792,7 +4794,7 @@ struct DetailPlayer: View {
                 .allowsHitTesting(false)
             }
             if !covered,!engine.inPictureInPicture,!engine.controlsLocked,engine.storyPrompt == nil {
-                commandOverlay
+                if !custom,let commandOverlay { commandOverlay }
                 if phase == .active,allowsDetailInput,!returningVideo,!showingBas,!drawerOpen,
                    !commentsOpen,inlineDM == nil,engine.seat.detail == token,portraitPending == nil {
                     if let action = engine.audioContinueAction,custom || !engine.inFullScreen,engine.recoveryHint == nil,

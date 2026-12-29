@@ -17,8 +17,10 @@ struct CommandDanmakuOverlay:View {
     }
     struct Prompt:Identifiable {
         let id = UUID()
-        let source:BulletWindow.Source
-        let seek:UInt
+        let buttons:UUID
+        let visit:CommandDanmaku.Visit
+        var source:BulletWindow.Source { visit.source }
+        var seek:UInt { visit.seek }
         let card:CommandDanmaku
         let action:Action
         var question:String {
@@ -37,7 +39,7 @@ struct CommandDanmakuOverlay:View {
     }
 
     let engine:Transport
-    let current:BulletWindow.Source
+    let visit:CommandDanmaku.Visit
     let reactions:VideoResponseState?
     let busy:Bool
     let allowFollow:Bool
@@ -48,24 +50,35 @@ struct CommandDanmakuOverlay:View {
     @AppStorage("privateMode") private var privateMode = false
     @State private var prompt:Prompt?
     @State private var lastControls:CommandDanmaku.Controls.Sample?
+    @State private var mounted = false
+    @State private var buttons = UUID()
+    private var current:CommandDanmaku.Visit? {
+        mounted ? engine.commandVisit(custom:visit.custom) : nil
+    }
+    private func canTouch(_ card:CommandDanmaku) -> Bool {
+        prompt == nil && engine.commandCards.allows(card,from:visit,current:current,touchAt:engine.bulletMediaTime)
+    }
     private func request(_ card:CommandDanmaku,_ action:Action) {
-        guard prompt == nil,engine.commandSource == current,
-              let ms = CommandDanmaku.time(engine.bulletMediaTime),card.active(ms),
-              engine.commandCards.contains(card) else { return }
+        guard canTouch(card) else { return }
         if case .link = action {
             guard !card.bvid.isEmpty else { return }
         } else {
             guard !privateMode else { engine.notice = "隐私模式下无法提交互动"; return }
             guard library.account != nil else { library.showLogin = true; return }
         }
-        prompt = Prompt(source:current,seek:engine.seekRevision,card:card,action:action)
+        prompt = Prompt(buttons:buttons,visit:visit,card:card,action:action)
+    }
+    private func resetInput() {
+        buttons = UUID()
+        prompt = nil
     }
     var body:some View {
         GeometryReader { geometry in
-            let layout = CommandDanmaku.Controls(source:current,surface:geometry.size,full:engine.inFullScreen,
+            let layout = CommandDanmaku.Controls(source:visit.source,surface:geometry.size,full:visit.full,
                                                 landscapeWindow:landscapeWindow,chapters:!engine.chapters.isEmpty)
             let controls = CommandDanmaku.Controls.Sample(layout:layout,height:engine.bulletChrome.bottom)
             let reserve = controls.retaining(lastControls)?.height ?? layout.initialHeight
+            let rendered = buttons
             // Render the same window on pause; the player clock is never
             // shifted by the user's ordinary danmaku time correction.
             TimelineView(.animation(minimumInterval:0.08,paused:!engine.playing || engine.buffering)) { _ in
@@ -81,11 +94,15 @@ struct CommandDanmakuOverlay:View {
                                 selected:engine.commandCards.selected(row),stats:engine.commandCards.summary(row),
                                 submitting:engine.commandCards.waiting(row),reactions:reactions,
                                 busy:busy,allowFollow:allowFollow,loggedIn:library.account != nil,
-                                choose:{ request(row,$0) },close:{ engine.dismissCommand(row,source:current) })
+                                choose:{ if rendered == buttons { request(row,$0) } },close:{
+                                    if rendered == buttons,canTouch(row) { engine.dismissCommand(row,source:visit.source) }
+                                })
                         }
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             }
+            .id(buttons)
+            .onChange(of:layout) { resetInput() }
             .onChange(of:controls,initial:true) { _,sample in
                 let next = sample.retaining(lastControls)
                 if next != lastControls { lastControls = next }
@@ -97,14 +114,13 @@ struct CommandDanmakuOverlay:View {
             let label = value.detail.isEmpty ? (name.isEmpty ? "当前视频" : name) : value.detail
             return Alert(title:Text(verbatim:value.question),message:Text(verbatim:label),
                 primaryButton:.default(Text(verbatim:value.action.title)) {
-                    guard engine.commandSource == value.source,engine.seekRevision == value.seek,
-                          engine.commandCards.contains(value.card) else { return }
+                    guard value.buttons == buttons,engine.commandCards.allows(value.card,from:value.visit,current:current) else { return }
                     confirmed(value)
                 },secondaryButton:.cancel(Text("取消")))
         }
-        .onChange(of:engine.seekRevision) { prompt = nil }
-        .onChange(of:current) { prompt = nil }
-        .onDisappear { prompt = nil }
+        .onChange(of:visit) { resetInput() }
+        .onAppear { mounted = true }
+        .onDisappear { mounted = false; resetInput() }
     }
 }
 

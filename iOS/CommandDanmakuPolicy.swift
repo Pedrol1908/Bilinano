@@ -207,6 +207,27 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
         let v = kind == .attention ? max(0,min(0.78,(y-82)/211)) : (kind == .vote ? 0.12 : (kind == .link ? 0.18 : 0.10))
         return CGPoint(x:box.minX+min(dx,CGFloat(u)*box.width),y:box.minY+min(dy,CGFloat(v)*box.height))
     }
+    // The same CID can move to another host or get a fresh AVPlayerItem.
+    // Only the initial touch must fall inside the card's media time window.
+    // An explicit confirmation can take longer than the card stays visible.
+    struct Visit:Equatable,Sendable {
+        let source:BulletWindow.Source
+        let detail,output,input:UUID
+        let seek:UInt
+        let full,custom:Bool
+    }
+    struct Contacts:Equatable {
+        private(set) var revision = UUID()
+        private(set) var held = false
+        mutating func begin() -> UUID {
+            revision = UUID()
+            held = true
+            return revision
+        }
+        mutating func end(_ token:UUID) {
+            if token == revision { held = false }
+        }
+    }
     // PlayerControlRows.piliPlayerBottomControlsHeightDp and VideoPlayerSectionHosts (701).
     // The inline video can be wide inside a portrait window. The window
     // orientation, not the video's aspect ratio, determines the progress gap.
@@ -262,6 +283,12 @@ struct CommandDanmakuSession {
         return items.filter { !dismissed.contains($0.id) && $0.active(ms) }
     }
     func contains(_ item:Item) -> Bool { !dismissed.contains(item.id) && items.contains(item) }
+    func allows(_ item:Item,from visit:Item.Visit,current:Item.Visit?,touchAt seconds:Double? = nil) -> Bool {
+        guard visit == current,visit.source == source,contains(item) else { return false }
+        guard let seconds else { return true }
+        guard let ms = Item.time(seconds) else { return false }
+        return item.active(ms)
+    }
     mutating func close(_ item:Item) { dismissed.insert(item.id) }
     func selected(_ item:Item) -> Int? { selections[item.ballotKey] ?? item.selection }
     func summary(_ item:Item) -> Item.Stats { stats[item.ballotKey] ?? item.stats }

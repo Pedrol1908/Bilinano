@@ -2616,6 +2616,16 @@ private final class StereoTap {
         seek(candidate.time)
     }
     private(set) var commandCards = CommandDanmakuSession()
+    private(set) var commandContacts = CommandDanmaku.Contacts()
+    func beginCommandGesture() -> UUID { commandContacts.begin() }
+    func endCommandGesture(_ token:UUID) { commandContacts.end(token) }
+    func commandVisit(custom:Bool) -> CommandDanmaku.Visit? {
+        guard let source = commandSource,let detail = seat.detail,!commandContacts.held,
+              !busy,dragPreview == nil,!dlna.active,!dlna.busy,!awaitingPortraitOutput,
+              !portraitPager,!seekWaiting,selectedBullet == nil else { return nil }
+        return .init(source:source,detail:detail,output:outputRevision,input:commandContacts.revision,
+                     seek:seekRevision,full:inFullScreen,custom:custom)
+    }
     var commandSource:BulletWindow.Source? {
         guard ready,firstFrame,!live,!audioOnly,!offline,!inPictureInPicture,!requestingPicture,
               !bulletScrubbing,!controlsLocked,!storySwitching,storyPrompt == nil,!portraitClean,error == nil,

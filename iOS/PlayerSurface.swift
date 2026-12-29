@@ -1349,6 +1349,7 @@ struct PlayerSurface: View {
     let fullActions:PlayerHeaderActions
     var openPortraitFeed:(() -> Void)? = nil
     var watchCovered = false
+    var commands:CommandDanmakuOverlay? = nil
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var controlType
     @Environment(\.scenePhase) private var phase
@@ -1774,8 +1775,14 @@ struct PlayerSurface: View {
             preview:preview != nil,feedback:!remote && engine.feedback != nil,expanded:expanded,hideCenter:hideCenter,
             width:Double(size.width),height:Double(size.height),nextCard:card != nil,largeType:controlType.isAccessibilitySize)
         return ZStack {
+            if showing { PlayerOverlayFades(metrics:metrics,full:expanded) }
+            // Polls use the whole video viewport. Keep all interactive
+            // transport controls and both chapter strips above them.
+            if !remote,!watchCovered,!drawerOpen,!nearbyPresented,!offerFine,preview == nil,
+               phase == .active,let commands {
+                commands.transition(.identity)
+            }
             if showing {
-                PlayerOverlayFades(metrics:metrics,full:expanded)
                 chrome(placement,width:size.width,strip:available && size.height >= 220 && size.width >= 232,
                        coveredByFilm:precise)
                     .animation(steadyPreview || reduceMotion ? nil : .easeOut(duration:0.13),value:precise)
