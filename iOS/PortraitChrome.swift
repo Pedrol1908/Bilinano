@@ -383,12 +383,17 @@ struct PortraitChrome<ProgressEntries:View>:View {
         return Format.clock(Int(seconds))
     }
     private var playback:some View {
-        let moving = engine.playing || engine.buffering
+        // While the URL is pending the button controls playWhenReady.
+        // Keep its icon and VoiceOver label in sync with the actual action.
+        let moving = source != nil && engine.toggleWillPause
+        let shown = source?.key
+        let scope = library.historyScope
         let elapsed = source == nil ? "--:--" : clock(engine.clock)
         let total = source == nil || engine.duration <= 0 ? "--:--" : clock(engine.duration)
         return HStack(spacing:0) {
             Button {
-                guard accessible else { return }
+                guard accessible,scope == library.historyScope,shown == source?.key,
+                      moving == (source != nil && engine.toggleWillPause) else { return }
                 toggle()
             } label: {
                 Image(systemName:moving ? "pause.fill" : "play.fill")

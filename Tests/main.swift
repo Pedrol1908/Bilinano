@@ -26918,5 +26918,58 @@ private func checkDanmakuLayerContacts703() {
 }
 checkDanmakuLayerContacts703()
 
+private func checkPortraitLoading703() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    typealias Pager = PortraitSwitchPolicy
+    guard let a = Media(Wire(["bvid":"BV1xx411c7mD","aid":43,"cid":11] as [String:Any])) else {
+        check(false,"703 竖屏取流数据"); return
+    }
+    var b = a
+    b.cid = 22
+    var unresolved = a
+    unresolved.cid = 0
+    var deck = PortraitDeck()
+    deck.append([unresolved])
+    check(deck.acceptsLoading(unresolved,slot:unresolved),"首个 CID 到达前可记住竖屏暂停")
+    deck.confirm(a,slot:unresolved)
+    check(deck.acceptsLoading(a,slot:unresolved) && !deck.acceptsLoading(b,slot:unresolved) &&
+          !deck.acceptsLoading(unresolved,slot:unresolved),"已确认的推荐分 P 拒绝其他 CID 和迟到的未解析行")
+    var pager = Pager()
+    _ = pager.seed(keys:[a.key,b.key])
+    pager.rememberLoading(key:a.key,position:0,play:false)
+    check(pager.restore(key:a.key) == Pager.Snapshot(position:0,play:false),"首帧前暂停即刻翻走，回到片头仍暂停")
+    pager.remember(key:a.key,position:24.875,play:true)
+    pager.rememberLoading(key:a.key,position:0,play:false)
+    pager.rememberLoading(key:a.key,position:.nan,play:true)
+    let saved = pager.restore(key:a.key)
+    let selected = Pager.PageStart(saved:saved,selected:true,external:true,playButton:false)
+    let pressed = Pager.PageStart(saved:saved,selected:true,external:false,playButton:true)
+    check(selected.seconds == 24.875 && selected.play == false && pressed.seconds == 24.875 && pressed.play == true,
+          "竖屏选集沿用已暂停的精确位置，明确按播放键才切换意图")
+    let fresh = Pager.PageStart(saved:nil,selected:false,external:false,playButton:false)
+    check(fresh.seconds == 0 && fresh.play == nil,"竖屏新页从零开始，尊重用户自动播放设置")
+    let scope = HistoryScope(primary:703)
+    guard let visit = Sync.Visit(a,position:24.875,play:true,scope:scope,seat:UUID()),
+          let queue = Sync.Visit(a,position:24.875,play:true,scope:scope,seat:UUID(),playlist:[a,b]) else {
+        check(false,"703 竖屏等待快照"); return
+    }
+    visit.observeLoading(a,position:0,play:false)
+    visit.observeLoading(b,position:9,play:true)
+    check(visit.snapshot.seconds == 24.875 && !visit.snapshot.play,"退出到详情保留取流时暂停和小数位置，忽略其他分 P")
+    visit.select(unresolved,part:nil,position:nil,play:true)
+    visit.observeLoading(unresolved,position:53,play:false)
+    check(visit.snapshot.seconds == nil && !visit.snapshot.play,"未确定 CID 时只接收播放意图")
+    visit.observeLoading(b,position:0,play:false)
+    check(visit.snapshot.item.cid == b.cid && visit.snapshot.seconds == 0,"首次明确分 P 的新请求从零开始")
+    visit.finish()
+    visit.observeLoading(b,position:2,play:true)
+    check(!visit.snapshot.play && visit.snapshot.seconds == 0,"退出事件完成后拒绝晚到意图")
+    queue.select(b,part:b.cid,position:0,play:true)
+    queue.observeLoading(b,position:0,play:false)
+    check(queue.snapshot.item.cid == a.cid && queue.snapshot.seconds == 24.875 && queue.snapshot.play,
+          "加载中不得提前确认外部队列的新分 P")
+}
+checkPortraitLoading703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P03 对照 PortraitVideoPager、PortraitMainPlayerSyncPolicy 和 PortraitProgressSyncPolicy。选集和抽屉重访保留当前竖屏会话相同分 P 的暂停和小数秒，明确点播放可覆盖。取流和首帧前记录翻页、退回详情或退后台的意图。未确定 CID 不套用其他分集的进度，首次进入新页从零秒开始，显式队列仍需实际开始后确认。checkPortraitLoading703 已写，未运行。
+
 - P05 对照 DanmakuManager.captureTap、DanmakuClickPolicy、BasDanmakuOverlay 与 RenderEngine。近距离点按先排除被 BAS 按钮、热词或字幕遮挡的文字位置，再选仍可见的弹幕。点赞、跟发和 BAS 跳转绑定原始触点，按住时出现遮挡或换成其他目标，即使恢复原画面也取消旧操作。checkDanmakuLayerContacts703 已写，未执行。
 
 - P04 对照 PlaybackPositionState、SubtitlePositionTimeline、BiliSubtitlePolicy 和 PiliSubtitleSession。进出全屏、竖屏、切换输出或回到前台重新读取暂停画面时间。双语字幕、逐词高亮、列表跳转和定时刷新统一使用带偏移的毫秒位置。字幕列表区分电视与本机时间轴，过期的会话、字幕版本和越界时间不能跳转。checkCaptionClock703 已写，未执行。

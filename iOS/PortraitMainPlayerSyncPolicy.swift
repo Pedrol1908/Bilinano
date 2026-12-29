@@ -219,6 +219,22 @@ enum PortraitMainPlayerSyncPolicy {
             guard let seconds,let position = next.seconds else { return next.seconds != nil }
             return abs(position-seconds) >= 1
         }
+
+        // Before metadata, the requested row may not have a CID. Its play
+        // intent still belongs to that row, but never import another part's
+        // position. A known CID cannot fall back to a stale unresolved row.
+        func loading(_ source:Media,position:Double,play:Bool) -> Snapshot? {
+            guard source.bv == item.bv,item.aid <= 0 || source.aid <= 0 || item.aid == source.aid,
+                  position.isFinite,position >= 0,position < Double(Int.max) else { return nil }
+            if source.cid == 0,item.cid == 0 {
+                guard source.kind == .video,source.episode == 0,source.interactive != true,
+                      source.episodeRestriction == nil else { return nil }
+                return Snapshot(item,position:nil,play:play)
+            }
+            guard accepts(source) else { return nil }
+            let time = PortraitMainPlayerSyncPolicy.progress(sample:position,previous:seconds,firstFrame:false) ?? 0
+            return Snapshot(source,position:time,play:play)
+        }
     }
 
     // A profile or linked video can outlive the old portrait transport.
@@ -353,6 +369,13 @@ enum PortraitMainPlayerSyncPolicy {
                     external.shuffle.stage(row.key,previous:previous)
                 }
             } else { snapshot = next }
+        }
+        func observeLoading(_ source:Media,position:Double,play:Bool) {
+            // Loading alone cannot advance the playlist's confirmed row or
+            // the shuffle cursor, even when its BV matches the last row.
+            guard !finished,pendingRow == nil,
+                  let next = snapshot.loading(source,position:position,play:play) else { return }
+            snapshot = next
         }
         func observe(_ source:Media,position:Double,play:Bool,final:Bool = false,firstFrame:Bool = true) {
             let selected = pendingRow ?? snapshot

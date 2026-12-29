@@ -5454,7 +5454,8 @@ struct DetailPlayer: View {
             engine.seat.enter(token)
             let cursor = PortraitMainPlayerSyncPolicy.Cursor(selected.item,part:selected.part,
                 seconds:selected.seconds,scope:visit.scope)
-            engine.start(selected.item,library:library,part:selected.part,forcedPlay:arrival == .resume,
+            engine.start(selected.item,library:library,jump:cursor == nil ? 0 : nil,
+                         part:selected.part,forcedPlay:arrival == .resume,
                          selectedEpisode:selected.part != nil,portraitCursor:cursor)
             return
         }

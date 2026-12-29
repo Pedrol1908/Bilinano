@@ -1419,6 +1419,7 @@ struct StoryFeed: View {
         .opacity(portraitLocked ? 0 : 1)
     }
     private func portraitButtons(_ row:Media) -> some View {
+        let generation = pageGeneration
         let eligible = acceptsPortrait && !scrubbing && !manipulating && pager.pendingPresentation == nil &&
             selected == row.key && pager.committed == row.key
         let visible = showChrome && !scrubbing && !manipulating && comments == nil && authorPreview == nil
@@ -1436,8 +1437,9 @@ struct StoryFeed: View {
                 portraitComposer:$portraitComposer,
                 enabled:eligible,supplement:{ supplementOwner },presentedPage:{ presentedPage },openChapters:openChapterList,
                 episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
-                    guard acceptsPortrait,pager.committed == row.key else { return }
-                    if !ownsSlot(row) { activate(explicit:true) }
+                    guard generation == pageGeneration,acceptsPortrait,!scrubbing,!manipulating,
+                          pager.pendingPresentation == nil,selected == row.key,pager.committed == row.key else { return }
+                    if !ownsSlot(row) { activate(explicit:true,playButton:true) }
                     else { player.toggle() }
                 },episodes:{
                     guard acceptsPortrait,pager.committed == row.key,
@@ -1647,14 +1649,21 @@ struct StoryFeed: View {
         leave()
         finishMainVisit()
     }
-    private func captureForDetail() {
+    private var awaitingPortraitStart:Bool {
+        player.ready ? !player.firstFrame && player.player.timeControlStatus != .playing : player.busy
+    }
+    private func captureForDetail(suspending:Bool = false) {
         guard let mainVisit,mainVisit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
-              scope == mainVisit.scope,ownsPlayer,
-              phase == .active,!library.privacy.locked,library.activeVideo === player,
-              let key = pager.committed,owns(key),player.ready,!player.busy,player.error == nil,
-              mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
-              let source = progressSource else { return }
-        let intent = portraitIntent(for:key,consuming:false)
+              scope == mainVisit.scope,ownsPlayer,player.portraitPager,
+              suspending || phase == .active,!library.privacy.locked,library.activeVideo === player,
+              let slot = currentSlot,ownsSlot(slot),player.error == nil,let source = player.source else { return }
+        let intent = portraitIntent(for:slot.key,consuming:false)
+        if awaitingPortraitStart {
+            guard deck.acceptsLoading(source,slot:slot) else { return }
+            mainVisit.observeLoading(source,position:player.portraitTransferTime,play:intent)
+            return
+        }
+        guard player.ready,deck.accepts(source,slot:slot) else { return }
         mainVisit.observe(source,position:player.portraitTransferTime,play:intent,final:true,firstFrame:player.firstFrame)
     }
     private func prepare() {
@@ -1732,7 +1741,7 @@ struct StoryFeed: View {
             activate()
         } else { request = UUID() }
     }
-    private func activate(explicit:Bool = false,previous:Bool = false) {
+    private func activate(explicit:Bool = false,previous:Bool = false,playButton:Bool = false) {
         guard active,pendingDetail == nil,pager.pendingPresentation == nil,!scrolling,focus == nil,let key = pager.committed,
               let index = deck.rows.firstIndex(where:{ $0.key == key }) else { return }
         let row = deck.rows[index]
@@ -1742,9 +1751,10 @@ struct StoryFeed: View {
             }
         } else {
             guard explicit || (library.mini == nil && library.pictureOwner == nil) else { return }
-            let saved = pager.restore(key:key)
+            let start = PortraitSwitchPolicy.PageStart(saved:pager.restore(key:key),selected:explicit,
+                                                       external:externalList != nil,playButton:playButton)
             let part = deck.cid(row)
-            var shouldPlay:Bool? = explicit ? true : (saved?.play ?? (externalList != nil ? true : nil))
+            var shouldPlay = start.play
             if !explicit,let gate = detailDeparture {
                 let auto = UserDefaults.standard.object(forKey:"autoplay") as? Bool ?? true
                 switch player.portraitArrival(gate,in:library,play:shouldPlay ?? auto) {
@@ -1754,13 +1764,13 @@ struct StoryFeed: View {
                 }
             }
             detailDeparture = nil
-            let cursor = PortraitMainPlayerSyncPolicy.Cursor(row,part:part,seconds:saved?.position,
+            let cursor = PortraitMainPlayerSyncPolicy.Cursor(row,part:part,seconds:start.seconds,
                                                              scope:library.historyScope)
-            player.start(row,library:library,jump:cursor == nil && saved?.position == 0 ? 0 : nil,part:part,
+            player.start(row,library:library,jump:cursor == nil ? 0 : nil,part:part,
                          continuing:externalList != nil && player.original != nil,forcedPlay:shouldPlay,
                          portraitCursor:cursor)
             if let mainVisit,mainVisit.scope == library.historyScope {
-                mainVisit.select(row,part:part,position:saved?.position,play:player.relatedPlaybackIntent,previous:previous)
+                mainVisit.select(row,part:part,position:start.seconds,play:player.relatedPlaybackIntent,previous:previous)
             }
             #if DEBUG && targetEnvironment(simulator)
             loads += 1
@@ -1798,7 +1808,7 @@ struct StoryFeed: View {
         }
         if let key = pager.settle(candidate:target?.key ?? selected,keys:keys,scrolling:scrolling,
                                   offset:geometry.offset,height:geometry.pageHeight) {
-            if let old,owns(old),player.ready { remember(old) }
+            if let old { remember(old) }
             if selected != key { selected = key }
         } else if let key = geometry.centered,key == pager.committed,selected != key {
             // A reversal or interrupted fling can leave ScrollPosition
@@ -1816,8 +1826,18 @@ struct StoryFeed: View {
         return player.portraitSuspendedIntent || player.relatedPlaybackIntent
     }
     private func remember(_ key:String) {
-        guard player.ready,owns(key),let current = player.source,
-              let slot = deck.rows.first(where:{ $0.key == key }),deck.accepts(current,slot:slot) else { return }
+        guard ownsPlayer,player.portraitPager,library.activeVideo === player,scope == library.historyScope,
+              !library.privacy.locked,player.error == nil,let current = player.source,
+              let slot = deck.rows.first(where:{ $0.key == key }),ownsSlot(slot) else { return }
+        if awaitingPortraitStart {
+            guard deck.acceptsLoading(current,slot:slot) else { return }
+            deck.confirm(current,slot:slot)
+            let play = portraitIntent(for:key,consuming:true)
+            let position = current.cid > 0 ? player.portraitTransferTime : 0
+            pager.rememberLoading(key:key,position:position,play:play)
+            return
+        }
+        guard player.ready,deck.accepts(current,slot:slot) else { return }
         deck.confirm(current,slot:slot)
         let play = portraitIntent(for:key,consuming:true)
         pager.remember(key:key,position:player.portraitTransferTime,play:play,firstFrame:player.firstFrame)
@@ -1828,16 +1848,9 @@ struct StoryFeed: View {
         swipeStart = nil
         trackingPage = false
         lastRecenter = nil
-        if let mainVisit,mainVisit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
-           scope == mainVisit.scope,
-           library.activeVideo === player,let key = pager.committed,owns(key),player.ready,
-           mainVisit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
-           !player.busy,player.error == nil,let source = progressSource {
-            // Keep the original intent on the second inactive/background event,
-            // but never inherit another queue row's pause or play selection.
-            let play = portraitIntent(for:key,consuming:false)
-            mainVisit.observe(source,position:player.portraitTransferTime,play:play,final:true,firstFrame:player.firstFrame)
-        }
+        // Capture before the system pause, including a manual pause while
+        // the target is still fetching metadata or preparing its first frame.
+        captureForDetail(suspending:true)
         player.stopPortraitWindow()
         window = nil
         manipulating = false
@@ -1879,9 +1892,7 @@ struct StoryFeed: View {
         lastRecenter = nil
         request = nil
         cancelFocus()
-        if let key = pager.committed,owns(key),player.ready {
-            remember(key)
-        }
+        if let key = pager.committed { remember(key) }
         if borrowed {
             player.releaseSpeed(force:true)
             player.dragPreview = nil
@@ -2177,14 +2188,15 @@ struct StoryFeed: View {
             return
         }
         detailSeries = series
+        remember(row.key)
+        let saved = pager.restore(key:row.key)
         var video = progressSource ?? row
         if let part = deck.cid(row) { video.cid = part }
         let cursor = PortraitMainPlayerSyncPolicy.Cursor(video,part:video.cid,
-            seconds:player.ready && progressSource != nil ? player.portraitTransferTime : nil,scope:scope)
-        let route = Destination(item:video,position:nil,
+            seconds:saved?.position,scope:scope)
+        let route = Destination(item:video,position:cursor == nil ? 0 : nil,
                                 play:player.relatedPlaybackIntent,scope:scope,cursor:cursor,
                                 origin:.init(key:row.key,generation:pageGeneration))
-        remember(row.key)
         detailDeparture = player.portraitDeparture(in:library)
         pendingDetail = route.id
         player.stop()

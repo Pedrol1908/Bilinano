@@ -127,6 +127,13 @@ struct PortraitDeck {
               source.aid <= 0 || slot.aid <= 0 || source.aid == slot.aid else { return false }
         return cid(slot).map { $0 == source.cid } ?? true
     }
+    func acceptsLoading(_ source:Media,slot:Media) -> Bool {
+        guard source.interactive != true,source.episodeRestriction == nil else { return false }
+        if source.cid > 0 { return accepts(source,slot:slot) }
+        return source.cid == 0 && cid(slot) == nil && !slot.bv.isEmpty && source.bv == slot.bv &&
+            source.kind == .video && source.episode == 0 && slot.kind == .video && slot.episode == 0 &&
+            (slot.aid <= 0 || source.aid <= 0 || source.aid == slot.aid)
+    }
     mutating func confirm(_ current:Media,slot:Media) {
         if slot.cid == 0,accepts(current,slot:slot) { resolved[slot.key] = current.cid }
     }
@@ -445,6 +452,21 @@ struct PortraitSwitchPolicy {
         let play:Bool
     }
 
+    // PortraitVideoPager.requestPortraitPlaybackForPage. Selecting a row
+    // scrolls to it; it is not an explicit Play. Only an actual Play button
+    // supersedes the pause stored for a previously visited part. A fresh
+    // portrait page starts at zero without reading regular video history.
+    struct PageStart:Equatable {
+        let seconds:Double
+        let play:Bool?
+        init(saved:Snapshot?,selected:Bool,external:Bool,playButton:Bool) {
+            seconds = saved?.position ?? 0
+            if playButton { play = true }
+            else if let saved { play = saved.play }
+            else { play = selected || external ? true : nil }
+        }
+    }
+
     // The detail may disappear after a feed reset or a second navigation
     // to the same BV. The original slot and generation must both survive.
     struct DetailOrigin:Hashable,Sendable {
@@ -598,6 +620,14 @@ struct PortraitSwitchPolicy {
         if snapshots[key] == nil { order.append(key) }
         snapshots[key] = Snapshot(position:time,play:play)
         if order.count > 128 { snapshots[order.removeFirst()] = nil }
+    }
+
+    // An in-flight request can be paused and immediately swiped away.
+    // Its installed item might still be absent. Keep an existing fractional
+    // cursor instead of replacing it with the loading player's zero.
+    mutating func rememberLoading(key:String,position:Double,play:Bool) {
+        guard position.isFinite,position >= 0 else { return }
+        remember(key:key,position:position,play:play,firstFrame:snapshots[key] == nil)
     }
 
     mutating func restore(key:String) -> Snapshot? {
