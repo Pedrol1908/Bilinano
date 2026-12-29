@@ -627,9 +627,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt"
   ],
   "VideoNotePublicPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt",
-    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt"
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoNoteResponse.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PiliVideoContentActions.kt"
   ],
   "DynamicVotePolicy.swift": [
     "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicVoteModels.kt",
@@ -2167,11 +2170,11 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoNoteRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoNoteResponse.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/annotation/VideoFrameAnnotationSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardModels.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ocr/VideoFrameOcrSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/postcard/VideoPostcardSheet.kt",
-    "core-data/src/main/java/com/android/purebilibili/data/model/response/VideoNoteResponse.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/postcard/VideoPostcardPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt",

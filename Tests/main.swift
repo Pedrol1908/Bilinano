@@ -26194,5 +26194,47 @@ private func checkCommandVoteRead703() {
 }
 checkCommandVoteRead703()
 
+private func checkPublicNotes703() {
+    typealias Public = VideoNotePublic
+    let a:[String:Any] = ["cvid":91,"title":"第一篇","author":["name":"作者","mid":73,"level":8] as [String:Any]]
+    let b:[String:Any] = ["cvid":92,"web_url":"https://www.bilibili.com.example.org/read/cv10",
+        "author":["mid":0,"level":1,"is_senior_member":1]]
+    func page(_ number:Int,_ rows:[[String:Any]]) -> Wire {
+        Wire(["list":rows,"page":["num":number,"total":4,"size":10]] as [String:Any])
+    }
+    let first = page(1,[a,b,a,["cvid":0]])
+    check(Public.list(first) == Public.list(Wire(["data":first.valueMap ?? [:]])),
+          "公开笔记支持 Service 已解包的列表和原始响应")
+    var feed = Public.Feed()
+    do { try feed.append(first,page:1) } catch { check(false,"首批公开笔记可读取"); return }
+    check(feed.notes.map(\.cvid) == [91,92] && feed.total == 4 && feed.next == 2,
+          "短页和同页重复按有效专栏编号展示，继续请求下一页")
+    check(feed.notes.first?.author?.profile?.mid == 73 && feed.notes.first?.author?.badge == "LV6" &&
+          feed.notes.last?.author?.profile == nil && feed.notes.last?.author?.badge == "LV6 硬核会员",
+          "等级封顶，硬核会员独立标注，空 UID 不跳转")
+    check(feed.notes.first?.article?.absoluteString == "https://www.bilibili.com/read/cv91" &&
+          feed.notes.last?.article?.absoluteString == "https://www.bilibili.com/read/cv92",
+          "缺网页和外站伪域名都回到本篇专栏")
+    let saved = feed
+    for stale in [first,Wire(["list":"invalid"])] {
+        do { try feed.append(stale,page:2); check(false,"错误响应不能改变公开笔记页码") }
+        catch { check(feed == saved,"失败后保留已读内容和待重试页码") }
+    }
+    do {
+        try feed.append(page(2,[a,["cvid":93]]),page:2)
+        check(feed.notes.map(\.cvid) == [91,92,93] && feed.next == 3,"跨页重复不替换已读笔记")
+        try feed.append(page(3,[]),page:3)
+        check(feed.next == nil && feed.notes.count == 3,"空页停止追加，已读笔记保留")
+    } catch { check(false,"公开笔记连续翻页") }
+    let note = Wire(["cvid":91,"arc":["oid":81],"content":#"[{"insert":"正文"}]"#] as [String:Any])
+    let document = try? Public.detail(note,cvid:91,aid:81)
+    check(document?.blocks == [.text(.init(text:"正文"))],"公开笔记正文按本人选择的专栏和视频读取")
+    check((try? Public.detail(note,cvid:92,aid:81)) == nil && (try? Public.detail(note,cvid:91,aid:82)) == nil,
+          "拒绝错视频和错专栏的详情回包")
+    let unsupported = Wire(["content":#"[{"insert":"第一段"},{"insert":{"image":"future"}}]"#])
+    check((try? Public.detail(unsupported,cvid:91,aid:81)) == nil,"无法完整解析时提示改读网页")
+}
+checkPublicNotes703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

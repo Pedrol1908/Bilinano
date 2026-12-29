@@ -89,12 +89,13 @@ struct VideoNoteSheet: View {
     @State private var saving = false
     @State private var removing = false
     @State private var fromSummary = false
-    @State private var publicNotes:[PublicVideoNote] = []
-    @State private var publicTotal = 0
-    @State private var publicEnded = true
-    @State private var loadingMore = false
+    @State private var publicFeed = VideoNotePublic.Feed()
+    @State private var publicPage:Int? = 1
+    @State private var publicIssue:String?
     @State private var noteDetail: PublicVideoNote?
+    @State private var noteAuthor:Media?
     private var loggedIn: Bool { library.account != nil }
+    private var canReadPublic:Bool { item.aid > 0 && frameValid() && !library.privacy.locked }
 
     var body: some View {
         NavigationStack {
@@ -125,7 +126,22 @@ struct VideoNoteSheet: View {
                 }
             }
             .task(id:retry) { await load() }
-            .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
+            .task(id:canReadPublic ? publicPage : nil) {
+                if canReadPublic,let page = publicPage { await loadPublic(page) }
+            }
+            .sheet(item:$noteDetail) { note in
+                if canReadPublic { PublicNoteDetail(note:note,aid:item.aid) }
+            }
+            .sheet(item:$noteAuthor) { author in
+                if canReadPublic {
+                    NavigationStack {
+                        CatalogPage(parent:author).destinations()
+                            .toolbar { ToolbarItem(placement:.cancellationAction) {
+                                Button("返回笔记") { noteAuthor = nil }
+                            } }
+                    }
+                }
+            }
             .sheet(item:$proposal) { plan in
                 if current { versionPreview(plan) }
             }
@@ -177,11 +193,19 @@ struct VideoNoteSheet: View {
             proposal = nil
             applied = nil
             formatting = false
+            noteDetail = nil
+            noteAuthor = nil
             registry.edits.invalidate(old)
             close()
         }
         .onChange(of:library.privacy.locked) {
-            if library.privacy.locked { proposal = nil; applied = nil; stopEditing() }
+            if library.privacy.locked {
+                noteDetail = nil
+                noteAuthor = nil
+                proposal = nil
+                applied = nil
+                stopEditing()
+            }
         }
         .onChange(of:item.key) { stopEditing() }
         .onChange(of:frameValid()) {
@@ -331,6 +355,7 @@ struct VideoNoteSheet: View {
                     if let issue {
                         Section { Text(issue).font(.footnote).foregroundStyle(.secondary) }
                     }
+                    sharing
                     if dirty || conflict || unverified {
                         Section {
                             Button("放弃当前草稿",role:.destructive) { discard = true }
@@ -348,33 +373,65 @@ struct VideoNoteSheet: View {
                                 }
                         }
                     }
-                    if !publicNotes.isEmpty || !publicEnded {
-                        Section {
-                            ForEach(publicNotes) { note in
-                                Button { noteDetail = note } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(note.title.isEmpty ? "未命名笔记" : note.title)
-                                            .font(.subheadline).foregroundStyle(.primary).lineLimit(2)
-                                        HStack(spacing: 6) {
-                                            Text(note.author?.name ?? "").lineLimit(1)
-                                            Spacer(minLength: 0)
-                                            Text(String(note.likes) + " 赞")
-                                        }.font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            if !publicEnded {
-                                Button(loadingMore ? "加载中" : "加载更多") { Task { await loadPublic() } }
-                                    .disabled(loadingMore)
-                            }
-                        } header: {
-                            Text("公开笔记 \(publicNotes.count)/\(publicTotal)")
-                        } footer: {
-                            Text("公开笔记由其他用户整理，点开可在本机阅读或跳转网页。")
+                }
+                if canReadPublic { publicSection }
+            }
+    }
+
+    @ViewBuilder private var sharing:some View {
+        if CacheJob.validBV(item.bv),current,phase == .active,!saving,!removing,!refreshing {
+            let local = VideoNoteEditor.hasBody(editor)
+            let original = dirty && !conflict && !unverified ? saved : nil
+            // The editor action shares the current text. The original cloud
+            // action must not pick up any unsaved draft or AI insertion.
+            if local || original.map({ VideoNoteEditor.hasBody($0) }) == true {
+                Section {
+                    if local {
+                        ShareLink(item:VideoNoteEditor.shareText(videoTitle:item.title,bvid:item.bv,
+                                  document:editor,isDraft:fromSummary)) {
+                            Label(dirty ? "分享当前草稿" : "分享笔记正文",systemImage:"square.and.arrow.up")
+                        }.accessibilityIdentifier("note-share-current")
+                    }
+                    if let original,VideoNoteEditor.hasBody(original) {
+                        ShareLink(item:VideoNoteEditor.shareText(videoTitle:item.title,bvid:item.bv,document:original)) {
+                            Label("分享已保存的版本",systemImage:"doc.text")
+                        }.accessibilityIdentifier("note-share-saved")
+                    }
+                } footer: {
+                    Text("系统分享会包含笔记标题、正文和视频链接。分享不会保存或发布笔记。")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var publicSection:some View {
+        if !publicFeed.notes.isEmpty || publicIssue != nil || publicPage != nil {
+            Section {
+                ForEach(publicFeed.notes) { note in
+                    PublicNoteListRow(note:note,open:{
+                        if canReadPublic,phase == .active { noteDetail = note }
+                    },author:{ person in
+                        if canReadPublic,phase == .active { noteAuthor = person }
+                    })
+                    .onAppear {
+                        if note.id == publicFeed.notes.last?.id,publicIssue == nil,publicPage == nil,
+                           phase == .active,canReadPublic {
+                            publicPage = publicFeed.next
                         }
                     }
                 }
+                if publicPage != nil { ProgressView("正在读取公开笔记") }
+                else if let page = publicFeed.next {
+                    if let publicIssue { Text(publicIssue).font(.footnote).foregroundStyle(.secondary) }
+                    Button(publicIssue == nil ? "加载更多" : "重试读取公开笔记") { publicPage = page }
+                        .accessibilityIdentifier("note-public-more")
+                }
+            } header: {
+                Text(publicFeed.total > 0 ? "公开笔记 \(publicFeed.notes.count)/\(publicFeed.total)" : "公开笔记")
+            } footer: {
+                Text("点击作者查看个人空间，点击笔记查看原文。")
             }
+        }
     }
 
     private func links(_ reading:VideoNoteReading) -> some View {
@@ -474,16 +531,7 @@ struct VideoNoteSheet: View {
         for index in line.indices where editor.blocks.indices.contains(index) {
             switch editor.blocks[index] {
             case .text(let text):
-                let first = line.id == index
-                if !first,text.segments.first?.formats.contains(.list) == true {
-                    // A cloud bullet can live on the last fragment even
-                    // though the visual marker belongs at the line start.
-                    let start = output.characters.lastIndex(where:{ $0.isNewline }).map {
-                        output.characters.index(after:$0)
-                    } ?? output.startIndex
-                    output.insert(AttributedString("• "),at:start)
-                }
-                output.append(NoteSelectionEditor.preview(text,lineStart:first))
+                NoteSelectionEditor.append(text,to:&output,lineStart:line.id == index)
             case .stamp(let stamp):
                 var marker = AttributedString(stampTitle(stamp))
                 marker.foregroundColor = Color.accentColor
@@ -717,7 +765,6 @@ struct VideoNoteSheet: View {
             let remote = try await Service.shared.privateNoteSnapshot(key)
             guard current,!Task.isCancelled,lease == key else { return }
             openDraft(unsaved,remote:remote)
-            Task { await loadPublic() }
         } catch {
             guard current,!Task.isCancelled,lease == key else { return }
             if (error as? VideoNoteError) == .forbidden { forbid = true }
@@ -798,24 +845,24 @@ struct VideoNoteSheet: View {
         issue = "已撤销最近一次追加，其他编辑已保留。"
     }
 
-    // getPublicVideoNoteList: nextPage = loaded / 10 + 1, ended at the total or an empty page.
-    private func loadPublic() async {
-        guard current,!loadingMore else { return }
-        loadingMore = true
-        defer { loadingMore = false }
+    // VideoNoteRepository loads this list even without a private note session.
+    // Keep errors, cancellation and retry independent of the editor lease.
+    private func loadPublic(_ page:Int) async {
+        let scope = library.historyScope
+        guard canReadPublic,page == publicFeed.next,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+        publicIssue = nil
         do {
-            let page = VideoNotePublic.nextPage(loaded: publicNotes.count)
             let data = try await Service.shared.publicVideoNotes(aid: item.aid, page: page)
-            guard current,!Task.isCancelled else { return }
-            let parsed = VideoNotePublic.list(data)
-            let known = Set(publicNotes.map(\.cvid))
-            publicNotes += parsed.notes.filter { !known.contains($0.cvid) }
-            publicTotal = max(parsed.page.total, publicNotes.count)
-            publicEnded = VideoNotePublic.ended(loaded: publicNotes.count, total: publicTotal, received: parsed.notes.count)
+            guard canReadPublic,!Task.isCancelled,publicPage == page,
+                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+            try publicFeed.append(data,page:page)
         } catch {
-            publicEnded = true
-            if issue == nil { issue = error.localizedDescription }
+            guard canReadPublic,!Task.isCancelled,publicPage == page,
+                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+            publicIssue = error.localizedDescription
         }
+        publicPage = nil
     }
 
     private var verification:some View {
@@ -1081,6 +1128,17 @@ private struct NoteSelectionEditor:View {
     @State private var showingLink = false
     @State private var address = ""
 
+    static func append(_ row:VideoNoteText,to output:inout AttributedString,lineStart:Bool) {
+        if !lineStart,row.segments.first?.formats.contains(.list) == true {
+            // A cloud bullet can live on the last fragment even
+            // though the visual marker belongs at the line start.
+            let start = output.characters.lastIndex(where:{ $0.isNewline }).map {
+                output.characters.index(after:$0)
+            } ?? output.startIndex
+            output.insert(AttributedString("• "),at:start)
+        }
+        output.append(preview(row,lineStart:lineStart))
+    }
     static func preview(_ row:VideoNoteText,lineStart initial:Bool = true) -> AttributedString {
         var result = AttributedString()
         var lineStart = initial
@@ -1563,49 +1621,124 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     }
 }
 
+private struct PublicNoteListRow:View {
+    let note:PublicVideoNote
+    let open:() -> Void
+    let author:(Media) -> Void
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
+            if let person = note.author?.profile {
+                Button { author(person) } label: { byline }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint("查看作者空间")
+                    .accessibilityIdentifier("note-public-author-\(note.id)")
+            } else { byline }
+            Button(action:open) {
+                VStack(alignment:.leading,spacing:6) {
+                    if !note.title.trimmed.isEmpty {
+                        Text(verbatim:note.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                    }
+                    if !note.summary.trimmed.isEmpty {
+                        Text(verbatim:note.summary).font(.callout).lineLimit(4)
+                    }
+                    HStack {
+                        Text("查看全文").foregroundStyle(Color.accentColor)
+                        Spacer()
+                        Label(String(max(0,note.likes)),systemImage:note.hasLike ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .foregroundStyle(.secondary).accessibilityLabel("\(max(0,note.likes)) 赞")
+                    }.font(.caption)
+                }
+                .foregroundStyle(.primary).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("note-public-open-\(note.id)")
+        }
+    }
+    private var byline:some View {
+        HStack(spacing:8) {
+            Cover(note.author?.face ?? "",symbol:"person.fill")
+                .frame(width:34,height:34).clipShape(Circle())
+            VStack(alignment:.leading,spacing:3) {
+                HStack {
+                    Text(verbatim:(note.author?.name ?? "").trimmed.or("哔哩哔哩用户")).lineLimit(1)
+                    if let badge = note.author?.badge {
+                        Text(verbatim:badge).font(.caption2.weight(.semibold))
+                            .padding(.horizontal,4).background(.quaternary,in:Capsule())
+                    }
+                }
+                if !note.pubtime.isEmpty { Text(verbatim:note.pubtime).font(.caption2) }
+            }
+        }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+    }
+}
+
 struct PublicNoteDetail: View {
     let note: PublicVideoNote
+    let aid:Int
+    @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @State private var document: VideoNoteDocument?
     @State private var issue: String?
+    @State private var retry = 0
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Text(note.title.isEmpty ? "公开笔记" : note.title).font(.headline)
+                    Text(verbatim:(document?.title ?? "").trimmed.or(note.title.trimmed).or("公开笔记")).font(.headline)
                     if !note.summary.isEmpty { Text(note.summary).font(.footnote).foregroundStyle(.secondary) }
                     if let author = note.author, !author.name.isEmpty { Text(author.name).font(.caption) }
-                    if let url = VideoNotePublic.safeWebURL(note.webURL) { Link("在网页查看", destination: url) }
+                    if let url = note.article { Link("在网页查看", destination: url) }
                 }
                 if let document {
-                    ForEach(Array(document.blocks.enumerated()), id: \.offset) { _, block in row(block) }
+                    ForEach(document.lines()) { line in
+                        Text(rendered(line,in:document)).textSelection(.enabled)
+                    }
                 } else if let issue {
                     Text(issue).font(.footnote).foregroundStyle(.secondary)
+                    Button("重新读取") { retry += 1 }
                 } else {
                     ProgressView()
                 }
             }
             .navigationTitle("公开笔记").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("关闭") { close() } }
-            .task { await load() }
+            .task(id:retry) { await load() }
         }
     }
-    @ViewBuilder private func row(_ block: VideoNoteBlock) -> some View {
-        switch block {
-        case .text(let row):
-            Text(row.text).font(row.bold ? .body.bold() : .body)
-                .underline(row.underline).strikethrough(row.strike).italic(row.italic)
-                .listRowBackground(row.highlight ? Color.yellow.opacity(0.25) : Color.clear)
-        case .quote(let row):
-            Text(row.text).italic().foregroundStyle(.secondary)
-        case .stamp(let row):
-            Label("[" + row.label + "]", systemImage: "clock").font(.caption)
+    private func rendered(_ line:VideoNoteDocument.Line,in document:VideoNoteDocument) -> AttributedString {
+        var text = AttributedString()
+        for index in line.indices {
+            switch document.blocks[index] {
+            case .text(let row):
+                NoteSelectionEditor.append(row,to:&text,lineStart:index == line.id)
+            case .quote(let row):
+                var quote = AttributedString("“" + row.text + "”")
+                quote.font = Font.body.italic()
+                text.append(quote)
+            case .stamp(let row):
+                let prefix = row.cidCount > 1 && row.index >= 0 && row.index < row.cidCount ? "P\(row.index+1) " : ""
+                var marker = AttributedString("[" + prefix + row.label + "]")
+                marker.foregroundColor = Color.accentColor
+                text.append(marker)
+            }
         }
+        if text.characters.last?.isNewline == true { text.characters.removeLast() }
+        return text
     }
     private func load() async {
+        let scope = library.historyScope
+        guard !library.privacy.locked,note.cvid > 0,aid > 0,document == nil else { return }
+        issue = nil
         do {
             let data = try await Service.shared.publicVideoNote(cvid: note.cvid)
-            document = VideoNoteCodec.decode(title: data["title"].text, content: data["content"].text)
-        } catch { issue = error.localizedDescription }
+            guard !Task.isCancelled,!library.privacy.locked,
+                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+            document = try VideoNotePublic.detail(data,cvid:note.cvid,aid:aid)
+        } catch {
+            guard !Task.isCancelled,!library.privacy.locked,
+                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+            issue = error.localizedDescription
+        }
     }
 }

@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 普通播放页公开笔记单独取列表，识别接口已解包的响应。访客与私有笔记读取失败时保留浏览入口，按 CVID 合并分页，支持失败重试、作者空间、详情归属校对与原文跳转。系统分享分清当前草稿和已保存版。参考 VideoNoteRepository、VideoNoteResponse、VideoNoteSection、PiliVideoContentActions、VideoNoteSharePolicy。公开笔记的时间点目前只读，作者等级为文字。新增 checkPublicNotes703，未运行。
+
 - 互动弹幕按 CommandDanmakuOverlay 的 VoteCommandCard 补读缺失选项与投后占比，按选项编号对齐。发送中、回执不明与手动查询期间不自动读，逾期和离开显示窗口的结果不能覆盖当前卡片。三连、关注、投票与评分补充 VoiceOver 状态。新增 checkCommandVoteRead703，未运行。
 
 - 音质切换失败后保留可用的原画面，单独重装有效的声音线路。已降级的音轨按旧编号和类型在当前响应中查找，倍速优先；原音质没有可用首地址时还可沿用有效备用，需重开两轨时复用限次恢复。对应 VideoPlaybackViewModel.applyAudioQualityForRoute、refreshPlaybackAudio、recoverFailedTrack。新增 checkReturnSound703，未运行。
