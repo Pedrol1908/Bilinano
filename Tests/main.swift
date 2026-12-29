@@ -25413,5 +25413,59 @@ private func checkCaptionDirectory703() {
 }
 checkCaptionDirectory703()
 
+private func checkSponsorReload703() {
+    let part = SponsorDraftTarget(session:UUID(),bv:"BV-reload",cid:17)
+    var settings = SponsorBlockConfig()
+    settings.enabled = true
+    settings.minimumSeconds = 0
+    settings.behaviors["intro"] = SponsorBehavior.skipOnce.rawValue
+    settings.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    let once = SponsorSegment(start:1,end:5,category:"intro",action:"skip",uuid:"once")
+    let row = SponsorSegment(start:10,end:21,category:"sponsor",action:"skip",uuid:"skip")
+    let overlap = SponsorSegment(start:12,end:25,category:"sponsor",action:"skip",uuid:"overlap")
+    let rows = [once,row,overlap]
+    var cursor = SponsorCursor()
+    cursor.prepareRefresh(for:part)
+    check(cursor.update(2,rows:rows,config:settings).skip == once,"one-time action is taken before a retry")
+    cursor.jumpBack(row,rows:rows,config:settings)
+    cursor.installSource(at:13.25,now:100,rows:rows,config:settings)
+    check(cursor.online(0,now:101,rows:rows,config:settings,advancing:true) == nil,
+          "the replacement item's first zero cannot release undo protection")
+    check(cursor.online(13.5,now:102,rows:rows,config:settings,advancing:true)?.skip == nil,
+          "a track install does not rearm an undone overlap")
+    var retry = cursor.forReload(part)
+    retry.prepareRefresh(for:part)
+    retry.installSource(at:14,now:112,rows:[],config:settings)
+    retry.replaceRows(at:14.25,rows:[overlap],config:settings)
+    check(retry.update(14.25,rows:[overlap],config:settings).skip == nil,
+          "a late catalog missing the original row keeps the user's interval")
+    check(retry.update(21,rows:rows,config:settings).skip == overlap,"protection expires exactly at the original end")
+    retry.seek(1,rows:rows)
+    check(retry.update(2,rows:rows,config:settings).skip == nil,"one-time skip survives retry and scrub")
+    check(retry.update(11,rows:rows,config:settings).skip == row,"an explicit rewind rearms a normal skip")
+    for other in [SponsorDraftTarget(session:part.session,bv:part.bv,cid:18),
+                  SponsorDraftTarget(session:part.session,bv:"other",cid:part.cid),
+                  SponsorDraftTarget(session:UUID(),bv:part.bv,cid:part.cid)] {
+        var next = cursor.forReload(other)
+        next.prepareRefresh(for:other)
+        check(next.update(2,rows:rows,config:settings).skip == once,"other media or account cannot inherit a skip")
+    }
+    let mute = SponsorSegment(start:30,end:40,category:"intro",action:"mute",uuid:"mute")
+    _ = cursor.update(31,rows:[mute],config:settings)
+    var restored = cursor.forReload(part)
+    check(!restored.shouldMute,"no gain override before matching the new catalog")
+    restored.prepareRefresh(for:part)
+    restored.installSource(at:32,now:120,rows:[],config:settings)
+    restored.replaceRows(at:32,rows:[mute],config:settings)
+    check(restored.shouldMute,"same in-progress mute is restored only with the matching row")
+    restored.installSource(at:40,now:130,rows:[mute],config:settings)
+    check(!restored.shouldMute,"an expired mute cannot silence the next source")
+    let loop = AbLoop(aMs:1250,bMs:8800)
+    check(AbLoopPolicy.restored(loop,duration:9) == loop,"valid A and B survive a same-part reload")
+    check(AbLoopPolicy.restored(loop,duration:8) == AbLoop(aMs:1250),"shorter edition drops an invalid B")
+    check(AbLoopPolicy.restored(loop,duration:1) == AbLoop(),"no loop beyond a shorter preview")
+}
+checkSponsorReload703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -339,6 +339,28 @@ struct SponsorCursor {
     private var watchUntil:Double?
     // AVKit can seek independently of Transport's explicit seek ticket.
     private(set) var rewindRevision:UInt = 0
+    // A replaceCurrentItem or a reload of this same logical part is not
+    // SponsorBlockPlaybackSession.onUserSeek. Carry decisions only. The new
+    // item owns its clock, playback prompts and resolved mute intervals.
+    func forReload(_ next:SponsorDraftTarget) -> Self {
+        guard next == target else { return Self() }
+        var result = Self()
+        result.target = next
+        result.consumed = consumed
+        result.once = once
+        result.watchUntil = watchUntil
+        result.pendingMutes = pendingMutes.union(muted)
+        return result
+    }
+    mutating func installSource(at position:Double,now:Double,rows:[SponsorSegment],config:SponsorBlockConfig) {
+        guard position.isFinite,position >= 0 else { return }
+        playback.relocate(position,afterAutomaticSkipAt:position > 0 ? now : nil)
+        // A short-lived zero from a replacement decoder cannot re-arm a
+        // segment. Explicit scrubs still call seek() and bypass that guard.
+        if let end = watchUntil,position >= end { watchUntil = nil }
+        retainMutes(at:position,rows:rows)
+        _ = update(position,rows:rows,config:config,advancing:false)
+    }
     // SponsorBlockPlaybackSession.applyResolvedSegments keeps both skip
     // sets until the playback changes, even across an empty refresh.
     mutating func prepareRefresh(for next:SponsorDraftTarget) {
@@ -354,7 +376,8 @@ struct SponsorCursor {
         muted.formUnion(pendingMutes)
         pendingMutes.removeAll()
         retainMutes(at:time,rows:rows)
-        muted = muted.filter { id in rows.contains { $0.identity == id && config.behavior($0).skips } }
+        muted = muted.filter { id in rows.contains { $0.identity == id && config.behavior($0).skips &&
+            $0.end - $0.start >= config.minimum } }
     }
     mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {
         watchUntil = nil

@@ -2245,6 +2245,16 @@ private final class StereoTap {
     private(set) var ready = false
     private(set) var offline = false
     private(set) var abLoop = AbLoop()
+    // Retry, fullscreen Reload and leaving a cached copy are distinct from
+    // a replay, a new queue item, or a part chosen by the user.
+    private struct PartReload {
+        let target:SponsorDraftTarget
+        let scope:HistoryScope
+        let position:Double
+        let loop:AbLoop
+        var cursor:SponsorCursor
+    }
+    @ObservationIgnored private var pendingPartReload:PartReload?
     private(set) var sponsorSegments: [SponsorSegment] = []
     private(set) var sponsorBehaviors: [String: SponsorBehavior] = [:]
     @ObservationIgnored private var sponsorCursor = SponsorCursor()
@@ -2380,6 +2390,7 @@ private final class StereoTap {
         dismissSponsorSkip()
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
+    @ObservationIgnored private var sponsorFetchPending = false
     @ObservationIgnored private var sponsorFeedback = SponsorFeedbackSession()
     private var fadeSeconds: Int {
         SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
@@ -4958,7 +4969,8 @@ private final class StereoTap {
         samplePosition()
         let at = PlayerRestart.position(max(clock,requestedTime),duration:duration) ?? 0
         let resume = ready ? playing || buffering : true
-        start(source,library:library,jump:at,part:source.cid,continuing:true,forcedPlay:resume,online:true)
+        beginPlayback(source,library:library,jump:at,part:source.cid,continuing:true,forcedPlay:resume,
+                      online:true,reloadPosition:max(clock,requestedTime))
     }
     func reloadFullscreenVideo(pair:UUID) {
         guard pair == logPair,canStartTrackChange,ready,!busy,!live,!audioOnly,!offline,
@@ -4971,7 +4983,8 @@ private final class StereoTap {
               owner == library.account?.id,historyScope == library.historyScope else { return }
         samplePosition()
         let at = PlayerRestart.position(clock,duration:duration) ?? 0
-        start(video,library:library,jump:at,part:video.cid,continuing:true,forcedPlay:requestedPlay,online:true)
+        beginPlayback(video,library:library,jump:at,part:video.cid,continuing:true,forcedPlay:requestedPlay,
+                      online:true,reloadPosition:clock)
     }
     func retry() {
         guard !busy,let library,let selected = source,owner == library.account?.id else { return }
@@ -4983,9 +4996,11 @@ private final class StereoTap {
                 return
             }
         }
-        let samePart = PlayerRestart.part(selected,confirmed:stage != "view" && stage != "start")
+        let confirmed = currentPartReload(selected) != nil || (stage != "view" && stage != "start")
+        let samePart = PlayerRestart.part(selected,confirmed:confirmed)
         let at = selected.interactive == true || live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration)
-        start(selected,library:library,audioOnly:audioOnly,jump:at,part:onlineRequested ? selected.cid : samePart,continuing:true,online:onlineRequested,cacheOnly:offline)
+        beginPlayback(selected,library:library,audioOnly:audioOnly,jump:at,part:onlineRequested ? selected.cid : samePart,
+                      continuing:true,online:onlineRequested,cacheOnly:offline,reloadPosition:max(clock,requestedTime))
     }
     func reloadAfterLogin() -> Bool {
         guard let library,let selected = source else { return true }
@@ -5757,7 +5772,7 @@ private final class StereoTap {
                                part:Int? = nil,continuing:Bool = false,forcedPlay:Bool? = nil,
                                online:Bool = false,cacheOnly:Bool = false,selectedEpisode:Bool = false,
                                preparedPart:PreparedPart? = nil,
-                               portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil) {
+                               portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil,reloadPosition:Double? = nil) {
         // Read the currently audible owner's state before closing a mini
         // player or handing off between video and the listening queue.
         let outgoing = library.activeVideo ?? library.listener
@@ -5822,7 +5837,21 @@ private final class StereoTap {
                 nearbyOrder = order
             } else { discardNearbyOrder() }
         }
+        var reload:PartReload?
+        if let position = reloadPosition,position.isFinite,let jump,jump > 0,
+           position >= Double(jump),position < Double(jump)+1,
+           !audioOnly,!self.audioOnly,!live,!storySwitching,previewOwner == nil,
+           input.kind == .video,input.episode == 0,input.interactive != true,
+           let target = draftTarget,target.bv == input.bv,target.cid == part,target.cid == input.cid,
+           let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+           !library.privacy.locked,!library.showLogin,!UserDefaults.standard.bool(forKey:"privateMode") {
+            reload = currentPartReload(input) ?? PartReload(target:target,scope:scope,position:position,
+                loop:abLoop,cursor:sponsorCursor.forReload(target))
+            if !sponsorConfig.enabled || sponsorConfig != SponsorBlock.config() { reload?.cursor = SponsorCursor() }
+        }
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
+        pendingPartReload = reload
+        if let reload { requestedTime = reload.position }
         missingMedia.resetStalls()
         if let preparedPart { codecs = preparedPart.codecs }
         interruption = .replacement(interrupted:suppressed)
@@ -5983,6 +6012,10 @@ private final class StereoTap {
         routeAudio.start(audioRequest)
         let remember = defaults.object(forKey: "remember") as? Bool ?? true
         func installTime(_ resolved:Media,normal:Int) -> Double {
+            if let reload = currentPartReload(resolved),normal > 0,
+               normal == PlayerRestart.position(reload.position,duration:duration) {
+                return reload.position
+            }
             guard let portraitCursor else { return Double(normal) }
             // Do not reuse even the rounded jump if metadata resolved a
             // different subject or this account changed while we awaited it.
@@ -8483,6 +8516,7 @@ private final class StereoTap {
     #endif
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,
                          preparedAudio:AVPlayerItem? = nil,retainingSound:Bool = false) {
+        pendingPartReload = nil
         vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
         installedPosition = jump
@@ -8571,7 +8605,10 @@ private final class StereoTap {
         clock = 0
         if jump > 0 {
             movePlayhead(jump,automatic:false,resumingSource:true,retainingSound:retainingSound)
-        } else if separate && (syncOffset < 0 || retainingSound) { syncToPicture() }
+        } else {
+            resumeSponsorSource(at:0)
+            if separate && (syncOffset < 0 || retainingSound) { syncToPicture() }
+        }
         if !expireSleepTimer() {
             if queuedAudioPause { pause() }
             else if let grant = audioHandoff,grant.authorizedAt != nil { resumeAudioHandoff(grant) }
@@ -10445,19 +10482,44 @@ private final class StereoTap {
         }
     }
 
+    private func currentPartReload(_ item:Media) -> PartReload? {
+        guard let reload = pendingPartReload,let library,!library.privacy.locked,!library.showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode"),!audioOnly,!live,
+              reload.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              reload.target == draftTarget,item.kind == .video,item.episode == 0,item.interactive != true,
+              item.bv == reload.target.bv,item.cid == reload.target.cid,
+              (PlayerRestart.position(reload.position,duration:duration) ?? 0) > 0 else { return nil }
+        return reload
+    }
+    private func resumeSponsorSource(at time:Double) {
+        sponsorMarker = nil
+        sponsorCursor.installSource(at:time,now:ProcessInfo.processInfo.systemUptime,
+                                    rows:sponsorSegments,config:sponsorConfig)
+        applySponsorMute()
+    }
     private func loadSponsorSegments(_ item: Media) {
         resetSponsorInference()
-        sponsorCursor = SponsorCursor()
+        let reload = currentPartReload(item)
+        if let reload {
+            abLoop = AbLoopPolicy.restored(reload.loop,duration:duration)
+        } else { pendingPartReload = nil }
+        sponsorCursor = reload?.cursor ?? SponsorCursor()
         sponsorMemory = SponsorDraftMemory()
         remoteSegments = []
         applySponsorMute()
         refreshSponsor(reloadRemote:true)
     }
     func refreshSponsor(reloadRemote:Bool = false) {
-        dismissSponsorSkip()
         sponsorWork?.cancel()
         let config = SponsorBlock.config()
         let changed = sponsorConfig != config
+        // A local library update during the initial community read may
+        // cancel the task, but it must not drop the outstanding read.
+        if reloadRemote || changed { dismissSponsorSkip() }
+        if changed,pendingPartReload != nil {
+            pendingPartReload?.cursor = SponsorCursor()
+            sponsorCursor = SponsorCursor()
+        }
         sponsorConfig = config
         sponsorInput = nil
         if changed { resetSponsorInference() }
@@ -10467,6 +10529,8 @@ private final class StereoTap {
         sponsorTracks = []
         sponsorSegments = []
         guard let item = source,let context = draftTarget,config.enabled,!live else {
+            dismissSponsorSkip()
+            sponsorFetchPending = false
             sponsorCursor = SponsorCursor()
             applySponsorMute()
             return
@@ -10475,20 +10539,22 @@ private final class StereoTap {
         applySponsorMute()
         let categories = SponsorBlock.categories.map(\.key).filter { config.behavior($0) != .disabled }
         let readRemote = config.canReadServer(offline:offline) && !categories.isEmpty
-        let fetch = readRemote && (reloadRemote || changed)
+        let fetch = readRemote && (reloadRemote || changed || sponsorFetchPending)
+        sponsorFetchPending = fetch
         if fetch || !readRemote { remoteSegments = [] }
         let token = iteration
         let cached = offline ? localCopy : nil
         let plan = postLoad
         sponsorWork = Task { [weak self] in
-            if fetch && reloadRemote {
-                do { try await plan.wait(.extensions) } catch { return }
-                guard self?.postLoad == plan,self?.draftTarget == context,self?.sponsorConfig == config else { return }
-            }
             if fetch {
+                do { try await plan.wait(.extensions) } catch { return }
+                guard !Task.isCancelled,self?.postLoad == plan,self?.iteration == token,
+                      self?.draftTarget == context,self?.sponsorConfig == config else { return }
                 let bases = config.readServers
                 let rows = await SponsorBlockClient.fetch(bases:bases,bvid:item.bv,cid:item.cid,categories:categories)
-                guard !Task.isCancelled,self?.iteration == token,self?.draftTarget == context else { return }
+                guard !Task.isCancelled,self?.iteration == token,self?.draftTarget == context,
+                      self?.sponsorConfig == config else { return }
+                self?.sponsorFetchPending = false
                 self?.remoteSegments = rows
             }
             var library = LocalSponsorLibrary()
@@ -10524,7 +10590,10 @@ private final class StereoTap {
         if let lastSponsorSkip,!rows.contains(lastSponsorSkip) { dismissSponsorSkip() }
         sponsorColors = sponsorConfig.markerColors
         sponsorTracks = sponsorConfig.progressRows(rows)
-        sponsorCursor.replaceRows(at:clock,rows:rows,config:sponsorConfig)
+        let position = ready ? clock : (pendingPartReload?.position ?? clock)
+        sponsorCursor.replaceRows(at:position,rows:rows,config:sponsorConfig)
+        // Reevaluate volume on a late catalog, without spending a skip.
+        _ = sponsorCursor.update(position,rows:rows,config:sponsorConfig,advancing:false)
         applySponsorMute()
     }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
@@ -10894,7 +10963,9 @@ private final class StereoTap {
         if !resumingSource { failedPart = nil }
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
-        if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
+        if resumingSource {
+            resumeSponsorSource(at:duration > 0 ? min(duration,max(0,value)) : max(0,value))
+        } else if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
         else { sponsorCursor.endMute() }
         sponsorMarker = nil
         applySponsorMute()
@@ -11270,6 +11341,7 @@ private final class StereoTap {
         seekDeadline = LocalSeekDeadline()
         audioSeekDeadline = LocalSeekDeadline()
         abLoop = AbLoop()
+        pendingPartReload = nil
         audioRecovery = AudioRecovery(); audioSeek = nil
         projectionQuality = nil
         codecs = VideoCodecSession(); codecHint = nil
@@ -11337,6 +11409,7 @@ private final class StereoTap {
         dismissSponsorSkip()
         resetSponsorInference()
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
+        sponsorFetchPending = false
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
         sponsorFeedback = SponsorFeedbackSession()
         applySponsorMute()

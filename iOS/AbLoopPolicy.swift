@@ -22,6 +22,16 @@ struct AbLoop: Equatable, Sendable {
 enum AbLoopPolicy {
     static let minSpanMs = 500
 
+    // A refreshed item may be shorter (preview, changed source). Keep a
+    // valid A on its own, but never manufacture a new B by clamping it.
+    static func restored(_ loop:AbLoop,duration:Double) -> AbLoop {
+        guard let a = loop.aMs,a >= 0,duration.isFinite,duration > 0,
+              Double(a) / 1000 < duration else { return AbLoop() }
+        guard let b = loop.bMs,b >= a,b - a >= minSpanMs,Double(b) / 1000 <= duration
+        else { return AbLoop(aMs:a) }
+        return loop
+    }
+
     // clampAbLoopPosition: never negative, never past the duration.
     static func clamp(_ positionMs: Int, durationMs: Int) -> Int {
         let safe = max(0, positionMs)
