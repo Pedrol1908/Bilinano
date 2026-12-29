@@ -25519,5 +25519,65 @@ private func checkDanmakuRelease703() {
 }
 checkDanmakuRelease703()
 
+private func checkNoteVersions703() throws {
+    typealias Base = FrameNotePolicy.Baseline
+    typealias Resolution = FrameNotePolicy.Resolution
+    func snapshot(_ content:String,title:String = "笔记",id:String = "81") -> Base {
+        Base(id:id,saved:VideoNoteCodec.decode(title:title,content:content),raw:content)
+    }
+    let original = snapshot(#"[{"insert":"甲","attributes":{"serverFlag":3}},{"insert":"乙"}]"#)
+    let remote = snapshot(#"[{"attributes":{"serverFlag":3},"insert":"甲"},{"insert":"改乙","attributes":{"custom":4}}]"#,
+                          title:"新版")
+    guard let initial = original.saved else { throw Failure("原笔记") }
+    var local = initial
+    local.blocks[0] = .text(.init(text:"改甲",bold:true))
+    var state = VideoNoteDraftState(local,savedCount:2)
+    func choice(_ operation:Resolution.Choice,_ other:Base) -> Resolution? {
+        let pending = FrameNotePolicy.Pending(baseline:original,editor:local,last:nil,fromSummary:false,state:state)
+        return Resolution.make(operation,before:pending,initial:initial,remote:other,fallback:"标题")
+    }
+    guard let merged = choice(.merge,remote) else { throw Failure("分段合并") }
+    let encoded = try remote.encode(merged.document,origins:merged.state.origins)
+    check(merged.document.title == "新版" && VideoNoteCodec.plainText(merged.document) == "改甲改乙" &&
+          encoded.content.contains("serverFlag") && encoded.content.contains("custom") && encoded.content.contains("bold"),
+          "不同段落改动保留新版标题、两方内容与未识别的云端字段")
+    check(choice(.merge,snapshot(#"[{"insert":"另一版甲"},{"insert":"乙"}]"#)) == nil &&
+          choice(.merge,snapshot(#"[{"insert":"甲","attributes":{"serverFlag":5}},{"insert":"乙"}]"#)) == nil,
+          "同段落的正文和隐含样式冲突均不能静默覆盖")
+    check(choice(.merge,snapshot(remote.raw ?? "",id:"82")) == nil &&
+          choice(.merge,snapshot(#"[{"insert":"甲","attributes":{"serverFlag":3}},{"insert":"甲","attributes":{"serverFlag":3}}]"#)) == nil,
+          "不合并被其他笔记替代或无法唯一定位的云端行")
+    local.title = "本机题目"
+    check(choice(.merge,remote) == nil && choice(.remote,remote)?.document == remote.saved,
+          "标题冲突需要显式选择，使用云端版保留云端标题")
+    let stamp = VideoNoteStamp(seconds:17,cid:24,index:1,cidCount:2,label:"第二部分")
+    var slice = VideoNoteText(text:"后半段")
+    slice.continuedSource = 0
+    local.blocks += [.stamp(stamp),.text(slice)]
+    state.addRow()
+    state.addRow()
+    guard let both = choice(.both,remote) else { throw Failure("本机和云端两份正文") }
+    let combined = try remote.encode(both.document,origins:both.state.origins)
+    let roundTrip = VideoNoteCodec.decode(title:both.document.title,content:combined.content)
+    check(roundTrip.blocks.contains(.stamp(stamp)) && combined.content.components(separatedBy:"serverFlag").count == 2 &&
+          both.before.editor == local && both.state.origins.suffix(2).allSatisfy({ $0 == nil }),
+          "本机切片不继承另一版属性，同一 AV 内跨 P 时间点仍保留 CID")
+    check(choice(.both,.empty)?.remote.id == nil && choice(.both,.empty)?.document.title == "本机题目",
+          "云端已经删除时可准备新笔记，不使用旧编号")
+    local = initial
+    local.blocks.append(.stamp(stamp))
+    state = VideoNoteDraftState(local,savedCount:2)
+    check(choice(.tail,remote)?.document.blocks.last == .stamp(stamp),"只将新增时间点追加到新版")
+    state.submitted = local
+    check(choice(.tail,remote) == nil && choice(.both,remote) == nil && choice(.remote,remote) == nil,
+          "回执尚未确认时禁止选择版本")
+    check(VideoNoteDraftState.mayStartOffline(URLError(.notConnectedToInternet)) &&
+          VideoNoteDraftState.mayStartOffline(URLError(.timedOut)) &&
+          !VideoNoteDraftState.mayStartOffline(URLError(.cancelled)) &&
+          !VideoNoteDraftState.mayStartOffline(VideoNoteError.forbidden),
+          "仅连接问题允许先写本机草稿")
+}
+try checkNoteVersions703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

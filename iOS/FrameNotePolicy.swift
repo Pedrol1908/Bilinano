@@ -193,6 +193,107 @@ enum FrameNotePolicy {
         var state:VideoNoteDraftState? = nil
     }
 
+    // VideoNoteEditorStatePolicy resolves the starting document before an
+    // append. With a newer remote snapshot we propose an in-memory document
+    // only. The separate save action must read the archive again.
+    struct Resolution:Identifiable,Sendable {
+        enum Choice:Equatable,Sendable { case remote,merge,tail,both }
+        let id = UUID()
+        let choice:Choice
+        let before:Pending
+        let remote:Baseline
+        let document:VideoNoteDocument
+        let state:VideoNoteDraftState
+
+        static func make(_ choice:Choice,before:Pending,initial:VideoNoteDocument,remote:Baseline,
+                         fallback:String) -> Self? {
+            guard let edits = before.state,edits.submitted == nil,before.baseline != remote,
+                  edits.origins.count == before.editor.blocks.count else { return nil }
+            var document = remote.saved ?? VideoNoteDocument(title:fallback,blocks:[.text(.init(text:""))])
+            var next = VideoNoteDraftState(document,savedCount:remote.saved?.blocks.count ?? 0)
+            switch choice {
+            case .remote:break
+            case .merge:
+                // Match only exact, unique original operations at their old
+                // offsets. A shifted or duplicated cloud operation is ambiguous.
+                guard let original = before.baseline.saved,let fresh = remote.saved,
+                      before.baseline.id != nil,remote.id == before.baseline.id,
+                      original == initial,original.blocks.count == fresh.blocks.count,
+                      original.blocks.count == before.editor.blocks.count,
+                      let oldRaw = before.baseline.raw,let newRaw = remote.raw,
+                      let old = try? JSONSerialization.jsonObject(with:Data(oldRaw.utf8)) as? [[String:Any]],
+                      let new = try? JSONSerialization.jsonObject(with:Data(newRaw.utf8)) as? [[String:Any]],
+                      old.count == original.blocks.count,new.count == old.count else { return nil }
+                if before.editor.title != original.title {
+                    guard fresh.title == original.title || fresh.title == before.editor.title else { return nil }
+                    document.title = before.editor.title
+                }
+                var frequencies:[Data:Int] = [:]
+                var keys:[Data] = []
+                for row in old {
+                    guard let data = try? JSONSerialization.data(withJSONObject:row,options:[.sortedKeys]) else { return nil }
+                    frequencies[data,default:0] += 1
+                    keys.append(data)
+                }
+                var remoteKeys:[Data] = []
+                var remoteCounts:[Data:Int] = [:]
+                for row in new {
+                    guard let data = try? JSONSerialization.data(withJSONObject:row,options:[.sortedKeys]) else { return nil }
+                    remoteKeys.append(data)
+                    remoteCounts[data,default:0] += 1
+                }
+                for index in original.blocks.indices {
+                    guard edits.origins[index] == index else { return nil }
+                    let local = before.editor.blocks[index]
+                    if local == original.blocks[index] || local == fresh.blocks[index] { continue }
+                    let key = keys[index]
+                    guard frequencies[key] == 1,remoteCounts[key] == 1,key == remoteKeys[index] else { return nil }
+                    document.blocks[index] = local
+                }
+                guard document != fresh else { return nil }
+            case .tail,.both:
+                let input:[VideoNoteBlock]
+                var banner:String?
+                if choice == .tail {
+                    guard let added = edits.additions(editor:before.editor,initial:initial),
+                          remote.saved?.blocks.suffix(added.count).elementsEqual(added) != true else { return nil }
+                    input = added
+                } else {
+                    guard VideoNoteEditor.hasBody(before.editor),before.editor != remote.saved else { return nil }
+                    input = before.editor.blocks
+                    banner = "\n\n本机草稿 · " + before.editor.title.trimmed.or(fallback) + "\n"
+                    if remote.saved == nil { document.title = before.editor.title }
+                }
+                // Local slices may point into a *different* cloud delta.
+                // Never bind those offsets to the new version. A copied
+                // timestamp still belongs to its original CID.
+                var detached:[VideoNoteBlock] = []
+                for block in input {
+                    switch block {
+                    case .text(var text):
+                        text.continuedSource = nil
+                        if !text.text.isEmpty { detached.append(.text(text)) }
+                    case .quote(let quote):
+                        if !quote.text.trimmed.isEmpty { detached.append(block) }
+                    case .stamp(let stamp):
+                        guard stamp.cid > 0,stamp.seconds >= 0,stamp.index >= 0,
+                              stamp.index < stamp.cidCount else { return nil }
+                        detached.append(block)
+                    }
+                }
+                guard let joined = next.append(detached,token:UUID(),to:document,title:fallback,
+                                               banner:banner,fromSummary:false) else { return nil }
+                document = joined
+            }
+            if choice != .remote {
+                guard let clean = try? next.normalized(document),VideoNoteEditor.hasBody(clean.document),
+                      (try? remote.encode(clean.document,origins:clean.origins)) != nil else { return nil }
+                next.inheritTokens(edits)
+            }
+            return .init(choice:choice,before:before,remote:remote,document:document,state:next)
+        }
+    }
+
     // One editor per signed-in session and AV. Different parts share the
     // private note, while each timestamp still remembers its own CID.
     struct Sessions {

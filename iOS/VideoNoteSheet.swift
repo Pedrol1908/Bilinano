@@ -42,6 +42,8 @@ struct VideoNoteSheet: View {
     @State private var initial:VideoNoteDocument?
     @State private var lastFrame:FrameNotePolicy.Draft?
     @State private var conflict = false
+    @State private var proposal:FrameNotePolicy.Resolution?
+    @State private var applied:FrameNotePolicy.Resolution?
     @State private var discard = false
     @State private var confirmRemoval = false
     @State private var retry = 0
@@ -57,7 +59,7 @@ struct VideoNoteSheet: View {
         var retained = registry.edits.draft(lease)
         if !keep { retained = nil }
         else if let baseline,initial != nil {
-            retained = (dirty || unverified) ? FrameNotePolicy.Pending(baseline:baseline,editor:editor,
+            retained = (dirty || edits.submitted != nil) ? FrameNotePolicy.Pending(baseline:baseline,editor:editor,
                 last:lastFrame,fromSummary:fromSummary,state:edits) : nil
         }
         registry.edits.finish(lease,owner:owner,draft:retained)
@@ -116,6 +118,9 @@ struct VideoNoteSheet: View {
             }
             .task(id:retry) { await load() }
             .sheet(item:$noteDetail) { note in PublicNoteDetail(note:note) }
+            .sheet(item:$proposal) { plan in
+                if current { versionPreview(plan) }
+            }
             .sheet(isPresented:$formatting) {
                 NoteSelectionEditor(editor:$editor,draft:$edits,history:$selectionHistory,currentTime:captureStamp,active:{
                     formatting && current && phase == .active && !loading && !saving &&
@@ -151,17 +156,24 @@ struct VideoNoteSheet: View {
             }
         }
         .onDisappear { cancelTransfer(); finishEdit() }
+        .onChange(of:editor) {
+            if let applied,editor != applied.document { self.applied = nil }
+        }
         .onChange(of:edits.origins) {
             styles = .init()
             if !formatting { selectionHistory = .init() }
         }
         .onChange(of:library.privacy.locked) { if library.privacy.locked { formatting = false } }
         .onChange(of:library.historyScope) { old,_ in
+            proposal = nil
+            applied = nil
             formatting = false
             registry.edits.invalidate(old)
             close()
         }
-        .onChange(of:library.privacy.locked) { if library.privacy.locked { stopEditing() } }
+        .onChange(of:library.privacy.locked) {
+            if library.privacy.locked { proposal = nil; applied = nil; stopEditing() }
+        }
         .onChange(of:item.key) { stopEditing() }
         .onChange(of:frameValid()) {
             if !frameValid() { stopEditing() }
@@ -214,6 +226,14 @@ struct VideoNoteSheet: View {
                     }
                 } else {
                     if conflict || unverified { verification }
+                    if let applied,canRestore(applied) {
+                        Section {
+                            Button("撤销本次版本选择",systemImage:"arrow.uturn.backward") { restoreChoice(applied) }
+                                .accessibilityIdentifier("note-conflict-undo")
+                        } footer: {
+                            Text("继续编辑、提交或关闭笔记后，不能再撤销这次选择。")
+                        }
+                    }
                     if edits.undo != nil {
                         Button("撤销最近一次追加",systemImage:"arrow.uturn.backward") { undoAppend() }
                             .accessibilityIdentifier("note-undo-append")
@@ -636,6 +656,10 @@ struct VideoNoteSheet: View {
             if !forbid,let unsaved {
                 openDraft(unsaved,remote:nil)
                 issue = "未能读取云端笔记。已恢复本机草稿，刷新核对后才能提交。"
+            } else if !forbid,VideoNoteDraftState.mayStartOffline(error) {
+                openDraft(nil,remote:.empty)
+                requiresRefresh = true
+                issue = "暂时连不上 B 站。可先写本机草稿，联网后请刷新核对。退出账号或关闭应用后草稿不再保留。"
             } else {
                 issue = error.localizedDescription
                 finishEdit()
@@ -670,6 +694,8 @@ struct VideoNoteSheet: View {
         }
     }
     private func adopt(_ remote:FrameNotePolicy.Baseline) {
+        proposal = nil
+        applied = nil
         styles = VideoNoteStyles()
         selectionHistory = .init()
         formatting = false
@@ -737,17 +763,113 @@ struct VideoNoteSheet: View {
                         Text(VideoNoteCodec.plainText(document)).textSelection(.enabled)
                     } else { Text("云端目前没有私有笔记。") }
                 }
-                if !unverified,let initial,let added = edits.additions(editor:editor,initial:initial),
-                   latest.saved?.blocks.suffix(added.count).elementsEqual(added) != true {
-                    Button("把新增段落追加到云端新版的本机草稿") {
-                        guard current,self.latest == latest else { return }
-                        let ai = fromSummary
-                        adopt(latest)
-                        _ = append(added,id:UUID(),ai:ai)
+                if !unverified,let initial {
+                    if let added = edits.additions(editor:editor,initial:initial),
+                       latest.saved?.blocks.suffix(added.count).elementsEqual(added) != true {
+                        Button("预览追加本机新增段落") { propose(.tail,remote:latest) }
+                            .accessibilityIdentifier("note-conflict-tail")
+                    } else if baseline?.id != nil,baseline?.id == latest.id {
+                        Button("尝试合并各自的修改") { propose(.merge,remote:latest) }
+                            .accessibilityIdentifier("note-conflict-merge")
                     }
+                    if VideoNoteEditor.hasBody(editor),editor != latest.saved {
+                        Button(latest.saved == nil ? "预览以本机稿重新创建" : "预览保留两版") {
+                            propose(.both,remote:latest)
+                        }.accessibilityIdentifier("note-conflict-both")
+                    }
+                    Button(latest.saved == nil ? "预览空白笔记" : "预览仅使用云端版") { propose(.remote,remote:latest) }
+                        .accessibilityIdentifier("note-conflict-remote")
                 }
             }
         }
+    }
+    private var choosingVersion:Bool {
+        current && phase == .active && conflict && !unverified && !forbid && !loading &&
+            !refreshing && !saving && !removing && transfer == nil && !formatting
+    }
+    private func propose(_ choice:FrameNotePolicy.Resolution.Choice,remote:FrameNotePolicy.Baseline) {
+        guard choosingVersion,let baseline,let initial,latest == remote else { return }
+        let local = FrameNotePolicy.Pending(baseline:baseline,editor:editor,last:lastFrame,
+            fromSummary:fromSummary,state:edits)
+        guard let plan = FrameNotePolicy.Resolution.make(choice,before:local,initial:initial,
+                                                        remote:remote,fallback:item.title) else {
+            issue = choice == .merge
+                ? "两版改动有重叠，或原段落位置已改变。请预览保留两版，再手动整理。"
+                : "暂时无法完整保留这些段落，原稿未改动。请检查时间点和引用。"
+            return
+        }
+        proposal = plan
+    }
+    private func versionPreview(_ plan:FrameNotePolicy.Resolution) -> some View {
+        NavigationStack {
+            Form {
+                Section {
+                    switch plan.choice {
+                    case .remote:
+                        Text("只使用这次读到的云端内容。确认后会替换当前本机稿。")
+                    case .merge:
+                        Text("只合并两边没有同时改写的原段落和标题。")
+                    case .tail:
+                        Text("在云端新版末尾追加本机新增的段落。")
+                    case .both:
+                        Text(plan.remote.saved == nil
+                            ? "用本机内容准备一条新的私有笔记。"
+                            : "前半部分保留云端新版，末尾附上完整本机正文。重复段落请在保存前手动整理。")
+                        Text("复制部分保留已支持的样式和时间点。其他客户端的附加属性无法复制。")
+                    }
+                } footer: {
+                    Text("本次只修改本机草稿。点击保存到 B 站时才会再次读取云端版本并提交。")
+                }
+                Section("选择后的草稿") {
+                    Text(plan.document.title).font(.headline)
+                    Text(VideoNoteCodec.plainText(plan.document).or("空白笔记")).textSelection(.enabled)
+                    ForEach(VideoNoteReading(plan.document).links) { entry in
+                        Label(stampTitle(entry.stamp),systemImage:"clock")
+                    }
+                }
+                Section {
+                    Button(plan.choice == .remote ? "用云端版替换本机稿" : "用这个版本继续编辑",
+                           role:plan.choice == .remote ? .destructive : nil) { applyChoice(plan) }
+                        .disabled(!choosingVersion)
+                        .accessibilityIdentifier("note-conflict-apply")
+                }
+            }
+            .navigationTitle("预览笔记版本").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("取消") { proposal = nil }
+                }
+            }
+        }
+    }
+    private func applyChoice(_ plan:FrameNotePolicy.Resolution) {
+        guard choosingVersion,proposal?.id == plan.id,baseline == plan.before.baseline,latest == plan.remote,
+              editor == plan.before.editor,edits.origins == plan.before.state?.origins else { return }
+        adopt(plan.remote)
+        editor = plan.document
+        edits = plan.state
+        if plan.choice != .remote {
+            fromSummary = plan.before.fromSummary
+            lastFrame = plan.before.last
+        }
+        applied = plan
+        issue = "本机版本已更新，未向 B 站提交。"
+    }
+    private func canRestore(_ plan:FrameNotePolicy.Resolution) -> Bool {
+        current && !conflict && !unverified && !saving && !removing && !refreshing &&
+            transfer == nil && applied?.id == plan.id && baseline == plan.remote &&
+            editor == plan.document && edits.origins == plan.state.origins
+    }
+    private func restoreChoice(_ plan:FrameNotePolicy.Resolution) {
+        guard phase == .active,canRestore(plan),let previous = plan.before.state else { return }
+        adopt(plan.before.baseline)
+        editor = plan.before.editor
+        edits = previous
+        fromSummary = plan.before.fromSummary
+        lastFrame = plan.before.last
+        latest = plan.remote
+        conflict = true
+        issue = "已恢复选择前的本机草稿，云端没有改动。"
     }
     private func reconcile(_ remote:FrameNotePolicy.Baseline) {
         requiresRefresh = false
@@ -775,6 +897,7 @@ struct VideoNoteSheet: View {
             } else {
                 // The submitted rows themselves were edited. Keep the local
                 // version for comparison and prohibit an automatic merge.
+                edits.submitted = nil
                 latest = remote
                 conflict = true
                 issue = "上次保存已成功，当前草稿含后续改动。请先对比云端版本。"
@@ -807,7 +930,7 @@ struct VideoNoteSheet: View {
         guard latest == baseline else {
             self.latest = latest
             conflict = true
-            issue = "云端笔记已变化，已停止操作。草稿仍在本机，请复制需要的内容后再处理。"
+            issue = "云端笔记已变化，已停止操作。请比较两个版本，选择要保留的内容。"
             return false
         }
         return true
@@ -815,6 +938,7 @@ struct VideoNoteSheet: View {
     private func save() async {
         guard current,let key = lease,let baseline,!loading,!forbid,!saving,!removing,!conflict,
               phase == .active,!refreshing,!unverified,dirty,VideoNoteEditor.hasBody(editor) else { return }
+        applied = nil
         saving = true
         defer { saving = false }
         do {
@@ -849,6 +973,7 @@ struct VideoNoteSheet: View {
     private func remove() async {
         guard current,let key = lease,let noteID,!loading,!forbid,!saving,!removing,!conflict,
               phase == .active,!dirty,!unverified,!refreshing,frameDraft == nil else { return }
+        applied = nil
         removing = true
         defer { removing = false }
         do {

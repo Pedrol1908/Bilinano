@@ -62,6 +62,7 @@ struct VideoNoteDraftState:Sendable {
         origins.insert(contentsOf:Array(repeating:nil,count:count),at:index)
     }
     mutating func restoreRows(_ state:Self) { origins = state.origins }
+    mutating func inheritTokens(_ state:Self) { tokens.formUnion(state.tokens) }
     mutating func removeRow(_ index:Int) {
         if origins.indices.contains(index) { origins.remove(at:index) }
     }
@@ -131,6 +132,21 @@ struct VideoNoteDraftState:Sendable {
         for _ in 0..<8 {
             guard let cause = node else { break }
             if cause.domain == NSURLErrorDomain,cause.code == NSURLErrorTimedOut { return true }
+            node = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+    // Only a transport failure offers a first, session-local draft. Access
+    // failures, invalid replies and a cancelled account request stay closed.
+    static func mayStartOffline(_ error:Error) -> Bool {
+        var node:NSError? = error as NSError
+        for _ in 0..<8 {
+            guard let cause = node else { return false }
+            if cause.domain == NSURLErrorDomain {
+                return [NSURLErrorNotConnectedToInternet,NSURLErrorNetworkConnectionLost,
+                        NSURLErrorTimedOut,NSURLErrorCannotFindHost,NSURLErrorCannotConnectToHost,
+                        NSURLErrorDNSLookupFailed,NSURLErrorDataNotAllowed].contains(cause.code)
+            }
             node = cause.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         return false
