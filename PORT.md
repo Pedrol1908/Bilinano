@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 为 P01/P02 补充 VideoLoadError、错误提示、PlaybackCooldownManager、PlaybackSessionStore、VideoCodecSessionPolicy 与高级音轨故障的来源映射。Tools/import_bilipai.py 登记上游 703 的 242 个 API 方法和 1,507 个来源文件。只生成来源与对应表，未运行任何复核、编译或测试。
+
 - P01/P02 接入 703 VideoCodecSessionPolicy 与 PlaybackSessionStore 的会话屏蔽。普通视频 AV1 解码出错且存在设备支持的替代编码时，同一播放会话的重试和连续播放保留屏蔽。若长期首选 AV1，本次取流临时首选 AVC。分 P、配音、补档和续期排除坏编码，普通原声起播可按上游目录查询缺失低档，账号与会话切换不继承。checkCodecContinuity703 已写，未运行。
 
 - P02 对照 PlayerErrorRecoveryPolicy 和 fallbackFromPremiumAudioPlaybackError。纯本机解码错误不再把同主机的其他音画文件判为故障，卡顿监测发现解码错误也交给同一恢复逻辑。Hi-Res 解码失败跳过同编码镜像，保留原音质请求和画面，普通轨输出后再提示临时降级，无普通音轨和普通音轨不可用分开提示。网络、拒绝、过期续期优先。checkLocalDecode703 已写，未运行。

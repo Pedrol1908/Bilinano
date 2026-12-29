@@ -636,12 +636,18 @@ ports["CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Soci
 ports["DanmakuInteractionPolicy.swift DanmakuRenderPolicy.swift PlaybackUI.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "DanmakuManager DanmakuClickPolicy DanmakuHitTest DanmakuTapAnchor DanmakuActionToolbar ScrollLine ReverseScrollLayer RenderEngine CommandDanmakuOverlay CommandDanmakuPolicy"
 ports["VideoPartSwitchPolicy.swift Recovery.swift Transport.swift Network.swift"] = "VideoPlaybackViewModel PlaybackRequest VideoRepository VideoDetailSessionPolicy"
 mapping = {}
+ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift Catalog.swift DashPolicy.swift Models.swift PlaybackUI.swift ChapterControls.swift MiniPlayer.swift ShortVideo.swift FullscreenTools.swift"] = "VideoLoadError VideoRepository VideoDetailPlaybackErrorNotice VideoDetailPlayerTransitionHost VideoPlaybackViewModel"
+ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Library.swift Transport.swift ShortVideo.swift"] = "PlaybackCooldownManager VideoPlaybackUseCase VideoPlaybackViewModel VideoDetailPlaybackErrorNotice"
+ports["DashPolicy.swift Recovery.swift Transport.swift PlaybackIssuePolicy.swift"] = "VideoCodecSessionPolicy PlaybackSessionStore VideoPlaybackViewModel PremiumAudioPlaybackFailurePolicy PlayerErrorRecoveryPolicy"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift Catalog.swift DashPolicy.swift Models.swift PlaybackUI.swift ChapterControls.swift MiniPlayer.swift ShortVideo.swift FullscreenTools.swift": ["VideoLoadErrorTest"],
+    "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Library.swift Transport.swift ShortVideo.swift": ["PlaybackCooldownManagerTest"],
+    "DashPolicy.swift Recovery.swift Transport.swift PlaybackIssuePolicy.swift": ["VideoCodecSessionPolicyTest", "PlaybackSessionStoreTest", "PremiumAudioPlaybackFailurePolicyTest", "PlayerErrorRecoveryPolicyTest"],
     "VideoPartSwitchPolicy.swift Recovery.swift Transport.swift Network.swift": ["PlaybackRequestPolicyTest", "VideoLoadRequestPolicyTest", "PlaybackFirstFrameTrackerTest"],
     "DanmakuInteractionPolicy.swift DanmakuRenderPolicy.swift PlaybackUI.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift": ["DanmakuActionToolbarPolicyTest", "DanmakuHitTestTest", "ScrollLinePauseAndHitTest", "ReverseScrollLayerTest", "CommandDanmakuOverlayPolicyTest"],
     "CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Social.swift VideoCommentSearch.swift CommentBlockSettings.swift Preferences.swift": ["ReplyComponentsPolicyTest"],
