@@ -5607,6 +5607,11 @@ struct DetailPlayer: View {
                 if !engine.qualityMenu.isEmpty && !engine.dlna.active && !engine.dlna.busy {
                     let pair = engine.logPair
                     Section("清晰度") {
+                        if let pending = engine.pendingTier {
+                            Button { engine.stopFetchingTier(pending.id) } label: {
+                                Label("取消获取画质",systemImage:"xmark.circle")
+                            }
+                        }
                         ForEach(engine.qualityMenu) { row in
                             Button { engine.selectQuality(row,pair:pair) } label: {
                                 if engine.qualitySelected(row) { Label(engine.qualityActionTitle(row),systemImage:"checkmark") }

@@ -444,6 +444,12 @@ struct PortraitChrome<ProgressEntries:View>:View {
             let current = engine.qualityControlTitle
             let pair = engine.logPair
             Menu {
+                if let pending = engine.pendingTier {
+                    Button {
+                        guard interactive,key == source?.key,session == engine.subtitles.identity else { return }
+                        engine.stopFetchingTier(pending.id)
+                    } label: { Label("取消获取画质",systemImage:"xmark.circle") }
+                }
                 ForEach(engine.qualityMenu) { row in
                     Button {
                         guard interactive,key != nil,key == source?.key,session == engine.subtitles.identity,

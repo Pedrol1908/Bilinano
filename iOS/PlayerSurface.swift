@@ -661,6 +661,14 @@ private struct SurfaceQualityMenu:View {
             let title = engine.qualityControlTitle
             let pair = engine.logPair
             Menu {
+                if let pending = engine.pendingTier {
+                    Button {
+                        guard source == engine.source?.key,session == engine.dlna.sessionID,
+                              !named || engine.inFullScreen else { return }
+                        engine.stopFetchingTier(pending.id)
+                        reveal()
+                    } label: { Label("取消获取画质",systemImage:"xmark.circle") }
+                }
                 ForEach(engine.qualityMenu) { row in
                     Button {
                         guard source != nil,source == engine.source?.key,Self.available(engine),

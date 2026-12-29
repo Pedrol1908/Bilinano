@@ -776,7 +776,16 @@ private final class StereoTap {
     @ObservationIgnored private var loadingQualityTiers:UUID?
     @ObservationIgnored private var initialQualityCheck:(pair:UUID,response:UUID,target:Int,limited:Bool)?
     @ObservationIgnored private var tierRequestWork:Task<Void,Never>?
-    private var tierRequest:(id:UUID,quality:Int)?
+    private var tierRequest:AdaptiveVideoPolicy.TierRead?
+    var pendingTier:AdaptiveVideoPolicy.TierRead? {
+        guard let tierRequest,tierRequest.owns(tierRequest.id,pair:logPair,response:streams?.response) else { return nil }
+        return tierRequest
+    }
+    func stopFetchingTier(_ token:UUID) {
+        guard let tierRequest,tierRequest.owns(token,pair:logPair,response:streams?.response) else { return }
+        cancelTierRequest()
+        showFeedback(.message("已取消获取，保留当前画质","xmark.circle"))
+    }
     private func cancelTierRequest() {
         premiumStart = nil
         premiumWork?.cancel()
@@ -899,9 +908,11 @@ private final class StereoTap {
         cancelTierRequest()
         cancelUpgrade()
         automaticVideo?.interrupt()
-        let ticket = UUID(),visit = iteration,seek = seekRevision,route = outputRevision
+        let request = AdaptiveVideoPolicy.TierRead(pair:pair,response:row.response,quality:row.id)
+        let ticket = request.id,visit = iteration,seek = seekRevision,route = outputRevision
+        let began = ProcessInfo.processInfo.systemUptime
         let voice = language,preference = TrackPreference.playback()
-        tierRequest = (ticket,row.id)
+        tierRequest = request
         showFeedback(.message("正在获取 " + row.name,"arrow.down.circle"))
         tierRequestWork = Task { @MainActor [weak self] in
             defer {
@@ -922,10 +933,60 @@ private final class StereoTap {
             do {
                 let version = await Service.shared.playbackRevision
                 guard let self,owns(self) else { return }
-                let result = try await Service.shared.fetchVideoTier(source,quality:row.id,language:voice,
-                        scope:scope,revision:version,preference:preference)
-                guard await Service.shared.playbackRevision == version,owns(self),
-                      let latest = self.streams else { return }
+                let probe = NWPathMonitor()
+                defer { probe.cancel() }
+                _ = await self.startupNetwork(probe)
+                func link() -> PlaybackQualityMode.Connection? {
+                    let path = probe.currentPath
+                    return path.status == .satisfied ? Self.playbackConnection(path) : nil
+                }
+                var lookup = AdaptiveVideoPolicy.TrackLookup(began:began)
+                var issued = false
+                var available:Streams?
+                read: while owns(self) {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    switch lookup.step(link(),target:row.id,now:now) {
+                    case .expired: throw Failure("获取画质地址超时")
+                    case .unstable: throw Failure("网络多次变化，请稍后重新选择画质")
+                    case .wait:
+                        if self.tierRequest?.stage != .offline { self.tierRequest?.stage = .offline }
+                        try await Task.sleep(for:.milliseconds(120))
+                        continue
+                    case .prepare: break read
+                    case .load: break
+                    }
+                    guard let limit = lookup.remaining(at:now) else { throw Failure("获取画质地址超时") }
+                    self.tierRequest?.stage = issued ? .reconnecting : .requesting
+                    issued = true
+                    available = nil
+                    do {
+                        available = try await withThrowingTaskGroup(of:Streams.self) { group in
+                            group.addTask {
+                                try await Service.shared.fetchVideoTier(source,quality:row.id,language:voice,
+                                    scope:scope,revision:version,preference:preference)
+                            }
+                            group.addTask {
+                                try await Task.sleep(for:.milliseconds(limit))
+                                throw Failure("获取画质地址超时")
+                            }
+                            defer { group.cancelAll() }
+                            guard let result = try await group.next() else { throw CancellationError() }
+                            return result
+                        }
+                    } catch {
+                        guard owns(self) else { return }
+                        if lookup.retry(error as NSError,on:link(),now:ProcessInfo.processInfo.systemUptime) { continue }
+                        throw error
+                    }
+                    guard owns(self) else { return }
+                    guard await Service.shared.playbackRevision == version else { throw CancellationError() }
+                    // A valid response with only lower tiers is final. Do
+                    // not treat an unavailable representation as a path loss.
+                    if available?.receivedQualities.contains(row.id) != true {
+                        throw Failure("平台本次没有提供所选画质")
+                    }
+                }
+                guard owns(self),let latest = self.streams,let result = available else { return }
                 // An optional directory lookup might have arrived during
                 // this request. Merge into that result, keeping the earlier
                 // audio track and the strictest cast and clip permissions.
@@ -941,7 +1002,9 @@ private final class StereoTap {
                 self.tierRequest = nil
                 self.tierRequestWork = nil
                 self.changeQuality(row.id)
-            } catch is CancellationError { return }
+            } catch is CancellationError {
+                if let self,owns(self) { self.notice = "画质获取中断，已保留原画质，请重新选择" }
+            }
             catch {
                 guard let self,owns(self) else { return }
                 self.notice = (error as? Failure).map { $0.message + "，已保留原画质" } ??
@@ -7653,13 +7716,16 @@ private final class StereoTap {
         return automaticMenuCap != nil
     }
     var qualityControlTitle:String {
-        if let tierRequest { return "获取 " + (Pai.quality[tierRequest.quality] ?? String(tierRequest.quality)) }
+        if let pendingTier {
+            if pendingTier.stage == .offline { return "等待网络" }
+            return "获取 " + (Pai.quality[pendingTier.quality] ?? String(pendingTier.quality))
+        }
         if let preparingQuality { return "准备 " + (Pai.quality[preparingQuality] ?? String(preparingQuality)) }
         let tier = Pai.quality[quality] ?? "清晰度"
         return hasAdaptiveChoices ? "自动 · " + tier : tier
     }
     func qualityActionTitle(_ row:Streams.QualityOption) -> String {
-        if row.id == tierRequest?.quality { return row.name + " · 获取中" }
+        if let pendingTier,row.id == pendingTier.quality { return row.name + " · " + pendingTier.stage.rawValue }
         if row.id == preparingQuality { return row.title + " · 准备中" }
         if row.id == 0 { return hasAdaptiveChoices ? qualityControlTitle : row.title }
         guard row.id == quality,row.available,hasAdaptiveChoices else { return row.title }

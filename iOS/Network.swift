@@ -1523,9 +1523,8 @@ actor Service {
         try validateSession(scope,version:revision)
         try Streams.requireAccess(data)
         let payload = data["video_info"].exists ? data["video_info"] : data
-        guard !payload["cid"].exists || payload["cid"].int == media.cid,
-              !payload["bvid"].exists || payload["bvid"].text == media.bv else {
-            throw Failure("返回的播放分 P 已变化")
+        guard AdaptiveVideoPolicy.VoiceDirectory.matches(data,item:media,language:language) else {
+            throw Failure("返回的播放分 P 或配音已变化")
         }
         // A valid DASH response with only lower tracks can advance the
         // automatic candidate list. Login, rights and verification errors

@@ -25936,5 +25936,35 @@ private func checkCommandBallots703() {
 }
 checkCommandBallots703()
 
+private func checkTierRead703() {
+    typealias Tier = AdaptiveVideoPolicy.TierRead
+    let pair = UUID(),response = UUID()
+    let first = Tier(pair:pair,response:response,quality:112)
+    var new = Tier(pair:pair,response:response,quality:112)
+    new.stage = .offline
+    check(new.owns(new.id,pair:pair,response:response) && !new.owns(first.id,pair:pair,response:response) &&
+          !new.owns(new.id,pair:UUID(),response:response) && !new.owns(new.id,pair:pair,response:UUID()) &&
+          !new.owns(new.id,pair:nil,response:response),"旧菜单、旧播放器、旧地址表及无播放来源均不可取消新画质任务")
+    let wifi = PlaybackQualityMode.Connection(wifi:true,cellular:false)
+    let mobile = PlaybackQualityMode.Connection(wifi:false,cellular:true,expensive:true)
+    var read = AdaptiveVideoPolicy.TrackLookup(began:100)
+    check(read.step(nil,target:new.quality,now:100) == .wait &&
+          read.step(wifi,target:new.quality,now:101) == .load,"手动获取画质等待首次连接")
+    check(!read.retry(URLError(.userAuthenticationRequired) as NSError,on:mobile,now:102) &&
+          !read.retry(URLError(.cancelled) as NSError,on:mobile,now:102),"授权失败与用户取消不触发画质重试")
+    check(read.step(mobile,target:new.quality,now:103) == .load &&
+          read.step(mobile,target:new.quality,now:114) == .prepare && read.remaining(at:114) == 1000,
+          "换网重取手动指定的档位，在原十五秒内决定是否使用，独立于配音预滚")
+    check(read.step(wifi,target:112,now:114.2) == .unstable && read.step(mobile,target:112,now:115) == .expired,
+          "不因网络振荡反复获取画质")
+    var lost = AdaptiveVideoPolicy.TrackLookup(began:0)
+    _ = lost.step(wifi,target:80,now:0)
+    check(lost.retry(URLError(.networkConnectionLost) as NSError,on:nil,now:1) &&
+          lost.step(nil,target:80,now:2) == .wait && lost.step(wifi,target:80,now:6) == .load &&
+          !lost.retry(URLError(.networkConnectionLost) as NSError,on:mobile,now:8),
+          "相同类型网络恢复也只重取一次")
+}
+checkTierRead703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

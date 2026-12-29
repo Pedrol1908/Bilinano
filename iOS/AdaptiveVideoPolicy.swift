@@ -227,9 +227,27 @@ struct AdaptiveVideoPolicy:Sendable {
         }
     }
 
-    // changeAudioLanguage reloads the current CID. AVKit keeps playing
-    // the old pair while the requested voice is being located and primed.
-    struct VoiceLookup:Sendable {
+    // requestQuality pins the advertised tier on the displayed part. A
+    // cancellation from an old menu must not cancel a later tap on the
+    // same tier, even when the display still owns the original pair.
+    struct TierRead:Equatable,Sendable,Identifiable {
+        enum Stage:String,Sendable {
+            case requesting = "获取中"
+            case offline = "等待网络"
+            case reconnecting = "重新获取"
+        }
+        let id = UUID()
+        let pair,response:UUID
+        let quality:Int
+        var stage:Stage = .requesting
+        func owns(_ token:UUID,pair:UUID?,response:UUID?) -> Bool {
+            token == id && pair == self.pair && response == self.response
+        }
+    }
+    // Both per-language and exact-quality reads keep the previous pair
+    // playing. Only a voice preflight starts the extra preparation timer.
+    typealias VoiceLookup = TrackLookup
+    struct TrackLookup:Sendable {
         typealias Link = PlaybackQualityMode.Connection
         enum Step:Equatable { case wait,load,prepare,expired,unstable }
         private var lookup:VideoPartSwitchPolicy.Lookup

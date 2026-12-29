@@ -386,12 +386,16 @@ import SwiftUI
             let qualities = engine.qualityMenu
             if !qualities.isEmpty,!engine.dlna.active,!engine.dlna.busy {
                 let pair = engine.logPair
-                result.append(UIMenu(title:"清晰度",children:qualities.map { row in
+                var entries:[UIMenuElement] = qualities.map { row in
                     let selected = engine.qualitySelected(row)
                     let entry = action(engine.qualityActionTitle(row),checked:selected) { $0.selectQuality(row,pair:pair) }
                     if !row.selectable { entry.attributes.insert(.disabled) }
                     return entry
-                }))
+                }
+                if let pending = engine.pendingTier {
+                    entries.insert(action("取消获取画质") { $0.stopFetchingTier(pending.id) },at:0)
+                }
+                result.append(UIMenu(title:"清晰度",children:entries))
             }
             let cdn = engine.cdnOptions
             var routes:[UIMenuElement] = []
