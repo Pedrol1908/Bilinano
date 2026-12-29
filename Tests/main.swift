@@ -27260,5 +27260,34 @@ private func checkCompanion703() {
 }
 checkCompanion703()
 
+private func checkReading704() {
+    typealias Reading = VideoReadingPolicy
+    typealias Metrics = Reading.Metrics
+    check(Reading.Size.allCases.map(\.multiplier) == [1,1.12,1.25,1.4] &&
+          Reading.Spacing.allCases.map(\.multiplier) == [0.92,1,1.15,1.30],
+          "评论与简介字号和行距采用 704 的四档倍率")
+    let standard = Metrics(base:15,size:0,spacing:1,role:.comment)
+    let intro = Metrics(base:15,size:0,spacing:1,role:.introduction)
+    check(standard.points == 15 && intro.points == 15 && standard.height == 22.5 && intro.height == 20,
+          "同一字号下回复为 1.5 倍行高，简介保留 bodyMedium 比例")
+    check(Metrics(base:15,size:-1,spacing:12,role:.comment) == standard &&
+          Metrics(base:.nan,size:0,spacing:1,role:.introduction) == intro,
+          "旧值或无效值回退到标准行距与跟随全局字号")
+    let large = Metrics(base:15,size:3,spacing:3,role:.comment)
+    check(large.points == 21 && abs(large.height - 40.95) < 0.0001,
+          "长文字号和行距独立设置，可以叠加")
+    let scaled = Metrics(base:30,size:3,spacing:3,role:.comment)
+    check(scaled.points == large.points * 2 && scaled.height == large.height * 2,
+          "系统动态字体变化后继续保留所选比例")
+    let compact = Metrics(base:15,size:0,spacing:0,role:.introduction)
+    check(abs(compact.height - 18.4) < 0.0001 && compact.extraLeading(natural:20) == 0 &&
+          compact.extraLeading(natural:.infinity) == 0,
+          "紧凑行距也不压缩字形或引入非有限间距")
+    check(standard.extraLeading(natural:18) == 4.5 &&
+          Metrics(base:15,size:1,spacing:2,role:.introduction).points > intro.points,
+          "SwiftUI 与 TextKit 按相同指标扣除字体自身的行高")
+}
+checkReading704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

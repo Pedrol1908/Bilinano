@@ -4,6 +4,40 @@
 import Foundation
 import CoreGraphics
 
+// AppDisplayPolicy and VideoCommentAppearance. The long-form preference
+// multiplies the current Dynamic Type size, never replaces it. Author names,
+// metadata and action counts continue to use their own text roles.
+enum VideoReadingPolicy {
+    static let sizeKey = "app_reading_font_size_preset"
+    static let spacingKey = "app_line_height_preset"
+    enum Size:Int,CaseIterable,Sendable {
+        case follow,large,larger,extraLarge
+        var multiplier:CGFloat { [1,1.12,1.25,1.40][rawValue] }
+        var label:String { ["跟随全局","偏大","更大","超大"][rawValue] }
+    }
+    enum Spacing:Int,CaseIterable,Sendable {
+        case compact,standard,comfortable,relaxed
+        var multiplier:CGFloat { [0.92,1,1.15,1.30][rawValue] }
+        var label:String { ["紧凑","标准","舒适","宽松"][rawValue] }
+    }
+    enum Role:Sendable { case comment,introduction }
+    struct Metrics:Equatable,Sendable {
+        let points,height:CGFloat
+        init(base:CGFloat,size:Int,spacing:Int,role:Role) {
+            let scale = (Size(rawValue:size) ?? .follow).multiplier
+            let leading = (Spacing(rawValue:spacing) ?? .standard).multiplier
+            let safe = base.isFinite && base > 0 && base < 10_000 ? base : 15
+            points = safe * scale
+            // bodyMedium is 15/20 in Type.kt. ReplyMessageText uses 1.5 em.
+            height = points * (role == .comment ? 1.5 : 20.0/15.0) * leading
+        }
+        func extraLeading(natural:CGFloat) -> CGFloat {
+            guard natural.isFinite,natural > 0 else { return 0 }
+            return max(0,height-natural)
+        }
+    }
+}
+
 struct DetailReadingScope:Hashable,Sendable {
     let video:String
     let session:UUID

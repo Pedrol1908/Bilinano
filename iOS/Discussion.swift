@@ -1635,11 +1635,12 @@ struct Discussion: View {
            let key = CommentTranslationPolicy.Key(subject:subject,reply:item.id,scope:library.historyScope) {
             let cached = owner.cache.values[key]
             let shown = cached?.visible == true ? (cached?.text ?? item.text) : item.text
-            ReplyMessage(content:shown,duration:duration,seek:seek,reply:action).font(.body)
+            ReplyMessage(content:shown,duration:duration,seek:seek,reply:action).videoReadingText()
             CommentTranslateButton(key:key,session:owner,current:{ canAct && !working && !picture })
                 .id(key)
         } else {
-            ReplyMessage(content:item.text,duration:duration,seek:seek,reply:action).font(.body)
+            ReplyMessage(content:item.text,duration:duration,seek:seek,reply:action)
+                .videoReadingText(enabled:subject.type == 1).font(.body)
         }
     }
     @State private var localSort:Int?
@@ -2735,7 +2736,8 @@ struct Discussion: View {
         return NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
-                    Text(item.text).lineLimit(3).font(.callout).foregroundStyle(.secondary)
+                    Text(item.text).lineLimit(3).videoReadingText(enabled:subject.type == 1)
+                        .font(.callout).foregroundStyle(.secondary)
                     if videoActions {
                         CommentMentionField(draft:value,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
@@ -2965,7 +2967,9 @@ struct Discussion: View {
                             if let label = filter.projection?.decision(snippet.content).label {
                                 Text(label + " · 在楼中楼查看").lineLimit(1).foregroundStyle(.secondary)
                             } else {
-                                Text(snippet.content.name + "  " + snippet.content.body).lineLimit(2).foregroundStyle(.primary)
+                                let name = Text(verbatim:snippet.content.name + "  ").font(.footnote)
+                                Text("\(name)\(Text(verbatim:snippet.content.body))")
+                                    .videoReadingText(enabled:subject.type == 1).lineLimit(2).foregroundStyle(.primary)
                             }
                         }
                         Text("查看 \(max(item.replies,item.snippets.count)) 条回复 ›").foregroundStyle(.tint)

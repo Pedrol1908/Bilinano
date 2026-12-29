@@ -257,7 +257,7 @@ struct VideoCommentPendingPreview:View {
                         if !row.name.isEmpty {
                             Text(verbatim:row.name).font(.subheadline.bold()).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        Text(verbatim:row.text).font(.body).lineLimit(4)
+                        Text(verbatim:row.text).videoReadingText().lineLimit(4)
                     }
                     Divider()
                 }

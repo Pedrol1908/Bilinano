@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P07 对照 704 的 AppDisplayPolicy、VideoCommentAppearance、VideoInfoSection 和 ReplyComponents。新增评论与简介字号和行距设置以及预览，叠加系统动态字体。接入普通与竖屏简介、评论、子回复、翻译、搜索与定位，保留链接和文字重排。全局非播放文字样式另计。checkReading704 已写，未执行。
+
 - [上游 703 到 704](https://github.com/jay3-yy/BiliPai/compare/81e7764559f81e22c4dcdf8d7380c0d554cd33cd...c4e5bdbaa6cefe453be4de3e2812898a1e00494a) 共 6 个提交、88 个文件。相邻源码已快进，Android 子模块已从个人镜像按 SHA 取得。新增播放限速及缓存上限、评论与简介阅读样式、画中画与外接键盘调整等。先更新来源及派生资源，以下逐项记录 iOS 接入情况。未运行复核、构建和测试。
 
 - P10 对照 VideoFreeAiChatController、VideoFreeAiChatSheet、AiModelProtocol。伴读可切换模型支持的思考强度，同模型只改此项保留温度、对话和附图。未配置时给设置入口，发送前预览信息、字幕、历史、附图和服务主机，确认一次只对应本次内容。变更服务、技能或字幕授权后取消原请求。断线不自动重发，可重新编辑问题。checkCompanion703 已写，未执行，未调用真实模型。

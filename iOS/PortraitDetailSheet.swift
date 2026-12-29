@@ -159,7 +159,7 @@ struct PortraitDetailSheet:View {
         }
         authorLine
         Text(verbatim:item.bv).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-        Text(verbatim:visit.description).font(.body).lineSpacing(4).textSelection(.enabled)
+        Text(verbatim:visit.description).videoReadingText(.introduction).textSelection(.enabled)
         Button("打开详情和评论",systemImage:"arrow.up.forward.square") { if available { choose(.full) } }
             .font(.subheadline)
     }

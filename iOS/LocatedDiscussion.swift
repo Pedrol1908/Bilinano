@@ -91,7 +91,7 @@ struct LocatedDiscussion:View {
                                 NavigationLink("此评论已在本机屏蔽，管理规则") { CommentBlockSettings() }
                             } else {
                                 Text(single.name).font(.headline)
-                                Text(single.text).textSelection(.enabled)
+                                Text(single.text).videoReadingText(enabled:anchor.subject.type == 1).textSelection(.enabled)
                                 PictureStrip(images:single.pictures,replyAspect:single.singleAspect)
                                 Text(single.date).font(.caption).foregroundStyle(.secondary)
                             }
@@ -227,7 +227,7 @@ private struct LocatedPartialConversation:View {
                 }
                 ReplyMessage(content:item.text,duration:duration,seek:{ seconds in
                     if valid() { seek(seconds) }
-                })
+                }).videoReadingText()
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
                 Text(item.date).font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth:.infinity,alignment:.leading)

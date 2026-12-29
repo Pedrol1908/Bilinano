@@ -202,7 +202,7 @@ struct VideoCommentSearch:View {
                         if row.mid == creator && creator > 0 { Text("UP").foregroundStyle(.tint) }
                         if row.charged { Text("充电").foregroundStyle(.orange) }
                     }.font(.caption.bold())
-                    highlighted(row.text).font(.body).multilineTextAlignment(.leading).lineLimit(5)
+                    highlighted(row.text).videoReadingText().multilineTextAlignment(.leading).lineLimit(5)
                     if hit.child != nil { Text("回复于 " + hit.root.name + " 的评论").lineLimit(1).font(.caption) }
                     HStack {
                         CommentMetadataLine(item:row)

@@ -4,6 +4,79 @@
 import SwiftUI
 import UIKit
 
+// Share the same scaled font and baseline distance across TextKit and
+// SwiftUI. Keep the natural line height as a floor for accessibility fonts.
+struct VideoReadingTypography:DynamicProperty {
+    @AppStorage(VideoReadingPolicy.sizeKey) private var size = 0
+    @AppStorage(VideoReadingPolicy.spacingKey) private var spacing = 1
+    @ScaledMetric(relativeTo:.subheadline) private var base:CGFloat = 15
+    @Environment(\.legibilityWeight) private var weight
+    func metrics(_ role:VideoReadingPolicy.Role) -> VideoReadingPolicy.Metrics {
+        .init(base:base,size:size,spacing:spacing,role:role)
+    }
+    @MainActor func font(_ metrics:VideoReadingPolicy.Metrics) -> UIFont {
+        UIFont.systemFont(ofSize:metrics.points,weight:weight == .bold ? .semibold : .regular)
+    }
+}
+
+private struct VideoReadingText:ViewModifier {
+    let role:VideoReadingPolicy.Role
+    var typography = VideoReadingTypography()
+    func body(content:Content) -> some View {
+        let metrics = typography.metrics(role)
+        let font = typography.font(metrics)
+        content.font(Font(font)).lineSpacing(metrics.extraLeading(natural:font.lineHeight))
+    }
+}
+
+extension View {
+    @ViewBuilder func videoReadingText(_ role:VideoReadingPolicy.Role = .comment,enabled:Bool = true) -> some View {
+        if enabled { modifier(VideoReadingText(role:role)) }
+        else { self }
+    }
+}
+
+struct VideoReadingSettings:View {
+    private typealias P = VideoReadingPolicy
+    @AppStorage(VideoReadingPolicy.sizeKey) private var size = 0
+    @AppStorage(VideoReadingPolicy.spacingKey) private var spacing = 1
+    var body:some View {
+        Form {
+            Section {
+                Picker("评论与简介字号",selection:Binding<P.Size>(
+                    get:{ P.Size(rawValue:size) ?? .follow },set:{ size = $0.rawValue })) {
+                    ForEach(P.Size.allCases,id:\.rawValue) { option in
+                        Text(option.label).tag(option)
+                    }
+                }.accessibilityIdentifier("video-reading-size")
+                Picker("正文行距",selection:Binding<P.Spacing>(
+                    get:{ P.Spacing(rawValue:spacing) ?? .standard },set:{ spacing = $0.rawValue })) {
+                    ForEach(P.Spacing.allCases,id:\.rawValue) { option in
+                        Text(option.label).tag(option)
+                    }
+                }.accessibilityIdentifier("video-reading-spacing")
+            } footer: {
+                Text("在系统动态字体的基础上调整视频简介、评论正文和楼中楼回复。作者、日期和操作按钮保持原来的大小。")
+            }
+            Section("简介预览") {
+                Text("沿着海岸线走到灯塔，看看潮水退去后露出的礁石。\n今天的旅程从清晨的第一班渡轮开始。")
+                    .videoReadingText(.introduction)
+            }
+            Section("评论预览") {
+                VStack(alignment:.leading,spacing:6) {
+                    Text("旅行笔记").font(.subheadline.bold()).foregroundStyle(.secondary)
+                    Text("02:35 的海浪声很好听。\n下次能介绍一下沿途的步行路线吗？").videoReadingText()
+                    Text("刚刚  ·  回复").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button("恢复默认字号和行距") {
+                size = P.Size.follow.rawValue
+                spacing = P.Spacing.standard.rawValue
+            }.disabled(size == P.Size.follow.rawValue && spacing == P.Spacing.standard.rawValue)
+        }.navigationTitle("评论与简介").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct DetailFramesKey:PreferenceKey {
     static let defaultValue = DetailReadingFrames()
     static func reduce(value:inout DetailReadingFrames,nextValue:() -> DetailReadingFrames) {
@@ -144,12 +217,15 @@ struct IntroPassage:UIViewRepresentable {
     @Binding var measurement:IntroTextLayout?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    var typography = VideoReadingTypography()
 
     final class Passage:UITextView,UITextViewDelegate {
         var publish:((IntroTextLayout) -> Void)?
         var navigate:((URL) -> Void)?
         var content:AttributedString?
         var typeSize:DynamicTypeSize?
+        var readingMetrics:VideoReadingPolicy.Metrics?
+        var readingFont:UIFont?
         private var measuredWidth:CGFloat = 0
         private var revision = 0
         func reset() {
@@ -208,16 +284,27 @@ struct IntroPassage:UIViewRepresentable {
     func updateUIView(_ view:Passage,context:Context) {
         view.publish = { measurement = $0 }
         view.navigate = { openURL($0) }
-        guard view.content != text || view.typeSize != typeSize else { return }
+        let metrics = typography.metrics(.introduction)
+        let font = typography.font(metrics)
+        guard view.content != text || view.typeSize != typeSize ||
+              view.readingMetrics != metrics || view.readingFont != font else { return }
+        let selected = view.content == text ? view.selectedRange : nil
         view.content = text
         view.typeSize = typeSize
+        view.readingMetrics = metrics
+        view.readingFont = font
         let styled = NSMutableAttributedString(attributedString:NSAttributedString(text))
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4
-        styled.addAttributes([.font:UIFont.preferredFont(forTextStyle:.subheadline,compatibleWith:view.traitCollection),
+        paragraph.lineSpacing = metrics.extraLeading(natural:font.lineHeight)
+        styled.addAttributes([.font:font,
                               .foregroundColor:UIColor.label,.paragraphStyle:paragraph],
                              range:NSRange(location:0,length:styled.length))
         view.attributedText = styled
+        if let selected,selected.location != NSNotFound,selected.length > 0,
+           selected.location <= styled.length,selected.length <= styled.length-selected.location {
+            view.selectedRange = selected
+        }
+        view.invalidateIntrinsicContentSize()
         view.reset()
     }
     static func dismantleUIView(_ view:Passage,coordinator:()) { view.retire() }

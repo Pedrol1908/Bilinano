@@ -34,7 +34,7 @@ import SwiftUI
 private struct CommentEmoteText:View {
     let row:CommentContent
     var prefix = ""
-    @ScaledMetric(relativeTo:.footnote) private var size:CGFloat = 18.2
+    private var typography = VideoReadingTypography()
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privacy = false
@@ -68,8 +68,12 @@ private struct CommentEmoteText:View {
         }
     }
     private func text(_ request:Input?) -> Text {
-        guard request != nil,loaded == request,!images.isEmpty else { return Text(verbatim:prefix + row.body) }
-        var value = Text(verbatim:prefix)
+        let author = Text(verbatim:prefix).font(.footnote)
+        guard request != nil,loaded == request,!images.isEmpty else {
+            return Text("\(author)\(Text(verbatim:row.body))")
+        }
+        let size = typography.metrics(.comment).points * 1.4
+        var value = author
         for part in CommentEmotePolicy.segments(row.body,images:row.emoteImages) {
             if let url = part.url,let image = images[url]?.cgImage {
                 let scale = CGFloat(max(1,image.height,image.width))/max(1,size)
@@ -84,6 +88,7 @@ private struct CommentEmoteText:View {
     var body:some View {
         let request = input
         text(request)
+            .videoReadingText()
             .accessibilityLabel(Text(verbatim:prefix + row.body))
             .onScrollVisibilityChange(threshold:0.01) { visible = $0 }
             .task(id:request) { await load(request) }

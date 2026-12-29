@@ -280,6 +280,7 @@ struct SettingsPage: View {
                     Picker("主题色", selection: $tint) {
                         Text("经典蓝").tag(Pai.iOSSystemBlue); Text("哔哩粉").tag(Pai.BiliPink); Text("紫色").tag(Pai.iOSPurple)
                     }
+                    NavigationLink("评论与简介字号和行距") { VideoReadingSettings() }
                     NavigationLink("底栏与动画") { NavigationPreferences() }
                     NavigationLink("首页频道") { ChannelSettings(saved: $channels) }
                     Picker("视频卡片封面",selection:$ratio) {
