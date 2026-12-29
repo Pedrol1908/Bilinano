@@ -317,6 +317,7 @@ struct SettingsPage: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     networkQualitySettings
+                    NavigationLink("播放网络与缓存") { PlaybackNetworkSettings() }
                     Picker("省流量模式",selection:$qualitySaver) {
                         ForEach(PlaybackQualityMode.Saver.allCases,id:\.rawValue) { mode in
                             Text(mode.title).tag(mode.rawValue)

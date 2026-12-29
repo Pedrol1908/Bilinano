@@ -638,6 +638,10 @@ ports["CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Soci
 ports["DanmakuInteractionPolicy.swift DanmakuRenderPolicy.swift PlaybackUI.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "DanmakuManager DanmakuClickPolicy DanmakuHitTest DanmakuTapAnchor DanmakuActionToolbar ScrollLine ReverseScrollLayer RenderEngine CommandDanmakuOverlay CommandDanmakuPolicy"
 ports["VideoPartSwitchPolicy.swift Recovery.swift Transport.swift Network.swift"] = "VideoPlaybackViewModel PlaybackRequest VideoRepository VideoDetailSessionPolicy"
 mapping = {}
+ports["PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift PlaybackNetworkSettings.swift Transport.swift Account.swift Library.swift"] = "PlaybackBandwidthLimiter PlaybackMediaCache PlaybackSettingsScreen SettingsModels SettingsManager DownloadQueuePolicy VideoPlayerState CdnPlaybackDataSource PlaybackPreferencesSettings"
+ports["DetailReadingPolicy.swift DetailReading.swift Discussion.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift VideoCommentSearch.swift PortraitDetailSheet.swift Account.swift"] = "AppDisplayPolicy VideoCommentAppearance ReplyComponents SubReplyDetailComponents VideoInfoSection AppearanceSettingsScreen"
+ports["PlaybackLifetimePolicy.swift MiniPlayerPolicy.swift MiniPlayer.swift Transport.swift"] = "PlaybackWindowVisibility PlaybackPowerPolicy MiniPlayerManager VideoDetailPlatformPolicy MainActivity"
+ports["PlayerKeyboardPolicy.swift Controls.swift PlaybackUI.swift"] = "PlayerKeyboardPolicy VideoPlayerSection FullscreenPlayerOverlay"
 ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift Catalog.swift DashPolicy.swift Models.swift PlaybackUI.swift ChapterControls.swift MiniPlayer.swift ShortVideo.swift FullscreenTools.swift"] = "VideoLoadError VideoRepository VideoDetailPlaybackErrorNotice VideoDetailPlayerTransitionHost VideoPlaybackViewModel"
 ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Library.swift Transport.swift ShortVideo.swift"] = "PlaybackCooldownManager VideoPlaybackUseCase VideoPlaybackViewModel VideoDetailPlaybackErrorNotice"
 ports["DashPolicy.swift Recovery.swift Transport.swift PlaybackIssuePolicy.swift"] = "VideoCodecSessionPolicy PlaybackSessionStore VideoPlaybackViewModel PremiumAudioPlaybackFailurePolicy PlayerErrorRecoveryPolicy"
@@ -650,6 +654,9 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift PlaybackNetworkSettings.swift Transport.swift Account.swift Library.swift": ["PlaybackMediaCachePolicyTest","PlaybackMediaCacheRepairTest","DownloadQueuePolicyTest"],
+    "PlaybackLifetimePolicy.swift MiniPlayerPolicy.swift MiniPlayer.swift Transport.swift": ["PlaybackWindowVisibilityTest","PlaybackPowerPolicyTest"],
+    "PlayerKeyboardPolicy.swift Controls.swift PlaybackUI.swift": ["PlayerKeyboardPolicyTest"],
     "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift Catalog.swift DashPolicy.swift Models.swift PlaybackUI.swift ChapterControls.swift MiniPlayer.swift ShortVideo.swift FullscreenTools.swift": ["VideoLoadErrorTest"],
     "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Library.swift Transport.swift ShortVideo.swift": ["PlaybackCooldownManagerTest"],
     "DashPolicy.swift Recovery.swift Transport.swift PlaybackIssuePolicy.swift": ["VideoCodecSessionPolicyTest", "PlaybackSessionStoreTest", "PremiumAudioPlaybackFailurePolicyTest", "PlayerErrorRecoveryPolicyTest"],

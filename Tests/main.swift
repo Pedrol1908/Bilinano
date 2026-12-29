@@ -27369,5 +27369,97 @@ private func checkPicture704() {
 }
 checkPicture704()
 
+private func checkBandwidth704() {
+    typealias Bandwidth = PlaybackBandwidthPolicy
+    let mib = 1024 * 1024
+    func rate(_ value:Int,_ scope:Int = 2,wifi:Bool = true,saving:Bool = false,bits:Int = 0) -> Int {
+        Bandwidth.rate(preset:value,scope:scope,wifi:wifi,saving:saving,bitrate:bits)
+    }
+    check(rate(200,0) == 0 && rate(200,0,saving:true) == 204_800 &&
+          rate(500,1) == 0 && rate(500,1,wifi:false) == 512_000 &&
+          rate(1024) == mib && rate(2048) == 2 * mib,"限速范围区分省流量、移动网络和始终开启")
+    check(rate(0) == 0 && rate(333) == 0 && rate(200,77) == 0 &&
+          rate(200,77,saving:true) == 204_800,"旧版设置值回退为不限速或跟随省流量")
+    check(rate(-1) == mib && rate(-1,bits:-1) == mib &&
+          rate(-1,bits:64_000) == 262_144 && rate(-1,bits:8_000_004) == 1_350_001,
+          "未知码率使用 1 MiB 每秒，已知码率按比特转字节后乘 1.35，最低 256 KiB 每秒")
+    check(Bandwidth.capacity(0) == 256*mib && Bandwidth.capacity(64) == 128*mib &&
+          Bandwidth.capacity(512) == 512*mib && Bandwidth.capacity(4096) == 1024*mib,
+          "未设置时默认 256 MiB，媒体分片缓存上限限制在 128 至 1024 MiB")
+    func canonical(_ value:String) -> String? {
+        guard let url = URL(string:value) else { return nil }
+        return Bandwidth.canonical(url)
+    }
+    let track = "/upgcxcode/12/34/1234/1234-1-30080.m4s"
+    let mirror = canonical("https://upos-a.bilivideo.com"+track+"?deadline=1&sig=a")
+    check(mirror == "bili-upgcxcode://" + track &&
+          mirror == canonical("https://upos-b.akamaized.net"+track+"?deadline=2&sig=b#ignored") &&
+          mirror == canonical("https://upos-c.hdslb.com"+track),
+          "仅同一 UPOS 轨道跨镜像共享路径，不包含过期参数、签名或片段")
+    check(mirror != canonical("https://fakebilivideo.com"+track) &&
+          mirror != canonical("https://upos-a.bilivideo.com/upgcxcode/12/34/1234/1234-1-30280.m4s") &&
+          canonical("https://cdn.example/v%2Fa.m4s?token=test") == "https://cdn.example/v%2Fa.m4s" &&
+          canonical("file:///video.m4s") == nil && canonical("https://user@example.org/video") == nil,
+          "普通站点保留主机与原始路径，区分音画轨道，拒绝本机和带凭据地址")
+    var meter = Bandwidth.Meter()
+    meter.add(1000,now:1)
+    check(meter.speed(now:1.125) == 0 && meter.speed(now:1.25) == 4000,
+          "首个网络样本满 250 毫秒才按当前窗口显示速度")
+    meter.add(500,now:2)
+    check(meter.speed(now:2.125) == 1000 && meter.speed(now:2.5) == 1000 &&
+          meter.speed(now:5.001) == 0,"下一窗口先显示上次样本，连续三秒没有数据后归零")
+    meter.add(100,now:0.5)
+    meter.add(9999,now:.nan)
+    check(meter.speed(now:1) == 200 && meter.speed(now:.infinity) == 0,
+          "时间回退后重新采样，忽略无效时间")
+    var bucket = Bandwidth.Bucket()
+    let first = bucket.delay(bytes:mib/2,limit:mib,now:1)
+    let second = bucket.delay(bytes:mib/2,limit:mib,now:1)
+    check(first == 0.25 && second == 0.75 && bucket.delay(bytes:mib/2,limit:mib,now:6) == 0.25,
+          "双轨共享时间槽，长时间空闲最多抵扣 250 毫秒")
+    check(bucket.delay(bytes:1,limit:0,now:6) == 0 && bucket.delay(bytes:1024,limit:mib,now:6) == 0,
+          "关闭限速后不沿用旧延迟")
+    let cache = PlaybackRangeCache()
+    defer { cache.clear() }
+    cache.store(Data([1,2,3,4]),key:"A",offset:10,limit:8)
+    cache.store(Data([5,6,7,8]),key:"B",offset:10,limit:8)
+    check(cache.used == 8 && cache.read(key:"A",offset:9) == nil &&
+          cache.read(key:"A",offset:14) == nil && cache.read(key:"A",offset:12) == Data([3,4]),
+          "媒体区间左闭右开，中途跳转取得分片剩余内容")
+    cache.store(Data([9,10,11,12]),key:"A",offset:14,limit:8)
+    check(cache.used == 8 && cache.read(key:"B",offset:10) == nil &&
+          cache.read(key:"A",offset:10) == Data([1,2,3,4]),"命中刷新 LRU，容量不足淘汰未触碰的片段")
+    cache.trim(to:4)
+    check(cache.used == 4 && cache.read(key:"A",offset:14) == nil &&
+          cache.read(key:"A",offset:10) != nil,"运行中缩容立即生效")
+    cache.store(Data([99,98]),key:"A",offset:11,limit:4)
+    cache.store(Data([10]),key:"B",offset:.max,limit:4)
+    check(cache.used == 2 && cache.read(key:"A",offset:10) == nil &&
+          cache.read(key:"A",offset:11) == Data([99,98]),"替换相交分片不拼接旧内容，偏移溢出拒绝写入")
+    cache.store(Data([3,4]),key:"B",offset:0,limit:8)
+    cache.store(Data([7,8]),key:"A",offset:99,limit:8)
+    cache.discard(key:"A")
+    cache.discard(key:"A")
+    check(cache.used == 2 && cache.read(key:"A",offset:11) == nil &&
+          cache.read(key:"A",offset:99) == nil && cache.read(key:"B",offset:0) == Data([3,4]),
+          "移除失败轨的全部分片，不影响另一轨")
+    cache.clear()
+    check(cache.used == 0 && cache.read(key:"B",offset:0) == nil,"清空后不可读取旧分片")
+    check(Bandwidth.window(start:100,current:157,length:60,throughEnd:false) == (157..<160) &&
+          Bandwidth.window(start:100,current:160,length:60,throughEnd:false) == nil,
+          "拖动后续读不越过最初字节区间")
+    let maximum = CachedMediaBoundary.maximum
+    check(Bandwidth.window(start:maximum-3,current:0,length:.max,throughEnd:false) == ((maximum-3)..<maximum) &&
+          Bandwidth.window(start:0,current:15,length:0,throughEnd:true) == (15..<maximum) &&
+          Bandwidth.window(start:-1,current:0,length:1,throughEnd:true) == nil,
+          "开放区间保留当前游标，拒绝负偏移和溢出")
+    check(Bandwidth.lastByte(window:5..<7,known:false,rate:0) == 6 &&
+          Bandwidth.lastByte(window:0..<1000000,known:false,rate:0) == 65535 &&
+          Bandwidth.lastByte(window:10..<1000000,known:true,rate:204800) == 102409 &&
+          Bandwidth.lastByte(window:0..<1000000,known:true,rate:0) == 524287,
+          "首次探测、限速半秒区间和不限速上限")
+}
+checkBandwidth704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1536,9 +1536,9 @@ private final class StereoTap {
         return .init(scope:scope,detail:detail,session:id,device:device)
     }
     private func castTracks(_ item:AVPlayerItem,media:Media,session:UUID) -> CastObservation? {
-        guard item === player.currentItem,let video = (item.asset as? AVURLAsset)?.url else { return nil }
+        guard item === player.currentItem,let video = (item.asset as? AVURLAsset)?.playbackAddress else { return nil }
         return CastObservation(player:ObjectIdentifier(player),video:video,
-                               audio:(sound.currentItem?.asset as? AVURLAsset)?.url,
+                               audio:(sound.currentItem?.asset as? AVURLAsset)?.playbackAddress,
                                key:media.key,bv:media.bv,aid:media.aid,cid:media.cid,episode:media.episode,
                                quality:quality,session:session)
     }
@@ -1681,7 +1681,7 @@ private final class StereoTap {
         // this same, already playing, authorized, combined audio/video asset.
         guard eligibleForDLNA,!dlna.busy,item === player.currentItem,source.key == self.source?.key,hasPlayed,
               !separateSound,sound.currentItem == nil,currentAudio == nil,
-              let asset = item.asset as? AVURLAsset,PlayerDLNAProtocol.validMedia(asset.url),
+              let asset = item.asset as? AVURLAsset,PlayerDLNAProtocol.validMedia(asset.playbackAddress),
               !(try await asset.load(.hasProtectedContent)) else {
             throw Failure("电视线路暂时不可用，当前视频无法使用单文件中转")
         }
@@ -1689,7 +1689,7 @@ private final class StereoTap {
         let audio = try await asset.loadTracks(withMediaType:.audio)
         try Task.checkCancellation()
         guard item === player.currentItem,source.key == self.source?.key,
-              let url = Routes.direct(after:problem,media:source,streams:streams,current:asset.url,
+              let url = Routes.direct(after:problem,media:source,streams:streams,current:asset.playbackAddress,
                     separateAudio:separateSound || sound.currentItem != nil || currentAudio != nil,
                     authorized:eligibleForDLNA && !dlna.busy,played:hasPlayed,muxed:!audio.isEmpty && !video.isEmpty) else {
             throw Failure("没有获准中转的完整音视频，已保留本机播放")
@@ -3373,8 +3373,8 @@ private final class StereoTap {
         job.loadingHeaders = true
         job.task = Task(priority:.utility) { @MainActor [weak self,weak job] in
             guard let self,let job,self.currentPortraitJob(job) else { return }
-            async let video = Self.warmAsset(track.url)
-            async let audio = Self.warmAsset(sound?.track.url)
+            async let video = Self.warmAsset(track.url,scope:key.scope,voice:false)
+            async let audio = Self.warmAsset(sound?.track.url,scope:key.scope,voice:true)
             let pair = await (video,audio)
             // suspendWork may already have started a new load on the same job.
             guard !Task.isCancelled else { return }
@@ -3558,13 +3558,14 @@ private final class StereoTap {
 
     // Let AVFoundation read the container header on the actual asset to be
     // handed off. A standalone Range request would not prime AVPlayer's cache.
-    private nonisolated static func warmAsset(_ url:URL?) async -> AVURLAsset? {
+    private nonisolated static func warmAsset(_ url:URL?,scope:HistoryScope,voice:Bool) async -> AVURLAsset? {
         guard let url,url.scheme == "https",!Task.isCancelled else { return nil }
         let options:[String:Any] = [AVURLAssetHTTPUserAgentKey:Service.ua,
             "AVURLAssetHTTPHeaderFieldsKey":["Referer":Service.site],
             AVURLAssetAllowsCellularAccessKey:false,AVURLAssetAllowsExpensiveNetworkAccessKey:false,
             AVURLAssetAllowsConstrainedNetworkAccessKey:false]
-        let asset = AVURLAsset(url:url,options:options)
+        let asset = PlaybackMediaTransfer.shared.asset(url,account:scope.session,voice:voice,wifiOnly:true)
+            ?? AVURLAsset(url:url,options:options)
         let playable = await withTaskCancellationHandler {
             (try? await asset.load(.isPlayable)) == true
         } onCancel: { asset.cancelLoading() }
@@ -3634,8 +3635,8 @@ private final class StereoTap {
                 guard self?.preheatStillCurrent(key,token:token) == true else { return }
                 guard let selected = Self.startupVideo(result.streams,key:key.quality,saving:key.saving) else { return }
                 let sound = result.streams.selection(key.audio,rate:key.speed).sound
-                async let video = Self.warmAsset(selected.url)
-                async let audio = Self.warmAsset(sound?.track.url)
+                async let video = Self.warmAsset(selected.url,scope:key.scope,voice:false)
+                async let audio = Self.warmAsset(sound?.track.url,scope:key.scope,voice:true)
                 let pair = await (video,audio)
                 guard await Service.shared.playbackRevision == result.revision,
                       self?.preheatStillCurrent(key,token:token) == true else { return }
@@ -4743,7 +4744,7 @@ private final class StereoTap {
         guard acceptsRemoteSeek,time >= 0,time < duration,!abLoop.isActive,pendingSeek == nil,
               let main = player.currentItem else { return false }
         func supports(_ item:AVPlayerItem,_ seconds:Double) -> Bool {
-            if (item.asset as? AVURLAsset)?.url.isFileURL == true { return true }
+            if (item.asset as? AVURLAsset)?.playbackAddress.isFileURL == true { return true }
             let target = CMTime(seconds:seconds,preferredTimescale:600)
             return item.seekableTimeRanges.contains { CMTimeRangeContainsTime($0.timeRangeValue,time:target) }
         }
@@ -4844,7 +4845,7 @@ private final class StereoTap {
         guard gainRequest == nil,stereoAllowed,let item = sound.currentItem ?? player.currentItem,
               item !== blockedAmplification,
               let asset = item.asset as? AVURLAsset,item.status == .readyToPlay else { return false }
-        return StereoPCM.allowed(asset.url,live:live,external:usingProjection)
+        return StereoPCM.allowed(asset.playbackAddress,live:live,external:usingProjection)
     }
     func cancelAmplificationPreview() {
         guard gainRequest != nil else { return }
@@ -5591,8 +5592,8 @@ private final class StereoTap {
               let source,source.bv == target.bv,source.cid != target.cid,source.cid > 0,
               let streams,let track = currentVideo,let videoURL = videoHosts.first,
               firstFrame,player.status == .readyToPlay,player.currentItem?.status == .readyToPlay,
-              (player.currentItem?.asset as? AVURLAsset)?.url == videoURL,
-              (sound.currentItem?.asset as? AVURLAsset)?.url == audioHosts.first,
+              (player.currentItem?.asset as? AVURLAsset)?.playbackAddress == videoURL,
+              (sound.currentItem?.asset as? AVURLAsset)?.playbackAddress == audioHosts.first,
               sound.currentItem == nil || sound.currentItem?.status == .readyToPlay,
               pendingSeek == nil,audioSeek == nil,qualitySwitch.pending == nil,audioSwitch.pending == nil,
               currentAudio == streams.selection(audioRequest,rate:rate).sound else { return nil }
@@ -5949,7 +5950,7 @@ private final class StereoTap {
                 if prior?.keepsSound(plan) != true {
                     audio?.stop()
                     audio = plan.audio.map { url in
-                        let item = asset(url)
+                        let item = asset(url,voice:true)
                         item.audioTimePitchAlgorithm = .spectral
                         return VideoQualityStandby(item)
                     }
@@ -6776,14 +6777,17 @@ private final class StereoTap {
         let confirmedNext = preparedNext?.part == item.key && network.canReusePreheat &&
             preparedNext?.streams.response == result.response ? preparedNext : nil
         func preparedItem(_ asset:AVURLAsset?,_ url:URL?,_ buffered:AVPlayerItem?) -> AVPlayerItem? {
-            guard let asset,let url,asset.url == url else { return nil }
+            guard let asset,let url,asset.playbackAddress == url else { return nil }
             if let buffered,buffered.asset === asset,buffered.status == .readyToPlay { return buffered }
             return AVPlayerItem(asset:asset)
         }
+        if result.isDash {
+            PlaybackMediaTransfer.shared.tracks(video:audioOnly ? 0 : track.bandwidth,audio:choice.sound?.track.bandwidth ?? 0)
+        }
         let main = preparedItem(confirmedNext?.video,warmVideo,confirmedNext?.bufferedPicture) ??
-            (warm ? asset(audioOnly ? (warmAudio ?? warmVideo) : warmVideo) : nil)
+            (warm ? asset(audioOnly ? (warmAudio ?? warmVideo) : warmVideo,voice:audioOnly && warmAudio != nil) : nil)
         let separate = preparedItem(confirmedNext?.audio,warmAudio,confirmedNext?.bufferedAudio) ??
-            (warm && !audioOnly ? warmAudio.map(asset) : nil)
+            (warm && !audioOnly ? warmAudio.map { asset($0,voice:true) } : nil)
         let preload = [main,separate].compactMap { $0 }.map { item in
             Task { _ = try? await item.asset.load(.isPlayable) }
         }
@@ -6868,8 +6872,8 @@ private final class StereoTap {
                items.path.currentPath.status == .satisfied,items.profile == routeAudio.route,
                items.plan.offset == syncOffset,items.plan.reusable(video:video,sound:sounds.first,at:at,speed:rate,now:wall),
                items.picture.status != .failed,items.audio?.status != .failed,
-               (items.picture.asset as? AVURLAsset)?.url == video,
-               (items.audio?.asset as? AVURLAsset)?.url == sounds.first {
+               (items.picture.asset as? AVURLAsset)?.playbackAddress == video,
+               (items.audio?.asset as? AVURLAsset)?.playbackAddress == sounds.first {
                 pair = items
             }
         }
@@ -6955,7 +6959,7 @@ private final class StereoTap {
     }
     @ObservationIgnored private var samplePort:UInt16?
     #endif
-    private func asset(_ url: URL) -> AVPlayerItem {
+    private func asset(_ url: URL,voice:Bool = false) -> AVPlayerItem {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--loopback") {
             let files = ["missing.mp4","low.mp4","high.mp4","sound.m4a"]
@@ -6978,6 +6982,11 @@ private final class StereoTap {
         }
         #endif
         if url.isFileURL { return AVPlayerItem(url: url) }
+        if !offline,!live,!compatible,!usingProjection,streams?.isDash == true,
+           let scope = historyScope,scope == library?.historyScope,
+           let media = PlaybackMediaTransfer.shared.asset(url,account:scope.session,voice:voice) {
+            return AVPlayerItem(asset:media)
+        }
         return streamedItem(url)
     }
     private func streamedItem(_ url:URL) -> AVPlayerItem {
@@ -7014,7 +7023,7 @@ private final class StereoTap {
               audioHandoff == nil,reportedDenial == nil,error == nil,
               let item = sound.currentItem,item !== warmSound,item.status == .readyToPlay,
               sound.status == .readyToPlay,item.error == nil,sound.error == nil,
-              let url = (item.asset as? AVURLAsset)?.url else { return nil }
+              let url = (item.asset as? AVURLAsset)?.playbackAddress else { return nil }
         return AdaptiveVideoPolicy.retainedSound(previous:currentAudio,selected:choice.sound,installed:url,
             active:audioHosts,eligible:eligible,now:Date.now.timeIntervalSince1970)
     }
@@ -7172,7 +7181,7 @@ private final class StereoTap {
         stereoItem = item
         stereoMode = mode
         guard let asset = item.asset as? AVURLAsset,item.audioMix == nil,
-              StereoPCM.allowed(asset.url,live:live,external:usingProjection) else {
+              StereoPCM.allowed(asset.playbackAddress,live:live,external:usingProjection) else {
             stereoMessage = "当前媒体使用原声"
             return
         }
@@ -7244,6 +7253,10 @@ private final class StereoTap {
 
     private static func mediaStatus(_ item:AVPlayerItem?) async -> MissingMediaFiles.Report {
         guard let item else { return .init(code:0,uri:nil) }
+        if let asset = item.asset as? AVURLAsset,asset.url.scheme == PlaybackMediaTransfer.scheme,
+           let report = await PlaybackMediaTransfer.shared.failure(asset,failed:item.status == .failed) {
+            return report
+        }
         return await withCheckedContinuation { result in
             item.fetchErrorLog { log in
                 let event = log?.events.last
@@ -7514,7 +7527,7 @@ private final class StereoTap {
         if case .audio = previous,keepPicture,!audioOnly,track == currentVideo,
            let main = player.currentItem,main.status == .readyToPlay,player.status == .readyToPlay,
            main.error == nil,player.error == nil,pendingSeek == nil,
-           let installed = (main.asset as? AVURLAsset)?.url,videoHosts.first == installed,
+           let installed = (main.asset as? AVURLAsset)?.playbackAddress,videoHosts.first == installed,
            track.urls.contains(installed) {
             var sound = PlaybackReissue.routes(audio,now:now)
             #if DEBUG && targetEnvironment(simulator)
@@ -8069,7 +8082,7 @@ private final class StereoTap {
         let foreground = offline && !usingProjection && !interruption.active && !player.isExternalPlaybackActive &&
             UIApplication.shared.applicationState == .active
         func local(_ item:AVPlayerItem?) -> Bool {
-            foreground && item?.status == .readyToPlay && (item?.asset as? AVURLAsset)?.url.isFileURL == true
+            foreground && item?.status == .readyToPlay && (item?.asset as? AVURLAsset)?.playbackAddress.isFileURL == true
         }
         let videoExpired = seekDeadline.expired(ticket:pendingSeek,now:now,eligible:local(main))
         let soundExpired = audioSeekDeadline.expired(ticket:audioSeek,now:now,eligible:local(sound.currentItem))
@@ -8815,7 +8828,7 @@ private final class StereoTap {
                    scope == self.library?.historyScope {
                     let audio = !video || (self.audioOnly && !self.audioHosts.isEmpty)
                     let url = audio ? self.audioHosts.first : self.videoHosts.first
-                    if (item.asset as? AVURLAsset)?.url == url {
+                    if (item.asset as? AVURLAsset)?.playbackAddress == url {
                         self.missingMedia.begin(part:key,session:scope.session)
                         self.missingMedia.stalled(url,audio:audio)
                     }
@@ -8844,7 +8857,7 @@ private final class StereoTap {
               let other = sound.currentItem,other !== warmSound,other.status == .readyToPlay,
               sound.status == .readyToPlay,sound.error == nil,other.error == nil,
               !other.isPlaybackBufferEmpty,sound.timeControlStatus != .waitingToPlayAtSpecifiedRate else { return false }
-        return PlaybackCDN.keepSound(currentAudio,installed:(other.asset as? AVURLAsset)?.url,
+        return PlaybackCDN.keepSound(currentAudio,installed:(other.asset as? AVURLAsset)?.playbackAddress,
             active:audioHosts,replacement:replacement,eligible:missingMedia.alternatives(currentAudio.track.urls),
             now:Date.now.timeIntervalSince1970)
     }
@@ -9028,7 +9041,11 @@ private final class StereoTap {
         sound.isMuted = player.isMuted
         sound.volume = player.volume
         sound.defaultRate = rate
-        let item = prepared ?? asset(url)
+        if streams?.isDash == true {
+            PlaybackMediaTransfer.shared.tracks(video:audioOnly ? 0 : currentVideo?.bandwidth ?? 0,
+                                                 audio:currentAudio?.track.bandwidth ?? 0)
+        }
+        let item = prepared ?? asset(url,voice:true)
         item.audioTimePitchAlgorithm = .spectral
         sound.replaceCurrentItem(with:item)
         monitorFailure(main,audio:false)
@@ -9270,7 +9287,7 @@ private final class StereoTap {
                         if preparedURL != url || anchor?.stale(at:now,position:position,speed:self.rate,
                                 seek:self.seekRevision,offset:self.syncOffset) != false {
                             standby?.stop()
-                            let sound = self.asset(url)
+                            let sound = self.asset(url,voice:true)
                             sound.audioTimePitchAlgorithm = .spectral
                             standby = VideoQualityStandby(sound)
                             preparedURL = url
@@ -9318,7 +9335,7 @@ private final class StereoTap {
         let track = plan.track
         guard let next = plan.choice.sound,let main = player.currentItem,!expireSleepTimer(),
               let video = plan.routes.video.first,let url = plan.routes.audio.first,
-              (prepared.asset as? AVURLAsset)?.url == url,
+              (prepared.asset as? AVURLAsset)?.playbackAddress == url,
               !sleepDeadlinePassed,player.status != .failed,main.status != .failed,
               sound.status != .failed,sound.currentItem?.status != .failed else { return }
         let resume = trackChangePlayIntent && !queuedAudioPause
@@ -9327,7 +9344,7 @@ private final class StereoTap {
         let oldRequest = audioRequest
         let oldVideo = videoHosts,oldAudio = audioHosts
         let picture = AdaptiveVideoPolicy.retainedPicture(previous:oldTrack,selected:track,
-            installed:(main.asset as? AVURLAsset)?.url,active:oldVideo,
+            installed:(main.asset as? AVURLAsset)?.playbackAddress,active:oldVideo,
             eligible:plan.routes.video,now:Date.now.timeIntervalSince1970)
         let keep = previous.isDash && !audioOnly && hasSeparateAudio && picture != nil &&
             main.status == .readyToPlay && player.status == .readyToPlay && main.error == nil && player.error == nil
@@ -9435,7 +9452,7 @@ private final class StereoTap {
         audioRecovery = AudioRecovery()
         recoveryHint = nil
         if prior.keptPicture,let main = player.currentItem,main.status == .readyToPlay,
-           player.status == .readyToPlay,(main.asset as? AVURLAsset)?.url == mainURL {
+           player.status == .readyToPlay,(main.asset as? AVURLAsset)?.playbackAddress == mainURL {
             let suspended = !ready
             ready = true
             busy = false
@@ -9567,7 +9584,11 @@ private final class StereoTap {
             requestedPlay = false
         }
         sound.allowsExternalPlayback = false
-        let main = prepared ?? asset(audioOnly ? audio ?? video : video)
+        if !offline,!live,!usingProjection,streams?.isDash == true {
+            PlaybackMediaTransfer.shared.tracks(video:audioOnly ? 0 : currentVideo?.bandwidth ?? 0,
+                                                 audio:currentAudio?.track.bandwidth ?? 0)
+        }
+        let main = prepared ?? asset(audioOnly ? audio ?? video : video,voice:audioOnly && audio != nil)
         if !separate && !live { main.audioTimePitchAlgorithm = .spectral }
         player.replaceCurrentItem(with: main)
         (display?.parent as? PlayerViewport)?.refreshPlacement()
@@ -9576,7 +9597,7 @@ private final class StereoTap {
         player.isMuted = mutedByUser
         sound.isMuted = mutedByUser
         if !retainingSound {
-            let separateItem = separate ? preparedAudio ?? audio.map(asset) : nil
+            let separateItem = separate ? preparedAudio ?? audio.map { asset($0,voice:true) } : nil
             separateItem?.audioTimePitchAlgorithm = .spectral
             sound.replaceCurrentItem(with:separateItem)
         }
@@ -14054,7 +14075,7 @@ extension Transport {
         let elapsed = picture.currentTime().seconds-start
         guard hasAdvancingTracks,firstFrame,player.currentItem === picture,sound.currentItem !== failed,
               currentAudio?.id == 30232,audioRequest == 30251,audioRecovery.failed.contains(30251),
-              (sound.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent == aac.lastPathComponent,
+              (sound.currentItem?.asset as? AVURLAsset)?.playbackAddress.lastPathComponent == aac.lastPathComponent,
               abs(sound.rate-1.5) < 0.01,elapsed > 0.6,elapsed < 20 else {
             throw Failure("无损解码失败没有保留画面和原音质偏好 \(playbackDiagnostics)")
         }

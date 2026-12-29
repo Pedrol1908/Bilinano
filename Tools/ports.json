@@ -5093,6 +5093,43 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
   ],
+  "PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift PlaybackNetworkSettings.swift Transport.swift Account.swift Library.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadQueuePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/PlaybackPreferencesSettings.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackBandwidthLimiter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSource.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/cache/PlaybackMediaCachePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/PlaybackMediaCacheRepairTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/download/DownloadQueuePolicyTest.kt"
+  ],
+  "DetailReadingPolicy.swift DetailReading.swift Discussion.swift CommentExcerpt.swift LocatedDiscussion.swift VideoCommentPreviewCache.swift VideoCommentSearch.swift PortraitDetailSheet.swift Account.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoInfoSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "design-system/src/main/java/com/android/purebilibili/core/theme/AppDisplayPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentAppearance.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/AppearanceSettingsScreen.kt"
+  ],
+  "PlaybackLifetimePolicy.swift MiniPlayerPolicy.swift MiniPlayer.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/MainActivity.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackWindowVisibility.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPowerPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/PlaybackWindowVisibilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackPowerPolicyTest.kt"
+  ],
+  "PlayerKeyboardPolicy.swift Controls.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/FullscreenPlayerOverlay.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicyTest.kt"
+  ],
   "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Transport.swift Catalog.swift DashPolicy.swift Models.swift PlaybackUI.swift ChapterControls.swift MiniPlayer.swift ShortVideo.swift FullscreenTools.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",

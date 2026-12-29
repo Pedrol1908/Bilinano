@@ -444,6 +444,7 @@ private struct Shelf: Codable {
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
         playbackRelease.flush()
         if scope != historyScope {
+            PlaybackMediaTransfer.shared.bind(scope.session)
             FrameNoteSession.shared.edits.invalidate(historyScope)
             playbackCooldown = .init()
             videoPosts = .init()

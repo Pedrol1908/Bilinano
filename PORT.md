@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 704 播放网络与缓存。按 PlaybackBandwidthLimiter、DownloadQueuePolicy、PlaybackMediaCache、SettingsModels、PlaybackSettingsScreen 与 VideoPlayerState 接入不限速、自适应、四档固定速率、三种条件、四档容量和实时统计。符合条件的本机 HTTPS DASH .m4s 视频与音轨共享速率预算，已缓存区间不消耗网络配额。按会话、音视频、媒体路径、长度和响应标识隔离临时分片，切换账号取消旧读取，调整速率唤醒旧等待，故障轨独立清除。无痕不写分片，直播、离线、投屏和不支持 Range 的直连不承诺限速。待执行 checkBandwidth704 及真实 206、200 回退、暂停拖动、换轨与断网恢复场景。
+
 - P01/P11 对照 704 PlaybackWindowVisibility、PlaybackPowerPolicy、MiniPlayerManager 与 VideoDetailPlatformPolicy。沿用所属场景的窗口监听，切后台时暂停不必要的预热和自动升档。AVKit 持有画中画时，失焦和窗口重建不视为结束。iOS 没有公开贴边状态，依赖系统画中画交接。checkPicture704 已写，未执行，分屏、锁屏和设备通话待验收。
 
 - P01 对照 704 PlayerKeyboardPolicy、VideoPlayerSection、FullscreenPlayerOverlay。外接键盘焦点在所属窗口稳定后限时恢复，不抢编辑器、系统全屏和覆盖层的操作。切换页面或播放组合后放弃过期按键。checkKeyboard704 已写，未执行，分屏和硬件焦点仍需后续实测。
