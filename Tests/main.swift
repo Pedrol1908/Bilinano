@@ -27289,5 +27289,39 @@ private func checkReading704() {
 }
 checkReading704()
 
+private func checkKeyboard704() {
+    typealias Focus = PlayerKeyboardFocus
+    var state = Focus(nowMS:1000)
+    check(state.step(hasFocus:false,nowMS:1000) == .request && state.delayMS == 80 && state.attempts == 1,
+          "当前窗口等待一帧后尝试焦点，未成功时保留 80 毫秒重试间隔")
+    check(state.step(hasFocus:true,nowMS:1020) == .wait &&
+          state.step(hasFocus:true,nowMS:1120) == .wait && state.delayMS == 250,
+          "取得焦点不足 350 毫秒不能结束恢复")
+    check(state.step(hasFocus:false,nowMS:1260) == .request && state.attempts == 2 &&
+          state.step(hasFocus:true,nowMS:1270) == .wait && state.delayMS == 350,
+          "弹窗退出后短时失焦须重新累计稳定时间")
+    check(state.step(hasFocus:true,nowMS:1619) == .wait && state.delayMS == 1 &&
+          state.step(hasFocus:true,nowMS:1620) == .settled && state.delayMS == 0,
+          "新焦点稳定满 350 毫秒时停止")
+    check(state.step(hasFocus:false,nowMS:1700) == .settled && state.attempts == 2,
+          "同一轮结束后不追抢新的焦点")
+    var budget = Focus(nowMS:300)
+    check(budget.step(hasFocus:false,nowMS:1784) == .request && budget.delayMS == 16 &&
+          budget.step(hasFocus:true,nowMS:1791) == .wait && budget.delayMS == 9 &&
+          budget.step(hasFocus:true,nowMS:1800) == .settled,
+          "重试间隔和稳定等待均不超过 1.5 秒总预算")
+    var attempts = Focus(nowMS:0)
+    for index in 0..<12 {
+        check(attempts.step(hasFocus:false,nowMS:index*80) == .request,"允许预算内的焦点请求")
+    }
+    check(attempts.step(hasFocus:false,nowMS:960) == .settled && attempts.attempts == 12,
+          "失焦最多尝试 12 次")
+    var switched = Focus(nowMS:100)
+    check(switched.step(hasFocus:true,nowMS:101) == .wait &&
+          switched.step(hasFocus:false,nowMS:99) == .settled && switched.attempts == 0,
+          "时钟倒退的旧恢复不能继续抢焦点")
+}
+checkKeyboard704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

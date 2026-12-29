@@ -1,6 +1,51 @@
 // GPL-3.0 · PlayerKeyboardPolicy, FullscreenKeyboardPolicy and CustomShortcutPolicy.
 import Foundation
 
+// PlayerKeyboardPolicy.resolvePlayerKeyboardFocusSettleStep. One budget
+// per presentation. Losing focus during the hold resets only the hold.
+struct PlayerKeyboardFocus:Sendable {
+    static let holdMS = 350
+    static let budgetMS = 1500
+    static let retryMS = 80
+    static let maxAttempts = 12
+    enum Step:Equatable,Sendable {
+        case request,wait,settled
+    }
+    private let started:Int
+    private var heldSince:Int?
+    private var previous:Int
+    private(set) var attempts = 0
+    private(set) var delayMS = 0
+    private(set) var finished = false
+    init(nowMS:Int) {
+        started = nowMS
+        previous = nowMS
+    }
+    mutating func step(hasFocus:Bool,nowMS:Int) -> Step {
+        guard !finished,started >= 0,nowMS >= previous,nowMS-started < Self.budgetMS,
+              attempts < Self.maxAttempts else { return settle() }
+        previous = nowMS
+        let remaining = Self.budgetMS-(nowMS-started)
+        if hasFocus {
+            let since = heldSince ?? nowMS
+            heldSince = since
+            let hold = Self.holdMS-(nowMS-since)
+            guard hold > 0 else { return settle() }
+            delayMS = min(remaining,hold)
+            return .wait
+        }
+        heldSince = nil
+        attempts += 1
+        delayMS = min(remaining,Self.retryMS)
+        return .request
+    }
+    private mutating func settle() -> Step {
+        finished = true
+        delayMS = 0
+        return .settled
+    }
+}
+
 enum PlayerShortcut:String,CaseIterable,Identifiable,Sendable {
     case play, theater, fullscreen, mute, danmaku, like, coin, favorite, triple, screenshot, lock, previous, next
     var id:String { rawValue }
@@ -119,8 +164,8 @@ struct PlayerKeyMap:Equatable,Sendable {
         }
         assign(key,to:slot)
     }
-    // Include only keys SwiftUI should own. No global key monitor, focus
-    // acquisition or Command, Control or Option interception.
+    // SwiftUI owns the bindings only in the active playback window.
+    // Never claim Command, Control or Option shortcuts.
     func bindings(enabled:Bool,locked:Bool,expanded:Bool,custom:Bool,exit:Bool) -> [PlayerKey:PlayerKeyAction] {
         if locked { return expanded && custom && enabled ? [self[.lock]:.slot(.lock)] : [:] }
         var actions:[PlayerKey:PlayerKeyAction] = [:]

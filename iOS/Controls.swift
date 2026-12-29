@@ -1,6 +1,133 @@
 // GPL-3.0 · PlayerKeyboardPolicy, GamepadControlEngine and ForegroundMessageSync.
 import SwiftUI
 import GameController
+import UIKit
+
+// SwiftUI registers the shortcuts on its hosting controller. A transparent
+// responder in that same hierarchy can restore the route after a sheet or a
+// rotation, without installing another set of key handlers on the window.
+@MainActor @Observable private final class PlaybackKeyWindow {
+    @ObservationIgnored weak var target:PlaybackKeyTarget?
+    var generation:UUID?
+    func accepts(_ id:UUID) -> Bool {
+        generation == id && target?.generation == id && target?.available == true
+    }
+}
+
+@MainActor private final class PlaybackKeyTarget:UIView {
+    weak var state:PlaybackKeyWindow?
+    private(set) var generation:UUID?
+    private var pending:Task<Void,Never>?
+    private weak var editor:UIView?
+    private(set) var loss:UInt = 0
+    var available:Bool {
+        guard let window,window.isKeyWindow,window.windowScene?.activationState == .foregroundActive,
+              editor?.isFirstResponder != true else { return false }
+        var parent = window.rootViewController
+        while let modal = parent?.presentedViewController {
+            guard !modal.isBeingDismissed,let view = modal.viewIfLoaded,isDescendant(of:view) else { return false }
+            parent = modal
+        }
+        return true
+    }
+    override var canBecomeFirstResponder:Bool {
+        available && GCKeyboard.coalesced != nil && !UIAccessibility.isVoiceOverRunning &&
+            !UIAccessibility.isSwitchControlRunning && generation != nil
+    }
+    override func resignFirstResponder() -> Bool {
+        let held = isFirstResponder
+        let success = super.resignFirstResponder()
+        if held && success { loss &+= 1 }
+        return success
+    }
+    override func point(inside point:CGPoint,with event:UIEvent?) -> Bool { false }
+
+    private func activeEditor(in view:UIView) -> UIView? {
+        if view.isFirstResponder,view is any UITextInput { return view }
+        for child in view.subviews {
+            if let field = activeEditor(in:child) { return field }
+        }
+        return nil
+    }
+    // Never end editing or change the key window. Check an already active
+    // editor too, as its begin-edit notification may predate this view.
+    func request(_ id:UUID) -> Bool {
+        guard generation == id,canBecomeFirstResponder,let window else { return false }
+        if let field = activeEditor(in:window) {
+            editor = field
+            refresh()
+            return false
+        }
+        return becomeFirstResponder()
+    }
+    func releaseFocus() {
+        if isFirstResponder { _ = resignFirstResponder() }
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self)
+        editor = nil
+        if let window {
+            for name in [UIWindow.didBecomeKeyNotification,UIWindow.didResignKeyNotification] {
+                center.addObserver(self,selector:#selector(changed(_:)),name:name,object:window)
+            }
+            for name in [UIScene.didActivateNotification,UIScene.willDeactivateNotification] {
+                center.addObserver(self,selector:#selector(changed(_:)),name:name,object:window.windowScene)
+            }
+            for name in [UITextField.textDidBeginEditingNotification,UITextField.textDidEndEditingNotification,
+                         UITextView.textDidBeginEditingNotification,UITextView.textDidEndEditingNotification,
+                         Notification.Name.GCKeyboardDidConnect,Notification.Name.GCKeyboardDidDisconnect] {
+                center.addObserver(self,selector:#selector(changed(_:)),name:name,object:nil)
+            }
+        }
+        refresh()
+    }
+    @objc private func changed(_ notification:Notification) {
+        if let view = notification.object as? UIView,!(view is UIWindow) {
+            guard view.window === window || editor === view else { return }
+        }
+        refresh()
+    }
+    private func refresh() {
+        pending?.cancel()
+        generation = nil
+        pending = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled,let self,let state = self.state else { return }
+            guard let window = self.window else {
+                if state.target === self { state.target = nil; state.generation = nil }
+                return
+            }
+            self.editor = self.activeEditor(in:window)
+            let id = window.isKeyWindow && window.windowScene?.activationState == .foregroundActive &&
+                self.editor == nil ? UUID() : nil
+            self.generation = id
+            state.target = self
+            state.generation = id
+            if id == nil { self.releaseFocus() }
+        }
+    }
+    func detach() {
+        pending?.cancel()
+        NotificationCenter.default.removeObserver(self)
+        generation = nil
+        releaseFocus()
+        state = nil
+    }
+}
+
+private struct PlaybackKeyAnchor:UIViewRepresentable {
+    let state:PlaybackKeyWindow
+    func makeUIView(context:Context) -> PlaybackKeyTarget {
+        let target = PlaybackKeyTarget()
+        target.state = state
+        target.isAccessibilityElement = false
+        return target
+    }
+    func updateUIView(_ target:PlaybackKeyTarget,context:Context) {}
+    static func dismantleUIView(_ target:PlaybackKeyTarget,coordinator:()) { target.detach() }
+}
 
 private extension PlayerKey {
     var equivalent:KeyEquivalent {
@@ -27,8 +154,17 @@ struct PlaybackInputs:ViewModifier {
     let escapeEnabled:Bool
     let exitExpanded:()->Void
     let pageAction:(PlayerShortcut)->Void
-    @State private var editingText = false
-    @State private var activeKey:String?
+    @State private var window = PlaybackKeyWindow()
+    @State private var activeKey:Session?
+    private struct Session:Hashable {
+        let generation:UUID
+        let detail,receiver:UUID?
+        let output:UUID
+        let player:ObjectIdentifier
+        let media:String?
+        let expanded,custom,enabled,locked,escape:Bool
+        let saved:String
+    }
     @AppStorage("keyboardControls") private var keyboard = true
     @AppStorage(PlayerKeyMap.preference) private var saved = ""
     @AppStorage("gamepad") private var gamepad = false
@@ -36,20 +172,27 @@ struct PlaybackInputs:ViewModifier {
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.scenePhase) private var phase
     private var gamepadEnabled:Bool {
-        enabled && !engine.controlsLocked && !editingText && phase == .active && !engine.inPictureInPicture
+        enabled && !engine.controlsLocked && phase == .active && !engine.inPictureInPicture &&
+            !engine.requestingPicture && window.generation != nil
     }
-    private var keyboardSession:String? {
-        guard keyboard,phase == .active,!engine.live,!engine.inPictureInPicture,!editingText,
-              enabled || escapeEnabled else { return nil }
-        return "\(expanded)-\(custom)-\(enabled)-\(engine.controlsLocked)-\(escapeEnabled)-\(engine.source?.key ?? "")-\(engine.dlna.sessionID?.uuidString ?? "")-\(saved)"
+    private var keyboardSession:Session? {
+        guard keyboard,let generation = window.generation,phase == .active,!engine.live,!engine.audioOnly,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.portraitPager,
+              !engine.storySwitching,engine.storyPrompt == nil,!engine.usingProjection,
+              !engine.inFullScreen || custom,enabled || escapeEnabled else { return nil }
+        return .init(generation:generation,detail:engine.seat.detail,receiver:engine.dlna.sessionID,
+            output:engine.outputRevision,player:ObjectIdentifier(engine.player),media:engine.source?.key,
+            expanded:expanded,custom:custom,enabled:enabled,locked:engine.controlsLocked,
+            escape:escapeEnabled,saved:saved)
     }
     private var bindings:[PlayerKey:PlayerKeyAction] {
         (PlayerKeyMap(saved) ?? PlayerKeyMap()).bindings(
             enabled:enabled && engine.ready && !engine.busy && engine.error == nil,
             locked:engine.controlsLocked,expanded:expanded,custom:custom,exit:escapeEnabled)
     }
-    private func run(_ key:PlayerKey,session:String) {
-        guard session == activeKey,session == keyboardSession,let action = bindings[key] else { return }
+    private func run(_ key:PlayerKey,session:Session) {
+        guard session == activeKey,session == keyboardSession,window.accepts(session.generation),
+              let action = bindings[key] else { return }
         if action == .exit { exitExpanded(); return }
         guard let slot = engine.applyPlayerKey(action) else { return }
         if slot == .danmaku {
@@ -59,7 +202,35 @@ struct PlaybackInputs:ViewModifier {
         }
         pageAction(slot)
     }
-    @ViewBuilder private func shortcuts(_ session:String) -> some View {
+    private func settle(_ session:Session?) async {
+        activeKey = nil
+        guard let session else { window.target?.releaseFocus(); return }
+        do { try await Task.sleep(for:.milliseconds(17)) } catch { return }
+        guard !Task.isCancelled,session == keyboardSession,let target = window.target,
+              target.generation == session.generation else { return }
+        // Keep the standard SwiftUI shortcuts available even if UIKit
+        // does not expose the attached keyboard through GameController.
+        activeKey = session
+        guard GCKeyboard.coalesced != nil else { target.releaseFocus(); return }
+        func now() -> Int { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+        var policy = PlayerKeyboardFocus(nowMS:now())
+        var loss = target.loss
+        while !Task.isCancelled,session == keyboardSession,window.target === target,
+              target.generation == session.generation {
+            let focused = target.isFirstResponder && target.available && target.loss == loss
+            loss = target.loss
+            let step = policy.step(hasFocus:focused,nowMS:now())
+            switch step {
+            case .settled:return
+            case .request:
+                if target.request(session.generation) { continue }
+            case .wait:break
+            }
+            let delay = step == .wait ? min(17,policy.delayMS) : policy.delayMS
+            do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
+        }
+    }
+    @ViewBuilder private func shortcuts(_ session:Session) -> some View {
         let actions = bindings
         let keys = actions.keys.sorted { $0.name == $1.name ? !$0.shift && $1.shift : $0.name < $1.name }
         ZStack {
@@ -72,25 +243,20 @@ struct PlaybackInputs:ViewModifier {
         }.frame(width:1,height:1).clipped().opacity(0.001).accessibilityHidden(true).allowsHitTesting(false)
     }
     func body(content:Content) -> some View {
+        let session = keyboardSession
         content
             .background {
-                if let session = keyboardSession,activeKey == session { shortcuts(session) }
+                PlaybackKeyAnchor(state:window).frame(width:1,height:1).accessibilityHidden(true)
+                if let session,activeKey == session { shortcuts(session) }
             }
-            .task(id:keyboardSession) {
-                activeKey = nil
-                guard let session = keyboardSession else { return }
-                do { try await Task.sleep(for:.milliseconds(17)) } catch { return }
-                if !Task.isCancelled,session == keyboardSession { activeKey = session }
-            }
-            .onReceive(NotificationCenter.default.publisher(for:UITextField.textDidBeginEditingNotification)) { _ in editingText = true }
-            .onReceive(NotificationCenter.default.publisher(for:UITextField.textDidEndEditingNotification)) { _ in editingText = false }
-            .onReceive(NotificationCenter.default.publisher(for:UITextView.textDidBeginEditingNotification)) { _ in editingText = true }
-            .onReceive(NotificationCenter.default.publisher(for:UITextView.textDidEndEditingNotification)) { _ in editingText = false }
-            .task(id:"\(gamepadEnabled)-\(gamepad)-\(phase)-\(editingText)") {
-                guard gamepadEnabled,gamepad else { return }
+            .task(id:session) { await settle(session) }
+            .onDisappear { activeKey = nil; window.target?.releaseFocus() }
+            .task(id:"\(gamepadEnabled)-\(gamepad)-\(phase)-\(window.generation?.uuidString ?? "")") {
+                guard gamepadEnabled,gamepad,let generation = window.generation else { return }
                 var last = Set<Int>()
                 while !Task.isCancelled {
-                    if let pad = GCController.current?.extendedGamepad ?? GCController.controllers().first?.extendedGamepad {
+                    if window.accepts(generation),
+                       let pad = GCController.current?.extendedGamepad ?? GCController.controllers().first?.extendedGamepad {
                         let controls = [pad.buttonA,pad.dpad.left,pad.dpad.right,pad.buttonY]
                         let down = Set(controls.indices.filter { controls[$0].isPressed })
                         let pressed = down.subtracting(last)

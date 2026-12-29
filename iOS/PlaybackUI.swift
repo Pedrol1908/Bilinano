@@ -4041,8 +4041,10 @@ struct DetailPlayer: View {
     }
 
     private var playbackBindings:some View {
-        playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsInput,expanded:expanded,custom:custom,
-            escapeEnabled:expanded && acceptsInput,exitExpanded:playerBack,pageAction:keyboardAction))
+        let acceptsKeys = acceptsInput && entryShown && !returningVideo && !showingBas &&
+            engine.seat.detail == token && library.activeVideo === engine
+        return playbackNavigation.modifier(PlaybackInputs(engine:engine,enabled:acceptsKeys,expanded:expanded,custom:custom,
+            escapeEnabled:expanded && acceptsKeys,exitExpanded:playerBack,pageAction:keyboardAction))
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .background {
