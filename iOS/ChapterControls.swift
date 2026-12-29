@@ -1328,20 +1328,9 @@ private struct FullScreenChoices:View {
         if let error = engine.error {
             GeometryReader { geo in
                 let area = BranchSurface.failureArea(CGRect(origin:.zero,size:geo.size))
-                VStack(spacing:12) {
-                    Text(error).font(.footnote).lineLimit(3).multilineTextAlignment(.center)
-                    HStack {
-                        Button("重新播放") { engine.retry() }
-                            .accessibilityIdentifier("full-screen-retry")
-                        if engine.canLeaveCache { Button("在线播放") { engine.leaveCache() } }
-                        if engine.checkingMP4 { ProgressView().tint(.white) }
-                        else if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() } }
-                        else if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() } }
-                    }.buttonStyle(.borderedProminent)
-                }
-                .padding(12).frame(width:area.width,height:area.height)
-                .foregroundStyle(.white).background(.black.opacity(0.88),in:.rect(cornerRadius:18))
-                .position(x:area.midX,y:area.midY)
+                PlaybackFailureNotice(engine:engine,message:error,link:engine.source?.link)
+                    .frame(width:area.width,height:area.height)
+                    .position(x:area.midX,y:area.midY)
             }.ignoresSafeArea()
         } else if let question = engine.storyPrompt, engine.ready {
             BranchOverlay(engine:engine,question:question).id(question.id)

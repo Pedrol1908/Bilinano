@@ -26524,5 +26524,30 @@ private func checkDecoderRead703() throws {
 }
 try checkDecoderRead703()
 
+func checkPlaybackLoad703() {
+    typealias Issue = PlaybackLoadIssue
+    check(Issue.load(Failure("地区限制 / VIP",-10403)) == .region &&
+          Issue.load(Failure("需Vip",-10403)) == .vip &&
+          Issue.load(Failure("权限不足",-10403)) == .restricted,"playurl rights are separated without guessing VIP")
+    check(Issue.load(Failure("未取得",playback:.refusal)) == .restricted &&
+          Issue.load(Failure("未取得",playback:.emptyStream)) == .emptyStream &&
+          Issue.load(Failure("未取得",playback:.missingCID)) == .missingCID &&
+          Issue.load(Failure("本地操作说明")) == nil,"distinguish zero-code rights, missing media, CID and local guidance")
+    check(Issue.response(-404) == .removed && Issue.response(404) != .removed &&
+          Issue.response(-62002) == .privateVideo && Issue.response(-62004) == .review &&
+          Issue.response(-62012) == .takenDown && Issue.response(87008) == .charging,"content-specific playback errors")
+    check([Issue.vip,.region,.privateVideo,.review,.takenDown,.removed,.charging,.restricted,.parameters,.api(-1)]
+        .allSatisfy { !$0.retryable && !$0.countsFailure },"no retry buttons for definitive refusals")
+    check(Issue.load(URLError(.notConnectedToInternet)) == .network && Issue.load(URLError(.timedOut)) == .timeout &&
+          Issue.response(-502).retryable && Issue.response(-504) == .timeout,"allow retry after transient load failure")
+    check(Issue.response(429) == .limited && Issue.response(-352) == .challenge &&
+          Issue.response(-101) == .login && !Issue.response(412).countsFailure,"platform restriction cannot be a local cooldown")
+    let raw = "https://invalid.example/secret?token=private"
+    check(Issue.load(Failure(raw,-3456))?.message.contains("token") == false &&
+          Issue.load(NSError(domain:"url",code:-404,userInfo:[NSLocalizedDescriptionKey:raw])) == .unknown,
+          "never show untrusted error descriptions or classify an arbitrary NSError as a business code")
+}
+checkPlaybackLoad703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

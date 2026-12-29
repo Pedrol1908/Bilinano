@@ -342,7 +342,7 @@ import SwiftUI
             }
         }
         var result:[UIMenuElement] = []
-        if engine.error != nil,engine.offlineRetry || !engine.offline { result.append(action("重新播放") { $0.retry() }) }
+        if engine.canRetryPlayback { result.append(action(engine.retryLabel) { $0.retry() }) }
         if let prompt = engine.audioContinueAction {
             result.append(action("用" + prompt.label + "继续播放") { $0.answerAudioContinue(prompt,resume:true) })
             result.append(action("保持暂停") { $0.answerAudioContinue(prompt,resume:false) })

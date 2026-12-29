@@ -4852,20 +4852,12 @@ struct DetailPlayer: View {
                 SponsorPlaybackBanner(engine:engine,custom:custom)
             }
             if let error = engine.error, !expanded {
-                VStack(spacing: 12) {
-                    Text(error).font(.footnote).multilineTextAlignment(.center).lineLimit(3)
-                    HStack {
-                        if engine.offlineRetry || !engine.offline { Button("重试播放") { engine.retry() }.buttonStyle(.bordered) }
-                        if engine.canLeaveCache { Button("在线播放") { engine.leaveCache() }.buttonStyle(.bordered) }
-                        if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() }.buttonStyle(.bordered) }
-                        if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() }.buttonStyle(.bordered) }
-                        if engine.checkingMP4 { ProgressView().tint(.white) }
-                    }
-                    HStack(spacing:18) {
-                        Button("播放信息") { showInformation = true }
-                        if let link = entry.link { Link("打开官方页面", destination: link) }
-                    }.font(.footnote)
-                }.padding().foregroundStyle(.white).background(.black.opacity(0.88))
+                PlaybackFailureNotice(engine:engine,message:error,link:engine.source?.link ?? entry.link,
+                    information:{ showInformation = true },signIn:library.account == nil ? {
+                        guard !library.privacy.locked,library.account == nil,engine.seat.detail == token else { return }
+                        library.showLogin = true
+                    } : nil)
+                    .frame(maxWidth:460).padding(.horizontal,12)
             }
         }
         .overlay(alignment:.topLeading) {
@@ -5967,7 +5959,7 @@ struct Listen: View {
                             if engine.busy || engine.buffering { ProgressView() }
                             if let error = engine.error {
                                 Text(error).foregroundStyle(.secondary).font(.footnote)
-                                if engine.offlineRetry || !engine.offline { Button("重新播放") { engine.retry() }.buttonStyle(.bordered) }
+                                if engine.canRetryPlayback { Button(engine.retryLabel) { engine.retry() }.buttonStyle(.bordered) }
                             }
                             HStack {
                                 TrackSummary(engine:engine)

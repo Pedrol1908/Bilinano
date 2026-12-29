@@ -1,6 +1,54 @@
 // GPL-3.0 · VideoPlayerOverlay, PlaybackSettingsScreen and VideoPlayerState.
 import SwiftUI
 
+// Both AVKit's bounded overlay and the inline player can be shorter than
+// the notice at large text sizes. Keep the controls in the same scroll area.
+struct PlaybackFailureNotice:View {
+    let engine:Transport
+    let message:String
+    let link:URL?
+    var information:(() -> Void)? = nil
+    var signIn:(() -> Void)? = nil
+    @ViewBuilder private var actions:some View {
+        if let signIn,engine.loadIssue == .login || engine.loadIssue == .vip {
+            Button("登录",action:signIn).accessibilityIdentifier("player-error-login")
+        }
+        if engine.canRetryPlayback {
+            Button(engine.retryLabel) { engine.retry() }
+                .accessibilityIdentifier(information == nil ? "full-screen-retry" : "player-retry")
+        }
+        if engine.canLeaveCache { Button("在线播放") { engine.leaveCache() } }
+        if engine.checkingMP4 { ProgressView().tint(.white).accessibilityLabel("正在检查兼容播放") }
+        else if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() } }
+        else if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() } }
+    }
+    private var notice:some View {
+        VStack(spacing:8) {
+            Text(message).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+                .accessibilityIdentifier("player-error-reason")
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:8) { actions }.fixedSize(horizontal:true,vertical:false)
+                VStack(spacing:6) { actions }
+            }.buttonStyle(.bordered)
+            if information != nil || link != nil {
+                HStack(spacing:18) {
+                    if let information { Button("播放信息",action:information) }
+                    if let link { Link("打开官方页面",destination:link) }
+                }.buttonStyle(.plain)
+            }
+        }.font(.footnote).foregroundStyle(.white).tint(.white)
+            .padding(12).frame(maxWidth:.infinity)
+    }
+    var body:some View {
+        ViewThatFits(in:.vertical) {
+            notice.fixedSize(horizontal:false,vertical:true)
+            ScrollView { notice }
+        }
+        .background(.black.opacity(0.88),in:.rect(cornerRadius:14))
+        .accessibilityElement(children:.contain)
+    }
+}
+
 @MainActor @Observable final class PlaybackIssues {
     @ObservationIgnored private var tracker = PlaybackIssuePolicy()
     @ObservationIgnored private var active = false

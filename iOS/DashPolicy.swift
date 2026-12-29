@@ -390,7 +390,7 @@ struct Streams: Sendable {
         let reason = root["not_playable_reason"]
         if root["video_info"].valueMap == nil,reason.valueMap != nil {
             let code = Int(reason["code"].text) ?? -1
-            throw Failure(reason["message"].text.plain.or("平台暂未授权播放") + "（\(code)）",code)
+            throw Failure(reason["message"].text.plain.or("平台暂未授权播放") + "（\(code)）",code,playback:.refusal)
         }
         guard root["v_voucher"].text.trimmed.isEmpty, root["video_info"]["v_voucher"].text.trimmed.isEmpty else {
             throw Failure("平台要求安全验证，请在哔哩哔哩官方页面完成验证后重试",-352)
@@ -442,7 +442,9 @@ struct Streams: Sendable {
             isDash = false
             choices = [single]; variants = [single]; sounds = []
             duration = raw["length"].int / 1000
-        } else { throw Failure(candidates.isEmpty ? "未取得可用视频流，请检查账号权限或使用官方页面" : "设备不支持提供的视频编码") }
+        } else if candidates.isEmpty {
+            throw Failure("未取得可用视频流，请检查账号权限或使用官方页面",playback:.emptyStream)
+        } else { throw Failure("设备不支持提供的视频编码") }
     }
     // PlaybackQualityDiscovery.kt (685). Use the highest missing tier BELOW
     // the actual maximum. Marketing labels and cached VIP status grant nothing.

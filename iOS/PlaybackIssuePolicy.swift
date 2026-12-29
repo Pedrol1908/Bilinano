@@ -1,6 +1,98 @@
 // GPL-3.0 · PlaybackUserActionTracker, PlayerOverlayModels and SettingsModels.
 import Foundation
 
+// VideoLoadError + VideoRepository.classifyPlayUrlError. The API's -404
+// describes a video. A 404 on an individual media file does not.
+enum PlaybackLoadIssue:Equatable,Sendable {
+    case removed,privateVideo,review,takenDown,region,vip,charging,restricted,unavailable
+    case login,challenge,limited,parameters,timeout,network,missingCID,emptyStream
+    case service(Int),api(Int),unknown
+
+    static func response(_ code:Int,message:String = "",refused:Bool = false) -> Self {
+        switch code {
+        case -404:return .removed
+        case -62002:return .privateVideo
+        case -62004:return .review
+        case -62012:return .takenDown
+        case 87008:return .charging
+        case -101,-102,-104,401:return .login
+        case -351,-352,-412,412:return .challenge
+        case -509,429:return .limited
+        case -400,400:return .parameters
+        case 451:return .restricted
+        default:break
+        }
+        if refused || [-10403,-403,403].contains(code) {
+            if message.contains("地区") || message.contains("区域") { return .region }
+            if message.contains("会员") || message.lowercased().contains("vip") { return .vip }
+            return code == -403 && !refused ? .unavailable : .restricted
+        }
+        switch code {
+        case 408,504,-504:return .timeout
+        case -500,-502,500...599:return .service(code)
+        default:return .api(code)
+        }
+    }
+    // Keep the platform's text, signed request URLs and underlying errors
+    // out of player surfaces. A nil result preserves a local instruction.
+    static func load(_ error:Error) -> Self? {
+        if let failure = error as? Failure {
+            switch failure.playback {
+            case .refusal:return response(failure.code,message:failure.message,refused:true)
+            case .emptyStream:return .emptyStream
+            case .missingCID:return .missingCID
+            case nil:return failure.code == 0 ? nil : response(failure.code,message:failure.message)
+            }
+        }
+        if error is AdaptiveVideoPolicy.MissingVoice { return nil }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            if ns.code == NSURLErrorTimedOut { return .timeout }
+            if [NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication].contains(ns.code) {
+                return .login
+            }
+            return .network
+        }
+        return .unknown
+    }
+    var retryable:Bool {
+        switch self {
+        case .network,.timeout,.missingCID,.emptyStream,.service,.unknown,.challenge,.limited,.login:return true
+        default:return false
+        }
+    }
+    var countsFailure:Bool {
+        switch self {
+        case .network,.timeout,.missingCID,.emptyStream,.service,.unknown:return true
+        default:return false
+        }
+    }
+    var message:String {
+        switch self {
+        case .removed:return "视频不存在或已删除"
+        case .privateVideo:return "视频已设为私密"
+        case .review:return "视频正在审核中"
+        case .takenDown:return "视频已下架"
+        case .region:return "该视频在当前地区不可用"
+        case .vip:return "该视频需要大会员，请确认当前账号的权益"
+        case .charging:return "该视频可能需要包月充电，请在官方页面查看"
+        case .unavailable:return "视频暂不可用，请在官方页面查看"
+        case .restricted:return "平台未授权播放，请在官方页面查看权限要求"
+        case .login:return "请确认登录状态后重试"
+        case .challenge:return "平台要求验证，请在官方页面完成验证后重试"
+        case .limited:return "请求过于频繁，请稍后重试"
+        case .parameters:return "播放请求参数无效，请重新打开视频"
+        case .timeout:return "加载超时，请检查网络后重试"
+        case .network:return "网络连接失败，请检查网络后重试"
+        case .missingCID:return "未取得分集编号，请重新加载视频信息"
+        case .emptyStream:return "平台未返回可用播放地址，请检查网络或稍后重试"
+        case .service(let code):return "播放服务暂时不可用（\(code)），请稍后重试"
+        case .api(let code):return "平台未完成播放请求（\(code)）"
+        case .unknown:return "视频加载失败，请稍后重试"
+        }
+    }
+}
+
 // VideoDetailQualitySwitchFailureDialog. The preference is global, but an
 // individual notice belongs only to the replacement AVPlayer pair. Keep
 // addresses, response text, NSError descriptions and IDs out of the report.

@@ -393,7 +393,7 @@ struct VideoMetadata: Sendable {
             return Part(id:cid,title:"P\(number)  \(label)",duration:max(0,page["duration"].int),
                         number:number,cover:page["first_frame"].text)
         }
-        guard item.cid > 0 || !pages.isEmpty else { throw Failure("分集编号不可用") }
+        guard item.cid > 0 || !pages.isEmpty else { throw Failure("分集编号不可用",playback:.missingCID) }
         media = item
         parts = pages
         guide = EpisodeGuide(data,media:item,parts:pages)

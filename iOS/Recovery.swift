@@ -909,7 +909,8 @@ enum CompatiblePlayback {
     static func allowed(_ item:Media,code:Int,offline:Bool) -> Bool {
         !offline && item.kind == .video && item.episode == 0 && item.interactive != true &&
             item.bv.hasPrefix("BV") && item.cid > 0 &&
-            ![NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication,401,403,412,429,451,-101,-102,-104,-352,-403,-412,-404,-10403].contains(code)
+            ![NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication,401,403,412,429,451,
+              -101,-102,-104,-351,-352,-403,-412,-404,-509,-10403,-62002,-62004,-62012,87008].contains(code)
     }
     static func fields(_ item:Media,quality:Int) throws -> [String:String] {
         guard allowed(item,code:0,offline:false) else { throw Failure("此内容不支持兼容播放") }

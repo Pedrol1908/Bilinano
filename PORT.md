@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P02 对应 703 的 VideoLoadError、VideoRepository.classifyPlayUrlError 和 VideoDetailPlaybackErrorNotice。普通视频详情、取流和续期把服务拒绝、验证、地区/会员、下架、网络与空流分开，业务码不与 CDN 错误混用，提示不带原始服务文本。内嵌与全屏共用可滚动提示，登录由用户操作，明确拒绝不展示无效重试或兼容播放。竖屏、迷你窗及 AVKit 菜单跟随同一条件。checkPlaybackLoad703 已写，尚未编译、运行或进行 UI 验收。
+
 - 按 VideoCodecSessionPolicy.resolveNextVideoCodecFallback 与 VideoPlaybackViewModel.retryWithCodecFallback，解码失败优先同档次选编码，再用 AVC。旧清单无可用线路时，同一失败编码限一次申请原分 P 与配音的新清单。按设备支持、历史故障、过期时间和输出权限过滤，不自动修改长期编码设置。保留进度、用户暂停和仍可用的独立声音。新增 checkDecoderRead703，未运行。
 
 - 手动重试对应 VideoPlaybackViewModel.retryPlayback，普通视频出错暂停前保留已确认分 P、配音、画质、播放意图和小数秒位置。重新取流不借用新队列或预加载，旧配音已撤回才回默认音轨；再次失败可沿用原请求。保留主动暂停和拖至零秒，换账号、失去页面或分 P 不匹配时拒绝套用。新增 checkPlaybackRetry703，未运行。

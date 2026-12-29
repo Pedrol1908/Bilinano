@@ -1373,7 +1373,10 @@ struct StoryFeed: View {
             if let error = player.error {
                 Text(error).font(.caption).lineLimit(3)
                 HStack {
-                    Button("重新播放") { if acceptsPortrait { player.retry() } }
+                    if player.canRetryPlayback { Button(player.retryLabel) { if acceptsPortrait { player.retry() } } }
+                    if player.loadIssue != nil,let link = player.source?.link {
+                        Link("官方页面",destination:link).disabled(!acceptsPortrait)
+                    }
                     if player.canTryMP4 { Button("兼容播放") { if acceptsPortrait { player.switchToMP4() } } }
                     if player.compatible { Button("恢复原线路") { if acceptsPortrait { player.returnFromMP4() } } }
                 }.buttonStyle(.bordered)

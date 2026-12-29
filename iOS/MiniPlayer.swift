@@ -677,7 +677,7 @@ private struct MiniOverlay:View {
                 }
                 .accessibilityHidden(true)
             if engine.error != nil {
-                Button("返回详情重试") { action { restore(false) } }.font(.caption)
+                Button(engine.canRetryPlayback ? "返回详情重试" : "返回详情") { action { restore(false) } }.font(.caption)
                     .foregroundStyle(.white).buttonStyle(.bordered)
             } else if engine.requestingPicture || engine.buffering || engine.busy { ProgressView().tint(.white).allowsHitTesting(false) }
             if let pending = engine.picturePreparation,pending.stage != .submitted {

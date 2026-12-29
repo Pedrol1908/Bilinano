@@ -1123,7 +1123,8 @@ private final class StereoTap {
     @ObservationIgnored private var priorStreams:Streams?
     @ObservationIgnored private var priorQuality:Int = 0
     var canTryMP4:Bool {
-        guard let source,let streams,!compatible,!checkingMP4,!usingProjection,!audioOnly,!storySwitching,
+        guard loadIssue?.countsFailure != false,
+              let source,let streams,!compatible,!checkingMP4,!usingProjection,!audioOnly,!storySwitching,
               !changingLanguage,storyPrompt == nil,language.isEmpty,!busy,owner == library?.account?.id,
               ready || error != nil,streams.isDash else { return false }
         return CompatiblePlayback.allowed(source,code:errorCode,offline:offline)
@@ -3899,8 +3900,28 @@ private final class StereoTap {
         replayCurrentItem()
     }
     @ObservationIgnored private var continuing = false
+    private(set) var loadIssue:PlaybackLoadIssue?
     var error: String? {
-        didSet { if error != nil { controlsLocked = false } }
+        didSet {
+            loadIssue = nil
+            if error != nil { controlsLocked = false }
+        }
+    }
+    private var ordinaryLoad:Bool {
+        !offline && !audioOnly && source?.kind == .video && source?.episode == 0
+    }
+    var canRetryPlayback:Bool {
+        guard error != nil,!busy,!checkingMP4,let library,let scope = historyScope,
+              !library.privacy.locked,!library.showLogin,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id else { return false }
+        return offline ? offlineRetry : loadIssue?.retryable != false
+    }
+    var retryLabel:String {
+        switch loadIssue {
+        case .challenge:return "验证后重试"
+        case .missingCID:return "重新加载"
+        default:return "重试播放"
+        }
     }
     var notice: String?
     private(set) var feedback:PlayerFeedback?
@@ -5234,7 +5255,7 @@ private final class StereoTap {
             language:prior?.previous.language ?? language,position:requestedTime,play:resume)
     }
     func retry() {
-        guard !busy,let library,let selected = source,owner == library.account?.id else { return }
+        guard canRetryPlayback,let library,let selected = source,owner == library.account?.id else { return }
         if error != nil,let retryPoint {
             guard retryPoint.matches(selected,scope:library.historyScope),historyScope == retryPoint.scope,
                   !library.privacy.locked,!library.showLogin,ownsMute(library),
@@ -6220,7 +6241,9 @@ private final class StereoTap {
             } catch {
                 if token == self.iteration && !Task.isCancelled {
                     self.retryPoint?.play = self.requestedPlay && !self.queuedAudioPause && !self.sleepDeadlinePassed
-                    self.error = error.localizedDescription
+                    let issue = self.ordinaryLoad ? PlaybackLoadIssue.load(error) : nil
+                    self.error = issue?.message ?? error.localizedDescription
+                    self.loadIssue = issue
                     self.errorCode = (error as? Failure)?.code ?? (error as NSError).code
                     if keepPicture {
                         self.player.replaceCurrentItem(with:nil)
@@ -6443,7 +6466,7 @@ private final class StereoTap {
         if let order = nearbyOrder,!order.owns(item,entries:playlist,scope:library.historyScope) {
             discardNearbyOrder()
         }
-        guard item.cid > 0 else { throw Failure("分集编号不可用") }
+        guard item.cid > 0 else { throw Failure("分集编号不可用",playback:.missingCID) }
         guard let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
         if !audioOnly { subtitles.begin(item,library:library,scope:scope) }
         let loadRemote = scope.shouldRead(item:item,remember:remember,privateMode:defaults.bool(forKey:"privateMode"),
@@ -7329,8 +7352,8 @@ private final class StereoTap {
         }
         guard fault != .denied else {
             let signIn = [NSURLErrorUserAuthenticationRequired,NSURLErrorUserCancelledAuthentication,401].contains(diagnosis.code)
-            finishRecovery(signIn ? "该媒体需要身份验证，请检查登录状态后重试" : "平台限制了媒体请求，请稍后重试或在官方页面验证",
-                           code:diagnosis.code)
+            let issue:PlaybackLoadIssue = signIn ? .login : .response(diagnosis.code)
+            finishRecovery(issue.message,code:diagnosis.code,issue:issue)
             return
         }
         if usingProjection { restoreLocalTracks(failed:true); return }
@@ -7457,10 +7480,11 @@ private final class StereoTap {
                 }
             }
         }
-        finishRecovery(error?.localizedDescription ?? "媒体加载失败",code:error?.code ?? status)
+        let text = network ? PlaybackLoadIssue.network.message : "媒体加载失败，请重试或查看播放信息"
+        finishRecovery(text,code:error?.code ?? status)
     }
 
-    private func finishRecovery(_ reason:String,code:Int) {
+    private func finishRecovery(_ reason:String,code:Int,issue:PlaybackLoadIssue? = nil) {
         retainSwitchPosition()
         var failed = retryForCurrentPart()
         if failed != nil {
@@ -7475,7 +7499,7 @@ private final class StereoTap {
         finishToken = nil
         clearFailureObservers()
         recoveryHint = nil; offlineRetry = false
-        error = reason; errorCode = code
+        error = reason; errorCode = code; loadIssue = issue
         pause()
         retryPoint = failed
         busy = false; ready = false; buffering = false
@@ -7659,7 +7683,9 @@ private final class StereoTap {
                 guard let self,self.iteration == token,!Task.isCancelled,self.failurePair == pair,
                       self.sound.currentItem === secondary,self.player.currentItem === expected,
                       self.source?.key == media.key else { return }
-                self.finishRecovery(error.localizedDescription,code:(error as? Failure)?.code ?? (error as NSError).code)
+                let issue = self.ordinaryLoad ? PlaybackLoadIssue.load(error) : nil
+                self.finishRecovery(issue?.message ?? error.localizedDescription,
+                    code:(error as? Failure)?.code ?? (error as NSError).code,issue:issue)
             }
         }
     }

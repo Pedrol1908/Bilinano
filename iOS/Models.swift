@@ -377,9 +377,13 @@ struct Subtitle: Sendable, Codable, Equatable {
 }
 
 struct Failure: LocalizedError {
+    enum Playback:Sendable { case refusal,emptyStream,missingCID }
+    var playback:Playback?
     var message: String
     var code = 0
-    init(_ message: String, _ code: Int = 0) { self.message = message; self.code = code }
+    init(_ message: String, _ code: Int = 0,playback:Playback? = nil) {
+        self.message = message; self.code = code; self.playback = playback
+    }
     var errorDescription: String? { message }
 }
 
