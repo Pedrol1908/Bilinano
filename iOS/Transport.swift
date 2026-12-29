@@ -3901,9 +3901,11 @@ private final class StereoTap {
     }
     @ObservationIgnored private var continuing = false
     private(set) var loadIssue:PlaybackLoadIssue?
+    private(set) var loadHold:PlaybackCooldown.Hold?
     var error: String? {
         didSet {
             loadIssue = nil
+            loadHold = nil
             if error != nil { controlsLocked = false }
         }
     }
@@ -3917,6 +3919,9 @@ private final class StereoTap {
         return offline ? offlineRetry : loadIssue?.retryable != false
     }
     var retryLabel:String {
+        if let loadHold,loadHold.remaining(ProcessInfo.processInfo.systemUptime) > 0 {
+            return loadHold.global ? "清除本机等待并重试" : "立即重试"
+        }
         switch loadIssue {
         case .challenge:return "验证后重试"
         case .missingCID:return "重新加载"
@@ -5266,6 +5271,7 @@ private final class StereoTap {
             let position = retryPoint.position(duration:duration)
             let resume = retryPoint.play && !sleepDeadlinePassed && !queuedAudioPause &&
                 !interruption.active && audioHandoff == nil
+            library.playbackCooldown.retry(selected.bv,shown:loadHold)
             beginPlayback(selected,library:library,jump:Int(position),part:retryPoint.cid,
                           continuing:true,forcedPlay:resume,online:true,selectedEpisode:true,
                           reloadPosition:position,retry:retryPoint)
@@ -5282,6 +5288,7 @@ private final class StereoTap {
         let confirmed = currentPartReload(selected) != nil || (stage != "view" && stage != "start")
         let samePart = PlayerRestart.part(selected,confirmed:confirmed)
         let at = selected.interactive == true || live ? nil : PlayerRestart.position(max(clock,requestedTime),duration:duration)
+        if ordinaryLoad { library.playbackCooldown.retry(selected.bv,shown:loadHold) }
         beginPlayback(selected,library:library,audioOnly:audioOnly,jump:at,part:onlineRequested ? selected.cid : samePart,
                       continuing:true,online:onlineRequested,cacheOnly:offline,reloadPosition:max(clock,requestedTime))
     }
@@ -6242,9 +6249,20 @@ private final class StereoTap {
                 if token == self.iteration && !Task.isCancelled {
                     self.retryPoint?.play = self.requestedPlay && !self.queuedAudioPause && !self.sleepDeadlinePassed
                     let issue = self.ordinaryLoad ? PlaybackLoadIssue.load(error) : nil
-                    self.error = issue?.message ?? error.localizedDescription
+                    let now = ProcessInfo.processInfo.systemUptime
+                    var hold = error as? PlaybackCooldown.Hold
+                    if hold == nil,issue?.countsFailure == true,preparedPart == nil,
+                       self.stage == "view" || self.stage == "playurl",
+                       chosen.bv.hasPrefix("BV"),chosen.bv == self.source?.bv,
+                       loadScope.accepts(library.historyScope,loggedIn:library.account?.id),
+                       !(error is CancellationError),(error as? URLError)?.code != .cancelled {
+                        library.playbackCooldown.failed(chosen.bv,now:now)
+                        hold = library.playbackCooldown.pending(chosen.bv,now:now)
+                    }
+                    self.error = hold?.errorDescription ?? issue?.message ?? error.localizedDescription
                     self.loadIssue = issue
-                    self.errorCode = (error as? Failure)?.code ?? (error as NSError).code
+                    self.loadHold = hold
+                    self.errorCode = error is PlaybackCooldown.Hold ? 0 : ((error as? Failure)?.code ?? (error as NSError).code)
                     if keepPicture {
                         self.player.replaceCurrentItem(with:nil)
                         if self.detachedPicture { self.stop(); return }
@@ -6411,6 +6429,14 @@ private final class StereoTap {
         guard preparedPart == nil || preparedPart?.revision == revision else {
             throw Failure("播放配置已变化，请重新选集")
         }
+        if discover,preparedPart == nil,preparedNext == nil {
+            guard let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id) else {
+                throw CancellationError()
+            }
+            if let hold = library.playbackCooldown.pending(input.bv,now:ProcessInfo.processInfo.systemUptime) {
+                throw hold
+            }
+        }
         let needsInitial = early && preparedNext == nil && preparedPart == nil
         let retryScope = retryPoint?.scope
         async let initial:Streams? = needsInitial ? Self.partStreams(input,quality:firstQuality,language:inheritedVoice,
@@ -6507,6 +6533,7 @@ private final class StereoTap {
         }
         try Task.checkCancellation()
         guard scope.accepts(library.historyScope,loggedIn:library.account?.id) else { throw CancellationError() }
+        if discover,item.episode == 0 { library.playbackCooldown.success(item.bv) }
         let confirmed = item
         let returning = preparedPart?.returning
         let plan:Streams.Supplement = returning == nil && discover && item.episode == 0 && result.language.isEmpty ?

@@ -26549,5 +26549,37 @@ func checkPlaybackLoad703() {
 }
 checkPlaybackLoad703()
 
+func checkPlaybackCooldown703() {
+    var policy = PlaybackCooldown()
+    policy.failed("A",now:1)
+    policy.failed("A",now:2)
+    check(policy.pending("A",now:2) == nil,"two foreground failures are below the local threshold")
+    policy.failed("A",now:3)
+    let one = policy.pending("A",now:3)
+    check(one?.global == false && one?.remaining(3) == 60 && one?.remaining(62.9) == 1 &&
+          one?.remaining(63) == 0 && policy.pending("B",now:3) == nil,"local hold is scoped to this video")
+    var expiry = policy
+    check(expiry.pending("A",now:63) == nil,"permit a new start after the local minute")
+    policy.retry("A",shown:one)
+    check(policy.pending("A",now:4) == nil,"manual retry clears only the current video")
+    for i in 0..<5 { policy.failed("B\(i)",now:Double(5+i)) }
+    let all = policy.pending("A",now:9)
+    check(all?.global == true && all?.remaining(9) == 120 && policy.pending("other",now:128) == all,
+          "eight consecutive failures pause new starts in the current session")
+    policy.retry("A",shown:one)
+    check(policy.pending("A",now:10) == all,"a stale single hold cannot release a global hold")
+    expiry = policy
+    check(expiry.pending("new",now:129) == nil,"two-minute global expiry")
+    policy.retry("A",shown:all)
+    check(policy.pending("other",now:10) == nil,"release a displayed global hold manually")
+    for i in 1...3 { policy.failed("A",now:Double(i+10)) }
+    policy.success("B")
+    check(policy.pending("A",now:14)?.global == false,"success on B preserves A's local hold")
+    policy.success("A")
+    check(policy.pending("A",now:14) == nil,"success releases the playback video's hold")
+    if let all { check(PlaybackLoadIssue.load(all) == nil,"cooldown is not itself a network failure") }
+}
+checkPlaybackCooldown703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

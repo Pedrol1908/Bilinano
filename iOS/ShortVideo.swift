@@ -1371,7 +1371,11 @@ struct StoryFeed: View {
                 }.padding(.horizontal,16).background(.black.opacity(0.55),in:Capsule())
             }
             if let error = player.error {
-                Text(error).font(.caption).lineLimit(3)
+                if let hold = player.loadHold {
+                    TimelineView(.periodic(from:.now,by:1)) { _ in
+                        Text(hold.message(ProcessInfo.processInfo.systemUptime)).font(.caption).lineLimit(3)
+                    }
+                } else { Text(error).font(.caption).lineLimit(3) }
                 HStack {
                     if player.canRetryPlayback { Button(player.retryLabel) { if acceptsPortrait { player.retry() } } }
                     if player.loadIssue != nil,let link = player.source?.link {

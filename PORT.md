@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P02 对应 703 的 PlaybackCooldownManager、VideoPlaybackUseCase 和 retryPlayback。普通视频前台起播的可重试故障按 BV 记录，同一视频 3 次后本机等待 60 秒，连续 8 次后全局等待 120 秒，最多保留 50 条，切换会话清空。内嵌、全屏、竖屏显示倒计时，允许手动解除本次本机等待。取消、平台拒绝、预取和解码故障不计入，服务端限制及画质验证规则独立保留。checkPlaybackCooldown703 已写，未运行。
+
 - P02 对应 703 的 VideoLoadError、VideoRepository.classifyPlayUrlError 和 VideoDetailPlaybackErrorNotice。普通视频详情、取流和续期把服务拒绝、验证、地区/会员、下架、网络与空流分开，业务码不与 CDN 错误混用，提示不带原始服务文本。内嵌与全屏共用可滚动提示，登录由用户操作，明确拒绝不展示无效重试或兼容播放。竖屏、迷你窗及 AVKit 菜单跟随同一条件。checkPlaybackLoad703 已写，尚未编译、运行或进行 UI 验收。
 
 - 按 VideoCodecSessionPolicy.resolveNextVideoCodecFallback 与 VideoPlaybackViewModel.retryWithCodecFallback，解码失败优先同档次选编码，再用 AVC。旧清单无可用线路时，同一失败编码限一次申请原分 P 与配音的新清单。按设备支持、历史故障、过期时间和输出权限过滤，不自动修改长期编码设置。保留进度、用户暂停和仍可用的独立声音。新增 checkDecoderRead703，未运行。

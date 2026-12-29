@@ -22,9 +22,9 @@ struct PlaybackFailureNotice:View {
         else if engine.canTryMP4 { Button("兼容播放") { engine.switchToMP4() } }
         else if engine.compatible { Button("恢复原线路") { engine.returnFromMP4() } }
     }
-    private var notice:some View {
+    private func notice(_ text:String) -> some View {
         VStack(spacing:8) {
-            Text(message).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            Text(text).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
                 .accessibilityIdentifier("player-error-reason")
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:8) { actions }.fixedSize(horizontal:true,vertical:false)
@@ -39,13 +39,20 @@ struct PlaybackFailureNotice:View {
         }.font(.footnote).foregroundStyle(.white).tint(.white)
             .padding(12).frame(maxWidth:.infinity)
     }
-    var body:some View {
+    private func card(_ text:String) -> some View {
         ViewThatFits(in:.vertical) {
-            notice.fixedSize(horizontal:false,vertical:true)
-            ScrollView { notice }
+            notice(text).fixedSize(horizontal:false,vertical:true)
+            ScrollView { notice(text) }
         }
         .background(.black.opacity(0.88),in:.rect(cornerRadius:14))
         .accessibilityElement(children:.contain)
+    }
+    var body:some View {
+        if let hold = engine.loadHold {
+            TimelineView(.periodic(from:.now,by:1)) { _ in
+                card(hold.message(ProcessInfo.processInfo.systemUptime))
+            }
+        } else { card(message) }
     }
 }
 

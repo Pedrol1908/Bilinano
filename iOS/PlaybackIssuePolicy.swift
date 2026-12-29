@@ -1,6 +1,76 @@
 // GPL-3.0 · PlaybackUserActionTracker, PlayerOverlayModels and SettingsModels.
 import Foundation
 
+// PlaybackCooldownManager. Local backoff for transient foreground load
+// failures only. It has no access to service or quality cooldowns.
+struct PlaybackCooldown {
+    struct Hold:LocalizedError,Equatable,Sendable {
+        let global:Bool
+        let until:TimeInterval
+        func remaining(_ now:TimeInterval) -> Int {
+            guard now.isFinite,until.isFinite else { return 0 }
+            return Int(ceil(min(120,max(0,until-now))))
+        }
+        var errorDescription:String? {
+            global ? "多次加载失败，已在本机暂停新的视频请求" : "该视频连续加载失败，已在本机暂停请求"
+        }
+        func message(_ now:TimeInterval) -> String {
+            let left = remaining(now)
+            if left == 0 { return "本机等待已结束，可以重试播放" }
+            return (errorDescription ?? "") + "，还需 \(left) 秒。请检查网络。"
+        }
+    }
+    private struct Entry {
+        let bv:String
+        let count:Int
+        let hold:Hold?
+    }
+    private var entries:[Entry] = []
+    private var consecutive = 0
+    private var global:Hold?
+    private mutating func expire(_ now:TimeInterval) {
+        if let global,global.remaining(now) == 0 {
+            self.global = nil
+            consecutive = 0
+        }
+    }
+    mutating func pending(_ bv:String,now:TimeInterval) -> Hold? {
+        guard now.isFinite,!bv.isEmpty else { return nil }
+        expire(now)
+        if let global { return global }
+        guard let index = entries.firstIndex(where:{ $0.bv == bv }) else { return nil }
+        let row = entries.remove(at:index)
+        entries.append(row)
+        guard let hold = row.hold,hold.remaining(now) > 0 else { return nil }
+        return hold
+    }
+    mutating func failed(_ bv:String,now:TimeInterval) {
+        guard now.isFinite,!bv.isEmpty else { return }
+        expire(now)
+        var count = 1
+        if let index = entries.firstIndex(where:{ $0.bv == bv }) {
+            count = min(3,entries.remove(at:index).count + 1)
+        }
+        if entries.count >= 50 { entries.removeFirst() }
+        entries.append(Entry(bv:bv,count:count,hold:count == 3 ? Hold(global:false,until:now+60) : nil))
+        consecutive = min(8,consecutive+1)
+        if consecutive == 8,global == nil { global = Hold(global:true,until:now+120) }
+    }
+    mutating func success(_ bv:String) {
+        consecutive = 0
+        global = nil
+        entries.removeAll { $0.bv == bv }
+    }
+    mutating func retry(_ bv:String,shown:Hold?) {
+        // A stale overlay cannot clear a newer hold from another player.
+        if let shown,shown.global {
+            if shown == global { self = .init() }
+        } else {
+            entries.removeAll { $0.bv == bv && ($0.hold == nil || $0.hold == shown) }
+        }
+    }
+}
+
 // VideoLoadError + VideoRepository.classifyPlayUrlError. The API's -404
 // describes a video. A 404 on an individual media file does not.
 enum PlaybackLoadIssue:Equatable,Sendable {
@@ -36,6 +106,7 @@ enum PlaybackLoadIssue:Equatable,Sendable {
     // Keep the platform's text, signed request URLs and underlying errors
     // out of player surfaces. A nil result preserves a local instruction.
     static func load(_ error:Error) -> Self? {
+        if error is PlaybackCooldown.Hold { return nil }
         if let failure = error as? Failure {
             switch failure.playback {
             case .refusal:return response(failure.code,message:failure.message,refused:true)

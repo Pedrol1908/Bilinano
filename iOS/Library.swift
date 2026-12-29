@@ -224,6 +224,7 @@ private struct Shelf: Codable {
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
+    @ObservationIgnored var playbackCooldown = PlaybackCooldown()
     var videoPosts = ReplyThreadPolicy.Posts()
     var commandBallots = CommandBallots()
     private(set) var sponsorInsightRevision:UInt = 0
@@ -444,6 +445,7 @@ private struct Shelf: Codable {
         playbackRelease.flush()
         if scope != historyScope {
             FrameNoteSession.shared.edits.invalidate(historyScope)
+            playbackCooldown = .init()
             videoPosts = .init()
             commandBallots = .init()
             clearAudioBar()
