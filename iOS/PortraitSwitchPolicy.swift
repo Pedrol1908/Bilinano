@@ -416,8 +416,12 @@ struct PortraitSwitchPolicy {
         let layout:Layout
         let key:String
         init?(layout:Layout?,keys:[String],generation:UInt,owner:String?,pending:String?,busy:Bool) {
-            guard !busy,let layout,layout.centered == nil,layout.canObserve(keys,generation:generation),
-                  let owner,!owner.isEmpty,keys.contains(owner),pending == nil || pending == owner else { return nil }
+            // UIKit can end an interrupted auto-advance exactly on the old
+            // page. Only an outstanding playback slot can overrule that
+            // centered geometry. A real swipe has already cleared the slot.
+            guard !busy,let layout,layout.canObserve(keys,generation:generation),
+                  let owner,!owner.isEmpty,keys.contains(owner),pending == nil || pending == owner,
+                  layout.centered == nil || (pending == owner && layout.centered != owner) else { return nil }
             self.layout = layout
             self.key = owner
         }
@@ -466,10 +470,21 @@ struct PortraitSwitchPolicy {
         current && (resumed || background)
     }
 
-    // A completion can cross several pages while the visible scroll view is
-    // asleep. Resolve an existing handoff by identity, never by a saved index.
-    mutating func commitBackground(from old:String,to key:String,keys:[String]) -> Bool {
-        guard committed == old,suspended == nil,advanceTarget == key,
+    // PortraitVideoPager.handlePlaybackEnd uses pendingAutoAdvanceSlot as
+    // the playing page while the visible pager is still catching up. A user
+    // swipe clears pendingPresentation before its first scrolling frame.
+    func acceptsEnd(slot:String,scrolling:Bool,focus:String?) -> Bool {
+        guard committed == slot,suspended == nil,advanceTarget == nil else { return false }
+        if let pendingPresentation {
+            return pendingPresentation == slot && (focus == nil || focus == slot)
+        }
+        return !scrolling && focus == nil
+    }
+    // Automatic playback owns the next source immediately. Only manual
+    // page requests wait for the scroll to settle before changing ownership.
+    mutating func commitPlaybackEnd(from old:String,to key:String,keys:[String],
+                                    background:Bool,allowsBackground:Bool) -> Bool {
+        guard !background || allowsBackground,committed == old,suspended == nil,advanceTarget == key,
               key != old,!key.isEmpty,keys.contains(old),keys.contains(key) else { return false }
         forget(old)
         forget(key)
@@ -478,6 +493,9 @@ struct PortraitSwitchPolicy {
         committed = key
         pendingPresentation = key
         return true
+    }
+    mutating func commitBackground(from old:String,to key:String,keys:[String]) -> Bool {
+        commitPlaybackEnd(from:old,to:key,keys:keys,background:true,allowsBackground:true)
     }
     mutating func userBeganScrolling() {
         pendingPresentation = nil
@@ -610,7 +628,7 @@ struct PortraitSwitchPolicy {
     mutating func cancelHandoff() { advanceTarget = nil }
 
     // PortraitPlaybackAdvancePolicy.kt and PlaybackCompletionPolicy.kt.
-    // A page request does not transfer ownership until the scroll settles.
+    // Resolve a candidate first so a disallowed destination cannot change the deck.
     mutating func finish(key:String,keys:[String],scrolling:Bool,active:Bool,
                          mode:CompletionChoice,automatic:Bool,externalAutomatic:Bool = false,
                          list:PortraitMainPlayerSyncPolicy.External? = nil) -> CompletionChoice.Action {

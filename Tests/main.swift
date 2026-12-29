@@ -26012,5 +26012,30 @@ private func checkCaptionPartSize703() {
 }
 checkCaptionPartSize703()
 
+private func checkPortraitEndSlot703() {
+    typealias P = PortraitSwitchPolicy
+    let rows = ["A#1","A#2","B#3"]
+    var p = P()
+    _ = p.seed(keys:rows)
+    check(!p.acceptsEnd(slot:rows[0],scrolling:true,focus:nil) &&
+          !p.acceptsEnd(slot:rows[0],scrolling:false,focus:rows[1]),"真实滑动和选集进行中不抢占当前页")
+    _ = p.finish(key:rows[0],keys:rows,scrolling:false,active:true,mode:.ordered,automatic:true)
+    var blocked = p
+    check(!blocked.commitPlaybackEnd(from:rows[0],to:rows[1],keys:rows,background:true,allowsBackground:false) &&
+          blocked.committed == rows[0],"禁用后台的下一项不能接管")
+    check(p.commitPlaybackEnd(from:rows[0],to:rows[1],keys:rows,background:false,allowsBackground:false),
+          "前台先取得目标再翻页")
+    check(p.acceptsEnd(slot:rows[1],scrolling:true,focus:rows[1]) &&
+          !p.acceptsEnd(slot:rows[0],scrolling:false,focus:nil),"极短片可在前一次动画结束前按新播放源继续")
+    let old = P.Layout(generation:4,height:1800,offset:0,keys:rows,width:320)
+    check(P.Recenter(layout:old,keys:rows,generation:4,owner:p.committed,pending:p.pendingPresentation,busy:false)?.key == rows[1],
+          "自动切换中断落在旧整页时恢复播放目标")
+    p.userBeganScrolling()
+    check(!p.acceptsEnd(slot:rows[1],scrolling:true,focus:nil) &&
+          P.Recenter(layout:old,keys:rows,generation:4,owner:p.committed,pending:p.pendingPresentation,busy:false) == nil,
+          "手动滚动撤销自动定位")
+}
+checkPortraitEndSlot703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

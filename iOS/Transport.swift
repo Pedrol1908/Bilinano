@@ -3866,13 +3866,16 @@ private final class StereoTap {
         save()
     }
     func canAdvancePortraitInBackground() -> Bool {
+        canAdvancePortraitAfterEnd(background:true)
+    }
+    func canAdvancePortraitAfterEnd(background:Bool) -> Bool {
         guard portraitPager,portraitEndIntent,ownsVideoEnhancement,ready,!busy,error == nil,
               !interruption.active,!bluetoothResume.pending,displacedIntent == nil,
-              !interacting,pendingSeek == nil,!requestedPlay,!playing,
+              !interacting,pendingSeek == nil,!requestedPlay,!playing,!queuedAudioPause,
               !inPictureInPicture,!requestingPicture,!usingProjection,
               !dlna.busy,!dlna.active,!player.isExternalPlaybackActive,
               !storySwitching,storyPrompt == nil,library?.sleepFinished == nil,
-              sessionExit(.read()).background else { return false }
+              !background || sessionExit(.read()).background else { return false }
         return !expireSleepTimer()
     }
     func permitsPortraitBackgroundTarget(_ row:Media) -> Bool {

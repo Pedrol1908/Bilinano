@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 对照 PortraitVideoPager.handlePlaybackEnd 与 pendingAutoAdvanceSlot。竖屏片尾才自动接管下一播放源并对齐页面，不再等待滚动完成。手动滑动仍等落位。保留读屏、减少动态效果、洗牌及回绕时的直接定位。前后台共用片尾条件，后台另查下一项的播放选择，待处理的系统暂停阻止自动连播。`checkPortraitEndSlot703` 尚未执行，切后台、连续极短片与动画中断待实测。
+
 - 按 VideoCommentViewModel.setSubReplySortMode、applyDeletedSubComment 和 SubReplySortPolicy，楼中楼分页进行中可以换排序，旧列表菜单和旧游标不再接管新列表。删除确认绑定账号、列表、来源及展示实例，删除已定位的子回复后仅在原排序和阅读位置没变时恢复相邻回复。播放页双栏与弹窗之间切换时沿用已知主楼。扩展 `checkReplySheetReturn701`，尚未执行，独立路由缺主楼时不猜测目标。
 
 - 按 VideoPlayerSubtitleControls、PiliSubtitleSession 和 PiliSubtitleTools，为字幕面板接入按 BV 与分 P 单独选择字号。可跟随全局偏好、固定标准或固定大号。手选平台字幕与导入字幕时恢复两个槽位的原顺序，平台轨道按键与语言绑定新地址。目录返回前保留导入预览、字号和偏移，沿用当前账号会话内 24 项缓存。`checkCaptionPartSize703` 待执行，未实测系统全屏切回。

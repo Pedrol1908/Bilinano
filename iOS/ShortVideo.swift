@@ -322,6 +322,8 @@ struct StoryFeed: View {
     @AppStorage("storyOnlyVertical") private var onlyVertical = false
     @AppStorage("storyVerticalRatio") private var ratio = 1.0
     @AppStorage("completionChoice") private var completion = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("reduceMotion") private var steadyPager = false
     @State private var feed = StoryFeedSession()
     @State private var scope:HistoryScope?
     @State private var pager = PortraitSwitchPolicy()
@@ -423,6 +425,7 @@ struct StoryFeed: View {
         let key:String
         var manual = false
         var previous = false
+        var animateAdvance = false
     }
     private var currentSlot:Media? {
         guard let key = pager.committed else { return nil }
@@ -484,7 +487,8 @@ struct StoryFeed: View {
               !library.privacy.locked,!library.showLogin,library.mini == nil,library.pictureOwner == nil,
               library.activeVideo === player,player.portraitPager,player.ownsVideoEnhancement,
               let slot = currentSlot,ownsSlot(slot),let source = player.source,
-              source.bv == slot.bv,deck.cid(slot).map({ $0 == source.cid }) ?? true else { return false }
+              source.bv == slot.bv,deck.cid(slot).map({ $0 == source.cid }) ?? true,
+              pager.pendingPresentation == nil || player.permitsPortraitBackgroundTarget(source) else { return false }
         return PortraitSwitchPolicy.allowsPlayback(current:currentStory,resumed:false,
             background:player.sessionExit(.read()).background)
     }
@@ -1969,7 +1973,7 @@ struct StoryFeed: View {
     }
     private func align(_ proxy:ScrollViewProxy) async {
         guard let ticket = focus else { return }
-        for _ in 0..<3 {
+        for attempt in 0..<3 {
             await Task.yield()
             guard !Task.isCancelled,active,focus?.id == ticket.id else { return }
             if scrolling || trackingPage {
@@ -1978,13 +1982,14 @@ struct StoryFeed: View {
                 do { try await Task.sleep(for:.milliseconds(140)) } catch { return }
                 continue
             }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
+            let animate = attempt == 0 && ticket.animateAdvance && !reduceMotion && !steadyPager && !voiceOver
+            var transaction = Transaction(animation:animate ? .easeInOut(duration:0.24) : nil)
+            transaction.disablesAnimations = !animate
             withTransaction(transaction) {
                 selected = ticket.key
                 proxy.scrollTo(ticket.key,anchor:.center)
             }
-            do { try await Task.sleep(for:.milliseconds(140)) } catch { return }
+            do { try await Task.sleep(for:.milliseconds(animate ? 300 : 140)) } catch { return }
             guard focus?.id == ticket.id else { return }
             if let settled { settle(settled) }
         }
@@ -2000,7 +2005,7 @@ struct StoryFeed: View {
         if basWaiting { deferredBasEnd = event }
         else { finish() }
     }
-    private func synchronizePortraitPage() {
+    private func synchronizePortraitPage(animateAdvance:Bool = false) {
         guard active,let key = pager.pendingPresentation,pager.committed == key,
               keys.contains(key),focus?.key != key else { return }
         let initialLoad = externalList != nil && !borrowed && player.original == nil &&
@@ -2016,19 +2021,24 @@ struct StoryFeed: View {
         // The prior frame can still describe the original page. Until the
         // new key settles, neither geometry nor a preload may reload it.
         settled = nil
-        focus = Focus(key:key)
+        focus = Focus(key:key,animateAdvance:animateAdvance)
     }
-    private func finishPortraitInBackground() {
-        guard keepsPortraitAudio,!portraitBlocked,!scrolling,!scrubbing,!manipulating,
-              focus == nil,!player.inFullScreen,let slot = currentSlot,
-              player.canAdvancePortraitInBackground() else { return }
+    private func finish() {
+        let background = phase != .active || UIApplication.shared.applicationState == .background
+        guard (background ? keepsPortraitAudio : active),
+              pendingDetail == nil,!portraitBlocked,!scrubbing,!manipulating,
+              !player.inFullScreen,library.activeVideo === player,let slot = currentSlot,
+              ownsSlot(slot),progressSource != nil,
+              pager.acceptsEnd(slot:slot.key,scrolling:scrolling,focus:focus?.key),
+              player.canAdvancePortraitAfterEnd(background:background) else { return }
         // Background playback can finish before a SwiftUI progress tick.
         // Bind the completed source before selecting another random entry.
         if externalList != nil,let source = player.source {
             mainVisit?.observe(source,position:player.clock,play:false,final:true)
         }
-        let mode = CompletionChoice.current()
-        let automatic = UserDefaults.standard.bool(forKey:"continueParts")
+        let mode = background ? CompletionChoice.current() : (CompletionChoice(rawValue:completion) ?? .automatic)
+        let automatic = background ? UserDefaults.standard.bool(forKey:"continueParts") : continueParts
+        let listAutomatic = background ? UserDefaults.standard.bool(forKey:"continueList") : continueList
         var pages = deck
         var next = pager
         let current = playbackSeries
@@ -2048,7 +2058,7 @@ struct StoryFeed: View {
             key = destination
         case .feed:
             switch next.finish(key:slot.key,keys:keys,scrolling:false,active:true,mode:mode,automatic:automatic,
-                               externalAutomatic:externalList != nil && UserDefaults.standard.bool(forKey:"continueList"),
+                               externalAutomatic:externalList != nil && listAutomatic,
                                list:externalList) {
             case .entry(let index):key = pages.rows[index].key
             case .repeatCurrent:player.replayPortrait(); return
@@ -2059,16 +2069,23 @@ struct StoryFeed: View {
         // destination cannot insert an episode or strand the current page.
         guard let row = pages.rows.first(where:{ $0.key == key }),row.kind == .video,
               !row.bv.isEmpty,row.episode == 0,row.interactive != true,row.episodeRestriction == nil,
-              player.permitsPortraitBackgroundTarget(row),
-              next.commitBackground(from:slot.key,to:key,keys:pages.rows.map(\.key)) else { return }
+              next.commitPlaybackEnd(from:slot.key,to:key,keys:pages.rows.map(\.key),background:background,
+                                     allowsBackground:player.permitsPortraitBackgroundTarget(row)) else { return }
+        // Start the selected player before requesting the UI transition.
+        // If the scene suspends here, the pending slot remains authoritative.
+        // Skip the animation for a shuffle jump or a wrap across many rows.
+        let adjacent = pages.rows.drop(while:{ $0.key != slot.key }).dropFirst().first?.key == key
         let part = pages.cid(row)
+        swipeStart = nil
+        window = nil
         deck = pages
         pager = next
-        player.start(row,library:library,jump:0,part:part,continuing:true,forcedPlay:true)
+        player.start(row,library:library,jump:0,part:part,continuing:background || externalList != nil,forcedPlay:true)
         if let mainVisit,mainVisit.scope == library.historyScope {
             mainVisit.select(row,part:part,position:0,play:player.relatedPlaybackIntent)
         }
         if externalList == nil { feed.visit(row.id) }
+        if !background { synchronizePortraitPage(animateAdvance:adjacent) }
         publishPortraitCommands()
     }
     private var portraitCommandBlocked:Bool {
@@ -2120,32 +2137,6 @@ struct StoryFeed: View {
         if externalList == nil { feed.visit(row.id) }
         if !background { synchronizePortraitPage() }
         publishPortraitCommands()
-    }
-    private func finish() {
-        if phase != .active || UIApplication.shared.applicationState == .background {
-            finishPortraitInBackground()
-            return
-        }
-        guard let key = pager.committed,owns(key),!player.inFullScreen,!player.inPictureInPicture,
-              !player.requestingPicture,canAdvancePortrait,!manipulating,!scrubbing,library.activeVideo === player else { return }
-        if externalList != nil,let source = player.source {
-            mainVisit?.observe(source,position:player.clock,play:false,final:true)
-        }
-        let mode = CompletionChoice(rawValue:completion) ?? .automatic
-        if let current = series,current.available,let slot = currentSlot {
-            switch deck.end(current,at:slot,mode:mode,automatic:continueParts) {
-            case .target(let target):navigate(target,series:current,completed:true);return
-            case .stop:return
-            case .replay:player.replayPortrait();return
-            case .feed:break
-            }
-        }
-        switch pager.finish(key:key,keys:keys,scrolling:scrolling,active:active,mode:mode,automatic:continueParts,
-                            externalAutomatic:externalList != nil && continueList,list:externalList) {
-        case .entry(let index):focus = Focus(key:deck.rows[index].key)
-        case .repeatCurrent:player.replayPortrait()
-        case .stop,.part:break
-        }
     }
     private func chooseFromPreview(_ preview:UPPreviewVisit,_ destination:Media) {
         guard active,!scrolling,focus == nil,authorPreview?.id == preview.id,preview.valid(player,library:library),
