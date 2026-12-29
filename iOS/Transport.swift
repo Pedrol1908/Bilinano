@@ -4088,6 +4088,37 @@ private final class StereoTap {
     @ObservationIgnored private var audioWatch = StallWatch()
     @ObservationIgnored private var mainDeadline = PlaybackDeadline()
     @ObservationIgnored private var soundDeadline = PlaybackDeadline()
+    @ObservationIgnored private var stallProbe:NWPathMonitor?
+    @ObservationIgnored private var stallPath = PlaybackStallPath()
+    @ObservationIgnored private var lastStallPath:NWPath?
+    private func stopStallProbe() {
+        resetStallNotice()
+        stallProbe?.cancel()
+        stallProbe = nil
+        lastStallPath = nil
+        stallPath = PlaybackStallPath()
+    }
+    private func watchStallPath() {
+        guard !offline,!live,streams != nil else { stopStallProbe(); return }
+        guard stallProbe == nil else { return }
+        // Manual quality, the last tier and a disabled weak-network offer may
+        // have no adaptive or preload monitor. They still need path identity.
+        let probe = NWPathMonitor()
+        stallProbe = probe
+        probe.pathUpdateHandler = { [weak self,weak probe] path in
+            Task { @MainActor in
+                guard let self,let probe,self.stallProbe === probe else { return }
+                let changed = self.lastStallPath != path
+                self.lastStallPath = path
+                if self.stallPath.observe(connected:path.status == .satisfied,pathChanged:changed) {
+                    self.videoWatch.interrupt()
+                    self.audioWatch.interrupt()
+                    self.suspendWeakPlayback()
+                }
+            }
+        }
+        probe.start(queue:DispatchQueue(label:"BiliPai.playback.stall",qos:.utility))
+    }
     private var mutedByUser = false
     @ObservationIgnored private var routeToken:NSObjectProtocol?
     @ObservationIgnored private var inactiveToken:NSObjectProtocol?
@@ -4758,6 +4789,34 @@ private final class StereoTap {
     private var qualitySwitch = TrackSwitchGate<Streams.Track>()
     private var audioSwitch = TrackSwitchGate<AudioChoiceState>()
     private(set) var recoveryHint:String?
+    private var stallNotice:String?
+    var recoveryMessage:String? {
+        guard ready,!busy,error == nil,!live,!offline,!usingProjection,!inPictureInPicture,
+              !player.isExternalPlaybackActive,!interruption.active,displacedIntent == nil,
+              requestedPlay,!seekWaiting,!dlna.active else { return recoveryHint }
+        return stallNotice ?? recoveryHint
+    }
+    private func resetStallNotice() {
+        stallPath.clearNotice()
+        if stallNotice != nil { stallNotice = nil }
+    }
+    private func updateStallNotice(_ main:AVPlayerItem) {
+        guard stallProbe != nil,ready,requestedPlay,!changingLanguage,!storySwitching,
+              !checkingMP4,pendingSeek == nil,storyPrompt == nil,let playerItem = player.currentItem,
+              main === playerItem else { resetStallNotice(); return }
+        let primary = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || main.status == .unknown
+        var companion = false
+        if let track = sound.currentItem,audioSeek == nil,
+           PlaybackStallPath.companionExpected(mainRunning:player.timeControlStatus == .playing,
+               pictureSeeking:false,pictureEmpty:main.isPlaybackBufferEmpty,
+               position:player.currentTime().seconds,offset:syncOffset) {
+            companion = track.status == .unknown || sound.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
+                (track.isPlaybackBufferEmpty && sound.timeControlStatus != .playing)
+        }
+        let message = stallPath.notice(now:ProcessInfo.processInfo.systemUptime,
+                                       mainWaiting:primary,companionWaiting:companion)
+        if message != stallNotice { stallNotice = message }
+    }
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
     @ObservationIgnored private var remoteSession:PlayerRemoteSession?
     @ObservationIgnored private var remoteInbox:PlayerRemoteInbox?
@@ -7029,6 +7088,7 @@ private final class StereoTap {
 
     private func finishRecovery(_ reason:String,code:Int) {
         vibration.pause()
+        stopStallProbe()
         monitor?.cancel(); monitor = nil
         tierWork?.cancel(); tierWork = nil
         if let finishToken { NotificationCenter.default.removeObserver(finishToken) }
@@ -7799,23 +7859,26 @@ private final class StereoTap {
         let videoRetry = videoWatch.check(now:now,waiting:waiting,wantsPlay:active,
                                           advanced:!waiting && player.timeControlStatus == .playing,
                                           forward:waiting && active ? Self.forward(main) : 0,
-                                          hasAlternative:mainCandidates > 1,rendered:mainSound ? nil : firstFrame,
+                                          hasAlternative:mainCandidates > 1 && stallPath.connected != false,
+                                          rendered:mainSound ? nil : firstFrame,
                                           adaptive:adaptive)
         if videoRetry { return scheduleSwitch(main,video:true) }
         if let audio = sound.currentItem {
             // A deliberately held companion is not a failed audio transfer.
             // The separate audio deadline resumes once the video seek settles.
-            if let pendingSeek,onlineSeek?.ticket == pendingSeek {
+            guard active,PlaybackStallPath.companionExpected(mainRunning:player.timeControlStatus == .playing,
+                pictureSeeking:pendingSeek != nil,pictureEmpty:main.isPlaybackBufferEmpty,
+                position:player.currentTime().seconds,offset:syncOffset) else {
                 audioWatch.interrupt()
                 soundDeadline.interrupt()
                 return false
             }
             let stalled = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate || audio.status == .unknown || audio.isPlaybackBufferEmpty
-            let playingMain = active && !waiting && player.timeControlStatus == .playing
+            let playingMain = !waiting
             let audioRetry = audioWatch.check(now:now,waiting:stalled,wantsPlay:playingMain,
                                               advanced:!stalled && sound.timeControlStatus == .playing,
                                               forward:stalled && playingMain ? Self.forward(audio) : 0,
-                                              hasAlternative:audioHosts.count > 1)
+                                              hasAlternative:audioHosts.count > 1 && stallPath.connected != false)
             let rendering = sound.timeControlStatus == .playing && !stalled && audioSeek == nil
             let expired = soundDeadline.expired(now:now,time:sound.currentTime().seconds,
                                                 wantsPlay:playingMain,rendering:rendering)
@@ -7864,8 +7927,9 @@ private final class StereoTap {
               deadline || (!preparingSelection && pendingSeek == nil) else { return false }
         let observed = recoverySelection.revision
         let scrub = bulletScrubRevision
-        let probe = weakMonitor ?? automaticVideo?.network ?? portraitProbe ?? preheatMonitor
+        let probe = stallProbe
         let path = probe?.currentPath
+        let networkRevision = stallPath.revision
         let primary = player,secondaryPlayer = sound
         let host = display
         let scope = historyScope
@@ -7896,9 +7960,14 @@ private final class StereoTap {
                 failed:failed)
             let paused = intended && (!self.requestedPlay ||
                 (main.status == .readyToPlay && self.player.timeControlStatus == .paused))
+            let companionHeld = !video && !PlaybackStallPath.companionExpected(
+                mainRunning:self.player.timeControlStatus == .playing,pictureSeeking:self.pendingSeek != nil,
+                pictureEmpty:main.isPlaybackBufferEmpty,position:self.player.currentTime().seconds,offset:self.syncOffset)
+            let samePath = self.stallProbe === probe && path == probe?.currentPath
             let noLongerStalled:Bool
             if failed { noLongerStalled = false }
             else if outputMissing { noLongerStalled = !self.stillNeedsOutput(item,video:video,host:host) }
+            else if companionHeld { noLongerStalled = true }
             else if deadline { noLongerStalled = false }
             else { noLongerStalled = !self.stillBuffering(item,main:main,video:video) }
             if self.owner != self.library?.account?.id || SourceRecovery.classify(status:status,error:playerError) == .denied {
@@ -7907,7 +7976,7 @@ private final class StereoTap {
                       scope != self.historyScope || scope != self.library?.historyScope ||
                       self.choosingCDN != nil || self.bulletScrubbing || self.dragPreview != nil ||
                       self.bulletScrubRevision != scrub || noLongerStalled ||
-                      (!failed && path != probe?.currentPath) ||
+                      (!failed && !self.stallPath.accepts(networkRevision,samePath:samePath,outputMissing:outputMissing)) ||
                       paused || recovered || self.seekRevision != seek || self.interruption.active ||
                       self.outputRevision != output || self.castReturnIntent != command || self.displacedIntent != nil ||
                       self.audioHandoff != nil || self.usingProjection || self.dlna.active || self.dlna.busy ||
@@ -8115,6 +8184,7 @@ private final class StereoTap {
     // Preserve AVKit's surface and the video decoder when only sound failed.
     private func replaceAudio(_ url:URL,main:AVPlayerItem,prepared:AVPlayerItem? = nil) {
         suspendWeakPlayback()
+        resetStallNotice()
         clearFailureObservers()
         audioSeek = nil
         audioWatch = StallWatch()
@@ -8600,6 +8670,8 @@ private final class StereoTap {
         audioWatch = StallWatch()
         mainDeadline = PlaybackDeadline()
         soundDeadline = PlaybackDeadline()
+        watchStallPath()
+        resetStallNotice()
         firstFrame = false
         sponsorCompletion = SponsorSkipTransition.Completion()
         resetZoom()
@@ -8775,6 +8847,7 @@ private final class StereoTap {
         considerPremiumStart(main)
         observeAutomaticVideo(main)
         checkWeakPlayback(main)
+        updateStallNotice(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
         observePartOpening(main)
         if pendingRateAudio,partPhase.mayChangeTracks,!confirmingLanguage,!changingLanguage,
@@ -8887,9 +8960,15 @@ private final class StereoTap {
             if applyRoutePreference() { return true }
         }
         settleCDNOutput(main)
-        if cdnReceipt == nil,main.status == .readyToPlay,!buffering,
-           sound.currentItem == nil || sound.currentItem?.status == .readyToPlay {
-            recoveryHint = nil
+        if recoveryHint != nil,cdnReceipt == nil,main.status == .readyToPlay,!buffering {
+            let detached = inPictureInPicture || player.isExternalPlaybackActive ||
+                UIApplication.shared.applicationState == .background
+            // A new main clock can already run while its DASH companion is
+            // still buffering. An explicit pause ends the spinner without
+            // requiring a moving clock or restarting either track.
+            if (!requestedPlay && player.rate == 0) || localOutputReady(main,detachedFrame:detached) {
+                recoveryHint = nil
+            }
         }
         if player.timeControlStatus == .playing {
             // The native AVKit play button can bypass startPlaying.
@@ -10360,6 +10439,7 @@ private final class StereoTap {
         cancelAudioHandoff()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
+        resetStallNotice()
         requestedPlay = false
         seekWaiting = false
         player.pause()
@@ -11044,6 +11124,7 @@ private final class StereoTap {
         applySponsorMute()
         videoWatch.interrupt(); audioWatch.interrupt()
         mainDeadline.interrupt(); soundDeadline.interrupt()
+        resetStallNotice()
         lastCorrection = ProcessInfo.processInfo.systemUptime
         let previousPosition = player.currentTime().seconds
         clock = max(0, duration > 0 ? min(duration, value) : value)
@@ -11366,6 +11447,7 @@ private final class StereoTap {
         pendingManualQuality = nil
         chosenMirrors = nil
         stopWeakPlayback()
+        stopStallProbe()
         cachedAdvance?.cancel(); cachedAdvance = nil
         cancelPreheat()
         clearSleepPrompt()

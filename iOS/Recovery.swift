@@ -1,6 +1,38 @@
 // GPL-3.0 · VideoPlaybackPolicies, VideoPlaybackViewModel and PlayerErrorRecoveryPolicy
 import Foundation
 
+// VideoPlaybackViewModel.schedulePlaybackStallRecovery binds a wait to the
+// playback generation. DASH additionally has two independent clocks on iOS.
+// A handoff invalidates the short samples, never the hard media deadline.
+struct PlaybackStallPath {
+    private(set) var connected:Bool?
+    private(set) var revision:UInt = 0
+    private var waitingSince:TimeInterval?
+    mutating func clearNotice() { waitingSince = nil }
+    mutating func observe(connected:Bool,pathChanged:Bool) -> Bool {
+        defer { self.connected = connected }
+        guard let previous = self.connected,previous != connected || pathChanged else { return false }
+        revision &+= 1
+        return true
+    }
+    func accepts(_ observed:UInt,samePath:Bool,outputMissing:Bool) -> Bool {
+        // A detached layer or missing output track is a local issue.
+        outputMissing || (samePath && observed == revision)
+    }
+    mutating func notice(now:TimeInterval,mainWaiting:Bool,companionWaiting:Bool) -> String? {
+        guard now.isFinite,mainWaiting || companionWaiting else { clearNotice(); return nil }
+        guard let since = waitingSince,now >= since else { waitingSince = now; return nil }
+        guard now-since >= 0.8 else { return nil }
+        if connected == false { return "网络已断开，正在等待连接" }
+        return companionWaiting && !mainWaiting ? "正在缓冲独立音轨" : nil
+    }
+    static func companionExpected(mainRunning:Bool,pictureSeeking:Bool,pictureEmpty:Bool,
+                                  position:Double,offset:Int) -> Bool {
+        guard mainRunning,!pictureSeeking,!pictureEmpty,position.isFinite,position >= 0 else { return false }
+        return offset <= 0 || position > Double(SoundCalibration.normalize(offset))/1000
+    }
+}
+
 // The video and audio players have independent loading clocks. The player
 // supplies uptime instead of wall time, and only counts contiguous buffer.
 struct StallWatch {

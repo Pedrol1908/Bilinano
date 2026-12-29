@@ -1955,7 +1955,7 @@ struct WeakPlaybackBanner:View {
     var body:some View {
         if enabled,let offer = engine.weakOffer,engine.ready,engine.error == nil,!engine.controlsLocked,
            !engine.inPictureInPicture,engine.storyPrompt == nil,engine.feedback == nil,engine.dragPreview == nil,
-           engine.lastSponsorSkip == nil,engine.sponsorMarker == nil,engine.recoveryHint == nil {
+           engine.lastSponsorSkip == nil,engine.sponsorMarker == nil,engine.recoveryMessage == nil {
             HStack(spacing:0) {
                 Button {
                     engine.answerWeakOffer(offer,accept:true)
@@ -4819,7 +4819,7 @@ struct DetailPlayer: View {
                 }
                 .padding(.horizontal,14).padding(.vertical,10)
                 .background(.black.opacity(0.72),in:.rect(cornerRadius:12))
-            } else if let hint = engine.recoveryHint {
+            } else if let hint = engine.recoveryMessage {
                 VStack(spacing:8) {
                     ProgressView().tint(.white)
                     Text(hint).font(.caption).foregroundStyle(.white)

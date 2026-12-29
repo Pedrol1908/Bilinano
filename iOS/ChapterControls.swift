@@ -1001,7 +1001,7 @@ extension Transport {
     var customLoadingMessage:String? {
         guard error == nil else { return nil }
         if seekWaiting && !requestingPicture && !checkingMP4 { return "正在定位播放位置" }
-        return PlayerSurfacePolicy.loadingMessage(recovery:recoveryHint,busy:busy,buffering:buffering,
+        return PlayerSurfacePolicy.loadingMessage(recovery:recoveryMessage,busy:busy,buffering:buffering,
             requestingPicture:requestingPicture,checkingMP4:checkingMP4,waitingForFrame:waitingForFrame,playing:playing)
     }
 }
@@ -1040,7 +1040,7 @@ private struct NativeChapterOverlay:View {
                 if let edge = ChapterBar.persistent(position,enabled:persistent,chapters:true,
                        full:true,landscape:size.width > size.height,controls:tools.visible,
                        locked:engine.controlsLocked,composing:engine.selectedBullet != nil,
-                       occupied:engine.feedback != nil || engine.weakOffer != nil || engine.recoveryHint != nil),
+                       occupied:engine.feedback != nil || engine.weakOffer != nil || engine.recoveryMessage != nil),
                    let placement = ChapterBar.NativePlacement(size:size,edge:edge,top:safe.top,bottom:safe.bottom,
                         left:rtl ? safe.trailing : safe.leading,right:rtl ? safe.leading : safe.trailing) {
                     // The AVKit content overlay stays passive. The owning
@@ -1128,14 +1128,14 @@ private struct PlaybackLayers:View {
                         Cover(poster).opacity(0.65)
                     }
                     if nativeFeedback,!engine.busy,!engine.buffering,engine.playing,
-                       engine.recoveryHint == nil,!engine.checkingMP4,!engine.requestingPicture {
+                       engine.recoveryMessage == nil,!engine.checkingMP4,!engine.requestingPicture {
                         PlayerLoadingIndicator(engine:engine,label:"正在等待首帧")
                     }
                 }
                 .transition(.opacity)
             }
             if nativeFeedback,engine.inFullScreen,engine.error == nil {
-                if let hint = engine.recoveryHint {
+                if let hint = engine.recoveryMessage {
                     HStack {
                         ProgressView().tint(.white)
                         Text(hint).font(.footnote).foregroundStyle(.white)

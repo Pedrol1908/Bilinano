@@ -25694,5 +25694,34 @@ private func checkBpxMixed703() {
 }
 checkBpxMixed703()
 
+private func checkStallPath703() {
+    var link = PlaybackStallPath()
+    check(!link.observe(connected:true,pathChanged:true) && link.connected == true,"703 监视器首个样本只建立基线")
+    let first = link.revision
+    check(!link.observe(connected:true,pathChanged:false) && link.accepts(first,samePath:true,outputMissing:false),
+          "703 重复网络通知不影响卡顿等待")
+    _ = link.observe(connected:false,pathChanged:true)
+    check(link.notice(now:3,mainWaiting:true,companionWaiting:false) == nil &&
+          link.notice(now:4,mainWaiting:true,companionWaiting:false)?.contains("网络") == true,
+          "703 断网有持续等待才提示")
+    _ = link.observe(connected:true,pathChanged:true)
+    check(!link.accepts(first,samePath:true,outputMissing:false) && link.accepts(first,samePath:false,outputMissing:true),
+          "703 网络往返拒收旧的卡顿判断，独立显示故障仍可处理")
+    check(link.notice(now:4.5,mainWaiting:false,companionWaiting:true)?.contains("音轨") == true &&
+          link.notice(now:4.6,mainWaiting:false,companionWaiting:false) == nil &&
+          link.notice(now:5,mainWaiting:false,companionWaiting:true) == nil,
+          "703 画面先恢复时仅提示音轨，双轨恢复清除等待")
+    let second = link.revision
+    check(link.observe(connected:true,pathChanged:true) && !link.accepts(second,samePath:true,outputMissing:false) &&
+          !link.accepts(link.revision,samePath:false,outputMissing:false),"703 两条可用线路间转换废弃旧日志")
+    func wants(_ position:Double,playing:Bool = true,seeking:Bool = false,empty:Bool = false) -> Bool {
+        PlaybackStallPath.companionExpected(mainRunning:playing,pictureSeeking:seeking,pictureEmpty:empty,
+                                            position:position,offset:250)
+    }
+    check(!wants(0.25) && wants(0.251) && !wants(4,seeking:true) && !wants(4,playing:false) &&
+          !wants(.nan) && !wants(4,empty:true),"703 定位、等待画面和校准延时不会误切声音线路")
+}
+checkStallPath703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
