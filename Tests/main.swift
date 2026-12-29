@@ -26804,5 +26804,47 @@ private func checkRenewalControl703() {
 }
 checkRenewalControl703()
 
+private func checkCaptionClock703(_ item:Media) {
+    typealias Clock = CaptionClockPolicy
+    var changed = item
+    changed.title += " · 新标题"
+    check(Clock.Part(item) == Clock.Part(changed),"刷新详情文字不更换字幕时钟")
+    changed.cid += 1
+    check(Clock.Part(item) != Clock.Part(changed),"同 BV 的其他分 P 不可显示当前字幕")
+    changed = item
+    changed.bv += "x"
+    check(Clock.Part(item) != Clock.Part(changed),"相同 CID 的其他 BV 不能沿用字幕")
+    let route = UUID()
+    let surface = Clock.Surface(output:route,full:false,portrait:false,active:true,frame:true)
+    check(surface != Clock.Surface(output:route,full:true,portrait:false,active:true,frame:true) &&
+          surface != Clock.Surface(output:UUID(),full:false,portrait:false,active:true,frame:true) &&
+          surface != Clock.Surface(output:route,full:false,portrait:false,active:false,frame:true),
+          "暂停期间进出全屏、切换输出和回到前台也应重新采样")
+    let cue = Subtitle(start:0.2,end:0.3,text:"甲乙",words:[
+        .init(text:"甲",start:0.2,end:0.25),.init(text:"乙",start:0.25,end:0.3)])
+    let timeline = Clock(primary:[cue],secondary:[],words:true)
+    check(Clock.boundary(1.001) == 1001 && Clock.boundary(0.199999) == 199 &&
+          Clock.position(0.3,offset:0.1) == 200 && Clock.position(0.1,offset:-0.1) == 200,
+          "毫秒处的浮点误差不应挪动字幕边界，提前唤醒不向上取整")
+    check(CaptionDocument.row([cue],at:0.3,delay:0.1) == cue &&
+          CaptionPalette.activeWord(cue,at:0.3,delay:0.1) == NSRange(location:0,length:1) &&
+          CaptionPalette.activeWord(cue,at:0.35,delay:0.1) == NSRange(location:1,length:1) &&
+          CaptionPalette.activeWord(cue,at:0.4,delay:0.1) == nil,
+          "暂停到精确偏移时，逐词高亮与第一行、换词和结束时钟一致")
+    check(timeline.delay(seconds:0.6809,offset:0.1,speed:1) == 1 &&
+          CaptionDocument.row([cue],at:0.6809,delay:0.1) == cue &&
+          CaptionDocument.row([cue],at:0.681,delay:0.1) == nil,
+          "句尾保留 280 毫秒的最后一个毫秒与下一次唤醒一致")
+    check(Clock.target(cue,offset:0.1,duration:1) == 0.3 &&
+          Clock.target(cue,offset:-0.58,duration:1) == 0 &&
+          Clock.target(cue,offset:-0.581,duration:1) == nil &&
+          Clock.target(cue,offset:0.8,duration:1) == nil,
+          "字幕跳转包含偏移，能在零秒看到的行回到零秒，完全越界不定位")
+    check(Clock.position(.nan,offset:0) == nil && Clock.position(-1,offset:-2) == nil &&
+          Clock.position(1,offset:.infinity) == nil && Clock.target(cue,offset:0,duration:.nan) == nil,
+          "非法时钟、偏移和时长不能参与定位")
+}
+checkCaptionClock703(guideCurrent)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

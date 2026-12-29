@@ -90,6 +90,7 @@ enum SubtitleFontRegistry {
     }
 
     private(set) var identity = UUID()
+    private(set) var part:CaptionClockPolicy.Part?
     private(set) var voiceRevision = UUID()
     private(set) var tracks:[CaptionTrack] = []
     var lacksDirectory:Bool { copy == nil && CaptionLoadPolicy.lacksDirectory(tracks) }
@@ -171,7 +172,8 @@ enum SubtitleFontRegistry {
     }
 
     func begin(_ item:Media,library:Library,scope:HistoryScope?) {
-        if loadScope != nil || initialized { reset(storingIn:library) }
+        if part != nil || loadScope != nil || initialized { reset(storingIn:library) }
+        part = CaptionClockPolicy.Part(item)
         sourceLibrary = library
         guard let scope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
               !library.privacy.locked else { return }
@@ -212,6 +214,7 @@ enum SubtitleFontRegistry {
             library.captionShelf.save(document,for:key,generation:shelfGeneration)
         }
         forgetDocument()
+        part = nil
         loadPart = nil
         loadScope = nil
         sourceLibrary = nil
@@ -834,7 +837,7 @@ struct CaptionOverlay: View {
     }
     private func activeWord(_ cue:Subtitle) -> NSRange? {
         guard words else { return nil }
-        return CaptionPalette.activeWord(cue,at:clock-session.offset)
+        return CaptionPalette.activeWord(cue,at:clock,delay:session.offset)
     }
 }
 
@@ -1083,27 +1086,7 @@ struct CaptionPanel:View {
                     exporter(primary:true,title:"导出主字幕")
                     exporter(primary:false,title:"导出副字幕")
                 } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
-                let track = session.mode == .secondary ? session.secondary : session.primary
-                let cues = session.rows(track)
-                if !cues.isEmpty {
-                    Section("点击字幕跳转") {
-                        ForEach(cues.indices,id:\.self) { index in
-                            let cue = cues[index]
-                            Button {
-                                guard current(token),engine.surfaceSeekable,
-                                      track == (session.mode == .secondary ? session.secondary : session.primary),
-                                      session.rows(track).indices.contains(index),session.rows(track)[index] == cue else { return }
-                                engine.seek(cue.start + session.offset)
-                                close()
-                            } label: {
-                                HStack(alignment:.firstTextBaseline) {
-                                    Text(Format.clock(Int(min(1e10,cue.start)))).font(.caption.monospacedDigit())
-                                    Text(cue.text).foregroundStyle(.primary)
-                                }
-                            }
-                        }
-                    }
-                }
+                transcript(token)
             }.navigationTitle("字幕").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { close() } }
             .problem($failure)
@@ -1120,6 +1103,56 @@ struct CaptionPanel:View {
         .onAppear { if presentedSession == nil { presentedSession = token } }
         .onChange(of:session.identity) { directoryTask?.cancel(); task?.cancel(); close() }
         .onDisappear { directoryTask?.cancel(); task?.cancel() }
+    }
+
+    private var transcriptTrack:CaptionTrack? {
+        session.mode == .secondary ? session.secondary : session.primary
+    }
+    private var canJump:Bool {
+        engine.surfaceSeekable && !engine.inPictureInPicture && !engine.requestingPicture &&
+            !engine.controlsLocked && engine.storyPrompt == nil && !engine.storySwitching && engine.error == nil
+    }
+    private func timestamp(_ seconds:Double) -> String {
+        guard let ms = CaptionClockPolicy.boundary(seconds),ms >= 0 else { return "超出范围" }
+        return Format.clock(ms/1000) + (ms%1000 == 0 ? "" : String(format:".%03d",ms%1000))
+    }
+    @ViewBuilder private func transcript(_ token:UUID) -> some View {
+        let track = transcriptTrack
+        let cues = session.rows(track)
+        let revision = session.timingRevision
+        let shift = session.offset
+        let receiver = engine.dlna.sessionID
+        let output = engine.outputRevision
+        let duration = engine.surfaceDuration
+        if !cues.isEmpty {
+            Section {
+                ForEach(cues.indices,id:\.self) { index in
+                    let cue = cues[index]
+                    let target = CaptionClockPolicy.target(cue,offset:shift,duration:duration)
+                    let visible = target != 0 || CaptionDocument.row(cues,at:0,delay:shift) == cue
+                    Button {
+                        guard let target,visible,current(token),canJump,session.timingRevision == revision,
+                              session.offset == shift,track == transcriptTrack,engine.outputRevision == output,
+                              receiver == engine.dlna.sessionID,
+                              target == CaptionClockPolicy.target(cue,offset:shift,duration:engine.surfaceDuration)
+                        else { return }
+                        engine.surfaceSeek(target,session:receiver)
+                        close()
+                    } label: {
+                        HStack(alignment:.firstTextBaseline) {
+                            Text(visible ? target.map(timestamp) ?? (duration > 0 ? "超出范围" : "等待时长") : "超出范围")
+                                .font(.caption.monospacedDigit())
+                            Text(cue.text).foregroundStyle(.primary)
+                        }
+                    }
+                    .disabled(!canJump || target == nil || !visible)
+                }
+            } header: {
+                Text(receiver == nil ? "点击字幕跳转" : "点击字幕定位电视进度")
+            } footer: {
+                Text("列表时间包含本集字幕偏移。超出播放范围的字幕无法跳转。")
+            }
+        }
     }
 
     private func selector(primary:Bool) -> some View {

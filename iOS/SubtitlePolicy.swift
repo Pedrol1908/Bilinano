@@ -28,13 +28,15 @@ struct CaptionPalette:Equatable,Sendable {
         let r = foreground >> 16,g = (foreground >> 8) & 255,b = foreground & 255
         return r > 185 && g > 165 && b < 145 ? 0xFFFFFF : 0xFFFF00
     }
-    static func activeWord(_ cue:Subtitle,at seconds:Double) -> NSRange? {
-        guard seconds.isFinite,let words = cue.words else { return nil }
+    static func activeWord(_ cue:Subtitle,at seconds:Double,delay:Double = 0) -> NSRange? {
+        guard let position = CaptionClockPolicy.position(seconds,offset:delay),position >= 0,
+              let words = cue.words else { return nil }
         let text = cue.text
         var next = text.startIndex
         for word in words {
             guard let range = text.range(of:word.text,range:next..<text.endIndex) else { continue }
-            if word.start <= seconds,seconds < word.end { return NSRange(range,in:text) }
+            if let first = CaptionClockPolicy.boundary(word.start),let end = CaptionClockPolicy.boundary(word.end),
+               first <= position,position < end { return NSRange(range,in:text) }
             next = range.upperBound
         }
         return nil
@@ -153,14 +155,15 @@ enum CaptionDocument {
     enum Format:String,CaseIterable { case json, vtt, srt }
     static let limit = 8 * 1024 * 1024
     static func row(_ cues:[Subtitle],at position:Double,delay:Double = 0) -> Subtitle? {
-        let time = position - delay
-        guard time.isFinite, time >= 0 else { return nil }
+        guard let time = CaptionClockPolicy.position(position,offset:delay),time >= 0 else { return nil }
         var lo = 0, hi = cues.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if cues[mid].start <= time { lo = mid + 1 } else { hi = mid }
+            guard let start = CaptionClockPolicy.boundary(cues[mid].start) else { return nil }
+            if start <= time { lo = mid + 1 } else { hi = mid }
         }
-        guard lo > 0, time <= cues[lo-1].end + Double(CaptionClockPolicy.holdMS)/1000 else { return nil }
+        guard lo > 0,let end = CaptionClockPolicy.boundary(cues[lo-1].end),
+              time <= end+CaptionClockPolicy.holdMS else { return nil }
         return cues[lo-1]
     }
 

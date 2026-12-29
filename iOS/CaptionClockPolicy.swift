@@ -4,6 +4,21 @@ import Foundation
 struct CaptionClockPolicy:Sendable {
     static let holdMS = 280
     static let intervalMS = 100
+    // The presentation can move between windows without changing the
+    // subtitle document. Keep cue ownership separate from clock samples.
+    struct Part:Equatable,Sendable {
+        let key,bv:String
+        let cid:Int
+        init(_ item:Media) {
+            key = item.key
+            bv = item.bv
+            cid = item.cid
+        }
+    }
+    struct Surface:Equatable,Sendable {
+        let output:UUID
+        let full,portrait,active,frame:Bool
+    }
     private let boundaries:[Int]
     init(_ values:[Int]) { boundaries = Set(values).sorted() }
     // Store unshifted media times. Moving the offset slider only changes
@@ -32,9 +47,35 @@ struct CaptionClockPolicy:Sendable {
         }
         boundaries = values.sorted()
     }
-    private static func boundary(_ seconds:Double) -> Int? {
+    // Media3 uses integer milliseconds for both the playback position
+    // and parsed cues. Correct only binary representation error at an
+    // exact millisecond (e.g. 1.001 s), not an actual early wake.
+    static func boundary(_ seconds:Double) -> Int? {
         guard seconds.isFinite,abs(seconds) <= Double(Int.max/4096) else { return nil }
-        return Int(exactly:(seconds*1000).rounded())
+        let value = seconds*1000
+        let nearest = value.rounded()
+        return Int(exactly:abs(value-nearest) <= value.ulp ? nearest : value.rounded(.down))
+    }
+    private static func shiftMS(_ offset:Double) -> Int? {
+        guard offset.isFinite,abs(offset) <= Double(Int.max/4096) else { return nil }
+        return Int(exactly:(offset*1000).rounded())
+    }
+    // subtitlePositionForOffset subtracts the signed offset once, after
+    // converting media time. Floating subtraction can lose the first
+    // millisecond of a paused cue or word (0.3 - 0.1 versus 0.2).
+    static func position(_ seconds:Double,offset:Double) -> Int? {
+        guard seconds >= 0,let media = boundary(seconds),let shift = shiftMS(offset) else { return nil }
+        return media-shift
+    }
+    // Invert the same transform for a tap on the transcript. An early
+    // cue may already be visible at zero. Do not seek to the film's end
+    // when an offset moved the entire line past the playable interval.
+    static func target(_ cue:Subtitle,offset:Double,duration:Double) -> Double? {
+        guard duration.isFinite,duration > 0,cue.start >= 0,cue.end >= cue.start,
+              let start = boundary(cue.start),let end = boundary(cue.end),let shift = shiftMS(offset),
+              end+shift+holdMS >= 0 else { return nil }
+        let seconds = Double(max(0,start+shift))/1000
+        return seconds < duration ? seconds : nil
     }
     func next(after position:Int) -> Int? {
         var lower = 0,upper = boundaries.count
@@ -53,7 +94,7 @@ struct CaptionClockPolicy:Sendable {
     func delay(seconds:Double,offset:Double,speed:Double) -> Int {
         // Round down so a wake just before a cue schedules the last
         // millisecond instead of skipping over that cue until the next tick.
-        guard let position = Int(exactly:((seconds-offset)*1000).rounded(.down)) else {
+        guard let position = Self.position(seconds,offset:offset) else {
             return Self.intervalMS
         }
         return delay(position:position,speed:speed)

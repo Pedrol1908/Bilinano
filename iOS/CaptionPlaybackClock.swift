@@ -11,7 +11,7 @@ struct CaptionPlaybackClock<Content:View>:View {
     @Environment(\.scenePhase) private var phase
 
     private struct Document:Equatable {
-        let media:String?
+        let media:CaptionClockPolicy.Part?
         let session,revision:UUID
         let first,second:String?
         let words:Bool
@@ -23,6 +23,7 @@ struct CaptionPlaybackClock<Content:View>:View {
     private struct Drive:Equatable {
         let document:Document
         let player:ObjectIdentifier
+        let surface:CaptionClockPolicy.Surface
         let seek:UInt
         let waiting,indexed:Bool
         let shift:Double
@@ -36,7 +37,7 @@ struct CaptionPlaybackClock<Content:View>:View {
     @State private var reading:Reading?
     private var document:Document {
         let session = engine.subtitles
-        return .init(media:engine.source?.key,session:session.identity,revision:session.timingRevision,
+        return .init(media:engine.source.map(CaptionClockPolicy.Part.init),session:session.identity,revision:session.timingRevision,
                      first:session.mode.first ? session.primary?.id : nil,
                      second:session.mode.second ? session.secondary?.id : nil,words:highlightWords)
     }
@@ -53,7 +54,11 @@ struct CaptionPlaybackClock<Content:View>:View {
         index = Index(document:key,timeline:timeline)
     }
     private func drive(_ key:Document) -> Drive {
-        .init(document:key,player:ObjectIdentifier(engine.player),seek:engine.seekRevision,
+        // A paused AVKit transition may emit no rate or time jump. Read
+        // the player again on both sides, retaining the cue index.
+        let surface = CaptionClockPolicy.Surface(output:engine.outputRevision,full:engine.inFullScreen,
+            portrait:engine.portraitPager,active:phase == .active,frame:engine.firstFrame)
+        return .init(document:key,player:ObjectIdentifier(engine.player),surface:surface,seek:engine.seekRevision,
               waiting:engine.captionSeekPending,indexed:index?.document == key,shift:engine.subtitles.offset)
     }
     // One conflated wake channel for both subtitle tracks. Notifications
@@ -87,7 +92,8 @@ struct CaptionPlaybackClock<Content:View>:View {
         for await _ in events {
             timer?.cancel()
             timer = nil
-            guard !Task.isCancelled,phase != .background,drive(document) == key else { return }
+            guard !Task.isCancelled,phase != .background,drive(document) == key,
+                  key.document.media == engine.subtitles.part,engine.ready,engine.error == nil else { return }
             guard let item = player.currentItem else { reading = nil; continue }
             // The existing media-time getter honors a pending scrub and has
             // no danmaku offset. CaptionOverlay applies its own offset once.
@@ -103,8 +109,9 @@ struct CaptionPlaybackClock<Content:View>:View {
             }
         }
     }
-    private func position(_ key:Drive) -> Double {
-        guard let reading,reading.drive == key,let item = engine.player.currentItem,
+    private func position(_ key:Drive) -> Double? {
+        guard let item = engine.player.currentItem else { return nil }
+        guard let reading,reading.drive == key,
               ObjectIdentifier(item) == reading.item else { return engine.bulletMediaTime }
         return reading.seconds
     }
@@ -116,11 +123,14 @@ struct CaptionPlaybackClock<Content:View>:View {
             (session.mode.second && !session.rows(session.secondary).isEmpty)
         // A visible split window need not have input focus. No timer or
         // observer remains when its host is detached, covered or backgrounded.
-        if phase != .background,available,engine.ready,engine.error == nil {
-            content(position(current))
-                .task(id:key) { await buildIndex(key) }
-                .task(id:current) { await follow(current) }
-                .onDisappear { reading = nil }
+        if phase != .background,available,engine.ready,engine.error == nil,
+           key.media != nil,key.media == session.part,!engine.storySwitching {
+            ZStack {
+                if let seconds = position(current) { content(seconds) }
+            }
+            .task(id:key) { await buildIndex(key) }
+            .task(id:current) { await follow(current) }
+            .onDisappear { reading = nil }
         }
     }
 }
