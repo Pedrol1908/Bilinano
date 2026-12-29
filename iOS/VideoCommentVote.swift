@@ -14,7 +14,10 @@ struct VideoCommentVote:View {
     @State private var busy = false
     @State private var message:String?
     @State private var attempt = 0
-    @State private var uncertain = false
+    private var ballot:CommandBallots.Key? {
+        CommandBallots.Key(scope:page.session,vote:card.voteID)
+    }
+    private var receipt:CommandBallots.State? { library.commandBallots.state(ballot) }
     private struct Option:Identifiable {
         let id = UUID()
         let index:Int
@@ -36,11 +39,10 @@ struct VideoCommentVote:View {
                             vote = nil
                             message = nil
                             choices = []
-                            uncertain = false
                             selection = Option(index:option.index)
                         } label: {
                             VStack(alignment:.leading,spacing:5) {
-                                let selected = card.myVotes.contains(option.index)
+                                let selected = receipt?.choices?.contains(option.index) ?? card.myVotes.contains(option.index)
                                 Text((selected ? "✓ " : "") + option.text).font(.subheadline.bold())
                                 Text("\(VideoCommentHeaderPolicy.percent(option,in:card))%").monospacedDigit()
                             }.frame(minWidth:120,maxWidth:210,minHeight:52,alignment:.leading)
@@ -72,12 +74,20 @@ struct VideoCommentVote:View {
                                         Spacer()
                                         Text(Format.count(max(0,option.count))).foregroundStyle(.secondary)
                                     }
-                                }.disabled(busy || uncertain || vote.voted || vote.ended(now:Date.now.timeIntervalSince1970))
+                                }.disabled(busy || receipt != nil || vote.voted || vote.ended(now:Date.now.timeIntervalSince1970))
                             }
                         }
                         if !vote.voted && !vote.ended(now:Date.now.timeIntervalSince1970) {
                             if page.session.primary == 0 { Text("请登录后参与投票") }
-                            else if !uncertain {
+                            else if let receipt {
+                                if receipt.busy { Text("正在提交或查询投票…") }
+                                else {
+                                    Text(receipt.choices == nil ? "提交结果暂未确认" : "本次会话已投票，等待票数更新")
+                                    if message == nil {
+                                        Button("查询投票结果") { attempt += 1 }.disabled(busy)
+                                    }
+                                }
+                            } else {
                                 Button(busy ? "正在提交…" : "确认投票") {
                                     guard ready(selected),!busy,!choices.isEmpty else { return }
                                     busy = true
@@ -103,14 +113,21 @@ struct VideoCommentVote:View {
         guard valid,!busy else { return }
         message = nil
         vote = nil
+        let key = ballot
+        let read = key.flatMap { library.commandBallots.begin($0,reading:true) }
+        var results:Set<Int>?
+        defer {
+            if let key,let read { library.commandBallots.finish(key,token:read,choices:results) }
+        }
         do {
             let data = try await Service.shared.scopedRequest(.getVoteInfo,["vote_id":String(card.voteID)],scope:page.session)
             guard !Task.isCancelled,valid,selection?.id == item.id else { return }
             guard let value = DynamicVoteRules.payload(data).resolved,
                   VideoCommentHeaderPolicy.usable(value,id:card.voteID) else { throw Failure("投票信息不可用") }
+            if value.voted { results = Set(value.myVotes) }
+            else if read != nil { message = "暂未查到本人结果，请稍后再查询" }
             choices = VideoCommentHeaderPolicy.selection(value,initial:item.index)
             vote = value
-            uncertain = false
             page.updateCard(value)
         } catch {
             if !Task.isCancelled,selection?.id == item.id { message = "投票信息加载失败" }
@@ -118,17 +135,20 @@ struct VideoCommentVote:View {
     }
     private func submit(_ value:DynamicVote,for item:Option) async {
         defer { busy = false }
-        guard ready(item),!uncertain,!value.voted,!value.ended(now:Date.now.timeIntervalSince1970) else { return }
+        guard ready(item),!value.voted,!value.ended(now:Date.now.timeIntervalSince1970),
+              let key = ballot,key.id == value.voteID,key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              let token = library.commandBallots.begin(key) else { return }
         do {
             let response = try await Service.shared.submitCommentVote(value,options:choices,scope:page.session)
-            guard valid,selection?.id == item.id else { return }
+            guard library.commandBallots.finish(key,token:token,choices:Set(response.myVotes)),
+                  valid,selection?.id == item.id else { return }
             vote = response
             choices = Set(response.myVotes)
             page.updateCard(response)
         } catch {
-            guard valid,selection?.id == item.id else { return }
-            uncertain = true
-            message = "尚未确认投票结果，请先刷新查看。"
+            guard library.commandBallots.finish(key,token:token,rejected:!(error is CommandBallots.Unconfirmed)),
+                  valid,selection?.id == item.id else { return }
+            message = error is CancellationError ? "会话已变化，请刷新投票信息" : error.localizedDescription
         }
     }
 }

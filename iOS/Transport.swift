@@ -2640,28 +2640,65 @@ private final class StereoTap {
         guard commandSource == source,commandCards.contains(item) else { return }
         commandCards.close(item)
     }
-    func submitCommand(_ item:CommandDanmaku,option:CommandDanmaku.Option,
-                       origin:BulletWindow.Source,seek:UInt) async {
-        guard commandSource == origin,let scope = origin.scope,scope.primary > 0,seek == seekRevision,
-              !UserDefaults.standard.bool(forKey:"privateMode"),commandCards.begin(item,option) else { return }
+    func submitCommand(_ item:CommandDanmaku,option:CommandDanmaku.Option,visit:CommandDanmaku.Visit) async {
+        let origin = visit.source
+        guard commandCards.allows(item,from:visit,current:commandVisit(custom:visit.custom)),
+              let library,let key = CommandBallots.Key(item,source:origin),
+              key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !UserDefaults.standard.bool(forKey:"privateMode"),library.commandBallots.state(key) == nil,
+              commandCards.begin(item,option) else { return }
+        guard let token = library.commandBallots.begin(key) else {
+            commandCards.finish(item,accepted:nil)
+            return
+        }
         do {
             try await Service.shared.submitCommand(item,option:option,source:origin)
         } catch {
+            let handled = library.commandBallots.finish(key,token:token,rejected:!(error is CommandBallots.Unconfirmed))
             guard commandCards.source == origin else { return }
             commandCards.finish(item,accepted:nil)
-            if commandSource == origin,!(error is CancellationError) { notice = error.localizedDescription }
+            if handled,commandVisit(custom:visit.custom) == visit,!(error is CancellationError) {
+                notice = error.localizedDescription
+            }
             return
         }
+        let handled = library.commandBallots.finish(key,token:token,choices:[option.id])
         guard commandCards.source == origin else { return }
-        commandCards.finish(item,accepted:option)
-        guard item.kind == .grade,commandSource == origin else { return }
+        commandCards.finish(item,accepted:handled ? option : nil)
+        guard handled,item.kind == .grade,commandSource == origin else { return }
         // The POST only acknowledges the score. Never reuse old totals or
         // discard the accepted score if the authenticated reload fails.
-        let updated = try? await Service.shared.danmakuMetadata(cid:origin.cid,aid:origin.aid,scope:scope)
-        guard commandCards.source == origin else { return }
-        if !commandCards.refresh(item,from:updated?.cards ?? []),commandSource == origin {
+        let updated = try? await Service.shared.danmakuMetadata(cid:origin.cid,aid:origin.aid,scope:key.scope)
+        guard commandCards.source == origin,library.commandBallots.state(key)?.choices == [option.id] else { return }
+        if !commandCards.refresh(item,from:updated?.cards ?? []),commandVisit(custom:visit.custom) == visit {
             notice = "已评分，暂时无法取得最新统计"
         }
+    }
+    // User-triggered read only. A missing personal selection may mean the
+    // server's read replica has not seen the POST yet. Never repeat it here.
+    func queryCommand(_ item:CommandDanmaku,visit:CommandDanmaku.Visit) async {
+        guard commandCards.allows(item,from:visit,current:commandVisit(custom:visit.custom)),
+              let library,let key = CommandBallots.Key(item,source:visit.source),
+              key.scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !UserDefaults.standard.bool(forKey:"privateMode"),
+              let token = library.commandBallots.begin(key,reading:true) else { return }
+        var choices:Set<Int>?
+        var rows:[CommandDanmaku] = []
+        do {
+            if key.grade {
+                rows = try await Service.shared.danmakuMetadata(cid:key.cid,aid:key.aid,scope:key.scope).cards
+                if let score = CommandDanmakuSession.gradeReceipt(item,from:rows)?.selection { choices = [score] }
+            } else {
+                let data = try await Service.shared.scopedRequest(.getVoteInfo,["vote_id":String(key.id)],scope:key.scope)
+                if let value = DynamicVoteRules.payload(data).resolved,value.voted,
+                   VideoCommentHeaderPolicy.usable(value,id:key.id) { choices = Set(value.myVotes) }
+            }
+        } catch { choices = nil }
+        guard library.commandBallots.finish(key,token:token,choices:choices),
+              commandCards.source == visit.source else { return }
+        if choices != nil,key.grade { commandCards.acceptGrade(item,from:rows) }
+        guard !Task.isCancelled,commandVisit(custom:visit.custom) == visit else { return }
+        notice = choices == nil ? "暂未查到本人结果，请稍后再查询" : (key.grade ? "已查到本人的评分" : "已查到本人的投票")
     }
     private(set) var bullets = BulletSnapshot()
     private(set) var bulletReplay:UInt = 0

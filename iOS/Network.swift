@@ -2118,6 +2118,25 @@ actor Service {
     }
     // A comment poll has a shared dynamic vote id. Only the explicit
     // confirmation posts. Never replay an ambiguous response or a stale user.
+    private func postBallot(_ api:Endpoint,fields:[String:String],body:Data?,scope:HistoryScope,
+                            version:Int) async throws -> Wire {
+        guard api.post,(body == nil && api.url == "https://api.bilibili.com/x/v2/dm/command/grade/post") ||
+            (body != nil && api.url == "https://api.bilibili.com/x/vote/do_vote") else { throw CancellationError() }
+        try requireVideoRecipientSession(scope,version:version)
+        let bytes:Data
+        do {
+            bytes = try await exchange(api,fields,json:body,videoAction:body == nil).0
+        } catch let failure as Failure where (400...499).contains(failure.code) && failure.code != 408 {
+            throw failure
+        } catch { throw CommandBallots.Unconfirmed() }
+        do { try requireVideoRecipientSession(scope,version:version) }
+        catch { throw CommandBallots.Unconfirmed() }
+        guard let response = try? Wire(data:bytes),let code = VideoMutation.responseCode(response) else {
+            throw CommandBallots.Unconfirmed()
+        }
+        guard code == 0 else { throw Failure("互动提交未完成（\(code)）",code) }
+        return response.payload
+    }
     func submitCommentVote(_ vote:DynamicVote,options:Set<Int>,scope:HistoryScope) async throws -> DynamicVote {
         let version = generation
         try requireVideoRecipientSession(scope,version:version)
@@ -2127,19 +2146,16 @@ actor Service {
               options.allSatisfy({ vote.option($0) != nil }),
               DynamicVoteRules.canSubmit(vote,selected:options,now:Date.now.timeIntervalSince1970,csrf:token)
         else { throw Failure("投票状态已变化，请重新查看") }
-        let lock = "comment-vote-\(scope.primary)-\(vote.voteID)"
+        let lock = "command-\(scope.primary)-vote-\(vote.voteID)"
         guard pendingDanmakuWrites.insert(lock).inserted else { throw Failure("该投票正在提交") }
         defer { pendingDanmakuWrites.remove(lock) }
         let request = DynamicVoteRequest.make(voteID:vote.voteID,options:options.sorted(),voter:scope.primary,
                                               dynamicID:"",anonymous:false,csrf:token)
         let body = try JSONSerialization.data(withJSONObject:request.body(),options:[.sortedKeys])
-        let bytes = try await exchange(.doVote,["csrf":token],json:body).0
-        try requireVideoRecipientSession(scope,version:version)
-        let response = try Wire(data:bytes)
-        guard VideoMutation.responseCode(response) == 0,
-              let result = DynamicVoteRules.payload(response.payload).resolved,
+        let payload = try await postBallot(.doVote,fields:["csrf":token],body:body,scope:scope,version:version)
+        guard let result = DynamicVoteRules.payload(payload).resolved,
               VideoCommentHeaderPolicy.usable(result,id:vote.voteID),Set(result.myVotes) == options
-        else { throw Failure("无法确认投票结果，请刷新查看") }
+        else { throw CommandBallots.Unconfirmed() }
         return result
     }
     // DynamicVoteRepository.submitVote and DanmakuRepository.submitGradeDanmaku.
@@ -2158,28 +2174,21 @@ actor Service {
         let lock = "command-\(scope.primary)-\(item.ballotKey)"
         guard pendingDanmakuWrites.insert(lock).inserted else { throw Failure("正在提交，请勿重复操作") }
         defer { pendingDanmakuWrites.remove(lock) }
-        let bytes:Data
         if item.kind == .grade {
             let api = Endpoint.gradeDanmaku
             guard api.post,api.url == "https://api.bilibili.com/x/v2/dm/command/grade/post" else { throw CancellationError() }
             let fields = ["aid":String(source.aid),"cid":String(source.cid),"progress":String(item.start),
                           "grade_id":String(item.ballotID),"grade_score":String(option.id)]
-            bytes = try await exchange(api,fields,videoAction:true).0
+            _ = try await postBallot(api,fields:fields,body:nil,scope:scope,version:version)
         } else {
             let api = Endpoint.doVote
             guard api.post,api.url == "https://api.bilibili.com/x/vote/do_vote" else { throw CancellationError() }
             let request = DynamicVoteRequest.make(voteID:item.ballotID,options:[option.id],voter:scope.primary,
                                                    dynamicID:"",anonymous:false,csrf:csrf)
             let body = try JSONSerialization.data(withJSONObject:request.body(),options:[.sortedKeys])
-            bytes = try await exchange(api,[:],json:body).0
-        }
-        try validateSession(scope,version:version,writing:true)
-        let root = try Wire(data:bytes)
-        guard let code = VideoMutation.responseCode(root) else { throw Failure("无法确认提交结果") }
-        guard code == 0 else { throw Failure("互动提交未完成（\(code)）",code) }
-        if item.kind == .vote {
-            guard let result = DynamicVoteRules.payload(root.payload).resolved,result.voteID == item.ballotID,
-                  result.myVotes.isEmpty || result.myVotes.contains(option.id) else { throw Failure("无法确认投票结果") }
+            let payload = try await postBallot(api,fields:[:],body:body,scope:scope,version:version)
+            guard let result = DynamicVoteRules.payload(payload).resolved,result.voteID == item.ballotID,
+                  result.myVotes == [option.id] else { throw CommandBallots.Unconfirmed() }
         }
     }
     func segment(cid:Int,number:Int,wifi:Bool = false,scope:HistoryScope? = nil,

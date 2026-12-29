@@ -98,6 +98,7 @@ struct BiliPaiApp: App {
                 }
                 .onChange(of:privateMode) {
                     library.videoPosts = .init()
+                    library.commandBallots = .init()
                     VideoCommentPreviewCache.shared.clear()
                     CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)

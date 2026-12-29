@@ -264,6 +264,74 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
     }
 }
 
+// VideoPlayerSectionHosts and VideoCommentVoteCard can present the same
+// dynamic poll. Keep only in-memory receipts for this login. Grades have
+// their own ID space and are scoped to the video part they were posted on.
+struct CommandBallots {
+    struct Unconfirmed:LocalizedError {
+        var errorDescription:String? { "未收到明确回执，请查询结果，暂勿重复提交" }
+    }
+    struct Key:Hashable {
+        let scope:HistoryScope
+        let id,aid,cid:Int
+        var grade:Bool { cid > 0 }
+        init?(scope:HistoryScope,vote:Int) {
+            guard scope.primary > 0,vote > 0 else { return nil }
+            self.scope = scope
+            id = vote
+            aid = 0
+            cid = 0
+        }
+        init?(_ card:CommandDanmaku,source:BulletWindow.Source) {
+            guard let scope = source.scope,scope.primary > 0,card.ballotID > 0,
+                  source.aid > 0,source.cid > 0,!source.offline,
+                  card.kind == .vote || card.kind == .grade else { return nil }
+            self.scope = scope
+            id = card.ballotID
+            aid = card.kind == .grade ? source.aid : 0
+            cid = card.kind == .grade ? source.cid : 0
+        }
+    }
+    enum State:Equatable {
+        case sending(UUID),unknown,reading(UUID),confirmed(Set<Int>)
+        var choices:Set<Int>? {
+            if case .confirmed(let results) = self { return results }
+            return nil
+        }
+        var busy:Bool {
+            switch self {
+            case .sending,.reading: return true
+            case .unknown,.confirmed: return false
+            }
+        }
+    }
+    private var entries:[Key:State] = [:]
+    func state(_ key:Key?) -> State? { key.flatMap { entries[$0] } }
+    mutating func begin(_ key:Key,reading:Bool = false) -> UUID? {
+        if reading {
+            guard entries[key] == .unknown else { return nil }
+        } else if entries[key] != nil { return nil }
+        let token = UUID()
+        entries[key] = reading ? .reading(token) : .sending(token)
+        return token
+    }
+    // Only a definitive refusal or a failure before submitting releases a
+    // POST. Missing data from a subsequent GET never proves non-delivery.
+    @discardableResult mutating func finish(_ key:Key,token:UUID,choices:Set<Int>? = nil,
+                                           rejected:Bool = false) -> Bool {
+        guard entries[key] == .sending(token) || entries[key] == .reading(token) else { return false }
+        if let choices,!choices.isEmpty,choices.allSatisfy({ $0 >= 0 }),
+           !key.grade || (choices.count == 1 && choices.isSubset(of:CommandDanmaku.scores)) {
+            entries[key] = .confirmed(choices)
+        } else if rejected,entries[key] == .sending(token) {
+            entries.removeValue(forKey:key)
+        } else {
+            entries[key] = .unknown
+        }
+        return true
+    }
+}
+
 struct CommandDanmakuSession {
     typealias Item = CommandDanmaku
     private(set) var source:BulletWindow.Source?
@@ -291,7 +359,24 @@ struct CommandDanmakuSession {
     }
     mutating func close(_ item:Item) { dismissed.insert(item.id) }
     func selected(_ item:Item) -> Int? { selections[item.ballotKey] ?? item.selection }
+    func choices(_ item:Item,receipt:CommandBallots.State?) -> Set<Int> {
+        if let results = receipt?.choices { return results }
+        if let result = selected(item) { return [result] }
+        return []
+    }
     func summary(_ item:Item) -> Item.Stats { stats[item.ballotKey] ?? item.stats }
+    static func gradeReceipt(_ item:Item,from rows:[Item]) -> Item? {
+        guard item.kind == .grade,item.ballotID > 0 else { return nil }
+        let matching = rows.filter { $0.kind == .grade && $0.ballotID == item.ballotID && $0.selection != nil }
+        guard let first = matching.first,let score = first.selection,Item.scores.contains(score),
+              matching.allSatisfy({ $0.selection == score }) else { return nil }
+        return first
+    }
+    mutating func acceptGrade(_ item:Item,from rows:[Item]) {
+        guard contains(item),let result = Self.gradeReceipt(item,from:rows),let score = result.selection else { return }
+        selections[item.ballotKey] = score
+        stats[item.ballotKey] = result.stats
+    }
     func waiting(_ item:Item) -> Bool { pending.contains(item.ballotKey) }
     mutating func begin(_ item:Item,_ option:Item.Option) -> Bool {
         guard contains(item),selected(item) == nil,item.accepts(option) else { return false }

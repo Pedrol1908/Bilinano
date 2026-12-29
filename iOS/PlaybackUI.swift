@@ -3057,7 +3057,7 @@ struct DetailPlayer: View {
         if case .select(let option) = prompt.action {
             Task {
                 guard currentCommand(prompt),!privateOwnerMode else { return }
-                await engine.submitCommand(card,option:option,origin:prompt.source,seek:prompt.seek)
+                await engine.submitCommand(card,option:option,visit:prompt.visit)
             }
             return
         }

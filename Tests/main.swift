@@ -25880,5 +25880,61 @@ private func checkCommandVisits703() {
 }
 checkCommandVisits703()
 
+private func checkCommandBallots703() {
+    typealias Key = CommandBallots.Key
+    let login = HistoryScope(primary:52,history:8)
+    let first = BulletWindow.Source(session:UUID(),key:"P1",cid:2,offline:false,aid:7,scope:login)
+    let next = BulletWindow.Source(session:UUID(),key:"P2",cid:3,offline:false,aid:7,scope:login)
+    var vote = CommandDanmaku(id:"v",kind:.vote,title:"V",start:0,duration:5000)
+    var grade = CommandDanmaku(id:"g",kind:.grade,title:"G",start:0,duration:5000)
+    vote.ballotID = 123
+    grade.ballotID = 123
+    guard let key = Key(vote,source:first),let comment = Key(scope:login,vote:123),
+          let grading = Key(grade,source:first) else { check(false,"command ballot ids"); return }
+    check(key == comment && key == Key(vote,source:next) && key != grading && grading != Key(grade,source:next) &&
+          key != Key(scope:HistoryScope(primary:52,history:8),vote:123) && Key(scope:HistoryScope(),vote:123) == nil,
+          "same poll spans player and comments, while grades are part-specific and primary logins are isolated")
+    var book = CommandBallots()
+    guard let attempt = book.begin(key) else { check(false,"start poll"); return }
+    let duplicate = book.begin(comment)
+    check(duplicate == nil && book.state(key)?.busy == true,"another surface cannot submit while the first POST is pending")
+    book.finish(key,token:attempt)
+    let resend = book.begin(comment)
+    check(resend == nil && book.state(comment) == .unknown,"lost acknowledgement freezes both surfaces")
+    guard let read = book.begin(comment,reading:true) else { check(false,"poll read"); return }
+    let secondRead = book.begin(key,reading:true)
+    let stale = book.finish(key,token:attempt,choices:[7])
+    check(secondRead == nil && !stale && book.state(key) == .reading(read),"old POST and duplicate read cannot preempt a query")
+    book.finish(comment,token:read,choices:[],rejected:true)
+    check(book.state(key) == .unknown,"an empty or failed GET does not enable a second vote")
+    guard let fresh = book.begin(key,reading:true),let rating = book.begin(grading) else {
+        check(false,"separate polls and grades"); return
+    }
+    book.finish(key,token:fresh,choices:[2,7])
+    book.finish(grading,token:rating,rejected:true)
+    var rows = CommandDanmakuSession()
+    rows.install([vote,grade],for:first)
+    check(rows.choices(vote,receipt:book.state(comment)) == [2,7] && book.state(grading) == nil,
+          "show all confirmed choices, release only a definitively refused grade")
+    guard let retry = book.begin(grading) else { check(false,"retry a rejected grade"); return }
+    book.finish(grading,token:retry,choices:[9])
+    check(book.state(grading) == .unknown,"an invalid grade cannot claim success")
+    var result = grade
+    result.selection = 8
+    result.stats.count = 20
+    var wrong = result
+    wrong.selection = 6
+    check(CommandDanmakuSession.gradeReceipt(grade,from:[result,wrong]) == nil &&
+          CommandDanmakuSession.gradeReceipt(grade,from:[grade,vote]) == nil,
+          "conflicting and missing personal grades do not resolve an ambiguous write")
+    rows.acceptGrade(grade,from:[result])
+    check(rows.selected(grade) == 8 && rows.summary(grade).count == 20,"recover personal score and aggregates together")
+    let pending = book.begin(grading,reading:true)
+    book = CommandBallots()
+    if let pending { book.finish(grading,token:pending,choices:[8]) }
+    check(book.state(grading) == nil && book.state(comment) == nil,"late results cannot resurrect a cleared login")
+}
+checkCommandBallots703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

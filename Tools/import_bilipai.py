@@ -615,6 +615,8 @@ ports["DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swif
 ports["PlaybackCDNDiagnostics.swift Recovery.swift Transport.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnSpeedTest VideoPlaybackViewModel CdnRangeRequest"
 ports["PlaybackCDNDiagnostics.swift PlaybackInformation.swift Recovery.swift Transport.swift"] = "CdnSpeedTest PlaybackCdnPreferenceMenu CdnTransferRuntime CdnRangeRequest"
 ports["Discussion.swift ReplyThreadPolicy.swift Library.swift App.swift"] = "VideoComposerDraftState VideoCommentViewModel VideoCommentSheetHost"
+ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift PlayerSurface.swift ChapterControls.swift Transport.swift PlaybackUI.swift"] = "CommandDanmakuOverlay CommandDanmakuOverlayState VideoPlayerSectionHosts PlayerGestureHandler PlayerControlRows"
+ports["CommandDanmakuPolicy.swift CommandDanmakuView.swift VideoCommentVote.swift Library.swift App.swift Network.swift Transport.swift"] = "CommandDanmakuOverlayState VideoPlayerSectionHosts DanmakuRepository DynamicVoteRepository VideoCommentVoteCard DynamicVoteModels"
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift"] = "DanmakuConfig DanmakuOverlayViewPolicy DanmakuManager VideoPlayerSection PlayerPanelViewport PortraitSubtitleOverlay BiliSubtitlePolicy"
 ports["PortraitProgressBar.swift PortraitProgressPolicy.swift ShortVideo.swift"] = "PortraitVideoPager PortraitPageSupplement PortraitProgressSyncPolicy ChapterListPanel PbpProgressPolicy"
 ports["PortraitSwitchPolicy.swift ShortVideo.swift"] = "PortraitCollectionPolicy PortraitVideoPager PortraitPlaybackAdvancePolicy"

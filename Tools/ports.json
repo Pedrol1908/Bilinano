@@ -4917,6 +4917,21 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
   ],
+  "CommandDanmakuPolicy.swift CommandDanmakuView.swift PlayerSurface.swift ChapterControls.swift Transport.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/PlayerGestureHandler.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerControlRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayState.kt"
+  ],
+  "CommandDanmakuPolicy.swift CommandDanmakuView.swift VideoCommentVote.swift Library.swift App.swift Network.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/DanmakuRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/DynamicVoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicVoteRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentVoteCard.kt"
+  ],
   "CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuConfig.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",

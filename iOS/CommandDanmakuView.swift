@@ -20,7 +20,6 @@ struct CommandDanmakuOverlay:View {
         let buttons:UUID
         let visit:CommandDanmaku.Visit
         var source:BulletWindow.Source { visit.source }
-        var seek:UInt { visit.seek }
         let card:CommandDanmaku
         let action:Action
         var question:String {
@@ -60,6 +59,9 @@ struct CommandDanmakuOverlay:View {
     }
     private func request(_ card:CommandDanmaku,_ action:Action) {
         guard canTouch(card) else { return }
+        if case .select = action,library.commandBallots.state(CommandBallots.Key(card,source:visit.source)) != nil {
+            return
+        }
         if case .link = action {
             guard !card.bvid.isEmpty else { return }
         } else {
@@ -67,6 +69,13 @@ struct CommandDanmakuOverlay:View {
             guard library.account != nil else { library.showLogin = true; return }
         }
         prompt = Prompt(buttons:buttons,visit:visit,card:card,action:action)
+    }
+    private func query(_ card:CommandDanmaku) {
+        guard canTouch(card),!privateMode else { return }
+        Task {
+            guard current == visit,!privateMode else { return }
+            await engine.queryCommand(card,visit:visit)
+        }
     }
     private func resetInput() {
         buttons = UUID()
@@ -90,11 +99,14 @@ struct CommandDanmakuOverlay:View {
                     ForEach(cards) { row in
                         let box = row.viewport(video:engine.bulletBounds,surface:geometry.size,bottom:reserve)
                         if box.width >= 96 && box.height >= 44 {
+                            let receipt = library.commandBallots.state(CommandBallots.Key(row,source:visit.source))
                             CommandDanmakuCard(item:row,box:box,scale:scale.isFinite ? min(2,max(0.3,scale)) : 1,
-                                selected:engine.commandCards.selected(row),stats:engine.commandCards.summary(row),
-                                submitting:engine.commandCards.waiting(row),reactions:reactions,
+                                choices:engine.commandCards.choices(row,receipt:receipt),
+                                stats:engine.commandCards.summary(row),receipt:receipt,
+                                submitting:engine.commandCards.waiting(row) || receipt?.busy == true,reactions:reactions,
                                 busy:busy,allowFollow:allowFollow,loggedIn:library.account != nil,
-                                choose:{ if rendered == buttons { request(row,$0) } },close:{
+                                choose:{ if rendered == buttons { request(row,$0) } },
+                                query:{ if rendered == buttons { query(row) } },close:{
                                     if rendered == buttons,canTouch(row) { engine.dismissCommand(row,source:visit.source) }
                                 })
                         }
@@ -128,14 +140,17 @@ private struct CommandDanmakuCard:View {
     let item:CommandDanmaku
     let box:CGRect
     let scale:Double
-    let selected:Int?
+    let choices:Set<Int>
+    private var selected:Int? { choices.min() }
     let stats:CommandDanmaku.Stats
+    let receipt:CommandBallots.State?
     let submitting:Bool
     let reactions:VideoResponseState?
     let busy:Bool
     let allowFollow:Bool
     let loggedIn:Bool
     let choose:(CommandDanmakuOverlay.Action) -> Void
+    let query:() -> Void
     let close:() -> Void
     @State private var measured:CGFloat = 0
     private var width:CGFloat {
@@ -217,7 +232,7 @@ private struct CommandDanmakuCard:View {
                             .frame(maxWidth:.infinity,minHeight:32)
                             .foregroundStyle(option == nil ? Color.gray : Color.yellow)
                     }
-                    .disabled(submitting || selected != nil || item.ballotID <= 0 || option == nil)
+                    .disabled(submitting || receipt != nil || selected != nil || item.ballotID <= 0 || option == nil)
                     .accessibilityLabel("\(value) 分")
                 }
             }
@@ -231,13 +246,13 @@ private struct CommandDanmakuCard:View {
             ForEach(item.options) { option in
                 Button { choose(.select(option)) } label: {
                     HStack(spacing:4) {
-                        if selected == option.id { Image(systemName:"checkmark.circle.fill") }
+                        if choices.contains(option.id) { Image(systemName:"checkmark.circle.fill") }
                         Text(verbatim:option.label).lineLimit(3)
                     }
                     .frame(maxWidth:.infinity,minHeight:30,alignment:.leading)
                     .padding(.horizontal,5)
-                    .background(selected == option.id ? Color.pink : Color.white.opacity(0.16),in:.rect(cornerRadius:7))
-                }.disabled(selected != nil || submitting || item.ballotID <= 0)
+                    .background(choices.contains(option.id) ? Color.pink : Color.white.opacity(0.16),in:.rect(cornerRadius:7))
+                }.disabled(selected != nil || receipt != nil || submitting || item.ballotID <= 0)
             }
             if selected != nil { Text("已投票") }
             else if item.ballotID <= 0 || item.options.isEmpty { Text("暂无可选项") }
@@ -264,8 +279,20 @@ private struct CommandDanmakuCard:View {
             }
             if item.kind == .grade || item.kind == .vote {
                 ScrollView {
+                    if receipt == .unknown {
+                        Button(action:query) {
+                            Label("查询结果",systemImage:"arrow.clockwise")
+                                .frame(maxWidth:.infinity,minHeight:36).contentShape(Rectangle())
+                        }
+                        .accessibilityHint("仅读取本人结果，不会重新提交")
+                        .accessibilityIdentifier("command-result-"+item.id)
+                        Text("提交结果暂未确认")
+                    } else if case .some(.reading(_)) = receipt {
+                        Text("正在查询…")
+                    } else if submitting {
+                        Text("正在提交…")
+                    }
                     if item.kind == .grade { grade } else { vote }
-                    if submitting { Text("正在提交…") }
                 }.scrollBounceBehavior(.basedOnSize).frame(height:ballotHeight)
             }
         }
