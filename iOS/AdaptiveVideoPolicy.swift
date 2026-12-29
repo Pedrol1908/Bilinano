@@ -156,6 +156,62 @@ struct AdaptiveVideoPolicy:Sendable {
             self == current && route == device
         }
     }
+    // AudioQualitySelectionMenu checks the active representation, while
+    // the requested preference controls whether another tap is meaningful.
+    struct AudioMenuRow:Identifiable,Equatable,Sendable {
+        let id:Int
+        let title:String
+        let selected,enabled:Bool
+        let summary:String
+        init(option:Streams.Sound?,title:String,requested:Int,current:Int?) {
+            let value = option?.id ?? Pai.autoAudio
+            id = value
+            self.title = title
+            selected = value == current
+            // Leave the preferred track actionable if no sound is installed.
+            // A premium-only response can need a manual switch back to 1x.
+            enabled = value != requested || current == nil
+            var parts:[String] = []
+            if requested != current {
+                if value == requested { parts.append("已选偏好") }
+                else if selected { parts.append("当前音轨") }
+            }
+            if let codec = option?.track.codec,!codec.isEmpty,codec.utf8.count <= 48,
+               codec.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) ||
+                   $0 == 46 || $0 == 45 || $0 == 95 }) { parts.append(codec) }
+            summary = parts.joined(separator:" · ")
+        }
+    }
+    // BottomControlBar.TRANSLATION. The empty language is an explicit
+    // return to the original voice, including while a request is running.
+    struct VoiceOptions:Equatable,Sendable {
+        let menu:VoiceMenu
+        let choices:[Translation]
+        let current:String
+        let requested:String?
+        let title:String
+        let cancelTitle:String?
+        init?(menu:VoiceMenu,current:String,requested:String?,languages:[Translation],
+              stage:String?,confirming:Bool) {
+            guard !languages.isEmpty || !current.isEmpty || requested != nil else { return nil }
+            self.menu = menu
+            self.current = current
+            self.requested = requested
+            choices = [Translation(id:"",name:"原声")] + languages
+            func label(_ code:String) -> String {
+                if code.isEmpty { return "原声" }
+                return languages.first { $0.id == code }?.name ?? code
+            }
+            if let requested,menu.pending != nil,!confirming {
+                let target = label(requested)
+                title = (stage ?? "正在切换配音") + " · " + target
+                cancelTitle = "取消切换至" + target
+            } else {
+                title = (confirming ? "正在确认配音和画面" : "AI 配音") + " · " + label(current)
+                cancelTitle = nil
+            }
+        }
+    }
     // Language menus can outlive the AVKit item that presented them.
     struct VoiceMenu:Equatable,Sendable {
         let visit,response,pair,output:UUID

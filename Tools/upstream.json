@@ -657,6 +657,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimeline.kt": "f1c9bfc6eec32c66ca76e75d80113180e974ea04d5759e8adddd56f3bc2a186a",
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleToolsStore.kt": "c62f3a6473a94c0c741d358fcf25addb205f94a79b594dba7663b3839500078c",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/AnimatedGesturePercentText.kt": "ffbee4a4c53136bf077a2a7ef46d220bab7a04377642971cc59c13b5d4b6ca74",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/AudioQualitySelectionMenu.kt": "c2aa210046986227be69624c952e95f186a94db99c38966f81a4bcc6e1020f40",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/BluetoothAvSyncCalibratorDialog.kt": "7e7999fd873e70afb6ed69d1993e3047028d4f42e5ecfcf622b5efc27bb63af5",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ChapterListPanel.kt": "f8cb70ce9b515c354de53ab256a8bc19c1d53846b446b082691af34686c0bce8",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicy.kt": "5298c338ed0af8c746f1f4c1fed6b8cbf3da6691cb5d787f6ca2449193df9833",

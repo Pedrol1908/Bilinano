@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 普通详情、竖屏、自定义和系统全屏共用音质菜单状态，按实际音轨显示勾选，另列请求的音质偏好和编码。全屏菜单加入切换配音、切回原声和取消请求。系统已展开菜单按打开瞬间显示，下次打开更新。对照 AudioQualitySelectionMenu、AudioStreamSelectionPolicy 与 BottomControlBar。新增 checkAudioVoiceMenus703，未运行。
+
 - 切换配音失败时按原分 P、原语言和当前倍速回退，先尝试仍可用的旧音画线路。合法地址全部过期时在本次剩余额度内重取原配音，保留原画质、最新定位和暂停。异步返回须对应原授权、输出和会话，原有限制不能因回退放宽。依据 VideoPlaybackViewModel.changeAudioLanguage、recoverFailedTrack 与 VideoPlaybackUseCase。新增 checkVoiceReturn703，未运行。
 
 - 换分 P 前只保留原播放队列中属于已选画质与配音、且未失效的音画线路。回退前与安装前分别按当下有效期选择，原线路到期可用其同轨备用。回退仍绑定会话、播放配置、上一个已显示分 P 和原进度，不恢复被用户暂停的播放。参考 VideoPlaybackViewModel.switchPage、recoverFailedTrack 和 VideoPlaybackPolicies。新增 checkPartRoutes703，未运行。

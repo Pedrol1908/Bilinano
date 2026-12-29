@@ -26389,5 +26389,43 @@ private func checkVoiceReturn703() throws {
 }
 try checkVoiceReturn703()
 
+private func checkAudioVoiceMenus703() {
+    typealias Row = AdaptiveVideoPolicy.AudioMenuRow
+    typealias Options = AdaptiveVideoPolicy.VoiceOptions
+    guard let ordinary = Streams.Sound(Wire(["id":30280,"codecs":"mp4a.40.2","baseUrl":"https://a.bilivideo.com/normal"] as [String:Any])),
+          let premium = Streams.Sound(Wire(["id":30251,"codecs":"flac","baseUrl":"https://a.bilivideo.com/premium"] as [String:Any])),
+          let other = Streams.Sound(Wire(["id":30255,"codecs":"ec-3","baseUrl":"https://a.bilivideo.com/other"] as [String:Any]))
+    else { check(false,"音质菜单构造"); return }
+    let auto = Row(option:nil,title:"自动",requested:Pai.autoAudio,current:ordinary.id)
+    let active = Row(option:ordinary,title:ordinary.label,requested:Pai.autoAudio,current:ordinary.id)
+    check(!auto.selected && !auto.enabled && active.selected && active.enabled && active.summary.contains("mp4a.40.2"),
+          "自动时勾选当前音轨，允许手动选定相同码率，显示声音编码")
+    let high = Row(option:premium,title:premium.label,requested:premium.id,current:ordinary.id)
+    check(!high.selected && !high.enabled && high.summary.contains("已选偏好") &&
+          Row(option:ordinary,title:ordinary.label,requested:premium.id,current:ordinary.id).selected,
+          "倍速降级后偏好和当前音轨分开表示")
+    let equivalent = Row(option:other,title:other.label,requested:30250,current:30255)
+    check(equivalent.selected && equivalent.enabled && equivalent.summary.contains("ec-3"),
+          "相同杜比音质的不同编号按实际轨道选择")
+    let empty = Row(option:premium,title:premium.label,requested:premium.id,current:nil)
+    check(!empty.selected && empty.enabled,"没有可用声音时仍可点击同一首选项恢复 1 倍速")
+    let fixed = Row(option:ordinary,title:ordinary.label,requested:ordinary.id,current:ordinary.id)
+    check(fixed.selected && !fixed.enabled && fixed.summary == "mp4a.40.2","已选定相同音质不重复操作")
+    let menu = AdaptiveVideoPolicy.VoiceMenu(visit:UUID(),response:UUID(),pair:UUID(),output:UUID(),pending:UUID())
+    let langs = [Translation(id:"en",name:"英语"),Translation(id:"ja",name:"日语")]
+    let pending = Options(menu:menu,current:"en",requested:"ja",languages:langs,stage:"等待网络恢复",confirming:false)
+    check(pending?.choices.map(\.id) == ["","en","ja"] && pending?.title == "等待网络恢复 · 日语" &&
+          pending?.cancelTitle == "取消切换至日语","详情和全屏显示原声、当前语言、待切换语言及取消入口")
+    let original = Options(menu:menu,current:"en",requested:"",languages:[],stage:nil,confirming:false)
+    check(original?.cancelTitle == "取消切换至原声" &&
+          menu.tap("en",selected:"en",requested:"",available:[]) == .cancel,
+          "切回原声时空字符串是明确请求，取消沿用原播放实例")
+    let settle = Options(menu:menu,current:"ja",requested:nil,languages:langs,stage:nil,confirming:true)
+    check(settle?.cancelTitle == nil && settle?.title.contains("日语") == true &&
+          Options(menu:menu,current:"",requested:nil,languages:[],stage:nil,confirming:false) == nil,
+          "确认画面期间不显示旧取消操作，无可选配音时隐藏菜单")
+}
+checkAudioVoiceMenus703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1093,16 +1093,6 @@ private struct FullPlayerHeader:View {
     private func canSelectTrack(_ visit:FullscreenMenu.Visit) -> Bool {
         visit == menuVisit && !engine.compatible && !engine.checkingMP4 && !engine.changingLanguage
     }
-    private func audioButton(_ visit:FullscreenMenu.Visit,_ menu:AdaptiveVideoPolicy.TrackMenu,_ id:Int,_ title:String) -> some View {
-        Button {
-            guard canSelectTrack(visit),id != engine.audioRequest else { return }
-            reveal()
-            engine.selectSound(id,menu:menu)
-        } label: {
-            if id == engine.audioRequest { Label(title,systemImage:"checkmark") }
-            else { Text(verbatim:title) }
-        }.disabled(id == engine.audioRequest)
-    }
     @ViewBuilder private func trackItem(_ entry:FullscreenMenu.Item,_ visit:FullscreenMenu.Visit) -> some View {
         switch entry {
         case .cdn:
@@ -1154,11 +1144,13 @@ private struct FullPlayerHeader:View {
         case .audioQuality:
             if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
                 Menu {
-                    if engine.ordinaryAudio { audioButton(visit,menu,Pai.autoAudio,"自动") }
-                    ForEach(engine.audioOptions) { option in
-                        audioButton(visit,menu,option.id,engine.audioActionLabel(option))
+                    PlaybackAudioChoices(engine:engine,menu:menu) {
+                        guard canSelectTrack(visit),!engine.confirmingLanguage else { return false }
+                        reveal()
+                        return true
                     }
                 } label: { Label(entry.title + " · " + (engine.audioName ?? "当前音轨"),systemImage:"waveform") }
+                .disabled(engine.confirmingLanguage)
                 .accessibilityIdentifier("pai-fullscreen-audio-quality")
             }
         default: EmptyView()
@@ -1223,6 +1215,13 @@ private struct FullPlayerHeader:View {
         case .captions:
             if !engine.dlna.active {
                 Button(action:captions) { Label("字幕与语言",systemImage:"captions.bubble") }
+                if let visit = menuVisit {
+                    PlaybackVoiceMenu(engine:engine) {
+                        guard menuVisit == visit else { return false }
+                        reveal()
+                        return true
+                    }
+                }
             }
         case .loop: loopMenu
         case .finishOrder: playbackOrderMenu

@@ -4589,6 +4589,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt"
   ],
+  "AdaptiveVideoPolicy.swift TrackControls.swift PlayerSurface.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/AudioQualitySelectionMenu.kt"
+  ],
   "VideoNotePublicPolicy.swift VideoNoteSheet.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift NativePlaybackPanel.swift": [
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",

@@ -419,13 +419,40 @@ import SwiftUI
                 }))
             }
             if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
-                var choices = engine.audioOptions.map { option in
-                    action(engine.audioActionLabel(option),checked:engine.audioRequest == option.id) { $0.selectSound(option.id,menu:menu) }
+                let choices:[UIMenuElement] = engine.audioMenuRows(menu).map { row in
+                    let choice = action(row.title,checked:row.selected) { owner in
+                        guard row.enabled,!owner.changingLanguage,!owner.confirmingLanguage else { return }
+                        owner.selectSound(row.id,menu:menu)
+                    }
+                    if !row.summary.isEmpty { choice.subtitle = row.summary }
+                    if !row.enabled || engine.changingLanguage || engine.confirmingLanguage {
+                        choice.attributes.insert(.disabled)
+                    }
+                    return choice
                 }
-                if engine.ordinaryAudio {
-                    choices.insert(action("自动",checked:engine.audioRequest == Pai.autoAudio) { $0.selectSound(Pai.autoAudio,menu:menu) },at:0)
+                let name = engine.audioName.map { "音质 · " + $0 } ?? "音质"
+                result.append(UIMenu(title:engine.missingVideoSound ? "选择声音" : name,children:choices))
+            }
+            if let voice = engine.voiceOptions {
+                var choices:[UIMenuElement] = []
+                if let title = voice.cancelTitle {
+                    choices.append(action(title) { owner in
+                        guard !owner.confirmingLanguage,owner.voiceMenu == voice.menu else { return }
+                        owner.changeLanguage(voice.current,menu:voice.menu)
+                    })
                 }
-                result.append(UIMenu(title:engine.missingVideoSound ? "选择声音" : "音质",children:choices))
+                for option in voice.choices {
+                    let selected = option.id == voice.current
+                    let pending = option.id == voice.requested
+                    let choice = action(option.name,checked:selected) { owner in
+                        guard !selected,!pending,!owner.confirmingLanguage,owner.voiceMenu == voice.menu else { return }
+                        owner.changeLanguage(option.id,menu:voice.menu)
+                    }
+                    if pending { choice.subtitle = "切换中" }
+                    if selected || pending || engine.confirmingLanguage { choice.attributes.insert(.disabled) }
+                    choices.append(choice)
+                }
+                result.append(UIMenu(title:voice.title,children:choices))
             }
         }
         if let visit = NativeChapterVisit(engine) {

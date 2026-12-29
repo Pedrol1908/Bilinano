@@ -1,5 +1,6 @@
 // GPL-3.0 · VideoSettingsPanel, BottomControlBar and DownloadPreferenceControls
 import SwiftUI
+import AVFoundation
 
 struct SoundPreference:View {
     @Binding var audio:Int
@@ -124,6 +125,85 @@ struct PlaybackCDNMenu:View {
     }
 }
 
+// AudioQualitySelectionMenu and BottomControlBar share the same visual
+// state on the detail, portrait, custom fullscreen and system surfaces.
+@MainActor extension Transport {
+    func audioMenuRows(_ menu:AdaptiveVideoPolicy.TrackMenu) -> [AdaptiveVideoPolicy.AudioMenuRow] {
+        guard trackMenu == menu else { return [] }
+        let selected = currentAudio?.id
+        var result = audioOptions.map {
+            AdaptiveVideoPolicy.AudioMenuRow(option:$0,title:audioActionLabel($0),
+                requested:menu.request,current:selected)
+        }
+        if ordinaryAudio {
+            result.insert(.init(option:nil,title:"自动",requested:menu.request,current:selected),at:0)
+        }
+        return result
+    }
+    var voiceOptions:AdaptiveVideoPolicy.VoiceOptions? {
+        guard let menu = voiceMenu,!storySwitching,storyPrompt == nil,!checkingMP4,
+              !dlna.active,!dlna.busy,!player.isExternalPlaybackActive else { return nil }
+        return .init(menu:menu,current:language,requested:requestedLanguage,languages:languages,
+                     stage:voiceStage,confirming:confirmingLanguage)
+    }
+}
+
+struct PlaybackAudioChoices:View {
+    let engine:Transport
+    let menu:AdaptiveVideoPolicy.TrackMenu
+    var prepare:() -> Bool = { true }
+    var body:some View {
+        ForEach(engine.audioMenuRows(menu)) { row in
+            Button {
+                guard row.enabled,engine.trackMenu == menu,prepare() else { return }
+                engine.selectSound(row.id,menu:menu)
+            } label: {
+                if row.selected { Label(row.title,systemImage:"checkmark") }
+                else { Text(verbatim:row.title) }
+                if !row.summary.isEmpty { Text(verbatim:row.summary) }
+            }
+            .disabled(!row.enabled)
+            .accessibilityLabel(Text(verbatim:row.title))
+            .accessibilityValue(Text(verbatim:row.summary))
+            .accessibilityAddTraits(row.selected ? .isSelected : [])
+            .accessibilityIdentifier("playback-audio-option-\(row.id)")
+        }
+    }
+}
+
+struct PlaybackVoiceMenu:View {
+    let engine:Transport
+    var prepare:() -> Bool = { true }
+    private func select(_ code:String,in value:AdaptiveVideoPolicy.VoiceOptions) {
+        guard engine.voiceMenu == value.menu,!engine.confirmingLanguage,prepare() else { return }
+        engine.changeLanguage(code,menu:value.menu)
+    }
+    var body:some View {
+        if let value = engine.voiceOptions {
+            Menu {
+                if let cancel = value.cancelTitle {
+                    Button(cancel,systemImage:"xmark.circle") { select(value.current,in:value) }
+                        .accessibilityIdentifier("playback-cancel-voice")
+                    Divider()
+                }
+                ForEach(value.choices) { option in
+                    let selected = option.id == value.current
+                    let pending = option.id == value.requested
+                    Button { select(option.id,in:value) } label: {
+                        if selected { Label(option.name,systemImage:"checkmark") }
+                        else if pending { Label(option.name,systemImage:"clock") }
+                        else { Text(verbatim:option.name) }
+                    }.disabled(pending || selected)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityValue(pending ? "切换中" : "")
+                }
+            } label: { Label(value.title,systemImage:"person.wave.2") }
+            .disabled(engine.confirmingLanguage)
+            .accessibilityIdentifier("playback-voice-menu")
+        }
+    }
+}
+
 struct TrackControls:View {
     let engine:Transport
     var body:some View {
@@ -131,45 +211,12 @@ struct TrackControls:View {
         PlaybackCDNMenu(engine:engine)
         if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
             Menu {
-                if engine.ordinaryAudio { selection("自动",id:Pai.autoAudio,menu:menu) }
-                ForEach(engine.audioOptions) { option in
-                    selection(engine.audioActionLabel(option),id:option.id,menu:menu)
-                }
+                PlaybackAudioChoices(engine:engine,menu:menu)
             } label: {
                 Label("音质 · " + (engine.audioName ?? "选择音轨"),systemImage:"waveform")
             }.disabled(engine.changingLanguage || engine.confirmingLanguage || engine.storySwitching)
         }
-        if let menu = engine.voiceMenu,!engine.languages.isEmpty || !engine.language.isEmpty {
-            Menu {
-                if let value = engine.requestedLanguage {
-                    let pending = engine.languages.first { $0.id == value }?.name ?? value.or("原声")
-                    Button("取消切换至" + pending,systemImage:"xmark.circle") {
-                        engine.changeLanguage(engine.language,menu:menu)
-                    }
-                    Divider()
-                }
-                language("原声",code:"",menu:menu)
-                ForEach(engine.languages) { option in language(option.name,code:option.id,menu:menu) }
-            } label: {
-                let current = engine.languages.first { $0.id == engine.language }?.name ?? engine.language.or("原声")
-                let title = engine.confirmingLanguage ? "正在确认配音和画面" : (engine.voiceStage ?? "AI 配音 · " + current)
-                Label(title,systemImage:"person.wave.2")
-            }.disabled(engine.confirmingLanguage || engine.storySwitching || engine.storyPrompt != nil)
-        }
-    }
-    private func selection(_ name:String,id:Int,menu:AdaptiveVideoPolicy.TrackMenu) -> some View {
-        Button {
-            engine.selectSound(id,menu:menu)
-        } label: {
-            if engine.audioRequest == id { Label(name,systemImage:"checkmark") } else { Text(name) }
-        }
-    }
-    private func language(_ name:String,code:String,menu:AdaptiveVideoPolicy.VoiceMenu) -> some View {
-        Button { engine.changeLanguage(code,menu:menu) } label: {
-            if engine.language == code { Label(name,systemImage:"checkmark") }
-            else if engine.requestedLanguage == code { Label(name,systemImage:"clock") }
-            else { Text(name) }
-        }.disabled(engine.requestedLanguage == code)
+        PlaybackVoiceMenu(engine:engine)
     }
 }
 
@@ -179,9 +226,7 @@ struct MissingSoundMenu:View {
         if engine.missingVideoSound,!engine.audioOptions.isEmpty || engine.canTryMP4 {
             Menu {
                 if let menu = engine.trackMenu {
-                    ForEach(engine.audioOptions) { option in
-                        Button(engine.audioActionLabel(option)) { engine.selectSound(option.id,menu:menu) }
-                    }
+                    PlaybackAudioChoices(engine:engine,menu:menu)
                 }
                 if engine.canTryMP4 { Button("检查带声音的 MP4") { engine.switchToMP4() } }
             } label: {
