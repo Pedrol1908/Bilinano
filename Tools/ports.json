@@ -5115,5 +5115,12 @@
     "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt"
+  ],
+  "PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.swift Transport.swift Recovery.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlaybackCdnDiagnostics.kt"
   ]
 }

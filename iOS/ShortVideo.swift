@@ -1376,6 +1376,7 @@ struct StoryFeed: View {
                         Text(hold.message(ProcessInfo.processInfo.systemUptime)).font(.caption).lineLimit(3)
                     }
                 } else { Text(error).font(.caption).lineLimit(3) }
+                PlaybackRecoveryCopy(engine:player).font(.caption).disabled(!acceptsPortrait)
                 HStack {
                     if player.canRetryPlayback { Button(player.retryLabel) { if acceptsPortrait { player.retry() } } }
                     if player.loadIssue != nil,let link = player.source?.link {

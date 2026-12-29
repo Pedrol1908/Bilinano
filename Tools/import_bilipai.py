@@ -641,6 +641,7 @@ ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift Library.swift Transpo
 ports["DashPolicy.swift Recovery.swift Transport.swift PlaybackIssuePolicy.swift"] = "VideoCodecSessionPolicy PlaybackSessionStore VideoPlaybackViewModel PremiumAudioPlaybackFailurePolicy PlayerErrorRecoveryPolicy"
 ports["FullscreenTools.swift PlayerSurfacePolicy.swift EpisodePanel.swift TrackControls.swift"] = "BottomControlBar AudioQualitySelectionMenu PlayerEpisodeMenu VideoPlaybackViewModel"
 ports["AdaptiveVideoPolicy.swift Transport.swift Recovery.swift PlayerSurfacePolicy.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase VideoPlaybackPolicies VideoPlayerState"
+ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.swift Transport.swift Recovery.swift ShortVideo.swift"] = "PlaybackCdnDiagnostics VideoPlayerSection VideoPlaybackPolicies VideoPlaybackViewModel VideoPlayerState"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))

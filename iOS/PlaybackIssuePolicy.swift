@@ -1,6 +1,68 @@
 // GPL-3.0 · PlaybackUserActionTracker, PlayerOverlayModels and SettingsModels.
 import Foundation
 
+// VideoPlaybackPolicies.PlaybackRecoveryUpdate. Only fixed event labels and
+// relative time can enter diagnostics. No AVFoundation error descriptions,
+// server messages, URLs or account and video identifiers are exported.
+struct PlaybackRecoveryTrace:Sendable {
+    static let reportFields:Set<String> = [
+        "状态","阶段","错误码","线路","首帧","音轨检测","画质","画面尺寸","视频标称码率","音频标称码率",
+        "倍速","主播放进度","前方缓冲","音轨进度","音轨缓冲","音轨减画面","同步校准"
+    ]
+    struct Owner:Equatable,Sendable {
+        let visit,session:UUID
+        let bv:String
+        let cid:Int
+    }
+    enum Step:String,Sendable {
+        case check = "正在检查备用线路"
+        case timeout = "播放器操作超时，正在重新打开当前音画"
+        case video = "正在切换视频线路"
+        case audio = "正在切换音频线路"
+        case both = "正在切换音视频线路"
+        case ordinary = "正在尝试普通音质"
+        case decoder = "正在尝试同画质其他编码"
+        case lower = "正在尝试较低画质"
+        case expired = "播放地址过期，正在重新获取"
+        case refresh = "备用线路未能恢复，正在重新获取播放地址"
+        case received = "已获取新的播放地址，正在尝试播放"
+        case restored = "播放已恢复"
+        case paused = "线路已恢复，保持暂停"
+        case refused = "平台拒绝播放请求"
+        case failed = "播放未能恢复"
+        var terminal:Bool {
+            switch self {
+            case .restored,.paused,.refused,.failed:return true
+            default:return false
+            }
+        }
+    }
+    private var origin:TimeInterval = 0
+    private var last:TimeInterval = 0
+    private(set) var owner:Owner?
+    private(set) var entries:[String] = []
+    private(set) var current:Step?
+    mutating func record(_ step:Step,for source:Owner,now:TimeInterval) {
+        guard now.isFinite,now >= 0,source.cid > 0,!source.bv.isEmpty else { return }
+        if owner != source || now < last {
+            self = .init()
+            owner = source
+            origin = now
+        }
+        if step == .restored || step == .paused {
+            guard current?.terminal == false else { return }
+        }
+        last = now
+        current = step
+        if entries.count >= 32 { entries.removeFirst() }
+        entries.append(String(format:"+%.2fs  ",now-origin) + step.rawValue)
+    }
+    func lines(for source:Owner?) -> [String] {
+        guard let source,source == owner else { return [] }
+        return entries
+    }
+}
+
 // PlaybackCooldownManager. Local backoff for transient foreground load
 // failures only. It has no access to service or quality cooldowns.
 struct PlaybackCooldown {

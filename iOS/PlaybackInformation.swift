@@ -14,6 +14,13 @@ struct PlaybackInformation {
         let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
         return (["BiliPai iOS " + version] + rows.map { $0.id + "  " + $0.value }).joined(separator:"\n")
     }
+    // The one-tap error report deliberately excludes all free-form hints,
+    // codec strings, route labels, CDN names and URL-derived metadata.
+    func failureSummary(steps:[String]) -> String {
+        var safe = Self()
+        safe.rows = rows.filter { PlaybackRecoveryTrace.reportFields.contains($0.id) }
+        return safe.summary + (steps.isEmpty ? "" : "\n播放恢复过程\n" + steps.joined(separator:"\n"))
+    }
 }
 
 struct PlaybackAudioFocusToggle:View {
@@ -128,7 +135,9 @@ struct PlaybackInformationPanel:View {
     }
     private var report:String {
         let rows = logRows
-        let summary = snapshot.summary + (includesEvents ? engine.playbackIssues.text : "")
+        let recovery = includesEvents ? engine.recoveryEvents : []
+        let summary = snapshot.summary + (includesEvents ? engine.playbackIssues.text : "") +
+            (recovery.isEmpty ? "" : "\n播放恢复过程\n" + recovery.joined(separator:"\n"))
         guard !rows.isEmpty else { return summary }
         return summary + "\nAVPlayer 最近访问记录\n" +
             rows.map { $0.id + "  " + $0.value }.joined(separator:"\n")
@@ -209,16 +218,25 @@ struct PlaybackInformationPanel:View {
                 Section {
                     Toggle("记录播放问题",isOn:$recordIssues)
                         .onChange(of:recordIssues) { if !recordIssues { engine.playbackIssues.clear() } }
+                    if includesEvents,!engine.recoveryEvents.isEmpty {
+                        DisclosureGroup("播放恢复过程") {
+                            ForEach(Array(engine.recoveryEvents.enumerated()),id:\.offset) { _,line in
+                                Text(verbatim:line).font(.caption.monospacedDigit())
+                            }
+                        }
+                    }
                     if includesEvents,!engine.playbackIssues.events.isEmpty {
                         DisclosureGroup("最近播放事件") {
                             ForEach(Array(engine.playbackIssues.events.enumerated()),id:\.offset) { _,line in
                                 Text(verbatim:line).font(.caption.monospacedDigit())
                             }
                         }
+                    }
+                    if includesEvents,!engine.playbackIssues.events.isEmpty || !engine.recoveryEvents.isEmpty {
                         Button("清除本次记录") { engine.playbackIssues.clear() }
                     }
                 } header: { Text("播放问题") } footer: {
-                    Text("只在本机内存保留最近 40 条播放事件，换片时清除。无痕模式下不记录。复制播放信息会附上这些事件。")
+                    Text("本机内存最多保留 40 条播放事件和 32 条恢复步骤，换片时清除。无痕模式下不记录。复制播放信息会附上这些事件。")
                 }
                 Button(copied ? "已复制播放信息" : "复制播放信息") {
                     UIPasteboard.general.string = report

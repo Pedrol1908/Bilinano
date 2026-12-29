@@ -26732,5 +26732,48 @@ private func checkNativeMenus703(_ item:Media) {
 }
 checkNativeMenus703(guideCurrent)
 
+private func checkPlaybackRecoveryTrace703() {
+    typealias Trace = PlaybackRecoveryTrace
+    let visit = UUID(),session = UUID()
+    let owner = Trace.Owner(visit:visit,session:session,bv:"BV_hidden",cid:3)
+    var trace = Trace()
+    trace.record(.restored,for:owner,now:98)
+    check(trace.lines(for:owner).isEmpty,"起播成功不等于从故障中恢复")
+    trace.record(.check,for:owner,now:100)
+    trace.record(.refresh,for:owner,now:101)
+    trace.record(.received,for:owner,now:102)
+    trace.record(.paused,for:owner,now:103)
+    trace.record(.restored,for:owner,now:104)
+    let lines = trace.lines(for:owner)
+    check(lines.count == 4 && lines.last?.hasSuffix(Trace.Step.paused.rawValue) == true &&
+          !lines.joined().contains(owner.bv),"续期请求和实际输出分开显示，暂停恢复不再重复确认")
+    check(trace.lines(for:nil).isEmpty &&
+          trace.lines(for:.init(visit:visit,session:session,bv:owner.bv,cid:4)).isEmpty &&
+          trace.lines(for:.init(visit:visit,session:UUID(),bv:owner.bv,cid:3)).isEmpty &&
+          trace.lines(for:.init(visit:UUID(),session:session,bv:owner.bv,cid:3)).isEmpty &&
+          trace.lines(for:.init(visit:visit,session:session,bv:"other",cid:3)).isEmpty,
+          "恢复过程仅对原视频、分 P、账号会话和访次可见")
+    trace.record(.decoder,for:owner,now:.nan)
+    trace.record(.failed,for:owner,now:.infinity)
+    check(trace.lines(for:owner) == lines,"非有限时间不得改变恢复记录")
+    trace.record(.expired,for:owner,now:5)
+    trace.record(.refused,for:owner,now:6)
+    trace.record(.paused,for:owner,now:7)
+    check(trace.current == .refused && trace.lines(for:owner).count == 2,
+          "时钟倒退后重新记录，拒绝不能被延迟输出覆盖")
+    trace.record(.failed,for:owner,now:8)
+    trace.record(.restored,for:owner,now:9)
+    check(trace.current == .failed,"失败后的过期恢复信号无效")
+    for index in 0..<32 { trace.record(.audio,for:owner,now:Double(index+10)) }
+    check(trace.lines(for:owner).count == 32 && trace.lines(for:owner).allSatisfy { $0.hasSuffix(Trace.Step.audio.rawValue) },
+          "仅保留最近 32 条恢复步骤")
+    let next = Trace.Owner(visit:UUID(),session:session,bv:owner.bv,cid:3)
+    trace.record(.video,for:next,now:45)
+    check(trace.lines(for:owner).isEmpty && trace.lines(for:next).count == 1,"换片清除旧记录")
+    check(Trace.reportFields.isDisjoint(with:["音质提示","当前 CDN","当前输出","视频编码","URL","标题","账号"]) &&
+          Trace.reportFields.contains("错误码"),"快捷复制只允许固定诊断参数")
+}
+checkPlaybackRecoveryTrace703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

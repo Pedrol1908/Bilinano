@@ -229,6 +229,7 @@ struct PlaybackCDN {
         let detail:UUID?
         let seek:UInt
         let message:String
+        var recovery:Bool = false
         func belongs(pair:UUID,output:UUID,detail:UUID?,seek:UInt) -> Bool {
             self.pair == pair && self.output == output && self.detail == detail && self.seek == seek
         }

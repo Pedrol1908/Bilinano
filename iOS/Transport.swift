@@ -1980,6 +1980,35 @@ private final class StereoTap {
         return failurePair
     }
     let playbackIssues = PlaybackIssues()
+    private var recoveryOwner:PlaybackRecoveryTrace.Owner? {
+        guard ordinaryLoad,let source,source.cid > 0,let scope = historyScope,
+              source.interactive != true,!usingProjection,!dlna.active,let library,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),ownsMute(library),
+              !library.showLogin,!library.privacy.locked else { return nil }
+        return .init(visit:iteration,session:scope.session,bv:source.bv,cid:source.cid)
+    }
+    private var logRecovery:Bool {
+        let defaults = UserDefaults.standard
+        return !defaults.bool(forKey:"privateMode") &&
+            (defaults.object(forKey:PlaybackIssuePolicy.key) as? Bool ?? PlaybackIssuePolicy.defaultEnabled)
+    }
+    private func recordRecovery(_ step:PlaybackRecoveryTrace.Step) {
+        guard logRecovery else { playbackIssues.clear(); return }
+        guard let owner = recoveryOwner else { return }
+        playbackIssues.record(step,for:owner)
+    }
+    var recoveryEvents:[String] {
+        logRecovery ? playbackIssues.recovery.lines(for:recoveryOwner) : []
+    }
+    func failureReport(for pair:UUID) -> String? {
+        guard pair == logPair,error != nil,recoveryOwner != nil,
+              !UserDefaults.standard.bool(forKey:"privateMode"),
+              UIApplication.shared.applicationState == .active else { return nil }
+        return information.failureSummary(steps:recoveryEvents)
+    }
+    var failureReportPair:UUID? {
+        error != nil && recoveryOwner != nil ? logPair : nil
+    }
     private(set) var qualityFailure:QualitySwitchFailure?
     private func reportQualityRollback(_ change:TrackSwitchGate<Streams.Track>.Pending,
                                        reason:QualitySwitchFailure.Reason) {
@@ -2110,9 +2139,10 @@ private final class StereoTap {
         }
         chooseCDN(next)
     }
-    private func awaitCDNOutput(_ message:String) {
+    private func awaitCDNOutput(_ message:String,recovery:Bool = false) {
         guard ready,logPair == failurePair,!audioOnly,!usingProjection,!live,!offline else { return }
-        cdnReceipt = .init(pair:failurePair,output:outputRevision,detail:seat.detail,seek:seekRevision,message:message)
+        cdnReceipt = .init(pair:failurePair,output:outputRevision,detail:seat.detail,seek:seekRevision,
+                           message:message,recovery:recovery)
     }
     private func settleCDNOutput(_ main:AVPlayerItem) {
         guard let receipt = cdnReceipt else { return }
@@ -2126,8 +2156,11 @@ private final class StereoTap {
         }
         guard localOutputReady(main) else { return }
         cdnReceipt = nil
+        let paused = !requestedPlay && player.rate == 0
+        if receipt.recovery { recordRecovery(paused ? .paused : .restored) }
         if !controlsLocked,feedback == nil,choosingCDN == nil,!storySwitching,partSelection == nil {
-            showFeedback(.message(receipt.message,"checkmark.circle"),seconds:1.8)
+            let text = paused && receipt.recovery ? PlaybackRecoveryTrace.Step.paused.rawValue : receipt.message
+            showFeedback(.message(text,"checkmark.circle"),seconds:receipt.recovery ? 4 : 1.8)
         }
     }
     func chooseCDN(_ option:PlaybackCDN.Option) {
@@ -7232,6 +7265,7 @@ private final class StereoTap {
               Self.decoderFailed(error) else { return false }
         let families = codecs.replacements(streams,after:currentVideo,second:TrackPreference.saved().second,
                                             supported:VideoCodec.available)
+        recordRecovery(.decoder)
         let failure = "无法解码 \(broken.title) 画面，当前画质没有可用的备选编码。请尝试兼容播放或更改编码设置"
         guard canReturnToLocalTrack,let source,!families.isEmpty else {
             finishRecovery(failure,code:error?.code ?? 0)
@@ -7290,6 +7324,7 @@ private final class StereoTap {
         codecHint = "\(broken.title) 解码失败，改用 \(other.title)"
         recoveryHint = codecHint
         install(video:url,audio:audio.first,jump:at,autoplay:resume,retainingSound:keep)
+        awaitCDNOutput("已改用 \(other.title)，播放已恢复",recovery:true)
         return true
     }
     // AVURLAsset keeps the Wi-Fi-only options used for background warming.
@@ -7463,7 +7498,9 @@ private final class StereoTap {
                 let resume = requestedPlay && !interruption.active
                 discardFailedPlayers()
                 recoveryHint = "播放器响应超时，正在本地重试"
+                recordRecovery(.timeout)
                 install(video:main,audio:other,jump:position,autoplay:resume)
+                awaitCDNOutput("重新打开线路，播放已恢复",recovery:true)
             } else {
                 finishRecovery("播放器操作超时，请手动重试",code:error?.code ?? status)
                 offlineRetry = offline && localCopy != nil
@@ -7533,6 +7570,7 @@ private final class StereoTap {
                 localDecoder && (audioOnly ? video : sound && !video)
             let skipAudioMirrors = failedFallback || AudioRecovery.skipMirrors(selected:currentAudio,video:video,
                 sound:sound,listen:audioOnly,decoder:localDecoder,fault:fault)
+            recordRecovery(skipAudioMirrors ? .ordinary : .check)
             if retryMedia(video:video,sound:sound,skipAudioMirrors:skipAudioMirrors) { return }
             if skipAudioMirrors,!offline,!live,!compatible {
                 finishRecovery(AudioRecovery.decoderStop(options:audioOptions),code:error?.code ?? status)
@@ -7566,8 +7604,10 @@ private final class StereoTap {
                         return
                     }
                     discardFailedPlayers()
-                    recoveryHint = "备用线路不可用，正在尝试较低画质"
+                    recordRecovery(.lower)
+                    recoveryHint = "备用线路不可用，正在尝试 " + qualityTitle(qn)
                     install(track:codecs.select(streams,qn),streams:streams,jump:requestedTime,autoplay:requestedPlay)
+                    awaitCDNOutput("已切换至 " + qualityTitle(quality) + "，播放已恢复",recovery:true)
                     return
                 case .stop: break
                 }
@@ -7578,6 +7618,11 @@ private final class StereoTap {
     }
 
     private func finishRecovery(_ reason:String,code:Int,issue:PlaybackLoadIssue? = nil) {
+        switch issue {
+        case .login,.vip,.challenge,.limited,.restricted,.region,.charging,.privateVideo,.review,.takenDown,.removed:
+            recordRecovery(.refused)
+        default:recordRecovery(.failed)
+        }
         retainSwitchPosition()
         var failed = retryForCurrentPart()
         if failed != nil {
@@ -7703,6 +7748,7 @@ private final class StereoTap {
         install(track:track,streams:updated,jump:requestedTime,autoplay:resume,selection:choice,
                 partRoutes:(video:video,audio:audio))
         if let returning { reportReturn(returning) }
+        awaitCDNOutput("新线路已就绪，播放已恢复",recovery:true)
     }
 
     private func refreshSource(_ media:Media,expired:Bool = false,returning:TrackReturn? = nil) {
@@ -7723,6 +7769,7 @@ private final class StereoTap {
         player.pause(); sound.pause()
         playing = false; ready = false; buffering = false; busy = true
         stage = "refresh"
+        recordRecovery(expired ? .expired : .refresh)
         if case .decoder? = returning { recoveryHint = "解码失败，正在重新获取同画质的备选编码" }
         else if voice != nil { recoveryHint = "原配音地址已过期，正在重新获取" }
         else { recoveryHint = expired ? "播放地址已过期，正在重新获取" : "正在重新获取播放地址" }
@@ -7775,6 +7822,8 @@ private final class StereoTap {
                       self.library?.historyScope == expectedScope,self.library?.privacy.locked == false else {
                     throw Failure("播放会话已变化，请重新打开视频")
                 }
+                self.recordRecovery(.received)
+                self.recoveryHint = PlaybackRecoveryTrace.Step.received.rawValue
                 try self.applyRenewal(updated,quality:qn,returning:returning)
             } catch {
                 guard let self,self.iteration == token,!Task.isCancelled,self.failurePair == pair,
@@ -8754,6 +8803,7 @@ private final class StereoTap {
             audioHint = (plan.recovery.losslessDecoderFallback ? "Hi-Res 解码失败，暂用 " : "音轨加载失败，暂用 ") + ordinary.label
         }
         audioRecovery = plan.recovery
+        recordRecovery(nextVideo && nextAudio ? .both : nextVideo ? .video : .audio)
         let fallbackMessage = plan.ordinary.map {
             (plan.recovery.losslessDecoderFallback ? "Hi-Res 解码失败，已临时切换至 " : "已改用 ") + $0.label
         }
@@ -8766,7 +8816,7 @@ private final class StereoTap {
             recoveryHint = "正在更换音频线路"
             replaceAudio(url,main:main)
             if suspended { resumeAfterSoundReplacement() }
-            awaitCDNOutput(fallbackMessage ?? "音频线路已切换")
+            awaitCDNOutput(fallbackMessage ?? "音频线路已切换，播放已恢复",recovery:true)
             return true
         }
         let keepSound = nextVideo && !nextAudio && canKeepMirrorAudio(audioHosts)
@@ -8774,7 +8824,8 @@ private final class StereoTap {
         recoveryHint = nextVideo ? "正在更换视频线路" : "正在更换音频线路"
         install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay,
                 retainingSound:keepSound)
-        awaitCDNOutput(fallbackMessage ?? (nextVideo && nextAudio ? "音视频线路已切换" : nextVideo ? "视频线路已切换" : "音频线路已切换"))
+        let label = nextVideo && nextAudio ? "音视频" : nextVideo ? "视频" : "音频"
+        awaitCDNOutput(fallbackMessage ?? (label + "线路已切换，播放已恢复"),recovery:true)
         return true
     }
 
@@ -9144,7 +9195,8 @@ private final class StereoTap {
                 }
             } catch {
                 guard let self,current(self) else { return }
-                self.audioHint = "配音切换失败。\(error.localizedDescription)"
+                let text = PlaybackLoadIssue.load(error)?.message ?? error.localizedDescription
+                self.audioHint = "配音切换失败。\(text)"
             }
         }
     }

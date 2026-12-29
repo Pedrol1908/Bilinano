@@ -1,6 +1,25 @@
 // GPL-3.0 · VideoPlayerOverlay, PlaybackSettingsScreen and VideoPlayerState.
 import SwiftUI
 
+struct PlaybackRecoveryCopy:View {
+    let engine:Transport
+    @Environment(\.scenePhase) private var phase
+    @State private var copied:UUID?
+    @AppStorage("privateMode") private var hidden = false
+    var body:some View {
+        if let pair = engine.failureReportPair,!hidden {
+            Button(copied == pair ? "已复制诊断" : "复制诊断") {
+                guard phase == .active,let report = engine.failureReport(for:pair) else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text":report]],
+                    options:[.localOnly:true,.expirationDate:Date.now.addingTimeInterval(300)])
+                copied = pair
+            }
+            .accessibilityIdentifier("player-error-copy")
+            .accessibilityHint("仅复制播放参数和恢复过程，不含视频名称、播放地址和账号")
+        }
+    }
+}
+
 // Both AVKit's bounded overlay and the inline player can be shorter than
 // the notice at large text sizes. Keep the controls in the same scroll area.
 struct PlaybackFailureNotice:View {
@@ -30,14 +49,17 @@ struct PlaybackFailureNotice:View {
                 HStack(spacing:8) { actions }.fixedSize(horizontal:true,vertical:false)
                 VStack(spacing:6) { actions }
             }.buttonStyle(.bordered)
-            if information != nil || link != nil {
-                HStack(spacing:18) {
-                    if let information { Button("播放信息",action:information) }
-                    if let link { Link("打开官方页面",destination:link) }
-                }.buttonStyle(.plain)
-            }
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:14) { links }.fixedSize(horizontal:true,vertical:false)
+                VStack(spacing:8) { links }
+            }.buttonStyle(.plain)
         }.font(.footnote).foregroundStyle(.white).tint(.white)
             .padding(12).frame(maxWidth:.infinity)
+    }
+    @ViewBuilder private var links:some View {
+        if let information { Button("播放信息",action:information) }
+        PlaybackRecoveryCopy(engine:engine)
+        if let link { Link("打开官方页面",destination:link) }
     }
     private func card(_ text:String) -> some View {
         ViewThatFits(in:.vertical) {
@@ -57,6 +79,11 @@ struct PlaybackFailureNotice:View {
 }
 
 @MainActor @Observable final class PlaybackIssues {
+    private(set) var recovery = PlaybackRecoveryTrace()
+    func record(_ step:PlaybackRecoveryTrace.Step,for source:PlaybackRecoveryTrace.Owner) {
+        active = true
+        recovery.record(step,for:source,now:ProcessInfo.processInfo.systemUptime)
+    }
     @ObservationIgnored private var tracker = PlaybackIssuePolicy()
     @ObservationIgnored private var active = false
     private(set) var events:[String] = []
@@ -65,6 +92,7 @@ struct PlaybackFailureNotice:View {
         guard active else { return }
         active = false
         tracker = PlaybackIssuePolicy()
+        recovery = .init()
         publish()
     }
     func hide() {
