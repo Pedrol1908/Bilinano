@@ -283,7 +283,7 @@ struct MiniPlayerHost:ViewModifier {
                 library.listener.applyExitBehavior(exitSelection.value,backgrounded:UIApplication.shared.applicationState == .background)
             }
         }
-        .onChange(of:phase) {
+        .onChange(of:phase) { previous,_ in
             let controls = library.miniHost(host,controls:library.activeVideo)
             if phase != .inactive { library.miniWindows.activate(host,foreground:phase == .active) }
             if phase == .background { cancelRotation() }
@@ -297,6 +297,8 @@ struct MiniPlayerHost:ViewModifier {
                     video.refreshSleepTimerAfterWake()
                     video.playbackWindowReturned()
                 }
+            } else if phase == .inactive {
+                library.activeVideo?.playbackWindowInactive(exitSelection.value,returning:previous == .background)
             } else if phase == .background {
                 if library.privacy.enabled { invalidate() }
                 library.activeVideo?.playbackWindowStopped(exitSelection.value)

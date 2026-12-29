@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P01/P11 对照 704 PlaybackWindowVisibility、PlaybackPowerPolicy、MiniPlayerManager 与 VideoDetailPlatformPolicy。沿用所属场景的窗口监听，切后台时暂停不必要的预热和自动升档。AVKit 持有画中画时，失焦和窗口重建不视为结束。iOS 没有公开贴边状态，依赖系统画中画交接。checkPicture704 已写，未执行，分屏、锁屏和设备通话待验收。
+
 - P01 对照 704 PlayerKeyboardPolicy、VideoPlayerSection、FullscreenPlayerOverlay。外接键盘焦点在所属窗口稳定后限时恢复，不抢编辑器、系统全屏和覆盖层的操作。切换页面或播放组合后放弃过期按键。checkKeyboard704 已写，未执行，分屏和硬件焦点仍需后续实测。
 
 - P07 对照 704 的 AppDisplayPolicy、VideoCommentAppearance、VideoInfoSection 和 ReplyComponents。新增评论与简介字号和行距设置以及预览，叠加系统动态字体。接入普通与竖屏简介、评论、子回复、翻译、搜索与定位，保留链接和文字重排。全局非播放文字样式另计。checkReading704 已写，未执行。

@@ -27323,5 +27323,51 @@ private func checkKeyboard704() {
 }
 checkKeyboard704()
 
+private func checkPicture704() {
+    typealias Window = PlaybackLifetimePolicy.Window
+    let screen = CGSize(width:1200,height:900)
+    func mode(_ size:CGSize,foreground:Bool = true,active:Bool = false,
+              visible:Bool = true,picture:Bool = false) -> Window {
+        Window.resolve(foreground:foreground,active:active,picture:picture,visible:visible,size:size,screen:screen)
+    }
+    let split = CGSize(width:580,height:900)
+    check(mode(split) == .floating && mode(split).visiblePlayback && mode(split,active:true) == .active &&
+          mode(CGSize(width:900,height:580)) == .floating,"分屏与自由窗口失焦仍是可见输出，旋转不影响判断")
+    check(mode(screen) == .inactive && !mode(screen).visiblePlayback &&
+          mode(CGSize(width:1200,height:846)) == .inactive && mode(CGSize(width:1200,height:845)) == .floating,
+          "普通失焦和 6% 以内的系统栏内缩不误判成小窗")
+    check(mode(split,visible:false) == .inactive && mode(split,foreground:false) == .background &&
+          mode(.zero) == .inactive && mode(CGSize(width:CGFloat.nan,height:500)) == .inactive,
+          "隐藏、退后台和未知窗口不冒用前台分屏资格")
+    let picture = mode(split,foreground:false,visible:false,picture:true)
+    check(picture == .picture && picture.visiblePlayback && mode(screen,picture:true) == .picture,
+          "有交接权的 PiP 贴边后仍保留播放，不依赖宿主窗口大小和焦点")
+    check(Window.inactive.prepareAudio(enabled:true,playing:false,requested:true,blocked:false) &&
+          Window.floating.prepareAudio(enabled:true,playing:true,requested:false,blocked:false) &&
+          !Window.inactive.prepareAudio(enabled:false,playing:true,requested:true,blocked:false) &&
+          !Window.inactive.prepareAudio(enabled:true,playing:false,requested:false,blocked:false) &&
+          !Window.inactive.prepareAudio(enabled:true,playing:true,requested:true,blocked:true) &&
+          !picture.prepareAudio(enabled:true,playing:true,requested:true,blocked:false),
+          "仅提前同步允许后台播放的活跃会话，已暂停、已中断和 PiP 交接无需重复准备")
+    check(Window.floating.keepScreenOn(audioOnly:false,departing:false) &&
+          !Window.floating.keepScreenOn(audioOnly:true,departing:false) &&
+          !Window.background.keepScreenOn(audioOnly:false,departing:false) &&
+          !Window.active.keepScreenOn(audioOnly:false,departing:true) &&
+          picture.keepScreenOn(audioOnly:false,departing:true),
+          "音频和真正退后台的视频不持有亮屏要求，PiP 仍属于视频输出")
+    let launch = PictureLaunch(session:UUID(),pair:UUID())
+    let claim = PictureHandoff(launch:launch)
+    let page = UUID()
+    check(claim.ownsRemountedDetail(original:page,current:page,samePlayer:true,starting:false) &&
+          !claim.ownsRemountedDetail(original:page,current:UUID(),samePlayer:true,starting:false) &&
+          !claim.ownsRemountedDetail(original:nil,current:nil,samePlayer:true,starting:false) &&
+          !claim.ownsRemountedDetail(original:page,current:page,samePlayer:false,starting:false) &&
+          !claim.ownsRemountedDetail(original:page,current:page,samePlayer:true,starting:true) &&
+          !PictureHandoff(launch:launch,mini:UUID()).ownsRemountedDetail(
+            original:page,current:page,samePlayer:true,starting:false),
+          "窗口重建只复用已经启动的同一详情和播放器，不能接管另一页或应用内小窗")
+}
+checkPicture704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

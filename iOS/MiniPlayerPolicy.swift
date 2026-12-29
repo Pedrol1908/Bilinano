@@ -138,6 +138,12 @@ struct PictureHandoff:Equatable,Sendable {
         guard let mini,!presentingDetail else { return false }
         return current == mini && floating == mini
     }
+    // A SwiftUI host can be recreated during a split-window resize. AVKit
+    // still sends stop/restore to the controller that began this handoff.
+    func ownsRemountedDetail(original:UUID?,current:UUID?,samePlayer:Bool,starting:Bool) -> Bool {
+        guard !starting,samePlayer,mini == nil,let original else { return false }
+        return current == original
+    }
     enum Event { case started, failed, stopped, restore }
     enum Action:Equatable { case ignore, discard, activate, finish, restore }
     func action(_ event:Event,claim:UUID,pending:Bool,current:PictureLaunch?) -> Action {

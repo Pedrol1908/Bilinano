@@ -4,6 +4,31 @@ import Foundation
 // This is an in-memory claim on one automatic pause. It must never be
 // serialized, used as a position to seek to, or transferred to a new owner.
 struct PlaybackLifetimePolicy {
+    // PlaybackWindowVisibility / VideoDetailPlatformPolicy. The scene that
+    // actually owns the picture may be inactive while another scene is key.
+    // A live PiP claim outranks the application window, even when stashed.
+    enum Window:Equatable {
+        case active,floating,inactive,background,picture
+        static func resolve(foreground:Bool,active:Bool,picture:Bool,visible:Bool,
+                            size:CGSize?,screen:CGSize?) -> Self {
+            if picture { return .picture }
+            guard foreground else { return .background }
+            if active { return .active }
+            guard visible,let size,let screen,
+                  [size.width,size.height,screen.width,screen.height].allSatisfy({ $0.isFinite && $0 > 1 }),
+                  !PlayerRotation.wholeWindow(size,screen:screen) else { return .inactive }
+            return .floating
+        }
+        var visiblePlayback:Bool { self == .active || self == .floating || self == .picture }
+        // Prepare media controls before iOS suspends a background-capable
+        // player. A pending PiP launch already manages its own two tracks.
+        func prepareAudio(enabled:Bool,playing:Bool,requested:Bool,blocked:Bool) -> Bool {
+            self != .picture && self != .background && enabled && (playing || requested) && !blocked
+        }
+        func keepScreenOn(audioOnly:Bool,departing:Bool) -> Bool {
+            !audioOnly && (self == .picture || (!departing && self != .background))
+        }
+    }
     struct Identity:Equatable {
         let media:String
         let scope:HistoryScope

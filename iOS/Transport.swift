@@ -164,6 +164,7 @@ private final class StereoTap {
         let controller:AVPlayerViewController
         let delegate:NativePlayer.Coordinator
         let handoff:PictureHandoff
+        let detail:UUID?
     }
     @ObservationIgnored var seat = VideoSeat()
     var rotationHost:(scene:UIWindowScene,source:PlayerRotation.Source)? {
@@ -296,11 +297,50 @@ private final class StereoTap {
                      route:outputRevision,window:scene.session.persistentIdentifier,seek:seekRevision,
                      deadline:countdown,afterCurrent:afterCurrent)
     }
+    private var playbackWindow:PlaybackLifetimePolicy.Window {
+        let app = UIApplication.shared.applicationState
+        // AVKit has no public stashed-at-edge callback. Only relinquish
+        // either kind of PiP on stop, failure or explicit teardown.
+        let picture = !audioOnly && (inPictureInPicture || requestingPicture)
+        let window = audioOnly ? nil : display?.viewIfLoaded?.window
+        let scene = window?.windowScene
+        let foreground = app != .background && (scene.map { $0.activationState == .foregroundActive ||
+            $0.activationState == .foregroundInactive } ?? true)
+        let active = scene.map { $0.activationState == .foregroundActive } ?? (app == .active)
+        return .resolve(foreground:foreground,active:active,picture:picture,
+            visible:window.map { !$0.isHidden && $0.alpha > 0 } ?? false,
+            size:scene?.coordinateSpace.bounds.size,screen:scene?.screen.bounds.size)
+    }
+    // MiniPlayerManager.prepareForBackgroundTransition. Refresh the active
+    // session before lock/suspension, without issuing play or reactivating
+    // audio during an interruption. No extra scene listeners are installed.
+    func playbackWindowInactive(_ behavior:PlaybackExitBehavior,returning:Bool) {
+        guard let library,ownsMute(library),!audioOnly,!library.privacy.locked else { return }
+        let window = playbackWindow
+        if returning {
+            if window.visiblePlayback { playbackWindowReturned() }
+            return
+        }
+        guard window.prepareAudio(enabled:sessionExit(behavior).background,
+            playing:player.timeControlStatus == .playing,requested:requestedPlay,
+            blocked:!ready || error != nil || interruption.active || audioHandoff != nil || queuedAudioPause ||
+                sleepDeadlinePassed || dlna.active || dlna.busy || usingProjection || player.isExternalPlaybackActive)
+        else { return }
+        applyExitBehavior(behavior)
+        if remoteSession == nil,library.remoteOwner == nil { configureRemote() }
+        if controlsThisSession { updateNowPlaying() }
+    }
     func playbackWindowStopped(_ behavior:PlaybackExitBehavior) {
         // A second scene can background while this player's window remains
         // foreground-active. Do not commandeer an unrelated scene's player.
-        if UIApplication.shared.applicationState == .active,
-           display?.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive { return }
+        if UIApplication.shared.applicationState == .active,display?.viewIfLoaded?.window != nil,
+           playbackWindow.visiblePlayback { return }
+        // Release speculative work, never the active DASH pair, a pending
+        // handoff or an explicit quality request.
+        if playbackWindow == .background,!audioOnly,!dlna.active,!usingProjection {
+            cancelPreheat()
+            cancelUpgrade(preservingManual:true)
+        }
         let keep = sessionExit(behavior).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture)
         let status = player.timeControlStatus
         let retain = PlaybackLifetimePolicy.shouldRetain(
@@ -318,10 +358,14 @@ private final class StereoTap {
         if windowPause.pending { windowPauseOutput = outputs }
     }
     func playbackWindowReturned() {
-        guard windowPause.pending else { return }
         // Ignore an activation from a different window. The owning window
         // will receive its own foreground event.
-        if let scene = display?.viewIfLoaded?.window?.windowScene,scene.activationState != .foregroundActive { return }
+        let window = playbackWindow
+        guard window.visiblePlayback else { return }
+        player.preventsDisplaySleepDuringVideoPlayback = window.keepScreenOn(audioOnly:audioOnly,departing:false)
+        sound.preventsDisplaySleepDuringVideoPlayback = false
+        guard windowPause.pending,UIApplication.shared.applicationState == .active,
+              window != .picture else { return }
         if expireSleepTimer() { discardWindowPause(); return }
         let session = AVAudioSession.sharedInstance()
         let allowed = UIApplication.shared.applicationState == .active &&
@@ -354,7 +398,7 @@ private final class StereoTap {
               !inPictureInPicture,!requestingPicture else { return }
         discardWindowPause()
         backgroundChoices.select(enabled,for:target)
-        applyExitBehavior(.read(),backgrounded:UIApplication.shared.applicationState == .background)
+        applyExitBehavior(.read(),backgrounded:playbackWindow == .background)
     }
 
     // A detached or pending manual PiP request owns both tracks until AVKit
@@ -373,6 +417,11 @@ private final class StereoTap {
         for track in [player,sound] {
             track.audiovisualBackgroundPlaybackPolicy = keep ? .continuesIfPossible : .pauses
         }
+        // The audio companion must not hold the display awake. A visible
+        // window or PiP retains normal video behavior, even without focus.
+        player.preventsDisplaySleepDuringVideoPlayback = playbackWindow.keepScreenOn(
+            audioOnly:audioOnly,departing:backgrounded)
+        sound.preventsDisplaySleepDuringVideoPlayback = false
     }
 
     func explainPictureDelay() {
@@ -454,7 +503,7 @@ private final class StereoTap {
     private func applyPictureExit(failed:Bool,discarded:Bool) {
         // Only a failure of the current launch may pause a background pair.
         // A superseded callback just removes its temporary policy override.
-        let away = UIApplication.shared.applicationState == .background
+        let away = playbackWindow == .background
         let behavior = sessionExit(.read())
         let pauseForFailure = PictureReturn.pauseAfterFailure(backgrounded:away,
             background:behavior.background,stop:behavior == .stop)
@@ -482,6 +531,15 @@ private final class StereoTap {
             if validPictureOwner { applyPictureExit(failed:false,discarded:true) }
         case .ignore,.restore:break
         }
+    }
+    private var retainedPictureDetail:UUID? {
+        guard inPictureInPicture,validPictureOwner,let library,library.mini == nil,!library.showLogin,
+              let session = library.pictureOwner,session.delegate.engine === self,
+              session.controller.delegate === session.delegate,let detail = seat.detail,
+              library.resumedVideo == nil || library.resumedVideo?.id == detail,
+              session.handoff.ownsRemountedDetail(original:session.detail,current:detail,
+                  samePlayer:session.controller.player === player,starting:requestingPicture) else { return nil }
+        return detail
     }
     private var retainedPictureMini:UUID? {
         guard inPictureInPicture,validPictureOwner,let library,let mini = library.mini,
@@ -548,6 +606,15 @@ private final class StereoTap {
             waitForPictureHost(controller,target:target,completion:completion)
             return
         }
+        // Resizing a window can rebuild the local controller while AVKit
+        // continues to own the original. A restore goes to that same detail,
+        // not a second navigation or a newly created playback session.
+        if let mounted = display,mounted !== controller,let detail = retainedPictureDetail,
+           let target = pictureTarget(controller,host:.detail(detail)) {
+            if pictureHostAttached(controller,allowOriginal:false) { completion(true); return }
+            waitForPictureHost(controller,target:target,completion:completion)
+            return
+        }
         let visible = display === controller && pictureHostAttached(controller,allowOriginal:true)
         let sameDetail = library.resumedVideo == nil || library.resumedVideo?.id == seat.detail
         let authorized = validPictureOwner && !library.showLogin && library.mini == nil && sameDetail
@@ -587,7 +654,7 @@ private final class StereoTap {
                 guard let self,!Task.isCancelled,let pending = self.pictureRequest,
                       pending.matches(self.pictureTarget(controller,host:pending.target.host),reply:reply) else { return }
                 let target = pending.target
-                if let token = target.detail {
+                if let token = target.detail,token != self.retainedPictureDetail {
                     guard self.seat.detail == token,let page = self.library?.resumedVideo,page.id == token,
                           page.pictureClaim == target.claim,page.session.engine === self else { return }
                 }
@@ -641,8 +708,13 @@ private final class StereoTap {
         #if DEBUG && targetEnvironment(simulator)
         miniDisplay = mini
         #endif
-        guard display !== controller else { detachedPicture = false; return }
-        if mini,retainedPictureMini != nil {
+        guard display !== controller else {
+            if library?.pictureOwner?.controller === controller { detachedPicture = false }
+            return
+        }
+        if (mini && retainedPictureMini != nil) ||
+           (!mini && retainedPictureDetail != nil && controller.player === player &&
+            (controller.delegate as? NativePlayer.Coordinator)?.engine === self) {
             // SwiftUI may attach the replacement card before dismantling the
             // old one. AVKit still sends stop and restore to the original.
             detachedPicture = true
@@ -670,7 +742,7 @@ private final class StereoTap {
         releaseBulletScrub()
         miniPictureScene = controller.viewIfLoaded?.window?.windowScene
         let handoff = PictureHandoff(launch:launch,mini:seat.floating)
-        library.pictureOwner = PictureSession(controller:controller,delegate:delegate,handoff:handoff)
+        library.pictureOwner = PictureSession(controller:controller,delegate:delegate,handoff:handoff,detail:seat.detail)
         requestingPicture = true
         inPictureInPicture = true
         applyExitBehavior(.read())
@@ -728,7 +800,10 @@ private final class StereoTap {
     }
     func unbindDisplay(_ controller:AVPlayerViewController) {
         guard controller === display else { return }
-        if inPictureInPicture,library?.pictureOwner?.controller === controller {
+        if inPictureInPicture,let original = library?.pictureOwner,original.delegate.engine === self {
+            // Releasing a remounted host must leave the original callback
+            // endpoint available for a later system restore.
+            display = original.controller
             detachedPicture = true
             return
         }
@@ -5003,7 +5078,7 @@ private final class StereoTap {
             !sleepDeadlinePassed &&
             PlaybackAudioFocus.canRestore(owned:library.map { ownsMute($0) } == true,
                 unlocked:library?.privacy.locked == false,receiver:dlna.active || dlna.busy,
-                background:UIApplication.shared.applicationState == .background,keepAudio:keep,finished:finished)
+                background:playbackWindow == .background,keepAudio:keep,finished:finished)
         let route = Self.policyForOutput(AVAudioSession.sharedInstance())
         let recovery = grant.decision(owner:audioHandoffOwner,output:route,valid:valid,
                                       now:ProcessInfo.processInfo.systemUptime)
@@ -6216,7 +6291,8 @@ private final class StereoTap {
         // Only the same AVPlayer and account may keep the AVKit session.
         let keepPicture = continuing && !audioOnly && !replace && inPictureInPicture &&
             !requestingPicture && restoringID == nil && validPictureOwner &&
-            input.interactive != true && library.pictureOwner?.controller === display && display?.player === player
+            input.interactive != true && display?.player === player &&
+            (library.pictureOwner?.controller === display || retainedPictureDetail != nil || retainedPictureMini != nil)
         if historyScope != library.historyScope || audioOnly { backgroundChoices.clear() }
         if !portraitPager || !sameScope || audioOnly || cacheOnly { stopPortraitWindow() }
         let warmNext:WarmContinuation?
@@ -9486,7 +9562,7 @@ private final class StereoTap {
         let exit = PlaybackExitBehavior.read()
         applyExitBehavior(exit)
         // Includes a listener queue advancing or resolving after background entry.
-        if UIApplication.shared.applicationState == .background,
+        if playbackWindow == .background,
            !sessionExit(exit).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture) {
             requestedPlay = false
         }
@@ -11156,7 +11232,7 @@ private final class StereoTap {
         discardWindowPause()
         cachedAdvance?.cancel(); cachedAdvance = nil
         guard displacedIntent == nil else { return }
-        if UIApplication.shared.applicationState == .background,
+        if playbackWindow == .background,
            !sessionExit(.read()).keepAudio(pictureActive:inPictureInPicture,pictureRequested:requestingPicture) {
             requestedPlay = false
             return
