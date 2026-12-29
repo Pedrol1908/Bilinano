@@ -26610,5 +26610,37 @@ func checkLocalDecode703(_ streams:Streams) {
 }
 checkLocalDecode703(allStreams)
 
+func checkCodecContinuity703(_ original:Streams) throws {
+    let av1 = original.variants.first { VideoCodec.family($0.codec) == .av1 }!
+    let saved = TrackPreference(first:.av1,second:.hevc,audio:30232,cdn:"test")
+    var session = VideoCodecSession()
+    _ = session.replacements(original,after:av1,second:.hevc,supported:[.avc,.hevc,.av1])
+    session.choose(.hevc)
+    let continued = session.nextLoad()
+    let nextPreference = continued.preference(saved)
+    check(continued.blocksAV1 && continued.failed == [.av1] && continued.preferred == nil &&
+          nextPreference.first == .avc && nextPreference.second == .hevc &&
+          nextPreference.audio == saved.audio && nextPreference.cdn == saved.cdn && saved.first == .av1,
+          "same-session retry carries AV1 exclusion without persisting changes to the saved settings")
+    let clean = continued.directory(original)
+    check(clean?.variants.contains(where:{ VideoCodec.family($0.codec) == .av1 }) == false &&
+          clean?.sounds == original.sounds && clean?.language == original.language &&
+          clean?.castRestricted == original.castRestricted && clean?.clipRestricted == original.clipRestricted,
+          "filtered playback directory retains the voice, audio and rights")
+    let single = try Streams(Wire(["dash":["video":[["id":80,"codecs":"av01","baseUrl":"https://v.test/only"]]]]),
+                             available:[.av1])
+    check(continued.directory(single) == nil && VideoCodecSession().directory(single) != nil,
+          "an AV1-only directory cannot silently reinstall AV1 until a fresh session")
+    var noBackup = VideoCodecSession()
+    _ = noBackup.replacements(original,after:av1,second:.av1,supported:[.av1])
+    check(noBackup.nextLoad().failed.isEmpty && !noBackup.nextLoad().blocksAV1,
+          "without a replacement family the AV1 failure stays local to this load")
+    var different = VideoCodecSession()
+    _ = different.replacements(original,after:original.select(80),second:.avc,supported:[.avc,.hevc])
+    check(different.nextLoad().failed.isEmpty && VideoCodecSession().preference(saved).first == .av1,
+          "other codecs and a new account session do not inherit the block")
+}
+try checkCodecContinuity703(allStreams)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -671,7 +671,30 @@ struct Streams: Sendable {
 struct VideoCodecSession:Sendable {
     private(set) var preferred:VideoCodec?
     private(set) var failed = Set<VideoCodec>()
+    // VideoCodecSessionPolicy + PlaybackSessionStore. Only AV1 with an
+    // available decoder fallback survives a new load in the same session.
+    // Mirror failures, manual choices and the other codecs stay per item.
+    private(set) var blocksAV1 = false
+    func nextLoad() -> Self {
+        var next = Self()
+        if blocksAV1 {
+            next.blocksAV1 = true
+            next.failed.insert(.av1)
+        }
+        return next
+    }
+    func preference(_ settings:TrackPreference) -> TrackPreference {
+        guard blocksAV1,settings.first == .av1 else { return settings }
+        var value = settings
+        value.first = .avc
+        return value
+    }
+    func directory(_ streams:Streams) -> Streams? {
+        guard blocksAV1,streams.isDash else { return streams }
+        return streams.compatible(with:Set(VideoCodec.allCases).subtracting([.av1]))
+    }
     mutating func choose(_ codec:VideoCodec) {
+        guard codec != .av1 || !blocksAV1 else { return }
         preferred = codec
         failed.remove(codec)
     }
@@ -718,9 +741,11 @@ struct VideoCodecSession:Sendable {
               failed.insert(broken).inserted else { return [] }
         if preferred == broken { preferred = nil }
         var seen = failed
-        return [second,VideoCodec.avc].filter {
+        let options = [second,VideoCodec.avc].filter {
             $0 != .dolby && supported.contains($0) && seen.insert($0).inserted
         }
+        if broken == .av1,!options.isEmpty { blocksAV1 = true }
+        return options
     }
     mutating func fallback(_ streams:Streams,after current:Streams.Track,second:VideoCodec) -> Streams.Track? {
         let families = replacements(streams,after:current,second:second,supported:Set(VideoCodec.allCases))

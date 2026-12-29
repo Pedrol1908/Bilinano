@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P01/P02 接入 703 VideoCodecSessionPolicy 与 PlaybackSessionStore 的会话屏蔽。普通视频 AV1 解码出错且存在设备支持的替代编码时，同一播放会话的重试和连续播放保留屏蔽。若长期首选 AV1，本次取流临时首选 AVC。分 P、配音、补档和续期排除坏编码，普通原声起播可按上游目录查询缺失低档，账号与会话切换不继承。checkCodecContinuity703 已写，未运行。
+
 - P02 对照 PlayerErrorRecoveryPolicy 和 fallbackFromPremiumAudioPlaybackError。纯本机解码错误不再把同主机的其他音画文件判为故障，卡顿监测发现解码错误也交给同一恢复逻辑。Hi-Res 解码失败跳过同编码镜像，保留原音质请求和画面，普通轨输出后再提示临时降级，无普通音轨和普通音轨不可用分开提示。网络、拒绝、过期续期优先。checkLocalDecode703 已写，未运行。
 
 - P02 对应 703 的 PlaybackCooldownManager、VideoPlaybackUseCase 和 retryPlayback。普通视频前台起播的可重试故障按 BV 记录，同一视频 3 次后本机等待 60 秒，连续 8 次后全局等待 120 秒，最多保留 50 条，切换会话清空。内嵌、全屏、竖屏显示倒计时，允许手动解除本次本机等待。取消、平台拒绝、预取和解码故障不计入，服务端限制及画质验证规则独立保留。checkPlaybackCooldown703 已写，未运行。

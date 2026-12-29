@@ -850,7 +850,7 @@ private final class StereoTap {
         guard allowsPremium(start) else { return }
         let targets = premiumCandidates(directory)
         guard !targets.isEmpty else { return }
-        let seek = seekRevision,preference = TrackPreference.playback()
+        let seek = seekRevision,preference = codecs.preference(.playback())
         premiumWork = Task { @MainActor [weak self,weak main] in
             defer { if !Task.isCancelled { self?.premiumWork = nil } }
             guard let self,let main else { return }
@@ -872,7 +872,8 @@ private final class StereoTap {
                             scope:start.scope,revision:start.revision,preference:preference,automaticHDR:true)
                         guard await Service.shared.playbackRevision == start.revision,ownsStart(),
                               let latest = self.streams else { return }
-                        self.streams = latest.addingVideos(result)
+                        guard let merged = self.codecs.directory(latest.addingVideos(result)) else { return }
+                        self.streams = merged
                     } catch { return }
                 }
                 guard let latest = self.streams,let target = self.codecs.exact(latest,id),target.id == id,
@@ -912,7 +913,7 @@ private final class StereoTap {
         let request = AdaptiveVideoPolicy.TierRead(pair:pair,response:row.response,quality:row.id)
         let ticket = request.id,visit = iteration,seek = seekRevision,route = outputRevision
         let began = ProcessInfo.processInfo.systemUptime
-        let voice = language,preference = TrackPreference.playback()
+        let voice = language,preference = codecs.preference(.playback())
         tierRequest = request
         showFeedback(.message("正在获取 " + row.name,"arrow.down.circle"))
         tierRequestWork = Task { @MainActor [weak self] in
@@ -993,7 +994,7 @@ private final class StereoTap {
                 // audio track and the strictest cast and clip permissions.
                 self.tierWork?.cancel()
                 self.loadingQualityTiers = nil
-                let merged = latest.addingVideos(result)
+                guard let merged = self.codecs.directory(latest.addingVideos(result)) else { return }
                 self.streams = merged
                 guard self.codecs.exact(merged,row.id) != nil else {
                     self.notice = result.receivedQualities.contains(row.id) ?
@@ -1113,7 +1114,7 @@ private final class StereoTap {
                   richer.clipRestricted != original.clipRestricted || richer.vibrationFile != original.vibrationFile else { return }
             // Directory enrichment never replaces the installed track.
             // An eligible SDR start can consult this menu after first frame.
-            self.streams = richer
+            if let usable = self.codecs.directory(richer) { self.streams = usable }
         }
     }
     private(set) var projectionQuality:Int?
@@ -5678,7 +5679,7 @@ private final class StereoTap {
                 partStage(.saver,for:selected)
                 discardPair()
                 let voice = streams.language
-                let preference = TrackPreference.playback(defaults)
+                let preference = codecs.preference(.playback(defaults))
                 let quality = policy.request
                 // A route change cannot repeatedly query the platform. Use
                 // exactly this user's current part and voice and keep the
@@ -5750,7 +5751,7 @@ private final class StereoTap {
                 let voice = streams.language
                 let left = 10 - (ProcessInfo.processInfo.systemUptime - began)
                 guard left > 0 else { throw Failure("刷新分 P 播放地址超时") }
-                let preference = TrackPreference.playback(defaults)
+                let preference = codecs.preference(.playback(defaults))
                 let fresh = try await Self.partRead(max(1,Int(left * 1000))) {
                     try await Service.shared.replacementStreams(for:target,quality:policy.discoveryQuality,
                         language:voice,preference:preference,discovering:true,scope:scope,revision:revision)
@@ -5920,7 +5921,7 @@ private final class StereoTap {
         let partCodecs = previousCodecs ?? codecs
         let voice = inherited?.language ?? ""
         let defaults = UserDefaults.standard
-        let preference = TrackPreference.playback(defaults)
+        let preference = partCodecs.preference(.playback(defaults))
         let play = trackChangePlayIntent
         let selected = VideoPartSwitchPolicy.Selection(origin:origin,cid:cid,play:forced ?? play,
             command:castReturnIntent,initiallyRunning:play)
@@ -6158,13 +6159,18 @@ private final class StereoTap {
         }
         let reusingSurface = sameScope && !audioOnly && !self.audioOnly && !live && input.kind != .live &&
             source != nil && !keepPicture && !keepReceiver && display != nil
+        let keepDecoderBlock = sameScope && owner == library.account?.id && continuing && ordinaryLoad &&
+            !audioOnly && !cacheOnly && input.kind == .video && input.episode == 0 &&
+            input.interactive != true && source?.interactive != true &&
+            !library.privacy.locked && !library.showLogin
+        let continuedCodecs = keepDecoderBlock ? codecs.nextLoad() : VideoCodecSession()
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
         waitingForSwitchFrame = reusingSurface
         pendingPartReload = reload
         retryPoint = retry
         if let reload { requestedTime = reload.position }
         missingMedia.resetStalls()
-        if let preparedPart { codecs = preparedPart.codecs }
+        codecs = preparedPart?.codecs ?? continuedCodecs
         interruption = .replacement(interrupted:suppressed)
         displacedIntent = nil
         if replace { discardFailedPlayers() }
@@ -6410,7 +6416,7 @@ private final class StereoTap {
         let early = input.episode == 0 && input.cid > 0 && input.bv.hasPrefix("BV")
         let discover = !audioOnly && input.episode == 0 && input.bv.hasPrefix("BV")
         let firstQuality = discover ? provisional.discoveryQuality : provisional.request
-        let preference = TrackPreference.playback(defaults)
+        let preference = codecs.preference(.playback(defaults))
         let revision = await Service.shared.playbackRevision
         try Task.checkCancellation()
         startedRead(revision)
@@ -6536,12 +6542,26 @@ private final class StereoTap {
         if discover,item.episode == 0 { library.playbackCooldown.success(item.bv) }
         let confirmed = item
         let returning = preparedPart?.returning
+        if codecs.blocksAV1,discover,result.isDash {
+            if let filtered = codecs.directory(result) {
+                result = filtered
+            } else {
+                // Do not drop a selected voice or a prepared pair to get
+                // another codec. Only a plain start can add a lower tier.
+                guard preparedPart == nil,result.language.isEmpty,inheritedVoice.isEmpty,
+                      let usable = try await result.resolvingCodec(VideoCodec.available.subtracting([.av1]),fetch:{ qn in
+                          try await Service.shared.supplement(for:confirmed,quality:qn,revision:revision,preference:preference)
+                      }) else { throw Failure("本次会话无法解码 AV1，平台未提供其他可用编码") }
+                result = usable
+            }
+        }
         let plan:Streams.Supplement = returning == nil && discover && item.episode == 0 && result.language.isEmpty ?
             result.supplement(target:target) : .none
         if case .beforeStart(let tier) = plan {
-            result = try await result.enriched(at:tier) { qn in
+            let enriched = try await result.enriched(at:tier) { qn in
                 try await Service.shared.supplement(for:confirmed,quality:qn,revision:revision,preference:preference)
             }
+            if let usable = codecs.directory(enriched) { result = usable }
         }
         // Only a capability flag crosses to UI. Credentials stay in Service.
         var hasHD = false
@@ -7194,8 +7214,9 @@ private final class StereoTap {
         refreshSource(source,returning:.decoder(plan))
         return true
     }
-    private func installDecoder(_ plan:PlaybackReissue.Decoder,using updated:Streams) -> Bool {
+    private func installDecoder(_ plan:PlaybackReissue.Decoder,using response:Streams) -> Bool {
         guard canReturnToLocalTrack,currentVideo == plan.failed,let source,let scope = historyScope,
+              let updated = codecs.directory(response),
               let broken = VideoCodec.family(plan.failed.codec),codecs.failed.contains(broken) else { return false }
         let wall = Date.now.timeIntervalSince1970
         let uptime = ProcessInfo.processInfo.systemUptime
@@ -7541,7 +7562,10 @@ private final class StereoTap {
         busy = false; ready = false; buffering = false
     }
 
-    private func applyRenewal(_ updated:Streams,quality qn:Int,returning:TrackReturn? = nil) throws {
+    private func applyRenewal(_ response:Streams,quality qn:Int,returning:TrackReturn? = nil) throws {
+        guard let updated = codecs.directory(response) else {
+            throw Failure("本次会话无法解码 AV1，新的播放地址没有提供其他可用编码")
+        }
         if case .decoder(let plan)? = returning {
             guard installDecoder(plan,using:updated) else {
                 throw Failure("重新获取后仍没有可解码的同档画面和音轨，请切换画质或选择兼容播放")
@@ -7653,6 +7677,7 @@ private final class StereoTap {
         let activeLanguage = language
         let voice = returning?.originalVoice
         let selected = voice?.previous.language ?? activeLanguage
+        let preference = codecs.preference(.playback())
         retryPoint = retryForCurrentPart()
         let expectedUser = owner
         let expected = player.currentItem
@@ -7689,13 +7714,13 @@ private final class StereoTap {
                     }
                     if qn == 129 {
                         updated = try await Service.shared.fetchVideoTier(media,quality:qn,language:selected,
-                            scope:scope,revision:revision,preference:.playback())
+                            scope:scope,revision:revision,preference:preference)
                     } else {
                         updated = try await Service.shared.voiceTracks(for:media,quality:qn,language:selected,
-                            scope:scope,revision:revision,preference:.playback())
+                            scope:scope,revision:revision,preference:preference)
                     }
                 } else {
-                    updated = try await Service.shared.streams(for:media,quality:qn,language:selected,preference:.playback())
+                    updated = try await Service.shared.streams(for:media,quality:qn,language:selected,preference:preference)
                 }
                 let latestRevision = await Service.shared.playbackRevision
                 try Task.checkCancellation()
@@ -8879,7 +8904,7 @@ private final class StereoTap {
                 let revision = await Service.shared.playbackRevision
                 guard let self,current(self) else { return }
                 let codecs = VideoCodec.available.subtracting(self.codecs.failed)
-                let preference = TrackPreference.playback()
+                let preference = self.codecs.preference(.playback())
                 let vivid = self.hasHDPlaybackAccess
                 let load:@Sendable (Int,Int) async throws -> AdaptiveVideoPolicy.VoiceDirectory = { qn,limit in
                     try await withThrowingTaskGroup(of:AdaptiveVideoPolicy.VoiceDirectory.self) { group in
