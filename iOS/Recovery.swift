@@ -686,6 +686,19 @@ struct AudioRecovery {
 // Refresh resolves *new* authorized representations. A CDN signature is
 // not a track identity. No old URL may be spliced into this response.
 enum PlaybackReissue {
+    // A recovery can return after the user moved or paused. Keep the
+    // identity independent of the mutable transport intent and cursor.
+    struct Control:Equatable,Sendable {
+        let visit,session,pair,output:UUID
+        let detail:UUID?
+        let bv:String
+        let cid:Int
+        func position(_ seconds:Double,duration:Double,current:Self?) -> Double? {
+            guard current == self,cid > 0,!bv.isEmpty,seconds.isFinite,
+                  duration.isFinite,duration > 0,duration < Double(Int.max) else { return nil }
+            return min(duration,max(0,seconds))
+        }
+    }
     // PlaybackTransitionPolicy and requestQuality. A replacement item can
     // be audible and advance its clock before a single frame is displayed.
     // Never skip that interval when returning to the previous picture.

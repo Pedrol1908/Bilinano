@@ -26775,5 +26775,34 @@ private func checkPlaybackRecoveryTrace703() {
 }
 checkPlaybackRecoveryTrace703()
 
+private func checkRenewalControl703() {
+    typealias Control = PlaybackReissue.Control
+    let seat = UUID(),visit = UUID(),output = UUID(),pair = UUID(),session = UUID()
+    func action(_ cid:Int = 89,part:String = "BV-one",playback:UUID? = nil,account:UUID? = nil,
+                item:UUID? = nil,route:UUID? = nil,page:UUID? = nil) -> Control {
+        .init(visit:playback ?? visit,session:account ?? session,pair:item ?? pair,output:route ?? output,
+              detail:page ?? seat,bv:part,cid:cid)
+    }
+    let active = action()
+    check(active.position(12.625,duration:80,current:active) == 12.625 &&
+          active.position(0,duration:80,current:active) == 0 &&
+          active.position(-5,duration:80,current:active) == 0 &&
+          active.position(93,duration:80,current:active) == 80,"换线等待时保留小数秒和零秒，快退快进不越界")
+    check(active.position(.nan,duration:80,current:active) == nil &&
+          active.position(1,duration:.infinity,current:active) == nil &&
+          active.position(1,duration:0,current:active) == nil &&
+          active.position(1,duration:10,current:nil) == nil,"未取得时长或已安装新线路时丢弃过期操作")
+    let changes = [action(90),action(part:"BV-two"),action(playback:UUID()),action(account:UUID()),
+                   action(item:UUID()),action(route:UUID()),action(page:UUID())]
+    check(changes.allSatisfy { active.position(16,duration:80,current:$0) == nil },
+          "更换视频、分 P、会话、设备、页面或音画组合后，旧滑块不能影响新时间轴")
+    var pending = TrackSwitchGate<Int>()
+    pending.begin(from:64,to:80,position:24,autoplay:true)
+    if let point = active.position(0,duration:30,current:active) { pending.move(to:point,installing:false) }
+    pending.move(to:24,installing:true)
+    check(pending.pending?.position == 0,"恢复待确认画质时安装动作不覆盖用户拖至片头的选择")
+}
+checkRenewalControl703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1141,7 +1141,7 @@ private struct PlaybackLayers:View {
                 }
                 .transition(.opacity)
             }
-            if nativeFeedback,engine.inFullScreen,engine.error == nil {
+            if nativeFeedback,engine.inFullScreen,engine.error == nil,engine.renewalControl == nil {
                 if let hint = engine.recoveryMessage {
                     HStack {
                         ProgressView().tint(.white)
@@ -1267,7 +1267,9 @@ struct SpeedGuideLayer:View {
 @MainActor func isSpeedGuideTouch(_ touch:UITouch) -> Bool {
     var node = touch.view
     while let view = node {
-        if let box = view as? BranchSurface { return box.engine?.speedGuideAction != nil }
+        if let box = view as? BranchSurface {
+            return box.engine?.speedGuideAction != nil || box.engine?.renewalControl != nil
+        }
         node = view.superview
     }
     return false
@@ -1278,7 +1280,7 @@ private final class BranchSurface:UIView {
     weak var engine:Transport?
     override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
         guard let engine else { return false }
-        if engine.error != nil {
+        if engine.error != nil || engine.renewalControl != nil {
             // Leave the edges, AVKit's close button and scrubber available.
             return Self.failureArea(bounds).contains(point)
         }
@@ -1329,6 +1331,13 @@ private struct FullScreenChoices:View {
             GeometryReader { geo in
                 let area = BranchSurface.failureArea(CGRect(origin:.zero,size:geo.size))
                 PlaybackFailureNotice(engine:engine,message:error,link:engine.source?.link)
+                    .frame(width:area.width,height:area.height)
+                    .position(x:area.midX,y:area.midY)
+            }.ignoresSafeArea()
+        } else if let control = engine.renewalControl,let hint = engine.recoveryMessage {
+            GeometryReader { geo in
+                let area = BranchSurface.failureArea(CGRect(origin:.zero,size:geo.size))
+                PlaybackRenewalNotice(engine:engine,control:control,hint:hint)
                     .frame(width:area.width,height:area.height)
                     .position(x:area.midX,y:area.midY)
             }.ignoresSafeArea()

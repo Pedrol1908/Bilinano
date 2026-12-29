@@ -2236,7 +2236,7 @@ private final class StereoTap {
     private(set) var seekWaiting = false
     var captionSeekPending:Bool { pendingSeek != nil }
     @ObservationIgnored private var requestedTime:Double = 0
-    @ObservationIgnored private var requestedPlay = false {
+    private var requestedPlay = false {
         didSet { if requestedPlay != oldValue { invalidateFoldPause() } }
     }
     @ObservationIgnored private var inlineCommand = 0
@@ -5034,6 +5034,31 @@ private final class StereoTap {
         startPlaying(restartAtEnd:false,restoringAudio:(route,grant))
     }
     @ObservationIgnored private var refreshWork:Task<Void,Never>?
+    private var refreshControl:PlaybackReissue.Control?
+    private var currentRefreshOwner:PlaybackReissue.Control? {
+        guard let owner = recoveryOwner,canReturnToLocalTrack,source?.episodeRestriction == nil,
+              !inPictureInPicture,!requestingPicture,previewOwner == nil else { return nil }
+        return .init(visit:owner.visit,session:owner.session,pair:failurePair,output:outputRevision,
+                     detail:seat.detail,bv:owner.bv,cid:owner.cid)
+    }
+    var renewalControl:PlaybackReissue.Control? {
+        guard let refreshControl,busy,!ready,stage == "refresh",error == nil,recoveryHint != nil,
+              !controlsLocked,!interruption.active,audioHandoff == nil,!queuedAudioPause,
+              refreshControl == currentRefreshOwner else { return nil }
+        return refreshControl
+    }
+    func setRenewalPlayback(_ resume:Bool,for control:PlaybackReissue.Control) {
+        guard UIApplication.shared.applicationState == .active,renewalControl == control,
+              requestedPlay != resume else { return }
+        if resume { play() } else { pause() }
+        retryPoint?.play = requestedPlay
+    }
+    func seekDuringRenewal(_ seconds:Double,for control:PlaybackReissue.Control) {
+        guard UIApplication.shared.applicationState == .active,
+              let target = control.position(seconds,duration:duration,current:renewalControl),
+              target != requestedTime else { return }
+        movePlayhead(target,automatic:false,renewal:control)
+    }
     @ObservationIgnored private var recovery = SourceRecovery()
     @ObservationIgnored private var missingMedia = MissingMediaFiles()
     @ObservationIgnored private var timeoutRecovery = PlayerTimeoutRecovery()
@@ -7106,6 +7131,7 @@ private final class StereoTap {
     }
 
     private func clearFailureObservers(retainingSound:Bool = false) {
+        refreshControl = nil
         outgoingFailure = nil
         pendingRateAudio = false
         partOpening = nil
@@ -7769,6 +7795,13 @@ private final class StereoTap {
         player.pause(); sound.pause()
         playing = false; ready = false; buffering = false; busy = true
         stage = "refresh"
+        // No callback from the failed pair may pull the recovery cursor
+        // back to the last decoded frame, or restart an old audio clock.
+        pendingSeek = nil
+        audioSeek = nil
+        expected?.cancelPendingSeeks()
+        secondary?.cancelPendingSeeks()
+        refreshControl = currentRefreshOwner
         recordRecovery(expired ? .expired : .refresh)
         if case .decoder? = returning { recoveryHint = "解码失败，正在重新获取同画质的备选编码" }
         else if voice != nil { recoveryHint = "原配音地址已过期，正在重新获取" }
@@ -11213,7 +11246,10 @@ private final class StereoTap {
         save()
     }
     var toggleWillPause:Bool {
-        audioHandoff != nil || PlayerTap.shouldPause(intended:tapPlaybackIntent,playing:playing,buffering:buffering)
+        if busy,!ready,ordinaryLoad,!dlna.active,!usingProjection,error == nil {
+            return audioHandoff != nil || tapPlaybackIntent
+        }
+        return audioHandoff != nil || PlayerTap.shouldPause(intended:tapPlaybackIntent,playing:playing,buffering:buffering)
     }
     func toggle() {
         if let state = issueSample { playbackIssues.record(toggleWillPause ? .pause : .play,sample:state) }
@@ -11857,7 +11893,13 @@ private final class StereoTap {
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false,replay:Bool = false,
-                              retainingSound:Bool = false) {
+                              retainingSound:Bool = false,renewal:PlaybackReissue.Control? = nil) {
+        if let renewal {
+            guard renewal == renewalControl else { return }
+        } else if stage == "refresh",!ready {
+            // Delayed gestures from the old surface cannot drive a dead item.
+            return
+        }
         cancelPartSelection()
         if automatic || resumingSource || replay { cancelTierRequest() }
         else { cancelPremiumStart() }
@@ -11903,6 +11945,10 @@ private final class StereoTap {
         invalidateBulletTouch()
         suspendWeakPlayback(seek:true)
         seekRevision &+= 1
+        if renewal != nil {
+            bulletJump = nil
+            return
+        }
         bulletJump = explicitScrub ? DanmakuExplicitJump(revision:seekRevision,seconds:clock,
             now:ProcessInfo.processInfo.systemUptime,playing:player.timeControlStatus == .playing) : nil
         pendingSeek = ticket

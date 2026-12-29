@@ -1,6 +1,56 @@
 // GPL-3.0 · VideoPlayerOverlay, PlaybackSettingsScreen and VideoPlayerState.
 import SwiftUI
 
+// The old AVPlayerItem is no longer seekable. These bindings belong to one
+// address request, and write the new target before its response can arrive.
+struct PlaybackRenewalNotice:View {
+    let engine:Transport
+    let control:PlaybackReissue.Control
+    let hint:String
+    @AppStorage("doubleTapBackwardSeconds") private var back = 0
+    @AppStorage("doubleTapForwardSeconds") private var forward = 0
+    @AppStorage("jumpSeconds") private var legacy = 10
+    private func jump(_ delta:Int) -> some View {
+        Button {
+            engine.seekDuringRenewal(engine.clock + Double(delta),for:control)
+        } label: {
+            Image(systemName:delta < 0 ? "gobackward" : "goforward")
+                .frame(minWidth:44,minHeight:44).contentShape(.rect)
+        }.accessibilityLabel((delta < 0 ? "快退" : "快进") + "\(abs(delta)) 秒")
+    }
+    private var controls:some View {
+        VStack(spacing:4) {
+            HStack {
+                ProgressView().tint(.white).accessibilityHidden(true)
+                Text(hint).fixedSize(horizontal:false,vertical:true)
+            }
+            Toggle("恢复后继续播放",isOn:Binding(get:{ engine.tapPlaybackIntent },
+                set:{ engine.setRenewalPlayback($0,for:control) }))
+                .accessibilityIdentifier("player-renewal-play")
+            if let time = control.position(engine.clock,duration:engine.duration,current:engine.renewalControl) {
+                let total = engine.duration
+                let label = Format.clock(Int(time)) + " / " + Format.clock(Int(total))
+                HStack(spacing:4) {
+                    jump(-PlayerTap.seconds(back,legacy:legacy))
+                    Slider(value:Binding(get:{ time },set:{ engine.seekDuringRenewal($0,for:control) }),in:0...total)
+                        .tint(.white).accessibilityLabel("恢复位置").accessibilityValue(label)
+                        .accessibilityIdentifier("player-renewal-position")
+                    jump(PlayerTap.seconds(forward,legacy:legacy))
+                }.buttonStyle(.plain)
+                Text(label).monospacedDigit().accessibilityHidden(true)
+            }
+        }.font(.footnote).foregroundStyle(.white).padding(10)
+    }
+    var body:some View {
+        ViewThatFits(in:.vertical) {
+            controls.fixedSize(horizontal:false,vertical:true)
+            ScrollView { controls }
+        }
+        .background(.black.opacity(0.84),in:.rect(cornerRadius:14))
+        .accessibilityElement(children:.contain)
+    }
+}
+
 struct PlaybackRecoveryCopy:View {
     let engine:Transport
     @Environment(\.scenePhase) private var phase

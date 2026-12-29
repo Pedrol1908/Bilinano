@@ -4826,6 +4826,11 @@ struct DetailPlayer: View {
                 }
                 .padding(.horizontal,14).padding(.vertical,10)
                 .background(.black.opacity(0.72),in:.rect(cornerRadius:12))
+            } else if let control = engine.renewalControl,let hint = engine.recoveryMessage,
+                      custom || !engine.inFullScreen,!covered,phase == .active,acceptsInput,
+                      !returningVideo,!drawerOpen,!commentsOpen,engine.seat.detail == token {
+                PlaybackRenewalNotice(engine:engine,control:control,hint:hint)
+                    .frame(maxWidth:370,maxHeight:182).padding(.horizontal,16)
             } else if let hint = engine.recoveryMessage {
                 VStack(spacing:8) {
                     ProgressView().tint(.white)
