@@ -670,6 +670,15 @@ struct AudioRecovery {
 // Refresh resolves *new* authorized representations. A CDN signature is
 // not a track identity. No old URL may be spliced into this response.
 enum PlaybackReissue {
+    // PlaybackTransitionPolicy and requestQuality. A replacement item can
+    // be audible and advance its clock before a single frame is displayed.
+    // Never skip that interval when returning to the previous picture.
+    static func position(_ reported:Double,anchor:Double?,displayed:Bool,detached:Bool) -> Double {
+        let usable = reported.isFinite && reported >= 0 && reported < Double(Int.max)
+        if let anchor,anchor.isFinite,anchor >= 0,anchor < Double(Int.max),
+           !usable || (!displayed && !detached) { return anchor }
+        return usable ? reported : 0
+    }
     static func matching(_ old:Streams.Track,in streams:Streams,codecs:VideoCodecSession) -> Streams.Track? {
         guard let standard = codecs.exact(streams,old.id) else { return nil }
         let family = VideoCodec.family(old.codec)

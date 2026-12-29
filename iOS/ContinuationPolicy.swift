@@ -127,6 +127,13 @@ struct TrackSwitchGate<Value: Equatable> {
         pending = Pending(previous: origin, target: to, position: position.isFinite ? max(0, position) : 0,
                           autoplay: autoplay, id: UUID())
     }
+    // A seek made while the replacement is preparing supersedes the
+    // original switch point. Installing a new mirror is not a user seek.
+    mutating func move(to position:Double,installing:Bool) {
+        guard !installing,let old = pending,position.isFinite,position >= 0,position < Double(Int.max) else { return }
+        pending = Pending(previous:old.previous,target:old.target,position:position,
+                          autoplay:old.autoplay,id:old.id)
+    }
     // The requested quality can stay the same while a temporary rate
     // selects a different DASH representation. Keep the original rollback
     // point and menu id. An older load cannot retarget a later tap.

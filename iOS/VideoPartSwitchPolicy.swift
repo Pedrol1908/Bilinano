@@ -329,8 +329,10 @@ enum VideoPartSwitchPolicy {
                               mainPlaying:Bool = true) -> Bool {
             guard frame,!seeking,!playing || mainPlaying else { return false }
             guard requiresSound else { return true }
-            guard soundReady else { return false }
-            return !playing || (soundPlaying && soundDelta.isFinite && abs(soundDelta) < 0.35)
+            // A paused DASH companion needn't start, but it must be at
+            // the requested offset before the switch can drop its fallback.
+            guard soundReady,soundDelta.isFinite,abs(soundDelta) < 0.35 else { return false }
+            return !playing || soundPlaying
         }
         static func permitsReturn(videoStatus:Int,audioStatus:Int) -> Bool {
             // A 403 is also used for expired media. Let the ordinary renewal

@@ -4377,6 +4377,23 @@ private final class StereoTap {
         soundDeadline.interrupt()
         alignAudio(to:audioTarget(clock))
     }
+    // Capture the last visible instant before clearing a failed pair. Keep
+    // both clocks unmodified during playback so DASH synchronization still
+    // observes the real AVPlayer position. Do not rewind a kept picture.
+    private func retainSwitchPosition() {
+        guard !live,!offline,!audioOnly,!storySwitching,!usingProjection,!dlna.active else { return }
+        let point:Double
+        if let pending = qualitySwitch.pending,pending.target == currentVideo {
+            point = pending.position
+        } else if confirmingLanguage,let prior = voiceReturn,!prior.keptPicture,
+                  prior.item == source?.key,prior.scope == historyScope {
+            point = prior.position
+        } else { return }
+        let detached = inPictureInPicture || requestingPicture || player.isExternalPlaybackActive ||
+            UIApplication.shared.applicationState != .active || display == nil
+        let resume = PlaybackReissue.position(requestedTime,anchor:point,displayed:firstFrame,detached:detached)
+        if resume != requestedTime { clock = resume; requestedTime = resume }
+    }
     private func alignPausedSound() {
         guard hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
               player.rate == 0,sound.rate == 0,player.currentItem?.status == .readyToPlay,
@@ -7008,6 +7025,7 @@ private final class StereoTap {
                   self.player.currentItem === main,self.sound.currentItem === other else { return }
             self.busy = false
             guard !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
+            self.retainSwitchPosition()
             if SourceRecovery.classify(status:0,error:error) != .denied {
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
                 if self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil) { return }
@@ -7232,6 +7250,7 @@ private final class StereoTap {
     }
 
     private func finishRecovery(_ reason:String,code:Int) {
+        retainSwitchPosition()
         vibration.pause()
         stopStallProbe()
         monitor?.cancel(); monitor = nil
@@ -8140,6 +8159,7 @@ private final class StereoTap {
                 self.watchPlayback(main)
             } else {
                 self.samplePosition()
+                self.retainSwitchPosition()
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
                 if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
                 // A missing layer or disabled audio track is not a failed
@@ -8387,6 +8407,7 @@ private final class StereoTap {
         let request,previousRequest:Int
         let listening:Bool
         let keptPicture:Bool
+        var position:Double
     }
     private var voiceReturn:VoiceReturn?
 
@@ -8649,6 +8670,7 @@ private final class StereoTap {
               !sleepDeadlinePassed,player.status != .failed,main.status != .failed,
               sound.status != .failed,sound.currentItem?.status != .failed else { return }
         let resume = trackChangePlayIntent && !queuedAudioPause
+        let anchor = clock
         let oldTrack = currentVideo,oldSound = currentAudio,oldLanguages = languages
         let oldRequest = audioRequest
         let oldVideo = videoHosts,oldAudio = audioHosts
@@ -8695,7 +8717,7 @@ private final class StereoTap {
            (!updated.castRestricted || previous.castRestricted),(!updated.clipRestricted || previous.clipRestricted) {
             voiceReturn = .init(menu:menu,scope:scope,revision:revision,item:item,previous:previous,languages:oldLanguages,
                 video:oldTrack,sound:oldSound,picture:oldVideo,audio:oldAudio,request:audioRequest,
-                previousRequest:oldRequest,listening:audioOnly,keptPicture:keep)
+                previousRequest:oldRequest,listening:audioOnly,keptPicture:keep,position:anchor)
         }
     }
 
@@ -11284,6 +11306,8 @@ private final class StereoTap {
         lastCorrection = ProcessInfo.processInfo.systemUptime
         let previousPosition = player.currentTime().seconds
         clock = max(0, duration > 0 ? min(duration, value) : value)
+        qualitySwitch.move(to:clock,installing:resumingSource)
+        if !resumingSource,voiceReturn != nil { voiceReturn?.position = clock }
         if storyPresentation.ended,clock < duration { storyPresentation.replay() }
         requestedTime = clock
         if let ms = Int(exactly:(clock*1000).rounded(.down)) { vibration.seek(to:ms) }

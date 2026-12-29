@@ -26070,5 +26070,33 @@ private func checkSwitchSurface703() {
 }
 checkSwitchSurface703()
 
+private func checkTrackReturn703() {
+    var gate = TrackSwitchGate<Int>()
+    gate.begin(from:64,to:112,position:100.875,autoplay:true)
+    guard let start = gate.pending else { check(false,"取得画质切换位置"); return }
+    gate.move(to:101.125,installing:true)
+    check(PlaybackReissue.position(104,anchor:gate.pending?.position,displayed:false,detached:false) == 100.875,
+          "播放器内部时钟前进或重装地址不能跳过未显示的内容")
+    gate.move(to:83.25,installing:false)
+    gate.move(to:.nan,installing:false)
+    check(gate.pending?.position == 83.25 && gate.pending?.id == start.id,
+          "切换期间主动拖回以用户目标为准，保留原切换身份与小数秒")
+    gate.move(to:0,installing:false)
+    gate.reissue(previous:32,target:80,for:start.id)
+    let returned = gate.rollback(for:80)
+    check(returned?.position == 0 && returned?.previous == 32,"播放地址更新和回退必须保留手动定位到开头")
+    check(PlaybackReissue.position(6.5,anchor:0,displayed:true,detached:false) == 6.5 &&
+          PlaybackReissue.position(6.5,anchor:0,displayed:false,detached:true) == 6.5 &&
+          PlaybackReissue.position(.nan,anchor:1.75,displayed:true,detached:true) == 1.75,
+          "已显示画面与后台播放沿用有效时钟，缺失时保留最后定位")
+    func paused(_ delta:Double) -> Bool {
+        VideoPartSwitchPolicy.Opening.confirmed(frame:true,seeking:false,playing:false,
+            requiresSound:true,soundReady:true,soundPlaying:false,soundDelta:delta,mainPlaying:false)
+    }
+    check(paused(0.12) && !paused(0.35) && !paused(-0.8) && !paused(.nan),
+          "暂停可以无声确认，但音轨必须到达校准后的定位范围")
+}
+checkTrackReturn703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
