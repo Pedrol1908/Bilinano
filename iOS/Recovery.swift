@@ -931,6 +931,40 @@ enum SoundCalibration {
 // VideoPlaybackPolicies.resolvePageSwitchStartPositionMs. An explicit retry
 // can resume the in-memory position without storing it in watch history.
 enum PlayerRestart {
+    // VideoPlaybackViewModel.retryPlayback. A manual retry of the failed
+    // CID is a fresh read, not a cross-part selection or a history resume.
+    struct Retry:Sendable {
+        let scope:HistoryScope
+        let bv:String,cid:Int
+        let previous:AdaptiveVideoPolicy.Part
+        private(set) var seconds:Double
+        var play:Bool
+        init?(item:Media,scope:HistoryScope,quality:Int,mode:AdaptiveVideoPolicy.Mode,
+              language:String,position:Double,play:Bool) {
+            guard item.kind == .video,item.bv.hasPrefix("BV"),item.cid > 0,
+                  item.episode == 0,item.interactive != true,item.episodeRestriction == nil,
+                  quality > 0,position.isFinite,position >= 0,position < Double(Int.max) else { return nil }
+            self.scope = scope
+            bv = item.bv
+            cid = item.cid
+            seconds = position
+            self.play = play
+            let target = mode.locked ?? quality
+            previous = .init(request:.init(preferred:target,automatic:false,saving:false,continuingPart:true),
+                             mode:mode,language:Translation.valid(language) ? language : "")
+        }
+        func matches(_ media:Media,scope:HistoryScope) -> Bool {
+            self.scope == scope && media.bv == bv && media.cid == cid && media.kind == .video &&
+                media.episode == 0 && media.episodeRestriction == nil && media.interactive != true
+        }
+        mutating func move(_ time:Double) {
+            if time.isFinite,time >= 0,time < Double(Int.max) { seconds = time }
+        }
+        func position(duration:Double) -> Double {
+            if duration.isFinite,duration > 0,seconds >= duration { return 0 }
+            return seconds
+        }
+    }
     static func sample(_ value:Double,playable:Bool,seeking:Bool) -> Double? {
         guard playable,!seeking,value.isFinite,value >= 0,value < Double(Int.max) else { return nil }
         return value

@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 手动重试对应 VideoPlaybackViewModel.retryPlayback，普通视频出错暂停前保留已确认分 P、配音、画质、播放意图和小数秒位置。重新取流不借用新队列或预加载，旧配音已撤回才回默认音轨；再次失败可沿用原请求。保留主动暂停和拖至零秒，换账号、失去页面或分 P 不匹配时拒绝套用。新增 checkPlaybackRetry703，未运行。
+
 - 按 CollectionEpisodePolicy 区分按 BV 定位与当前分 P 精确选中。合集无当前 CID 时，同 BV 条目可定位但不会阻止点击，嵌套横向列表也跟随居中。选集面板、预览及嵌套分 P 绑定待切和上次失败目标，搜索中仍可取消或重试。对照 CollectionSheet 和 VideoPlaybackViewModel.switchPage。新增 checkEpisodeFocus703，未运行。
 
 - 普通详情、竖屏、自定义和系统全屏共用音质菜单状态，按实际音轨显示勾选，另列请求的音质偏好和编码。全屏菜单加入切换配音、切回原声和取消请求。系统已展开菜单按打开瞬间显示，下次打开更新。对照 AudioQualitySelectionMenu、AudioStreamSelectionPolicy 与 BottomControlBar。新增 checkAudioVoiceMenus703，未运行。

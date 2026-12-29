@@ -26458,5 +26458,35 @@ private func checkEpisodeFocus703(_ guide:EpisodeGuide,_ playing:Media) {
 }
 checkEpisodeFocus703(menuGuide,guideCurrent)
 
+private func checkPlaybackRetry703() {
+    let scope = HistoryScope(primary:23)
+    guard let item = Media(Wire(["bvid":"BV1234567890","cid":47] as [String:Any])),
+          var retry = PlayerRestart.Retry(item:item,scope:scope,quality:80,mode:.manual(80),
+              language:"en-US",position:115.75,play:false) else {
+        check(false,"构造同分 P 重试记录"); return
+    }
+    check(retry.matches(item,scope:scope) && !retry.matches(item,scope:HistoryScope(primary:23)),
+          "同一账号重新登录也不能承接旧的失败请求")
+    var other = item
+    other.cid = 48
+    check(!retry.matches(other,scope:scope) && retry.previous.language == "en-US" &&
+          retry.previous.effectiveRequest(saving:true).request == 80,
+          "重试绑定原分 P、配音和手动选档")
+    check(!retry.play && retry.position(duration:118) == 115.75 && retry.position(duration:98) == 0,
+          "暂停时重试保留片尾前的精确位置，更新后越界则回到开头")
+    retry.move(0.25)
+    retry.move(.infinity)
+    check(retry.seconds == 0.25,"重试保留亚秒定位，不接受无穷时钟")
+    retry.move(0)
+    check(retry.seconds == 0,"主动回拖到零秒不能被历史续播覆盖")
+    let auto = PlayerRestart.Retry(item:item,scope:scope,quality:80,mode:.preset,language:"bad&key",
+                                    position:0,play:true)
+    check(auto?.previous.language == "" && auto?.previous.effectiveRequest(saving:true).request == 32,
+          "无效语种不传给接口，普通选档重试继续遵守省流模式")
+    check(PlayerRestart.Retry(item:item,scope:scope,quality:80,mode:.preset,language:"",
+          position:.nan,play:true) == nil,"非有限的时钟不可用于重新取流")
+}
+checkPlaybackRetry703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
