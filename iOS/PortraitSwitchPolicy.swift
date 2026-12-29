@@ -147,6 +147,36 @@ struct PortraitDeck {
         guard !external,accepts(series.source,slot:slot),rows.contains(where:{ $0.key == slot.key }) else { return .feed }
         return series.end(mode:mode,autoParts:automatic,autoList:automatic,includeSeason:includesSeason(series,at:slot))
     }
+    // PortraitVideoPager.NextWatchOverlay is an explicit five-second hint.
+    // Resolve again on tap. Never advance the random order while previewing.
+    func hint(at slot:Media,source:Media,series:PortraitSeries?,mode:CompletionChoice,
+              list:PortraitMainPlayerSyncPolicy.External?) -> NextWatchPolicy.Target? {
+        guard mode != .repeatOne,accepts(source,slot:slot),
+              let index = rows.firstIndex(where:{ $0.key == slot.key }),external == (list != nil) else { return nil }
+        let kind:NextWatchPolicy.Kind
+        let item:Media
+        if let list {
+            guard let candidate = list.adjacent(from:slot.key,next:true,wrap:mode == .loop),
+                  let position = rows.firstIndex(where:{ $0.key == candidate.key }) else { return nil }
+            kind = .playlist(position)
+            item = candidate
+        } else if let series,series.identity == source.key,includesSeason(series,at:slot) {
+            guard case let .target(candidate) = series.end(mode:mode == .loop ? .loop : .ordered,
+                autoParts:true,autoList:true),series.includes(candidate) else { return nil }
+            if let i = series.parts.firstIndex(where:{ $0.item.key == candidate.key }) { kind = .part(i) }
+            else if let i = series.episodes.firstIndex(where:{ $0.item.key == candidate.key }) { kind = .collection(i) }
+            else { return nil }
+            item = candidate
+        } else {
+            guard let next = PlayerRemoteSession.adjacent(current:index,count:rows.count,next:true,wrap:mode == .loop)
+                else { return nil }
+            item = rows[next]
+            kind = item.bv == source.bv ? .part(next) : .related
+        }
+        guard PortraitDetailPolicy.playable(item),source.bv != item.bv ||
+                (cid(item).map { $0 != source.cid } ?? false) else { return nil }
+        return .init(kind:kind,item:item)
+    }
     // Resolve the original CID-less recommendation as an alias, keeping
     // its existing scroll identity, AVKit host and saved snapshot intact.
     @discardableResult mutating func expand(_ series:PortraitSeries,at slot:Media,enabled:Bool,reverse:Bool) -> Int {

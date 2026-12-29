@@ -14829,6 +14829,22 @@ func checkPortraitRemoteNavigation() {
         return
     }
     let route = PortraitRemoteRoute(slot:one,inherited:nil,foreground:true,blocked:false)
+    var seedDeck = PortraitDeck()
+    seedDeck.append([one,two,outside])
+    let firstCard = seedDeck.hint(at:one,source:one,series:start,mode:.stop,list:nil)
+    check(firstCard?.kind == .part(1) && firstCard?.item.key == two.key &&
+          seedDeck.hint(at:two,source:two,series:end,mode:.ordered,list:nil)?.item.cid == 300,
+          "竖屏入口合集的提示先分 P 后合集，手动跳转卡片不改变播完暂停")
+    var otherDeck = PortraitDeck()
+    otherDeck.append([outside,two,one])
+    check(otherDeck.hint(at:two,source:two,series:end,mode:.ordered,list:nil)?.item.key == one.key &&
+          otherDeck.hint(at:two,source:one,series:end,mode:.ordered,list:nil) == nil &&
+          otherDeck.hint(at:two,source:two,series:end,mode:.repeatOne,list:nil) == nil,
+          "推荐流的片尾卡片绑定下一页，过时页面和单曲循环无提示")
+    otherDeck.install(list)
+    check(otherDeck.hint(at:two,source:two,series:end,mode:.loop,list:list)?.item == generic &&
+          otherDeck.hint(at:two,source:two,series:end,mode:.ordered,list:list) == nil &&
+          !otherDeck.includesSeason(end,at:two),"外部队列列表循环回到首条，合集不能接管")
     let last = PortraitRemoteRoute(slot:two,inherited:nil,foreground:false,blocked:false)
     let alias = PortraitRemoteRoute(slot:generic,inherited:nil,foreground:false,blocked:false)
     check(route.target(one,list:nil,series:nil,next:true,loop:true,reverse:false) == nil,

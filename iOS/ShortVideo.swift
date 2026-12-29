@@ -394,6 +394,8 @@ struct StoryFeed: View {
     @State private var heatMemory = PortraitHeatMemory.Store()
     @State private var shownDetail:UUID?
     @State private var deck = PortraitDeck()
+    @State private var watchHint = NextWatchPolicy()
+    @AppStorage("nextVideoPrompt") private var watchStyle = 2
     @State private var focus:Focus?
     @State private var choosing = false
     @State private var choice:Choice?
@@ -1262,8 +1264,76 @@ struct StoryFeed: View {
         guard let value = series,value.available else { return nil }
         return value.episodes.isEmpty ? "选集 · \(value.parts.count) P" : "选集 · " + value.season.title.or("合集")
     }
+    private func portraitWatchSample(_ row:Media) -> NextWatchPolicy.Sample {
+        let key = player.source?.key ?? row.key
+        // The separate countdown style falls back to a corner hint on a
+        // portrait page. It does not enable automatic recommendation play.
+        let visit = NextWatchPolicy.Visit(token:player.subtitles.identity,key:key,style:1)
+        let seconds = VideoUpNext.seconds(position:player.clock,duration:player.duration,style:1)
+        let mode = CompletionChoice(rawValue:completion) ?? .automatic
+        guard (watchStyle == 1 || watchStyle == 2),seconds != nil,mode != .repeatOne,
+              acceptsPortrait,!trackingPage,!scrubbing,!manipulating,!player.portraitClean,
+              player.ready,player.playing,!player.buffering,!player.heldRate.locked,!player.captionSeekPending,
+              player.countdown == nil,!player.afterCurrent,player.feedback == nil,player.weakOffer == nil,
+              player.qualityFailure == nil,player.playbackIssues.signal == nil,player.audioContinueAction == nil,
+              player.player.timeControlStatus == .playing,supplementOwner?.slot == row.key,
+              let source = player.source else {
+            return .init(visit:visit,seconds:seconds,eligible:false,offer:nil)
+        }
+        let target = deck.hint(at:row,source:source,series:series,mode:mode,list:externalList)
+        return .init(visit:visit,seconds:seconds,eligible:true,
+                     offer:target.map { .init(visit:visit,mode:mode,target:$0) })
+    }
+    private func playPortraitHint(_ offer:NextWatchPolicy.Offer,at row:Media) {
+        let sample = portraitWatchSample(row)
+        guard watchHint.visible(sample) == offer,
+              VideoUpNext.seconds(position:player.player.currentTime().seconds,duration:player.duration,style:1) != nil else { return }
+        let target = offer.target.item
+        if externalList != nil {
+            selectPlaylistRow(target,from:row.key)
+        } else if let current = series,deck.includesSeason(current,at:row) {
+            navigate(target,series:current,completed:true)
+        } else if pager.handoff(from:row.key,to:target.key,keys:keys,completed:false) {
+            focus = Focus(key:target.key,manual:true)
+        }
+        if focus != nil { watchHint.close(offer) }
+    }
+    @ViewBuilder private func portraitWatchCard(_ row:Media) -> some View {
+        let sample = portraitWatchSample(row)
+        Group {
+            if let offer = watchHint.visible(sample),let left = sample.seconds {
+                let item = offer.target.item
+                HStack(spacing:0) {
+                    Button { playPortraitHint(offer,at:row) } label: {
+                        HStack(spacing:8) {
+                            if !item.cover.isEmpty {
+                                Cover(item.cover).frame(width:50,height:34).clipShape(.rect(cornerRadius:6))
+                            }
+                            VStack(alignment:.leading,spacing:2) {
+                                Text("\(offer.target.kind.label) · 剩 \(left) 秒")
+                                    .font(.caption2.bold()).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                                Text(item.title.trimmed.or("下一条")).font(.caption.bold())
+                            }.lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                        }.padding(.leading,10).frame(minHeight:46).contentShape(Rectangle())
+                    }.accessibilityIdentifier("portrait-next-watch-play")
+                    Button { watchHint.close(offer) } label: {
+                        Image(systemName:"xmark").font(.caption.bold()).frame(width:46,height:46)
+                    }.accessibilityLabel("关闭片尾提示").accessibilityIdentifier("portrait-next-watch-close")
+                }
+                .frame(maxWidth:280)
+                .foregroundStyle(.white)
+                .background(.black.opacity(0.82),in:.rect(cornerRadius:12))
+                .frame(maxWidth:.infinity,alignment:.trailing)
+            } else { Color.clear.frame(height:0).allowsHitTesting(false) }
+        }
+        .onChange(of:sample,initial:true) { _,next in
+            guard pager.committed == row.key,next.visit.token == player.subtitles.identity else { return }
+            watchHint.observe(next)
+        }
+    }
     @ViewBuilder private func portraitStatus(_ row:Media) -> some View {
         VStack(spacing:8) {
+            portraitWatchCard(row)
             if let list = externalList,showChrome,!manipulating,!scrubbing,list.rows.count > 1 {
                 let wrap = completion == CompletionChoice.loop.rawValue
                 let previous = list.adjacent(from:row.key,next:false,wrap:wrap)
@@ -1588,6 +1658,7 @@ struct StoryFeed: View {
         trackingPage = false
         lastRecenter = nil
         deck = PortraitDeck()
+        watchHint = NextWatchPolicy()
         focus = nil
         choosing = false
         choice = nil
