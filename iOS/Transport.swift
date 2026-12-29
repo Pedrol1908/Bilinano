@@ -9764,6 +9764,40 @@ private final class StereoTap {
             publishBullets(echo:true)
         }
     }
+    // A manual list refresh must not repeat interaction graph setup, alter
+    // the current chapter list or consume a prepared cloud history response.
+    func refreshCaptionDirectory(for media:Media,session:UUID) async throws {
+        guard !offline,!audioOnly,!live,let library,let scope = historyScope,
+              !media.bv.isEmpty,media.cid > 0,subtitles.initialized,!subtitles.lacksDirectory,
+              !subtitles.loadingDirectory else { return }
+        let visit = iteration,voice = subtitles.voiceRevision
+        func current() -> Bool {
+            !Task.isCancelled && iteration == visit && session == subtitles.identity &&
+                voice == subtitles.voiceRevision && media.key == source?.key && media.bv == source?.bv &&
+                media.cid == source?.cid && !library.privacy.locked && !library.showLogin &&
+                !storySwitching && !offline && historyScope == scope &&
+                scope.accepts(library.historyScope,loggedIn:library.account?.id)
+        }
+        guard current() else { return }
+        let token = subtitles.startDirectoryLoad()
+        defer { subtitles.endDirectoryLoad(token) }
+        let info:Wire
+        do {
+            info = try await Service.shared.scopedRequest(.getPlayerInfo,
+                ["bvid":media.bv,"cid":String(media.cid)],scope:scope,signed:true)
+        } catch {
+            guard current(),subtitles.ownsDirectory(token) else { return }
+            throw Failure("字幕列表刷新失败，已保留当前字幕。请稍后重试。")
+        }
+        guard current(),subtitles.ownsDirectory(token) else { return }
+        guard CaptionLoadPolicy.belongs(info,bv:media.bv,cid:media.cid) else {
+            throw Failure("字幕列表与当前分 P 不符，已保留原列表。")
+        }
+        let data = info["subtitle"]
+        subtitles.refreshDirectory(CaptionTrack.read(data["subtitles"].list),preferred:data["lan"].text,
+                                   muted:mutedByUser || volume == 0)
+        resolveOnlineSponsor()
+    }
     func missingPlayerDetails(for key:String) {
         guard source?.key == key,!offline,!audioOnly,!subtitles.initialized,
               let library,historyScope == library.historyScope,owner == library.account?.id,

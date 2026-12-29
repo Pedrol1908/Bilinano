@@ -39,6 +39,56 @@ enum CaptionLoadPolicy {
         !tracks.contains { $0.file != nil || ($0.url != nil && !BpxPlayerTrackPolicy.isExternal($0)) }
     }
 
+    // Refresh one online directory in the same part, not the stored shelf.
+    // An explicit user selection binds both the track key and the language.
+    struct Directory {
+        let tracks:[CaptionTrack]
+        let first,second:CaptionTrack?
+        let mode:CaptionMode
+        let retained:Set<String>
+        let missingChoice:Bool
+
+        init?(previous:[CaptionTrack],options:[CaptionTrack],first:CaptionTrack?,second:CaptionTrack?,
+              wanted:CaptionMode,explicit:Bool,preferred:String,automatic:CaptionAuto,muted:Bool) {
+            let local = previous.filter { $0.url == nil && $0.file == nil }
+            var ids = Set(local.map(\.id))
+            let native = options.filter { track in
+                guard let url = track.url,track.file == nil,!track.id.isEmpty,
+                      CaptionTrack.trusted(url),!BpxPlayerTrackPolicy.isExternal(track) else { return false }
+                return ids.insert(track.id).inserted
+            }
+            guard !native.isEmpty else { return nil }
+            let imports = local.filter { !BpxPlayerTrackPolicy.isExternal($0) }
+            let all = imports + native + local.filter(BpxPlayerTrackPolicy.isExternal)
+            tracks = all
+            func same(_ old:CaptionTrack?) -> CaptionTrack? {
+                guard let old else { return nil }
+                return all.first { $0.id == old.id && $0.language == old.language && $0.file == old.file }
+            }
+            retained = Set(previous.compactMap { same($0)?.id })
+            let defaults = CaptionTrack.defaults(native,preferred:preferred)
+            let a = same(first),b = same(second)
+            let lostFirst = wanted.first && a == nil
+            let lostSecond = wanted.second && b == nil
+            missingChoice = explicit && (lostFirst || lostSecond)
+            if !explicit && imports.isEmpty && first.map(BpxPlayerTrackPolicy.isExternal) != true &&
+                second.map(BpxPlayerTrackPolicy.isExternal) != true {
+                self.first = defaults.0
+                self.second = defaults.1
+                mode = automatic.mode(defaults.0,defaults.1,muted:muted)
+                return
+            }
+            let candidates = [defaults.0,defaults.1].compactMap { $0 } + all
+            let primary = a ?? candidates.first { $0.id != b?.id }
+            let secondary = b ?? candidates.first { $0.id != primary?.id }
+            self.first = primary
+            self.second = secondary
+            // A new menu option may fill a vacant slot. It must not be
+            // displayed or downloaded until the user chooses that language.
+            mode = wanted.available(primary:wanted.first && a != nil,secondary:wanted.second && b != nil)
+        }
+    }
+
     struct Binding:Equatable,Sendable {
         struct Track:Equatable,Sendable {
             let key,language:String

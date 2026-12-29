@@ -25379,5 +25379,39 @@ private func checkPartRead703() {
 }
 checkPartRead703()
 
+private func checkCaptionDirectory703() {
+    typealias D = CaptionLoadPolicy.Directory
+    func track(_ key:String,_ language:String,_ signature:String = "1") -> CaptionTrack {
+        CaptionTrack(id:key,language:language,label:language,ai:false,
+                     url:URL(string:"https://i0.hdslb.com/subtitle/"+key+".json?t="+signature))
+    }
+    let imported = CaptionTrack(id:"local",language:"",label:"本机文件",ai:false)
+    let extensionTrack = BpxPlayerTrackPolicy.external
+    let first = track("1","zh-CN"),newFirst = track("1","zh-CN","2"),second = track("2","en-US")
+    let third = track("3","ja-JP")
+    let previous = [imported,first,second,extensionTrack]
+    func refresh(_ list:[CaptionTrack],_ a:CaptionTrack?,_ b:CaptionTrack?,_ wanted:CaptionMode) -> D? {
+        D(previous:previous,options:list,first:a,second:b,wanted:wanted,explicit:true,
+          preferred:"zh-CN",automatic:.on,muted:false)
+    }
+    let kept = refresh([second,newFirst],first,second,.bilingual)
+    check(kept?.first == newFirst && kept?.second == second && kept?.mode == .bilingual &&
+          kept?.retained == Set(previous.map(\.id)) && kept?.tracks == [imported,second,newFirst,extensionTrack],
+          "同一轨道更新地址保留已读内容、用户顺序、导入和扩展")
+    let one = refresh([third,second],first,second,.bilingual)
+    check(one?.mode == .secondary && one?.second == second && one?.missingChoice == true &&
+          one?.retained.contains(first.id) == false,"主字幕撤下保留副字幕，不自动打开候选轨")
+    let changed = refresh([track("1","fr-FR"),second],first,second,.primary)
+    check(changed?.mode == .off && changed?.retained.contains(first.id) == false &&
+          refresh([newFirst,second],second,first,.off)?.mode == .off,
+          "同编号改语言不能复用旧字幕，手动关闭状态不被自动偏好覆盖")
+    check(refresh([],first,second,.bilingual) == nil && refresh([extensionTrack],first,second,.primary) == nil,
+          "空列表或扩展伪装成平台字幕时拒绝覆盖")
+    let mixed = refresh([newFirst],imported,first,.bilingual)
+    check(mixed?.first == imported && mixed?.second == newFirst && mixed?.mode == .bilingual,
+          "本机与平台混排时保持槽位")
+}
+checkCaptionDirectory703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

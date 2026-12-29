@@ -4114,15 +4114,19 @@ struct DetailPlayer: View {
         let token = captions.startDirectoryLoad()
         let musicKey = musicRequest
         let result = try? await engine.playerInfo(for:media)
-        captions.endDirectoryLoad(token)
-        guard !Task.isCancelled,request == playerInfoLoad else { return }
+        guard captions.ownsDirectory(token),request == playerInfoLoad else {
+            captions.endDirectoryLoad(token)
+            return
+        }
         guard let data = result else {
+            captions.endDirectoryLoad(token)
             engine.missingPlayerDetails(for:request.key)
             engine.storyUnavailable(for:request.key)
             return
         }
         if let musicKey,musicRequest == musicKey { music.playerInfo(data,for:musicKey) }
         engine.setPlayerDetails(data,for:request.key)
+        captions.endDirectoryLoad(token)
         await engine.loadStory(data["interaction"],for:media)
     }
     private var playbackData:some View {

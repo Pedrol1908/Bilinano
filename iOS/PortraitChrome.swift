@@ -109,6 +109,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     }
     private struct Load:Equatable {
         let owner:PortraitPageOwner
+        let voice:UUID
         let reload:UInt
     }
     private var source:Media? {
@@ -138,9 +139,10 @@ struct PortraitChrome<ProgressEntries:View>:View {
         // PortraitPageSupplement loads one player-info response for captions
         // and chapters. A shared, initialized empty directory is reusable too.
         guard !engine.offline,engine.ready,let owner = captionPage,
-              !engine.subtitles.initialized || (reloadCaptions == owner.captions && engine.subtitles.lacksDirectory)
+              !engine.subtitles.initialized || engine.subtitles.awaitingVoiceDirectory ||
+                (reloadCaptions == owner.captions && engine.subtitles.lacksDirectory)
         else { return nil }
-        return Load(owner:owner,reload:reload)
+        return Load(owner:owner,voice:engine.subtitles.voiceRevision,reload:reload)
     }
     private func load(_ request:Load?) async {
         guard !Task.isCancelled,let request,let current = source,request == captionLoad else { return }
@@ -148,15 +150,16 @@ struct PortraitChrome<ProgressEntries:View>:View {
         let token = captions.startDirectoryLoad()
         defer {
             captions.endDirectoryLoad(token)
-            if request.reload == reload,reloadCaptions == request.owner.captions { reloadCaptions = nil }
+            if request.reload == reload,request.voice == captions.voiceRevision,
+               reloadCaptions == request.owner.captions { reloadCaptions = nil }
         }
         do {
             let info = try await engine.playerInfo(for:current)
-            guard !Task.isCancelled,request == captionLoad else { return }
+            guard captions.ownsDirectory(token),request == captionLoad else { return }
             engine.setPlayerDetails(info,for:request.owner.key)
         } catch is CancellationError { return }
         catch {
-            guard !Task.isCancelled,request == captionLoad else { return }
+            guard captions.ownsDirectory(token),request == captionLoad else { return }
             engine.missingPlayerDetails(for:request.owner.key)
         }
     }

@@ -94,14 +94,20 @@ enum SubtitleFontRegistry {
     private(set) var tracks:[CaptionTrack] = []
     var lacksDirectory:Bool { copy == nil && CaptionLoadPolicy.lacksDirectory(tracks) }
     private var directoryLoad:UUID?
+    private(set) var awaitingVoiceDirectory = false
+    private(set) var directoryNotice:String?
     var loadingDirectory:Bool { directoryLoad != nil }
     func startDirectoryLoad() -> UUID {
         let token = UUID()
         directoryLoad = token
         return token
     }
+    func ownsDirectory(_ token:UUID) -> Bool { directoryLoad == token && !Task.isCancelled }
     func endDirectoryLoad(_ token:UUID) {
-        if directoryLoad == token { directoryLoad = nil }
+        if directoryLoad == token {
+            directoryLoad = nil
+            if !Task.isCancelled { awaitingVoiceDirectory = false }
+        }
     }
     private(set) var primary:CaptionTrack?
     private(set) var secondary:CaptionTrack?
@@ -205,6 +211,8 @@ enum SubtitleFontRegistry {
         spaceOwner = nil
         paintedLines = nil
         directoryLoad = nil
+        awaitingVoiceDirectory = false
+        directoryNotice = nil
         identity = UUID()
         selection = UUID()
         work?.cancel(); work = nil
@@ -214,10 +222,15 @@ enum SubtitleFontRegistry {
     }
 
     func prepare(_ options:[CaptionTrack], preferred:String, saved:SavedVideo?, muted:Bool) {
+        if initialized,awaitingVoiceDirectory,!lacksDirectory,copy == nil,saved == nil {
+            refreshDirectory(options,preferred:preferred,muted:muted)
+            return
+        }
         // A successful but empty reply is retryable for this same part.
         // Never replace a cached video or an already usable directory.
         guard !initialized || (saved == nil && lacksDirectory && !options.isEmpty) else { return }
         initialized = true
+        directoryNotice = nil
         copy = saved
         // Keep both the preview and its unconsumed two-track document.
         // A later retry may still supply the missing native companion.
@@ -252,11 +265,32 @@ enum SubtitleFontRegistry {
         apply(auto.mode(first,second,muted:muted),explicit:false)
     }
 
+    func refreshDirectory(_ options:[CaptionTrack],preferred:String,muted:Bool) {
+        guard initialized,copy == nil else { return }
+        let auto = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
+        guard let update = CaptionLoadPolicy.Directory(previous:tracks,options:options,first:primary,
+            second:secondary,wanted:request.wanted,explicit:explicitSelection,preferred:preferred,
+            automatic:auto,muted:muted) else {
+            directoryNotice = "没有取得新的可用字幕，已保留当前列表。"
+            return
+        }
+        tracks = update.tracks
+        primary = update.first
+        secondary = update.second
+        lines = lines.filter { update.retained.contains($0.key) }
+        paintedLines = nil
+        directoryNotice = update.missingChoice ? "部分已选字幕不在新列表中，请重新选择。" : nil
+        apply(update.mode,explicit:explicitSelection)
+    }
+
     func voiceChanged() {
         guard copy == nil else { return }
         // Committed dubbing changes and rollbacks keep the same part and
         // its readable cues. Retire in-flight requests from the old voice.
         voiceRevision = UUID()
+        directoryLoad = nil
+        awaitingVoiceDirectory = true
+        directoryNotice = nil
         if busy { apply(request.wanted,explicit:explicitSelection) }
     }
 
@@ -288,6 +322,7 @@ enum SubtitleFontRegistry {
     func swap(_ track:CaptionTrack, first:Bool) {
         guard let choice = request.choosing(track,asPrimary:first,first:primary,second:secondary,
                                             options:tracks) else { return }
+        directoryNotice = nil
         primary = choice.primary
         secondary = choice.secondary
         display(choice.mode)
@@ -954,6 +989,7 @@ struct CaptionPanel:View {
     @State private var file:CaptionFile?
     @State private var format:CaptionDocument.Format = .srt
     @State private var task:Task<Void,Never>?
+    @State private var directoryTask:Task<Void,Never>?
     @State private var failure:String?
     @State private var sessionID:UUID?
     @State private var presentedSession:UUID?
@@ -986,13 +1022,24 @@ struct CaptionPanel:View {
                     } else if !session.loadingDirectory {
                         Text(engine.offline ? "本集没有缓存字幕" : "本集没有平台字幕").foregroundStyle(.secondary)
                     }
-                    if !engine.offline,!item.bv.isEmpty,item.cid > 0,session.lacksDirectory {
+                    if !engine.offline,!item.bv.isEmpty,item.cid > 0 {
                         if session.loadingDirectory { ProgressView("获取平台字幕列表") }
-                        else {
+                        else if session.lacksDirectory {
                             Button("重新获取平台字幕列表") {
                                 if current(token),session.lacksDirectory,!session.loadingDirectory { retry() }
                             }
+                        } else {
+                            Button("刷新平台字幕列表") {
+                                guard current(token),!session.loadingDirectory else { return }
+                                directoryTask?.cancel()
+                                directoryTask = Task {
+                                    guard !Task.isCancelled,current(token) else { return }
+                                    do { try await engine.refreshCaptionDirectory(for:item,session:token) }
+                                    catch { if !Task.isCancelled,current(token) { failure = error.localizedDescription } }
+                                }
+                            }.accessibilityIdentifier("caption-directory-refresh")
                         }
+                        if let notice = session.directoryNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                     }
                     if session.busy { ProgressView("加载字幕") }
                     if let issue = session.message {
@@ -1053,8 +1100,8 @@ struct CaptionPanel:View {
             }
         }
         .onAppear { if presentedSession == nil { presentedSession = token } }
-        .onChange(of:session.identity) { task?.cancel(); close() }
-        .onDisappear { task?.cancel() }
+        .onChange(of:session.identity) { directoryTask?.cancel(); task?.cancel(); close() }
+        .onDisappear { directoryTask?.cancel(); task?.cancel() }
     }
 
     private func selector(primary:Bool) -> some View {
