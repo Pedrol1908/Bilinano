@@ -127,6 +127,7 @@ struct BpxDetailPanel:View {
     @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
     @AppStorage("privateMode") private var privacy = false
     @State private var pages = Policy.Pages()
+    @State private var summary:BpxSummaryRequest?
     private var document:Policy.Document? { pages.visible }
     private func goBack() {
         guard current,phase == .active,!callbacks.busy else { return }
@@ -232,7 +233,10 @@ struct BpxDetailPanel:View {
             }
             if let sheet = result.sheet { pages.show(sheet) }
             propose(result)
-        } else { pages.show(try Policy.decode(map,imageDomains:visit.script.imageDomains)) }
+        } else {
+            pages.show(try Policy.decode(map,imageDomains:visit.script.imageDomains,
+                                         managedSummary:visit.script.managedSummary))
+        }
     }
     private func propose(_ result:BpxMenuPolicy.Output) {
         outputID = UUID()
@@ -391,6 +395,7 @@ struct BpxDetailPanel:View {
     }
     private func clearPanel() {
         closed = true
+        summary = nil
         confirmingDisable = false
         callbacks.cancel()
         pending = nil
@@ -453,6 +458,18 @@ struct BpxDetailPanel:View {
         }
     }
     @ViewBuilder private func blockContent(_ block:Policy.Block) -> some View {
+        if let window = block.summary,let video = visit.video,let engine,visit.menu == nil,visit.script.managedSummary {
+            Label("应用托管的字幕摘要",systemImage:"text.quote").font(.headline)
+            Text(verbatim:window.label).monospacedDigit()
+            Text("查看要发送的标题和平台字幕，确认后才会联系你的模型服务。").font(.footnote)
+            Button("查看区间和授权") {
+                guard current,phase == .active,!callbacks.busy,summary == nil,
+                      document?.blocks.contains(block) == true,
+                      let session = engine.videoNoteSession(for:video.item) else { return }
+                summary = BpxSummaryRequest(window:window,video:video,session:session,
+                                            block:block.id,captions:engine.subtitles.identity)
+            }.disabled(callbacks.busy).accessibilityIdentifier("bpx-summary-review")
+        }
         if !block.content.isEmpty {
             if block.type == "callout" {
                 Label { Text(verbatim:block.content) } icon: { Image(systemName:"lightbulb") }
@@ -575,6 +592,19 @@ struct BpxDetailPanel:View {
         }
         .presentationDetents([.medium,.large])
         .presentationDragIndicator(.visible)
+        .sheet(item:$summary) { request in
+            if let engine {
+                BpxManagedSummary(request:request,visit:visit,engine:engine,owner:{
+                    current && summary?.id == request.id && !callbacks.busy &&
+                        document?.blocks.contains(where:{ $0.id == request.block && $0.summary == request.window }) == true
+                },seek:{ time in
+                    guard summary?.id == request.id,canSeek(time),
+                          engine.videoNoteSession(for:request.video.item) == request.session else { return }
+                    engine.surfaceSeek(time,session:request.session.receiver)
+                    close()
+                }).id(request.id)
+            }
+        }
         .task(id:retry) { await load() }
         .task(id:pending) { [pending] in
             if let pending { await respond(pending) }

@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 
 @MainActor enum CompanionModel {
+    static let changed = Notification.Name("BiliPai.CompanionModel.changed")
     private typealias Policy = CompanionModelPolicy
     private struct Slot:Codable {
         let endpoint:String
@@ -58,6 +59,7 @@ import SwiftUI
         if store.slots.isEmpty {
             let status = SecItemDelete(attrs as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw failure }
+            NotificationCenter.default.post(name:changed,object:scope.primary)
             return
         }
         var value = store
@@ -70,6 +72,7 @@ import SwiftUI
             status = SecItemAdd(attrs.merging(update) { _,new in new } as CFDictionary,nil)
         }
         guard status == errSecSuccess else { throw failure }
+        NotificationCenter.default.post(name:changed,object:scope.primary)
     }
     fileprivate static func preview(scope:HistoryScope,provider:String?) throws -> Preview {
         let store = try read(scope)
@@ -133,8 +136,10 @@ import SwiftUI
         return Destination(host:host,model:slot.model,systemPrompt:store.systemPrompt ?? "",revision:store.revision)
     }
     static func answer(scope:HistoryScope,messages:[CompanionModelMessage],expected:UUID,
+                       answerBudget:Int? = nil,authorized:(@MainActor @Sendable () -> Bool)? = nil,
                        onText:(@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
         try Task.checkCancellation()
+        guard authorized?() != false else { throw CancellationError() }
         let store = try read(scope)
         guard expected == store.revision else { throw Failure("服务商设置已变更，请重新确认后发送") }
         guard let slot = store.selected,let target = slot.url else { throw Failure("请先设置伴读模型") }
@@ -151,13 +156,16 @@ import SwiftUI
         request.setValue("no-store",forHTTPHeaderField:"Cache-Control")
         authorize(&request,key:slot.key)
         do {
-            let value = try await send(request,key:slot.key,preview:onText != nil) { text in
+            guard authorized?() != false else { throw CancellationError() }
+            let value = try await send(request,key:slot.key,preview:onText != nil,answerBudget:answerBudget) { text in
                 try Task.checkCancellation()
+                guard authorized?() != false else { throw CancellationError() }
                 guard try read(scope).revision == expected else { throw Failure("模型设置已更改，本次回答已取消") }
                 onText?(text)
                 try Task.checkCancellation()
             }
             try Task.checkCancellation()
+            guard authorized?() != false else { throw CancellationError() }
             guard try read(scope).revision == store.revision else { throw Failure("模型设置已更改，本次回答已取消") }
             guard !value.contains(slot.key) else { throw Failure("回答可能含有密钥，已隐藏") }
             return value
@@ -223,11 +231,12 @@ import SwiftUI
             return try CompanionListedModel.decode(data)
         }
     }
-    private nonisolated static func send(_ request:URLRequest,key:String,preview:Bool,
+    private nonisolated static func send(_ request:URLRequest,key:String,preview:Bool,answerBudget:Int?,
                                          publish:@MainActor @Sendable (String) throws -> Void) async throws -> String {
         // A JSON response is another encoding of this one call. Never replay a billable POST.
         try await readResponse(request) { bytes,limit in
             var stream = CompanionStreamPolicy()
+            stream.answerBudget = answerBudget
             for try await byte in bytes {
                 if stream.count % 1024 == 0 { try Task.checkCancellation() }
                 guard stream.count < limit else { throw Failure("模型响应过大，请缩短提问后再试") }

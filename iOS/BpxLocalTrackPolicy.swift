@@ -173,6 +173,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     let actions:[Action]
     let composer:BpxComposerPolicy.Spec?
     let draftRead:Bool
+    let managedSummary:Bool
     let imageDomains:Set<String>
     let storage:Bool
     static let supportedEvents:Set<String> = ["installed","updated","enabled","settingsChanged","restored","accountChanged","resumed"]
@@ -363,6 +364,14 @@ struct BpxLocalTrack:Identifiable,Sendable {
         let fallback = composerMount == nil ? nil : "onComposerAction"
         guard let entry = controller ?? track ?? companion?.handler ?? entries.first?.entry ?? fallback else { throw unsupported }
         var permissions = manifest["permissions"]
+        if var grants = permissions as? [String:Any],let raw = grants.removeValue(forKey:"managedAi") {
+            guard let tasks = raw as? [String],tasks.isEmpty ||
+                    (level == 2 && companion != nil && tasks == [BpxSummaryWindow.task]) else {
+                throw Failure("BPX 2 详情面板只支持经用户确认的字幕区间摘要。")
+            }
+            managedSummary = !tasks.isEmpty
+            permissions = grants
+        } else { managedSummary = false }
         if composerMount != nil,var grants = permissions as? [String:Any],let raw = grants.removeValue(forKey:"draftRead") {
             guard let flag = Self.flag(raw) else { throw unsupported }
             draftRead = flag

@@ -25791,5 +25791,58 @@ private func checkVideoPostVisits703() {
 }
 checkVideoPostVisits703()
 
+private func checkBpxManaged703() {
+    typealias W = BpxSummaryWindow
+    typealias O = [String:Any]
+    let script = """
+    globalThis.BPX = {
+      manifest:{bpxVersion:2,minAppVersionCode:703,id:"demo.range",name:"摘要",author:{name:"开发者"},
+        mounts:[{slot:"detail.companion"}],permissions:{managedAi:["summarize_authorized_window"]}},
+      handlers:{onOpenSheet(ctx){return {blocks:[]};}}
+    };
+    """
+    guard let tool = try? BpxLocalTrack(script),tool.managedSummary else {
+        check(false,"703 托管摘要脚本清单"); return
+    }
+    let context = try? tool.context(["title":"私有","subtitles":[Subtitle(start:0,end:1,text:"正文")]],for:.detail)
+    check(context?.isEmpty == true && (try? BpxLocalTrack(script.replacingOccurrences(of:"bpxVersion:2",with:"bpxVersion:1"))) == nil &&
+          (try? BpxLocalTrack(script.replacingOccurrences(of:W.task,with:"free_prompt"))) == nil &&
+          (try? BpxLocalTrack(script.replacingOccurrences(of:W.task,with:W.task + "\",\"" + W.task))) == nil,
+          "703 仅 BPX 2 声明单一固定任务，托管不授予脚本读取原文权限")
+    func decode(_ fields:O,allowed:Bool = true) -> W? {
+        let base:O = ["type":"managedAi","managedAiTask":W.task,"windowStartSec":10.0,"windowEndSec":20.0]
+        return (try? BpxDocumentPolicy.decode(["blocks":[base.merging(fields){ _,new in new }]],
+                                              managedSummary:allowed))?.blocks.first?.summary
+    }
+    guard let window = decode([:]) else { check(false,"703 托管摘要区间"); return }
+    check(decode([:],allowed:false) == nil && decode(["windowStartSec":true]) == nil &&
+          decode(["windowEndSec":10]) == nil && decode(["windowEndSec":3610]) != nil &&
+          decode(["windowEndSec":3610.1]) == nil && decode(["prompt":"指令"]) == nil &&
+          decode(["callbackAction":"take"]) == nil && W(start:.nan,end:1) == nil,
+          "703 扩展不得附加自定义指令、回调或超长范围")
+    let lines = [Subtitle(start:1,end:9,text:"范围外"),Subtitle(start:9,end:10,text:"第一条"),
+                 Subtitle(start:18,end:33,text:"第二条"),Subtitle(start:21,end:22,text:"范围外")]
+    guard let input = window.input(title:"标题",lines:lines) else { check(false,"703 托管字幕"); return }
+    check(input.cues.map(\.text) == ["第一条","第二条"] && input.cues.first?.from == 10 &&
+          input.cues.last?.to == 20 && !input.user.contains("范围外") &&
+          input.references("[S2][S999] [S1][S2] [S0]").map(\.id) == [2,1],
+          "703 裁剪重叠区间，生成的引用必须对应当次字幕并去重")
+    let large = window.input(title:"",lines:Array(repeating:lines[1],count:90))
+    let long = Subtitle(start:11,end:15,text:String(repeating:"字",count:5999)+"🔵")
+    check(large?.cues.count == 80 && window.input(title:"",lines:[long])?.cues.first?.text.utf16.count == 5999 &&
+          large?.references((1...12).map { "[S\($0)]" }.joined()).count == 8 && window.input(title:"",lines:[]) == nil,
+          "703 80 条字幕、6000 UTF-16 单元和 8 条可跳引用上限")
+    do {
+        var stream = CompanionStreamPolicy()
+        stream.answerBudget = 4
+        let payload = #"{"choices":[{"message":{"content":"前三字🔵不显示"}}]}"#
+        for byte in payload.utf8 { _ = try stream.feed(byte) }
+        let value = try stream.finish(key:"unused-secret")
+        check(value.hasPrefix("前三字\n") && value.contains("截断") && !value.contains("不显示"),
+              "703 托管响应达到上限后保留完整字符")
+    } catch { check(false,"703 托管摘要单次 JSON 响应") }
+}
+checkBpxManaged703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

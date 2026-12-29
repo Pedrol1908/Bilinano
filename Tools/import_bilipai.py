@@ -459,6 +459,7 @@ ports["LiveProtocol.swift LiveBulletDisplay.swift PlaybackUI.swift LiveChat.swif
 ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDocumentPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift"] = "BpxModels BpxPolicy BpxVideoDetailSlots BpxSheetBlocks BpxSandboxRuntime"
 ports["BpxDocumentPolicy.swift BpxDetailPanel.swift BpxCallbackPolicy.swift ScriptModule.swift"] = "BpxVideoDetailSlots BpxSheetBlocks BpxPolicy BpxSandboxRuntime"
 ports["BpxDocumentPolicy.swift BpxDetailPanel.swift"] = "BpxVideoDetailSlots BpxModels BpxSheetBlocks"
+ports["BpxManagedSummary.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift CompanionModel.swift CompanionStreamPolicy.swift PluginSettings.swift VideoCompanion.swift"] = "BpxManagedAiBlock BpxManagedAiPolicy BpxRuntimeLogStore BpxPolicy BpxModels BpxOfflineCodec AiModelConfigStore"
 ports["BpxSheetFormPolicy.swift BpxSheetForm.swift BpxDocumentPolicy.swift BpxDetailPanel.swift"] = "BpxSheetBlocks BpxModels BpxPolicy BpxVideoDetailSlots"
 ports["BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxMenuPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift"] = "BpxActions BpxActionMenus BpxPolicy BpxNetworkGuard BpxSandboxRuntime BpxVideoDetailSlots VideoPlayerOverlay"
 ports["BpxImagePolicy.swift BpxImageRow.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift"] = "BpxModels BpxSheetBlocks BpxOfflineCodec BpxPolicy BpxNetworkGuard BpxVideoDetailSlots"
@@ -798,6 +799,7 @@ for target, cases in {
     "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxMenuPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift": ["BpxLifecycleTest", "BpxV2CorePolicyTest"],
     "BpxSheetFormPolicy.swift BpxSheetForm.swift BpxDocumentPolicy.swift BpxDetailPanel.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxDocumentPolicy.swift BpxDetailPanel.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
+    "BpxManagedSummary.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift CompanionModel.swift CompanionStreamPolicy.swift PluginSettings.swift VideoCompanion.swift": ["BpxManagedAiAndLogRedactionTest"],
     "BpxDocumentPolicy.swift BpxDetailPanel.swift BpxCallbackPolicy.swift ScriptModule.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxDocumentPolicy.swift BpxDetailPanel.swift ScriptModule.swift PlaybackUI.swift": ["BpxV2CorePolicyTest", "BpxLifecycleTest"],
     "LiveProtocol.swift LiveBulletDisplay.swift PlaybackUI.swift LiveChat.swift Preferences.swift DanmakuColorPolicy.swift": ["LiveDanmakuSettingsPolicyTest", "LiveDanmakuRenderPolicyTest"],

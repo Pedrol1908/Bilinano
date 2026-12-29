@@ -20,6 +20,9 @@ struct CompanionStreamPolicy {
     private(set) var count = 0
     private(set) var ended = false
     private(set) var published = ""
+    // A host-owned task may have a tighter budget than free conversation.
+    var answerBudget:Int? = nil
+    private var clipped = false
 
     static func streamingBody(_ validated:Data) throws -> Data {
         // Retain generation settings and any inline image parts already checked by body().
@@ -94,6 +97,14 @@ struct CompanionStreamPolicy {
         let message = try Self.content(choice["message"])
         let text = delta.isEmpty ? message : delta
         size += text.utf16.count
+        if let limit = answerBudget,limit > 0,limit < Policy.maxAnswer,size > limit {
+            // Check the entire last event before clipping, including any
+            // credential or control marker crossing the display boundary.
+            answer += text
+            clipped = true
+            ended = true
+            return true
+        }
         guard size <= Policy.maxAnswer else { throw Self.oversized }
         answer += text
         ended = json || !reason.isEmpty
@@ -143,6 +154,17 @@ struct CompanionStreamPolicy {
         guard ended else { throw Failure("模型响应中断，请稍后再试") }
         var text = try safeText(key:key)
         guard !text.isEmpty else { throw Self.invalid }
+        if clipped,let answerBudget {
+            var left = answerBudget
+            var bounded = ""
+            for ch in text {
+                left -= String(ch).utf16.count
+                if left < 0 { break }
+                bounded.append(ch)
+            }
+            guard !bounded.isEmpty else { throw Self.invalid }
+            return bounded + "\n\n（输出已达上限，以上为截断结果）"
+        }
         if reason == "length" { text += "\n\n（回答达到模型长度限制）" }
         if reason == "content_filter" { text += "\n\n（服务商已过滤部分回答）" }
         return text

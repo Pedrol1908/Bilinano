@@ -416,6 +416,12 @@ struct BpxLocalTrackSettings:View {
             lines.append("点开详情面板后在本机运行。可点击时间点跳转。")
             if script.metadata { lines.append("可读取视频标题、简介、编号、时长、公开链接和 UP 主信息。") }
             if panel.subtitles { lines.append("允许读取首条公开视频字幕的前 320 句。") }
+            if script.managedSummary {
+                lines.append("允许提出区间摘要请求。仅在你逐次确认后，由应用将视频标题和区间字幕发送给所选模型。扩展无法读取密钥或摘要。")
+                if panel.subtitles,!script.imageDomains.isEmpty {
+                    lines.append("此扩展还单独声明了字幕读取和网络图片权限。请确认来源可信。")
+                }
+            }
         }
         if script.trackEntry != nil || script.subscription != nil { lines.append(playbackCapabilities(script)) }
         return lines.joined(separator:"\n")

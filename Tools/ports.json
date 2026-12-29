@@ -3369,6 +3369,16 @@
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxLifecycleTest.kt"
   ],
+  "BpxManagedSummary.swift BpxDocumentPolicy.swift BpxDetailPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift CompanionModel.swift CompanionStreamPolicy.swift PluginSettings.swift VideoCompanion.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxOfflineCodec.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/ai/AiModelConfigStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxManagedAiBlock.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxManagedAiPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxRuntimeLogStore.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxManagedAiAndLogRedactionTest.kt"
+  ],
   "BpxSheetFormPolicy.swift BpxSheetForm.swift BpxDocumentPolicy.swift BpxDetailPanel.swift": [
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",

@@ -28,6 +28,7 @@ struct BpxStudySettings:View {
 struct PluginSettings: View {
     @Environment(Library.self) private var aiLibrary
     @AppStorage(CompanionChatPolicy.enabledKey) private var aiEnabled = false
+    @AppStorage(BpxSummaryWindow.enabledKey) private var managedSummary = false
     @AppStorage("activeRules") private var enabled = ""
     @AppStorage("sakura") private var skin = false
     @AppStorage("hiddenGems") private var gems = false
@@ -68,11 +69,12 @@ struct PluginSettings: View {
             } header: { Text("上游规则") } footer: { Text("推荐流变化会立即生效。弹幕规则在加载下一段或重新播放后生效。") }
             Section {
                 Toggle("BiliPai AI",isOn:$aiEnabled)
+                Toggle("允许 BPX 提出字幕摘要请求",isOn:$managedSummary).disabled(!aiEnabled)
                 NavigationLink("伴读模型") {
                     CompanionModelSettings(scope:aiLibrary.historyScope).id(aiLibrary.historyScope)
                 }.disabled(aiLibrary.privacy.locked)
             } header: { Text("视频伴读") } footer: {
-                Text("使用你配置的模型服务，可能产生费用。密钥保存在本机钥匙串，不随设置导出。只有手动获取模型或发送问题时才联系服务商。")
+                Text("使用你配置的模型服务，可能产生费用。密钥保存在本机钥匙串，不随设置导出。只有手动获取模型、发送问题或确认单次字幕摘要时才联系服务商。关闭 BPX 摘要会取消正在生成的结果。")
             }
             Section("上游 BPX 食谱") {
                 Toggle("霜樱光学主题",isOn:$skin)

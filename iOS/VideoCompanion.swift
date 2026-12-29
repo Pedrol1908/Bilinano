@@ -93,7 +93,7 @@ import AVFoundation
         turns[index].appended = true
         message = "已加入本次会话的笔记草稿，尚未上传。"
     }
-    func send(item:Media,part:String,duration:Int,cues:[Policy.Cue],authorized:@escaping @MainActor () -> Bool) {
+    func send(item:Media,part:String,duration:Int,cues:[Policy.Cue],authorized:@escaping @MainActor @Sendable () -> Bool) {
         guard let visit,authorized(),currentTurn == nil,let destination else { return }
         let text = question.trimmed
         guard !text.isEmpty,text.utf16.count <= Policy.questionLimit else {
@@ -138,7 +138,11 @@ import AVFoundation
             guard authorized(),self.visit?.id == visit.id else { self.forget(); return }
             do {
                 let value = try await CompanionModel.answer(scope:visit.scope,messages:request,
-                                                           expected:destination.revision) { [weak self] partial in
+                    expected:destination.revision,authorized:{ [weak self] in
+                        guard let self else { return false }
+                        return self.currentTurn == turn.id && self.visit?.id == visit.id &&
+                            self.destination == destination && authorized()
+                    }) { [weak self] partial in
                     guard let self,!Task.isCancelled,self.currentTurn == turn.id,
                           self.visit?.id == visit.id,self.destination == destination,authorized(),
                           let index = self.turns.firstIndex(where:{ $0.id == turn.id }),
@@ -596,6 +600,12 @@ struct VideoCompanionSheet:View {
             if let picked { insertImage(picked) }
         }
         .onChange(of:chat.destination) { clearImages() }
+        .onReceive(NotificationCenter.default.publisher(for:CompanionModel.changed)) { update in
+            if update.object as? Int == visit.scope.primary,chat.visit?.id == visit.id {
+                chat.stop()
+                chat.refreshModel()
+            }
+        }
         .onChange(of:phase) { if phase == .background { clearImages() } }
         .onDisappear {
             clearImages()
