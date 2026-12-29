@@ -2704,6 +2704,14 @@ private final class StereoTap {
         guard commandSource == source,commandCards.contains(item) else { return }
         commandCards.close(item)
     }
+    func applyCommandVote(_ value:DynamicVote,to item:CommandDanmaku,visit:CommandDanmaku.Visit) -> Bool {
+        guard !Task.isCancelled,commandCards.allows(item,from:visit,current:commandVisit(custom:visit.custom),
+              touchAt:bulletMediaTime),let library,let scope = visit.source.scope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),!library.showLogin,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { return false }
+        let receipt = library.commandBallots.state(CommandBallots.Key(item,source:visit.source))
+        return commandCards.applyVote(value,to:item,receipt:receipt)
+    }
     func submitCommand(_ item:CommandDanmaku,option:CommandDanmaku.Option,visit:CommandDanmaku.Visit) async {
         let origin = visit.source
         guard commandCards.allows(item,from:visit,current:commandVisit(custom:visit.custom)),

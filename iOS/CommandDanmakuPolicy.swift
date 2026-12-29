@@ -40,6 +40,48 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
     var options:[Option] = []
     var selection:Int?
     var stats = Stats()
+    // VoteCommandCard loads missing options and, after a vote, live counts.
+    // Only remember the displayed percentages for the matching selection.
+    struct Poll:Equatable,Sendable {
+        let title:String?
+        let endTime:Int
+        let choices:Set<Int>
+        let percentages:[Int:Int]
+        func closed(now:Double) -> Bool { endTime > 0 && Double(endTime) <= now }
+    }
+    var poll:Poll?
+    var displayTitle:String { poll?.title ?? title }
+    func needsVoteInfo(choices:Set<Int>,receipt:CommandBallots.State?) -> Bool {
+        guard kind == .vote,ballotID > 0,receipt == nil || receipt?.choices != nil else { return false }
+        return options.isEmpty || (!choices.isEmpty && poll?.choices != choices)
+    }
+    fileprivate func loadedVote(_ vote:DynamicVote,known:Set<Int>) -> Self? {
+        guard kind == .vote,vote.options.count <= 64,
+              VideoCommentHeaderPolicy.usable(vote,id:ballotID),
+              vote.options.allSatisfy({ $0.index > 0 && $0.index <= Int(Int32.max) && $0.count >= 0 }),
+              known.isSubset(of:vote.options.map(\.index)) else { return nil }
+        let remote = Set(vote.myVotes)
+        // A delayed read must not replace an acknowledged selection.
+        guard known.isEmpty || remote.isEmpty || remote == known else { return nil }
+        let chosen = known.isEmpty ? remote : known
+        var next = self
+        if options.isEmpty {
+            for option in vote.options {
+                guard let value = Self.clean(option.text) else { return nil }
+                next.options.append(Option(id:option.index,label:String(value.prefix(90))))
+            }
+        }
+        let total = vote.joinCount > 0 ? Double(vote.joinCount) : vote.options.reduce(0.0) { $0 + Double($1.count) }
+        var percentages:[Int:Int] = [:]
+        if !chosen.isEmpty,total > 0 {
+            for option in vote.options {
+                percentages[option.index] = Int((min(1,Double(option.count)/total)*100).rounded())
+            }
+        }
+        next.poll = Poll(title:title == "互动投票" ? Self.clean(vote.title) : nil,
+                         endTime:vote.endTime,choices:chosen,percentages:percentages)
+        return next
+    }
     var ballotKey:String { "\(kind == .grade ? "grade" : "vote")-\(ballotID)" }
 
     func active(_ ms:Int) -> Bool { ms >= start && ms-start < duration }
@@ -47,8 +89,9 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
         guard seconds >= 0,seconds.isFinite else { return nil }
         return Int(exactly:floor(seconds*1000 + 0.000001))
     }
-    func accepts(_ option:Option) -> Bool {
+    func accepts(_ option:Option,now:Double = Date.now.timeIntervalSince1970) -> Bool {
         (kind == .vote || kind == .grade) && ballotID > 0 && selection == nil &&
+        poll?.choices.isEmpty != false && poll?.closed(now:now) != true &&
         option.id > 0 && options.contains(option) && (kind != .grade || Self.scores.contains(option.id))
     }
 
@@ -338,6 +381,7 @@ struct CommandDanmakuSession {
     private(set) var items:[Item] = []
     private var dismissed = Set<String>()
     private var selections:[String:Int] = [:]
+    private var readVotes:[String:Set<Int>] = [:]
     private var stats:[String:Item.Stats] = [:]
     private var pending = Set<String>()
 
@@ -358,11 +402,21 @@ struct CommandDanmakuSession {
         return item.active(ms)
     }
     mutating func close(_ item:Item) { dismissed.insert(item.id) }
-    func selected(_ item:Item) -> Int? { selections[item.ballotKey] ?? item.selection }
+    func selected(_ item:Item) -> Int? { selections[item.ballotKey] ?? readVotes[item.ballotKey]?.min() ?? item.selection }
     func choices(_ item:Item,receipt:CommandBallots.State?) -> Set<Int> {
         if let results = receipt?.choices { return results }
+        if let observed = readVotes[item.ballotKey] { return observed }
         if let result = selected(item) { return [result] }
         return []
+    }
+    mutating func applyVote(_ value:DynamicVote,to item:Item,receipt:CommandBallots.State?) -> Bool {
+        let known = choices(item,receipt:receipt)
+        guard !waiting(item),!dismissed.contains(item.id),let index = items.firstIndex(of:item),
+              item.needsVoteInfo(choices:known,receipt:receipt),
+              let updated = item.loadedVote(value,known:known) else { return false }
+        items[index] = updated
+        if let picked = updated.poll?.choices,!picked.isEmpty { readVotes[item.ballotKey] = picked }
+        return true
     }
     func summary(_ item:Item) -> Item.Stats { stats[item.ballotKey] ?? item.stats }
     static func gradeReceipt(_ item:Item,from rows:[Item]) -> Item? {
@@ -383,7 +437,8 @@ struct CommandDanmakuSession {
         return pending.insert(item.ballotKey).inserted
     }
     mutating func finish(_ item:Item,accepted:Item.Option?) {
-        guard pending.remove(item.ballotKey) != nil,let option = accepted,item.accepts(option) else { return }
+        // A ballot accepted just before closing may arrive afterwards.
+        guard pending.remove(item.ballotKey) != nil,let option = accepted,item.accepts(option,now:0) else { return }
         selections[item.ballotKey] = option.id
         if item.kind == .grade { stats[item.ballotKey] = Item.Stats() }
     }

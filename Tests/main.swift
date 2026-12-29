@@ -26145,5 +26145,54 @@ private func checkReturnSound703(_ catalog:Streams) {
 }
 checkReturnSound703(allStreams)
 
+private func checkCommandVoteRead703() {
+    typealias Item = CommandDanmaku
+    guard let card = Item.parse(id:"vote",name:"#VOTE#",content:"",extra:#"{"vote_id":73}"#,progress:0)
+    else { check(false,"missing-option poll fixture"); return }
+    let source = BulletWindow.Source(session:UUID(),key:"P1",cid:4,offline:false,aid:37,scope:HistoryScope(primary:55,history:4))
+    let yes = DynamicVoteOption(index:7,text:"同意",count:3,image:"")
+    let no = DynamicVoteOption(index:2,text:"不同意",count:1,image:"")
+    func poll(_ votes:[Int] = [],_ joined:Int = 0,id:Int = 73,options:[DynamicVoteOption]? = nil) -> DynamicVote {
+        DynamicVote(voteID:id,title:"参与讨论",desc:"",endTime:0,joinCount:joined,choiceCount:2,myVotes:votes,options:options ?? [yes,no])
+    }
+    var rows = CommandDanmakuSession()
+    rows.install([card],for:source)
+    check(card.needsVoteInfo(choices:[],receipt:nil) && !card.needsVoteInfo(choices:[],receipt:.unknown) &&
+          !card.needsVoteInfo(choices:[],receipt:.sending(UUID())) && !card.needsVoteInfo(choices:[],receipt:.reading(UUID())),
+          "poll reads never resolve an uncertain write or race an explicit query")
+    let wrong = rows.applyVote(poll(id:74),to:card,receipt:nil)
+    let duplicate = rows.applyVote(poll(options:[yes,yes]),to:card,receipt:nil)
+    let fetched = rows.applyVote(poll(),to:card,receipt:nil)
+    guard let full = rows.items.first,let option = full.options.first else { check(false,"loaded poll"); return }
+    check(!wrong && !duplicate && fetched && full.options.map(\.id) == [7,2] && full.displayTitle == "参与讨论" &&
+          full.poll?.percentages.isEmpty == true && !full.needsVoteInfo(choices:[],receipt:nil) && full.accepts(option),
+          "explicit opt_idx ordering and no percentages before voting")
+    let sent = rows.begin(full,option)
+    let during = rows.applyVote(poll([7]),to:full,receipt:.confirmed([7]))
+    rows.finish(full,accepted:option)
+    let conflict = rows.applyVote(poll([2]),to:full,receipt:.confirmed([7]))
+    let accepted = rows.applyVote(poll([7],5,options:[no,yes]),to:full,receipt:.confirmed([7]))
+    guard let result = rows.items.first else { check(false,"poll result"); return }
+    check(sent && !during && !conflict && accepted && result.poll?.percentages == [7:60,2:20] &&
+          result.options == full.options && !result.needsVoteInfo(choices:[7],receipt:.confirmed([7])),
+          "confirmed choices survive stale reads and map by explicit index using joined count")
+    rows = CommandDanmakuSession()
+    rows.install([card],for:source)
+    let multi = rows.applyVote(poll([2,7]),to:card,receipt:nil)
+    guard let voted = rows.items.first else { check(false,"poll receipt"); return }
+    let replay = rows.begin(voted,option)
+    check(multi && rows.choices(voted,receipt:nil) == [2,7] && voted.poll?.percentages == [7:75,2:25] && !replay,
+          "missing participant count falls back to vote totals, a read cannot re-enable voting")
+    rows = CommandDanmakuSession()
+    rows.install([card],for:source)
+    rows.close(card)
+    let late = rows.applyVote(poll(),to:card,receipt:nil)
+    var ended = full
+    ended.poll = .init(title:nil,endTime:55,choices:[],percentages:[:])
+    check(!late && ended.accepts(option,now:54) && !ended.accepts(option,now:55),
+          "dismissed cards reject late reads and the deadline closes even during confirmation")
+}
+checkCommandVoteRead703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

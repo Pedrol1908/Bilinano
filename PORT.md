@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 互动弹幕按 CommandDanmakuOverlay 的 VoteCommandCard 补读缺失选项与投后占比，按选项编号对齐。发送中、回执不明与手动查询期间不自动读，逾期和离开显示窗口的结果不能覆盖当前卡片。三连、关注、投票与评分补充 VoiceOver 状态。新增 checkCommandVoteRead703，未运行。
+
 - 音质切换失败后保留可用的原画面，单独重装有效的声音线路。已降级的音轨按旧编号和类型在当前响应中查找，倍速优先；原音质没有可用首地址时还可沿用有效备用，需重开两轨时复用限次恢复。对应 VideoPlaybackViewModel.applyAudioQualityForRoute、refreshPlaybackAudio、recoverFailedTrack。新增 checkReturnSound703，未运行。
 
 - 画质或编码切换失败时，先排除本轮缺失和卡死的文件，再独立选取原画质的有效音画地址。普通 DASH 必需轨道确实过期才共用一次重新取流机会，限定当前会话、分 P、配音、输出设备和原画质。缺轨或非法地址不能触发续期，回退时沿用用户暂停和睡眠定时。对应 VideoPlaybackViewModel.recoverFailedTrack、requestQuality 与 PlayUrlCachePolicy。新增 checkReturnRoutes703，未运行。

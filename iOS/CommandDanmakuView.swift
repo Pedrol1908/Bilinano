@@ -31,7 +31,7 @@ struct CommandDanmakuOverlay:View {
             case .link: return card.title+"\n"+card.bvid
             case .select(let option):
                 let choice = card.kind == .grade ? "\(option.id) 分（满分 10 分）" : option.label
-                return card.title+"\n你选择了 "+choice
+                return card.displayTitle+"\n你选择了 "+choice
             default: return ""
             }
         }
@@ -59,8 +59,13 @@ struct CommandDanmakuOverlay:View {
     }
     private func request(_ card:CommandDanmaku,_ action:Action) {
         guard canTouch(card) else { return }
-        if case .select = action,library.commandBallots.state(CommandBallots.Key(card,source:visit.source)) != nil {
-            return
+        if case .select(let option) = action {
+            guard library.commandBallots.state(CommandBallots.Key(card,source:visit.source)) == nil,
+                  engine.commandCards.selected(card) == nil,!engine.commandCards.waiting(card) else { return }
+            guard card.accepts(option) else {
+                if card.poll?.closed(now:Date.now.timeIntervalSince1970) == true { engine.notice = "投票已结束" }
+                return
+            }
         }
         if case .link = action {
             guard !card.bvid.isEmpty else { return }
@@ -76,6 +81,22 @@ struct CommandDanmakuOverlay:View {
             guard current == visit,!privateMode else { return }
             await engine.queryCommand(card,visit:visit)
         }
+    }
+    private func loadPoll(_ card:CommandDanmaku,rendered:UUID) async -> Bool {
+        guard rendered == buttons,!privateMode,!library.showLogin,current == visit,
+              let scope = visit.source.scope,scope == library.historyScope,
+              engine.commandCards.allows(card,from:visit,current:current,touchAt:engine.bulletMediaTime),
+              !engine.commandCards.waiting(card),!Endpoint.getVoteInfo.post else { return false }
+        let receipt = library.commandBallots.state(CommandBallots.Key(card,source:visit.source))
+        let choices = engine.commandCards.choices(card,receipt:receipt)
+        guard card.needsVoteInfo(choices:choices,receipt:receipt) else { return false }
+        do {
+            let data = try await Service.shared.scopedRequest(.getVoteInfo,["vote_id":String(card.ballotID)],scope:scope)
+            guard !Task.isCancelled,rendered == buttons,current == visit,!privateMode,
+                  library.commandBallots.state(CommandBallots.Key(card,source:visit.source)) == receipt,
+                  let value = DynamicVoteRules.payload(data).resolved else { return false }
+            return engine.applyCommandVote(value,to:card,visit:visit)
+        } catch { return false }
     }
     private func resetInput() {
         buttons = UUID()
@@ -105,6 +126,8 @@ struct CommandDanmakuOverlay:View {
                                 stats:engine.commandCards.summary(row),receipt:receipt,
                                 submitting:engine.commandCards.waiting(row) || receipt?.busy == true,reactions:reactions,
                                 busy:busy,allowFollow:allowFollow,loggedIn:library.account != nil,
+                                canRead:mounted && !privateMode && !library.showLogin,
+                                loadPoll:{ await loadPoll(row,rendered:rendered) },
                                 choose:{ if rendered == buttons { request(row,$0) } },
                                 query:{ if rendered == buttons { query(row) } },close:{
                                     if rendered == buttons,canTouch(row) { engine.dismissCommand(row,source:visit.source) }
@@ -149,10 +172,23 @@ private struct CommandDanmakuCard:View {
     let busy:Bool
     let allowFollow:Bool
     let loggedIn:Bool
+    let canRead:Bool
+    let loadPoll:() async -> Bool
     let choose:(CommandDanmakuOverlay.Action) -> Void
     let query:() -> Void
     let close:() -> Void
     @State private var measured:CGFloat = 0
+    private struct VoteRead:Equatable {
+        let card:CommandDanmaku
+        let choices:Set<Int>
+        let attempt:UInt
+    }
+    @State private var attempt:UInt = 0
+    @State private var failedRead:VoteRead?
+    private var read:VoteRead? {
+        guard canRead,!submitting,item.needsVoteInfo(choices:choices,receipt:receipt) else { return nil }
+        return VoteRead(card:item,choices:choices,attempt:attempt)
+    }
     private var width:CGFloat {
         let requested:CGFloat
         switch item.kind {
@@ -167,30 +203,34 @@ private struct CommandDanmakuCard:View {
         return min(requested,box.width)
     }
     private var ballotHeight:CGFloat {
-        let required = item.kind == .vote ? CGFloat(38*item.options.count+34) : 102
+        let required = item.kind == .vote ? CGFloat(38*max(1,item.options.count)+34) : 102
         return min(max(0,box.height-54),required)
     }
     private var location:CGPoint {
         item.placement(in:box,card:CGSize(width:width,height:measured > 0 ? measured : box.height))
     }
     private func icon(_ symbol:String,_ name:String,_ action:CommandDanmakuOverlay.Action,
-                      active:Bool,blocked:Bool) -> some View {
-        Button { choose(action) } label: {
+                      state:Bool?,blocked:Bool) -> some View {
+        let active = state == true
+        let value = loggedIn && state == nil ? "正在读取\(name)状态" : (active ? "已\(name)" : "未\(name)")
+        return Button { choose(action) } label: {
             Image(systemName:symbol).frame(width:44,height:32).contentShape(Rectangle())
                 .foregroundStyle(active ? Color.pink : Color.white)
         }
         .disabled(busy || blocked)
         .accessibilityLabel(Text(verbatim:name))
+        .accessibilityValue(Text(verbatim:value))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
     private var followWidth:CGFloat { CGFloat(66+36*max(0,scale-1)) }
     private var attentionButtons:some View {
         HStack(spacing:8) {
             if item.triple {
                 HStack(spacing:0) {
-                    icon("hand.thumbsup.fill",reactions?.liked == true ? "已点赞" : "点赞",.like,
-                         active:reactions?.liked == true,blocked:loggedIn && reactions?.liked != false)
-                    icon("c.circle.fill","投币",.coin,active:(reactions?.coins ?? 0)>0,blocked:false)
-                    icon("star.fill","收藏",.favorite,active:reactions?.favorite == true,blocked:false)
+                    icon("hand.thumbsup.fill","点赞",.like,
+                         state:reactions?.liked,blocked:loggedIn && reactions?.liked != false)
+                    icon("c.circle.fill","投币",.coin,state:(reactions?.coins).map { $0 > 0 },blocked:false)
+                    icon("star.fill","收藏",.favorite,state:reactions?.favorite,blocked:false)
                 }
             } else if !allowFollow {
                 Text(verbatim:item.title).lineLimit(2).multilineTextAlignment(.center).frame(width:132)
@@ -211,7 +251,9 @@ private struct CommandDanmakuCard:View {
                     .frame(width:followWidth,height:32,alignment:.center).contentShape(.rect)
                     .background(followed ? Color.white.opacity(0.2) : Color.pink.opacity(0.8),in:.capsule)
                 }.disabled(busy || waiting || followed)
+                    .accessibilityLabel("关注")
                     .accessibilityValue(waiting ? "正在读取关注状态" : (followed ? "已关注" : "未关注"))
+                    .accessibilityAddTraits(followed ? .isSelected : [])
             }
         }
     }
@@ -233,29 +275,56 @@ private struct CommandDanmakuCard:View {
                             .foregroundStyle(option == nil ? Color.gray : Color.yellow)
                     }
                     .disabled(submitting || receipt != nil || selected != nil || item.ballotID <= 0 || option == nil)
-                    .accessibilityLabel("\(value) 分")
+                    .accessibilityLabel(option == nil ? "\(value / 2) 星，\(value) 分，不可选" : "\(value / 2) 星，\(value) 分")
+                    .accessibilityAddTraits(selected == value ? .isSelected : [])
                 }
             }
             if let selected { Text("已评 \(selected) 分") }
             if let count = stats.count { Text("\(count) 人评分") }
-            if let average = stats.average { Text("平均 \(average,specifier:"%.1f") 分") }
+            if selected != nil {
+                if let average = stats.average { Text("平均 \(average,specifier:"%.1f") 分") }
+                else { Text("暂无平均分") }
+            }
         }
     }
     private var vote:some View {
         VStack(alignment:.leading,spacing:3) {
+            let closed = item.poll?.closed(now:Date.now.timeIntervalSince1970) == true
             ForEach(item.options) { option in
+                let picked = choices.contains(option.id)
+                let percent:Int? = choices.isEmpty || choices != item.poll?.choices ? nil : item.poll?.percentages[option.id]
                 Button { choose(.select(option)) } label: {
                     HStack(spacing:4) {
-                        if choices.contains(option.id) { Image(systemName:"checkmark.circle.fill") }
+                        if picked { Image(systemName:"checkmark.circle.fill").accessibilityHidden(true) }
                         Text(verbatim:option.label).lineLimit(3)
+                        if let percent {
+                            Spacer(minLength:0)
+                            Text("\(percent)%").monospacedDigit().fixedSize()
+                        }
                     }
                     .frame(maxWidth:.infinity,minHeight:30,alignment:.leading)
                     .padding(.horizontal,5)
                     .background(choices.contains(option.id) ? Color.pink : Color.white.opacity(0.16),in:.rect(cornerRadius:7))
-                }.disabled(selected != nil || receipt != nil || submitting || item.ballotID <= 0)
+                }.disabled(closed || selected != nil || receipt != nil || submitting || item.ballotID <= 0)
+                    .accessibilityLabel(Text(verbatim:option.label))
+                    .accessibilityValue(Text(verbatim:percent.map { "\($0)%" } ?? ""))
+                    .accessibilityAddTraits(picked ? .isSelected : [])
             }
             if selected != nil { Text("已投票") }
-            else if item.ballotID <= 0 || item.options.isEmpty { Text("暂无可选项") }
+            else if closed { Text("投票已结束") }
+            if let read {
+                if failedRead == read {
+                    Button(item.options.isEmpty ? "重试读取选项" : "刷新票数") { attempt &+= 1 }
+                        .frame(maxWidth:.infinity,minHeight:32)
+                        .accessibilityHint("只读取投票信息，不会提交投票")
+                } else { Text(item.options.isEmpty ? "正在读取选项…" : "正在读取票数…") }
+            } else if item.options.isEmpty && receipt == nil { Text("暂无可选项") }
+        }
+        .task(id:read) { [read] in
+            failedRead = nil
+            guard let read else { return }
+            let updated = await loadPoll()
+            if !Task.isCancelled,!updated { failedRead = read }
         }
     }
     @ViewBuilder private var heading:some View {
@@ -265,7 +334,7 @@ private struct CommandDanmakuCard:View {
                 Label { Text(verbatim:item.title).lineLimit(3) } icon: { Image(systemName:"play.rectangle.fill") }
             }.accessibilityHint("确认后打开关联视频")
         } else {
-            Text(verbatim:item.title).lineLimit(3).multilineTextAlignment(.leading)
+            Text(verbatim:item.displayTitle).lineLimit(3).multilineTextAlignment(.leading)
         }
     }
     var body:some View {
