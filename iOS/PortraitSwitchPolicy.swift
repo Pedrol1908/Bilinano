@@ -382,6 +382,36 @@ struct PortraitSwitchPolicy {
         }
     }
 
+    // Hold the settledPage and its original order for the entire fling.
+    // A temporary split-view resize can otherwise end at the original size
+    // with a different row exactly centered. Appending pages is still safe.
+    struct Travel:Sendable {
+        let origin:Layout
+        let owner:String
+        private let initial:[String]
+        private(set) var interrupted = false
+        init?(_ origin:Layout?,owner:String?,keys:[String]) {
+            guard let origin,let owner,!owner.isEmpty,keys.contains(owner),
+                  origin.canObserve(keys,generation:origin.generation) else { return nil }
+            self.origin = origin
+            self.owner = owner
+            self.initial = keys
+        }
+        func sameSize(_ sample:Layout) -> Bool {
+            origin.generation == sample.generation && abs(sample.pageHeight-origin.pageHeight) <= 1 &&
+                abs(sample.width-origin.width) <= 1
+        }
+        mutating func observe(_ sample:Layout) {
+            if !sameSize(sample) { interrupted = true }
+        }
+        func landing(_ position:Layout,keys:[String],owner:String?,target:String?,scrolling:Bool) -> Layout.Landing {
+            let action = position.landing(from:origin,owner:owner,target:target,scrolling:scrolling)
+            guard action == .commit,target == nil,position.centered != owner else { return action }
+            guard !interrupted,self.owner == owner,sameSize(position),keys.starts(with:initial) else { return .restore }
+            return .commit
+        }
+    }
+
     struct Recenter:Equatable,Sendable {
         let layout:Layout
         let key:String

@@ -150,6 +150,7 @@ private struct PortraitDetailProgress:View {
         let key:String
         let item:ObjectIdentifier
         let pair:UUID?
+        let seek:UInt
         let position:Double
         let play:Bool
         let firstFrame:Bool
@@ -159,16 +160,20 @@ private struct PortraitDetailProgress:View {
               visit.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id),
               player.ready,!player.busy,player.error == nil,
               visit.external == nil || player.firstFrame || player.player.timeControlStatus == .playing,
-              player.clock > 0 || player.player.timeControlStatus == .playing,
+              player.firstFrame || player.clock > 0 || player.player.timeControlStatus == .playing,
               let source = player.source,let item = player.player.currentItem else { return nil }
-        return Tick(key:source.key,item:ObjectIdentifier(item),pair:player.logPair,
+        return Tick(key:source.key,item:ObjectIdentifier(item),pair:player.logPair,seek:player.seekRevision,
                     position:player.clock,play:player.relatedPlaybackIntent,firstFrame:player.firstFrame)
     }
     var body:some View {
         Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-            .onChange(of:tick,initial:true) { _,value in
+            .onChange(of:tick,initial:true) { previous,value in
                 guard let value,value == tick,let source = player.source,source.key == value.key else { return }
-                visit.observe(source,position:value.position,play:value.play,firstFrame:value.firstFrame)
+                // Preserve sub-second intentional seeks, including a paused
+                // rewind to zero. Ordinary ticks keep the one-second threshold.
+                let jumped = previous?.key == value.key && previous?.item == value.item &&
+                    previous?.pair == value.pair && previous?.seek != value.seek && value.firstFrame
+                visit.observe(source,position:value.position,play:value.play,final:jumped,firstFrame:value.firstFrame)
             }
     }
 }
@@ -386,7 +391,7 @@ struct StoryFeed: View {
     @State private var visible = false
     @State private var request:UUID?
     @State private var settled:PagePosition?
-    @State private var swipeStart:PagePosition?
+    @State private var swipeStart:PortraitSwitchPolicy.Travel?
     @State private var trackingPage = false
     @State private var lastRecenter:PortraitSwitchPolicy.Recenter?
     @State private var pageGeneration:UInt = 0
@@ -528,6 +533,7 @@ struct StoryFeed: View {
                          width:Double($0.containerSize.width))
         } action: { _,position in
             guard position.canObserve(keys,generation:pageGeneration) else { return }
+            trackResize(position)
             if scrolling { slideWindow(position) }
             // A programmatic page change may complete without a phase transition.
             guard !scrolling else { return }
@@ -549,12 +555,15 @@ struct StoryFeed: View {
                 focus = nil
                 pager.userBeganScrolling()
                 lastRecenter = nil
-                swipeStart = position.swipeOrigin(previous:swipeStart,scrolling:scrolling)
+                if !scrolling || swipeStart == nil {
+                    swipeStart = PortraitSwitchPolicy.Travel(position,owner:pager.committed,keys:layoutKeys)
+                }
             } else if now == .animating,!scrolling,focus == nil,pager.pendingPresentation == nil {
                 // An accessibility page action can animate without a touch.
                 // Keep the last viewport so a resize cannot act as that action.
-                swipeStart = settled
+                swipeStart = PortraitSwitchPolicy.Travel(settled,owner:pager.committed,keys:layoutKeys)
             }
+            trackResize(position)
             // Touch tracking alone must not cancel taps, horizontal seeks,
             // pinch or long press. Touching an existing fling is not a settle.
             if now != .tracking { scrolling = now != .idle }
@@ -916,8 +925,15 @@ struct StoryFeed: View {
         player.warmPortrait(rows:resolved,position:intent.position,committed:intent.committed,
                             continuing:intent.continuing)
     }
+    private func trackResize(_ position:PagePosition) {
+        guard let travel = swipeStart,!travel.interrupted,travel.origin.generation == position.generation,
+              !travel.sameSize(position) else { return }
+        swipeStart?.observe(position)
+        window = nil
+    }
     private func slideWindow(_ geometry:PagePosition) {
-        guard active,portraitUserScroll,focus == nil,geometry.matches(keys,generation:pageGeneration),
+        guard active,portraitUserScroll,focus == nil,swipeStart?.interrupted != true,
+              geometry.matches(keys,generation:pageGeneration),
               let key = pager.committed,let index = keys.firstIndex(of:key),
               let next = PortraitPreloadPolicy.position(offset:geometry.offset,
                   pageHeight:geometry.pageHeight,count:deck.rows.count,
@@ -1748,8 +1764,10 @@ struct StoryFeed: View {
               !player.inPictureInPicture,!player.requestingPicture else { return }
         let old = pager.committed
         let target = focus
-        switch geometry.landing(from:swipeStart,owner:old,target:target?.key ?? pager.pendingPresentation,
-                               scrolling:scrolling) {
+        let destination = target?.key ?? pager.pendingPresentation
+        let action = swipeStart?.landing(geometry,keys:keys,owner:old,target:destination,scrolling:scrolling)
+            ?? geometry.landing(from:nil,owner:old,target:destination,scrolling:scrolling)
+        switch action {
         case .wait:return
         case .restore:
             swipeStart = nil

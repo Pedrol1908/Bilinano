@@ -25621,5 +25621,39 @@ private func checkVoiceNetwork703() {
 }
 checkVoiceNetwork703()
 
+private func checkPortraitTravel703() {
+    typealias P = PortraitSwitchPolicy
+    let rows = ["A#1","A#2","B#3"]
+    func page(_ index:Int,width:Double = 390,height:Double = 780,items:[String]? = nil) -> P.Layout {
+        let keys = items ?? rows
+        return .init(generation:10,height:height * Double(keys.count),offset:height * Double(index),
+                     keys:keys,width:width)
+    }
+    guard var swipe = P.Travel(page(0),owner:rows[0],keys:rows) else { check(false,"初始滚动归属"); return }
+    check(swipe.landing(page(2),keys:rows,owner:rows[0],target:nil,scrolling:true) == .wait,
+          "跨两页滑动时不接管中间页面")
+    let more = rows + ["C#4"]
+    check(swipe.landing(page(2,items:more),keys:more,owner:rows[0],target:nil,scrolling:false) == .commit,
+          "末尾补充推荐不改变已经瞄准的项目")
+    let changed = [rows[0],rows[2],rows[1]]
+    check(swipe.landing(page(1,items:changed),keys:changed,owner:rows[0],target:nil,scrolling:false) == .restore,
+          "队列重排不允许按旧下标误切到其他 CID")
+    swipe.observe(page(1,width:600,height:500))
+    swipe.observe(page(1))
+    check(swipe.interrupted && swipe.landing(page(1),keys:rows,owner:rows[0],target:nil,scrolling:false) == .restore,
+          "分屏再恢复原尺寸也中止旧滑动")
+    check(swipe.landing(page(0),keys:rows,owner:rows[0],target:nil,scrolling:false) == .commit &&
+          swipe.landing(page(1),keys:rows,owner:rows[0],target:rows[1],scrolling:false) == .commit,
+          "可以回到原页面或执行已明确选择的目标")
+    guard let row = Media(Wire(["bvid":"BV1xx411c7mD","cid":11,"aid":43] as [String:Any])),
+          let visit = PortraitMainPlayerSyncPolicy.Visit(row,position:0.75,play:false,scope:HistoryScope(),seat:UUID())
+    else { check(false,"可同步的竖屏页面"); return }
+    visit.observe(row,position:0,play:false,final:true,firstFrame:false)
+    check(visit.snapshot.seconds == 0.75,"解码器临时零值不覆盖离开前位置")
+    visit.observe(row,position:0,play:false,final:true,firstFrame:true)
+    check(visit.snapshot.seconds == 0 && !visit.snapshot.play,"明确拖到片头后仍保持暂停")
+}
+checkPortraitTravel703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
