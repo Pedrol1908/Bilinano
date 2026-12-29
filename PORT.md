@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P10 对照 VideoFreeAiChatController、VideoFreeAiChatSheet、AiModelProtocol。伴读可切换模型支持的思考强度，同模型只改此项保留温度、对话和附图。未配置时给设置入口，发送前预览信息、字幕、历史、附图和服务主机，确认一次只对应本次内容。变更服务、技能或字幕授权后取消原请求。断线不自动重发，可重新编辑问题。checkCompanion703 已写，未执行，未调用真实模型。
+
 - P10 对照 CommentInputDialog.updateTextFieldValue、composerUndoStack 和 CommentMention.editCommentMentions。评论、回复的内置排版、表情输入和 BPX 输入扩展共用保留选区、文字与已选提及对象的撤销记录，按新光标处理同名提及。扩展只提供文字，不能通过输入昵称绑定新用户。会话、草稿版本和发送状态变化后旧预览失效。checkComposerMentionUndo703 已写，未执行。同步本批 P01、P02、P04、P09、P10 来源表。
 
 - P09 对照 VideoAbLoopPolicy、VideoPlayerSection、SponsorBlockPlaybackSession 与 VideoPlaybackViewModel。AB 点按实际解码毫秒设置，播放中轮询和片尾通知共用回 A 判定。拖动优先于自动空降和 AB，取消拖动才允许原片尾回调继续。回 A 保留撤销期限、保护区间和仅跳一次记录，按新位置恢复静音。checkSponsorLoop703 已写，未执行，末帧和双轨声音仍需后续设备验收。

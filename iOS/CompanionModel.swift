@@ -23,6 +23,9 @@ import SwiftUI
         var active:String?
         var slots:[String:Slot] = [:]
         var revision = UUID()
+        // Updating only the reasoning preference invalidates pending calls,
+        // but it must not erase completed turns for the same recipient.
+        var conversation:UUID?
         var selected:Slot? { active.flatMap { slots[$0] } }
     }
     fileprivate struct Preview {
@@ -108,12 +111,14 @@ import SwiftUI
         store.systemPrompt = instructions.isEmpty ? nil : instructions
         store.slots[preview.provider] = slot
         store.active = preview.provider
+        store.conversation = UUID()
         store.generation = generation
         try write(store,scope:scope)
     }
     fileprivate static func remove(_ preview:Preview,scope:HistoryScope) throws {
         var store = try editable(preview,scope:scope)
         store.slots[preview.provider] = nil
+        store.conversation = UUID()
         if store.active == preview.provider { store.active = nil }
         try write(store,scope:scope)
     }
@@ -130,10 +135,25 @@ import SwiftUI
         let host,model:String
         let systemPrompt:String
         let revision:UUID
+        let conversation:UUID
+        let effort:CompanionGeneration.Effort
     }
     static func active(scope:HistoryScope) -> Destination? {
-        guard let store = try? read(scope),let slot = store.selected,let host = slot.url?.host else { return nil }
-        return Destination(host:host,model:slot.model,systemPrompt:store.systemPrompt ?? "",revision:store.revision)
+        guard let store = try? read(scope),let slot = store.selected,let url = slot.url,let host = url.host else { return nil }
+        let profile = CompanionGeneration.Profile(provider:store.active ?? "自定义",address:url,model:slot.model)
+        return Destination(host:host,model:slot.model,systemPrompt:store.systemPrompt ?? "",revision:store.revision,
+                           conversation:store.conversation ?? store.revision,
+                           effort:profile.effective(store.generation?.effort ?? .auto))
+    }
+    static func cycleEffort(scope:HistoryScope,expected:UUID) throws {
+        var store = try read(scope)
+        guard store.revision == expected,let slot = store.selected,let url = slot.url else {
+            throw Failure("伴读设置已变化，请重新选择思考强度。")
+        }
+        let profile = CompanionGeneration.Profile(provider:store.active ?? "自定义",address:url,model:slot.model)
+        store.conversation = store.conversation ?? store.revision
+        store.generation = profile.next(store.generation ?? .init())
+        try write(store,scope:scope)
     }
     static func answer(scope:HistoryScope,messages:[CompanionModelMessage],expected:UUID,
                        answerBudget:Int? = nil,authorized:(@MainActor @Sendable () -> Bool)? = nil,
@@ -172,7 +192,9 @@ import SwiftUI
         } catch let error as Failure { throw error }
         catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
-            if (error as? URLError)?.code == .timedOut { throw Failure("伴读请求超时，请稍后再试") }
+            if let code = (error as? URLError)?.code {
+                throw Failure(CompanionChatPolicy.networkMessage(code))
+            }
             throw Failure("无法连接伴读服务，请检查网络和服务地址")
         }
     }

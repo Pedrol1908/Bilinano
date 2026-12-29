@@ -22,6 +22,38 @@ enum CompanionChatPolicy {
     static let subtitleLimit = 10_000
     private static let historyLimit = 6
 
+    // The preview and the active model call must still belong to this
+    // exact visit and the context the user selected. Time keeps moving.
+    struct Permission:Equatable,Sendable {
+        let visit,model:UUID
+        let info,subtitles:Bool
+        let session,revision:UUID?
+        let track:String?
+        init(visit:UUID,model:UUID,info:Bool,subtitles:Bool,session:UUID,revision:UUID,track:String?) {
+            self.visit = visit
+            self.model = model
+            self.info = info
+            self.subtitles = subtitles
+            self.session = subtitles && track != nil ? session : nil
+            self.revision = subtitles && track != nil ? revision : nil
+            self.track = subtitles ? track : nil
+        }
+    }
+
+    static func networkMessage(_ code:URLError.Code) -> String {
+        switch code {
+        case .notConnectedToInternet,.dataNotAllowed,.internationalRoamingOff:
+            return "当前网络无法使用。连接恢复后，可重新编辑问题并确认发送。"
+        case .networkConnectionLost:
+            return "伴读连接中断，服务商可能已收到本次请求。未自动重发。"
+        case .timedOut:
+            return "伴读请求超时，服务商可能已收到本次请求。未自动重发。"
+        case .cannotFindHost,.dnsLookupFailed,.cannotConnectToHost:
+            return "无法连接伴读服务，请检查网络和服务地址。"
+        default:return "伴读连接失败，请检查网络和模型设置。"
+        }
+    }
+
     // Kotlin counts UTF-16 units. Drop a whole grapheme at a partial boundary.
     static func limited(_ value: String, to limit: Int) -> String {
         guard limit > 0 else { return "" }

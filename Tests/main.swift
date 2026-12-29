@@ -27223,5 +27223,42 @@ private func checkComposerMentionUndo703() {
 }
 checkComposerMentionUndo703()
 
+private func checkCompanion703() {
+    typealias Generation = CompanionGeneration
+    let claude = Generation.Profile(provider:"Claude",address:nil,model:"claude-sonnet")
+    let gemini = Generation.Profile(provider:"Gemini",address:nil,model:"gemini")
+    let normal = Generation.Profile(provider:"OpenAI",address:nil,model:"gpt-5")
+    let automatic = Generation(effort:.auto,temperature:.precise)
+    let cycled = claude.next(automatic)
+    check(cycled.effort == .low && cycled.temperature == .precise,
+          "伴读快捷切换跳过不支持的关闭档并保留温度选择")
+    check(gemini.next(.init(effort:.high)).effort == .auto &&
+          gemini.next(.init(effort:.max)).effort == .auto,
+          "最高支持档和其他模型留下的无效档位均回到模型默认")
+    check(normal.next(automatic).effort == .off && normal.next(.init(effort:.max)).effort == .auto,
+          "支持全部思考档位的模型按上游顺序循环")
+    typealias Permit = CompanionChatPolicy.Permission
+    let visit = UUID(),model = UUID(),session = UUID(),revision = UUID()
+    func permission(page:UUID? = nil,service:UUID? = nil,identity:UUID? = nil,lines:UUID? = nil,
+                    label:String = "zh",info:Bool = true,captions:Bool = true) -> Permit {
+        .init(visit:page ?? visit,model:service ?? model,info:info,subtitles:captions,
+              session:identity ?? session,revision:lines ?? revision,track:label)
+    }
+    let approved = permission()
+    check(approved == permission() && approved != permission(page:UUID()) && approved != permission(service:UUID()),
+          "本次预览只允许相同播放访次和模型配置")
+    check(approved != permission(identity:UUID()) && approved != permission(lines:UUID()) &&
+          approved != permission(label:"en"),"字幕会话、内容和语种切换后不能沿用旧授权")
+    check(approved != permission(info:false) && approved != permission(captions:false),
+          "用户取消附加视频信息或字幕后旧请求失效")
+    check(permission(captions:false) == permission(identity:UUID(),lines:UUID(),label:"en",captions:false),
+          "未附字幕的请求不受其他字幕下载和选择影响")
+    check(CompanionChatPolicy.networkMessage(.notConnectedToInternet) !=
+          CompanionChatPolicy.networkMessage(.networkConnectionLost) &&
+          CompanionChatPolicy.networkMessage(.timedOut).contains("未自动重发"),
+          "区分没有联网和可能已收到的请求，超时不能自动重发")
+}
+checkCompanion703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

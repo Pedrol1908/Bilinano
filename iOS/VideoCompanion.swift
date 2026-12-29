@@ -8,6 +8,16 @@ import AVFoundation
 @MainActor @Observable final class VideoCompanionSession {
     typealias Policy = CompanionChatPolicy
     typealias Visit = VideoSummaryPolicy.Visit
+    struct Preview:Identifiable {
+        let id = UUID()
+        let permission:Policy.Permission
+        let destination:CompanionModel.Destination
+        let question:String
+        let position:Int
+        let skillName:String?
+        let previous:UUID?
+        let request:[CompanionModelMessage]
+    }
     struct Turn:Identifiable {
         enum Status { case pending,complete,stopped,failed }
         let id = UUID()
@@ -17,6 +27,8 @@ import AVFoundation
         var status:Status = .pending
         var appended = false
         var usedSkillName:String?
+        var imageCount = 0
+        var failure:String?
     }
     private(set) var visit:Visit?
     private(set) var turns:[Turn] = []
@@ -42,6 +54,7 @@ import AVFoundation
     var message:String?
     var position = 0
     private(set) var currentTurn:UUID?
+    private(set) var activePermission:Policy.Permission?
     @ObservationIgnored private var runner:Task<Void,Never>?
 
     func open(_ next:Visit,position:Int) {
@@ -55,12 +68,27 @@ import AVFoundation
     func refreshModel() {
         let next = visit.flatMap { CompanionModel.active(scope:$0.scope) }
         if next != destination {
-            photos.removeAll()
-            if !turns.isEmpty {
-                reset()
-                message = "伴读模型已更改，已清空上个模型的对话。"
+            stop()
+            if next?.conversation != destination?.conversation {
+                photos.removeAll()
+                if !turns.isEmpty {
+                    reset()
+                    message = "伴读模型已更改，已清空上个模型的对话。"
+                }
             }
             destination = next
+        }
+    }
+    func cycleEffort(_ expected:UUID) {
+        guard let visit,currentTurn == nil,destination?.revision == expected else { return }
+        do {
+            try CompanionModel.cycleEffort(scope:visit.scope,expected:expected)
+            refreshModel()
+            guard let destination else { return }
+            message = "思考强度已切换为" + destination.effort.label + "，下次提问时生效。"
+        } catch {
+            refreshModel()
+            message = (error as? Failure)?.message ?? "切换思考强度失败。"
         }
     }
     func stop() {
@@ -71,6 +99,7 @@ import AVFoundation
             turns[index].status = .stopped
         }
         currentTurn = nil
+        activePermission = nil
     }
     func reset() {
         stop()
@@ -93,20 +122,22 @@ import AVFoundation
         turns[index].appended = true
         message = "已加入本次会话的笔记草稿，尚未上传。"
     }
-    func send(item:Media,part:String,duration:Int,cues:[Policy.Cue],authorized:@escaping @MainActor @Sendable () -> Bool) {
-        guard let visit,authorized(),currentTurn == nil,let destination else { return }
+    func preview(part:String,duration:Int,cues:[Policy.Cue],permission:Policy.Permission) -> Preview? {
+        guard let visit,currentTurn == nil,let destination,permission.visit == visit.id,
+              permission.model == destination.revision else { return nil }
+        let item = visit.item
         let text = question.trimmed
         guard !text.isEmpty,text.utf16.count <= Policy.questionLimit else {
             message = "请输入不超过 2,000 字的问题。"
-            return
+            return nil
         }
         let valid = turns.compactMap { turn -> Policy.Turn? in
             guard turn.status == .complete else { return nil }
             return .init(question:turn.question,answer:turn.answer)
         }
         guard !reloadSkillsIfChanged() else {
-            message = "伴读技能有变更，请确认后重新发送。"
-            return
+            message = "伴读技能有变更，请重新预览。"
+            return nil
         }
         let activeSkill = skillConfig?.select(question:text,pin:pinnedSkillID)
         let messages = Policy.messages(question:text,history:valid,title:item.title,description:item.details,
@@ -114,28 +145,53 @@ import AVFoundation
             customSystemPrompt:destination.systemPrompt,activeSkill:activeSkill)
         guard !messages.isEmpty else {
             message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
-            return
+            return nil
         }
         do { try CompanionImage.validate(photos) } catch {
             message = (error as? Failure)?.message ?? "图片不可用。"
-            return
+            return nil
         }
         let request = messages.enumerated().map { index,entry in
             CompanionModelMessage(role:entry.role,content:entry.content,
                                   images:index == messages.count - 1 ? photos : [])
         }
+        return Preview(permission:permission,destination:destination,question:text,position:position,
+                       skillName:activeSkill?.name,previous:turns.last?.id,request:request)
+    }
+    func send(_ approved:Preview,authorized:@escaping @MainActor @Sendable () -> Bool) {
+        guard let visit,currentTurn == nil,approved.permission.visit == visit.id else { return }
+        guard authorized(),let destination,destination == approved.destination,
+              CompanionModel.active(scope:visit.scope) == destination,
+              question.trimmed.utf8.elementsEqual(approved.question.utf8),turns.last?.id == approved.previous,
+              approved.request.last?.images == photos,!reloadSkillsIfChanged() else {
+            refreshModel()
+            message = "发送内容或授权已更改，请重新预览。"
+            return
+        }
+        let request = approved.request
+        let turn = Turn(question:approved.question,position:approved.position,
+                        usedSkillName:approved.skillName,imageCount:photos.count)
         photos.removeAll()
-        let turn = Turn(question:text,position:position,usedSkillName:activeSkill?.name)
         turns.append(turn)
         currentTurn = turn.id
+        activePermission = approved.permission
         question = ""
         message = nil
         runner = Task { @MainActor [weak self] in
             guard let self,self.currentTurn == turn.id,!Task.isCancelled else { return }
             defer {
-                if self.currentTurn == turn.id { self.currentTurn = nil; self.runner = nil }
+                if self.currentTurn == turn.id {
+                    if let index = self.turns.firstIndex(where:{ $0.id == turn.id }),
+                       self.turns[index].status == .pending {
+                        self.turns[index].answer = ""
+                        self.turns[index].status = .stopped
+                    }
+                    self.currentTurn = nil
+                    self.activePermission = nil
+                    self.runner = nil
+                }
             }
-            guard authorized(),self.visit?.id == visit.id else { self.forget(); return }
+            guard authorized(),self.visit?.id == visit.id else { return }
             do {
                 let value = try await CompanionModel.answer(scope:visit.scope,messages:request,
                     expected:destination.revision,authorized:{ [weak self] in
@@ -157,10 +213,10 @@ import AVFoundation
             } catch {
                 guard self.currentTurn == turn.id,self.visit?.id == visit.id,!Task.isCancelled,
                       let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
-                guard authorized() else { self.forget(); return }
+                guard authorized() else { return }
                 self.turns[index].answer = ""
                 self.turns[index].status = .failed
-                self.message = (error as? Failure)?.message ?? "伴读请求未完成，请稍后再试。"
+                self.turns[index].failure = (error as? Failure)?.message ?? "伴读请求未完成，请稍后再试。"
                 self.refreshModel()
             }
         }
@@ -191,23 +247,25 @@ struct VideoCompanionSheet:View {
     @State private var copied:UUID?
     @FocusState private var editing:Bool
     private enum Panel:Identifiable {
-        case settings,summary,note(VideoNoteDraftInput)
+        case settings,summary,note(VideoNoteDraftInput),review(VideoCompanionSession.Preview)
         var id:String {
             switch self {
             case .settings:return "settings"
             case .summary:return "summary"
             case .note(let input):return input.id.uuidString
+            case .review(let preview):return preview.id.uuidString
             }
         }
     }
     private struct Selection:Equatable {
         let visit:UUID
         let identity:UUID
+        let revision:UUID
         let track:CaptionTrack?
         let retry:Int
     }
     private var current:Bool {
-        enabled && !library.privacy.locked && library.activeVideo === engine && !engine.live && !engine.offline &&
+        enabled && !library.privacy.locked && !library.showLogin && library.activeVideo === engine && !engine.live && !engine.offline &&
             chat.visit?.id == visit.id && visit.owns(engine.source,seat:engine.seat.detail,
                 scope:library.historyScope,loggedIn:library.account?.id)
     }
@@ -228,8 +286,21 @@ struct VideoCompanionSheet:View {
             session.tracks.first { $0.chinese } ?? session.tracks.first
     }
     private var selection:Selection? {
-        guard current,chat.attachSubtitles else { return nil }
-        return Selection(visit:visit.id,identity:engine.subtitles.identity,track:selected,retry:retry)
+        guard current,chat.destination != nil,chat.attachSubtitles else { return nil }
+        return Selection(visit:visit.id,identity:engine.subtitles.identity,
+                         revision:engine.subtitles.timingRevision,track:selected,retry:retry)
+    }
+    private var permission:Policy.Permission? {
+        guard current,let destination = chat.destination else { return nil }
+        return .init(visit:visit.id,model:destination.revision,info:chat.attachInfo,subtitles:chat.attachSubtitles,
+                     session:engine.subtitles.identity,revision:engine.subtitles.timingRevision,track:selected?.id)
+    }
+    private func stopForChange() {
+        if case .review? = sheet { sheet = nil }
+        if let active = chat.activePermission,active != permission,chat.visit?.id == visit.id {
+            chat.stop()
+            chat.message = "伴读授权或字幕已变化，已停止本轮生成。已经发送的内容无法撤回。"
+        }
     }
     private func load(_ value:Selection?) async {
         guard !Task.isCancelled else { return }
@@ -302,14 +373,21 @@ struct VideoCompanionSheet:View {
             CompanionSkillControls(chat:chat,authorized:{ current })
             Toggle("附上视频信息",isOn:$chat.attachInfo)
             Toggle("附上字幕片段",isOn:$chat.attachSubtitles)
-            if chat.attachSubtitles {
+            if chat.destination != nil,chat.attachSubtitles {
                 if let chosen = selected {
                     Picker("字幕",selection:Binding(get:{ chosen.id },set:{ trackID = $0 })) {
                         ForEach(engine.subtitles.tracks) { Text($0.label).tag($0.id) }
                     }
                     if fetching { ProgressView("读取字幕中") }
                     else if let captionIssue {
-                        HStack { Text(captionIssue); Spacer(); Button("重试") { retry += 1 } }.font(.footnote)
+                        VStack(alignment:.leading,spacing:8) {
+                            Text(captionIssue)
+                            HStack {
+                                Button("重试") { retry += 1 }
+                                Spacer()
+                                Button("不附字幕继续") { chat.attachSubtitles = false }
+                            }.buttonStyle(.borderless)
+                        }.font(.footnote)
                     } else { Text("已读取 \(rows.count) 条，将截取播放位置附近的字幕。").font(.footnote) }
                 } else { Text("当前没有可用字幕，仅发送其他已选内容。").font(.footnote).foregroundStyle(.secondary) }
             }
@@ -320,6 +398,22 @@ struct VideoCompanionSheet:View {
                     Text(chat.destination?.model ?? "设置模型").lineLimit(1)
                 }
             }.disabled(chat.currentTurn != nil)
+            if let target = chat.destination {
+                Button {
+                    guard current,phase == .active,imageTicket == nil else { return }
+                    chat.cycleEffort(target.revision)
+                } label: {
+                    HStack {
+                        Label("思考强度",systemImage:"brain")
+                        Spacer()
+                        Text(target.effort.label)
+                        Image(systemName:"arrow.triangle.2.circlepath")
+                    }
+                }
+                .accessibilityIdentifier("companion-cycle-effort")
+                .accessibilityHint("切换到服务商支持的下一档，保留当前温度偏好")
+                .disabled(chat.currentTurn != nil || imageTicket != nil)
+            }
         } footer: {
             if let target = chat.destination {
                 Text("发送到 \(target.host)。包含本次问题、最近最多 6 轮已完成对话和所选内容，可能产生费用。请勿输入账号凭据。")
@@ -338,6 +432,10 @@ struct VideoCompanionSheet:View {
             if let name = turn.usedSkillName {
                 Label(name,systemImage:"wand.and.stars").font(.caption).foregroundStyle(.secondary)
             }
+            if turn.imageCount > 0 {
+                Label("本轮附图 \(turn.imageCount) 张，重新编辑时需另选",systemImage:"photo")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             switch turn.status {
             case .pending:
                 if !turn.answer.isEmpty {
@@ -345,10 +443,18 @@ struct VideoCompanionSheet:View {
                 }
                 ProgressView("正在生成回答").controlSize(.small)
             case .failed,.stopped:
+                if let failure = turn.failure {
+                    Text(failure).font(.footnote).foregroundStyle(.secondary)
+                }
                 HStack {
                     Text(turn.status == .stopped ? "已停止生成" : "生成失败")
                     Spacer()
-                    Button("重新编辑") { chat.question = turn.question; editing = true }
+                    Button("重新编辑") {
+                        guard current,phase == .active,chat.currentTurn == nil,chat.question.isEmpty,
+                              chat.turns.contains(where:{ $0.id == turn.id }) else { return }
+                        chat.question = turn.question
+                        editing = true
+                    }
                         .disabled(chat.currentTurn != nil || !chat.question.isEmpty)
                 }.font(.footnote)
             case .complete:
@@ -498,16 +604,19 @@ struct VideoCompanionSheet:View {
                 }),axis:.vertical).lineLimit(1...5).textFieldStyle(.roundedBorder).focused($editing)
                 if chat.currentTurn != nil {
                     Button("停止",systemImage:"stop.circle.fill") { chat.stop() }.buttonStyle(.bordered)
+                } else if chat.destination == nil {
+                    Button("设置模型") { editing = false; sheet = .settings }.buttonStyle(.bordered)
                 } else {
-                    Button("发送",systemImage:"arrow.up.circle.fill") {
-                        guard current,phase == .active,readyToSend else { return }
+                    Button("预览",systemImage:"paperplane") {
+                        guard let permission,phase == .active,readyToSend else { return }
                         editing = false
                         if let seconds = Int(exactly:engine.surfaceClock.rounded(.down)) {
                             chat.position = max(0,seconds)
                         }
-                        chat.send(item:visit.item,part:partTitle,duration:duration,
-                                  cues:chat.attachSubtitles && loaded == selection ? rows : [],
-                                  authorized:{ current })
+                        if let preview = chat.preview(part:partTitle,duration:duration,
+                            cues:chat.attachSubtitles && loaded == selection ? rows : [],permission:permission) {
+                            sheet = .review(preview)
+                        }
                     }.buttonStyle(.borderedProminent).disabled(!readyToSend)
                 }
             }
@@ -515,11 +624,64 @@ struct VideoCompanionSheet:View {
     }
     private var readyToSend:Bool {
         imageTicket == nil && chat.destination != nil && !chat.question.trimmed.isEmpty && !fetching &&
-            (!chat.attachSubtitles || selected == nil || loaded == selection)
+            (!chat.attachSubtitles || selected == nil || (loaded == selection && captionIssue == nil))
+    }
+    private func review(_ preview:VideoCompanionSession.Preview) -> some View {
+        let expected = preview.permission
+        return NavigationStack {
+            List {
+                Section {
+                    LabeledContent("服务地址",value:preview.destination.host)
+                    LabeledContent("模型",value:preview.destination.model)
+                    LabeledContent("思考强度",value:preview.destination.effort.label)
+                    if expected.info || expected.subtitles {
+                        LabeledContent("截取位置",value:VideoNote.stamp(preview.position))
+                    }
+                } footer: {
+                    Text("仅向该服务发送下面的文字和图片，可能产生费用。播放继续时，本次内容保持不变。")
+                }
+                ForEach(preview.request.indices,id:\.self) { index in
+                    let entry = preview.request[index]
+                    let latest = index == preview.request.count - 1
+                    Section {
+                        if latest {
+                            Text(verbatim:entry.content).textSelection(.enabled)
+                            ForEach(entry.images) { photo in
+                                if let preview = UIImage(data:photo.jpeg) {
+                                    Image(uiImage:preview).resizable().scaledToFit().frame(maxHeight:220)
+                                }
+                            }
+                        } else {
+                            DisclosureGroup(entry.role == "system" ? "系统提示与技能" :
+                                (entry.role == "assistant" ? "历史回答" : "历史提问")) {
+                                Text(verbatim:entry.content).textSelection(.enabled)
+                            }
+                        }
+                    } header: {
+                        if latest { Text("本次提问及所选内容") }
+                    }
+                }
+            }
+            .privacySensitive()
+            .navigationTitle("确认本次发送").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("返回编辑") { sheet = nil } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("发送一次") {
+                        guard phase == .active,sheet?.id == preview.id,permission == expected,readyToSend else { return }
+                        sheet = nil
+                        chat.send(preview,authorized:{ permission == expected })
+                    }.disabled(permission != expected || !readyToSend || phase != .active)
+                        .accessibilityIdentifier("companion-send-confirmed")
+                }
+            }
+        }
     }
     @ViewBuilder private func panel(_ value:Panel) -> some View {
         if current {
             switch value {
+            case .review(let preview):
+                if permission == preview.permission { review(preview) }
             case .settings:
                 NavigationStack { CompanionModelSettings(scope:visit.scope) }
             case .summary:
@@ -599,15 +761,32 @@ struct VideoCompanionSheet:View {
         .onChange(of:picked) {
             if let picked { insertImage(picked) }
         }
-        .onChange(of:chat.destination) { clearImages() }
+        .onChange(of:chat.destination?.conversation) { clearImages() }
+        .onChange(of:permission) { stopForChange() }
         .onReceive(NotificationCenter.default.publisher(for:CompanionModel.changed)) { update in
             if update.object as? Int == visit.scope.primary,chat.visit?.id == visit.id {
                 chat.stop()
                 chat.refreshModel()
             }
         }
-        .onChange(of:phase) { if phase == .background { clearImages() } }
+        .onReceive(NotificationCenter.default.publisher(for:CompanionSkillStore.changed)) { update in
+            guard update.object as? Int == visit.scope.primary,chat.visit?.id == visit.id,
+                  chat.reloadSkillsIfChanged() else { return }
+            if case .review? = sheet { sheet = nil }
+            if chat.currentTurn != nil {
+                chat.stop()
+                chat.message = "伴读技能已变化，已停止本轮生成。"
+            }
+        }
+        .onChange(of:phase) {
+            if phase == .background {
+                if case .review? = sheet { sheet = nil }
+                if chat.visit?.id == visit.id { chat.stop() }
+                clearImages()
+            }
+        }
         .onDisappear {
+            if case .review? = sheet { return }
             clearImages()
             if chat.visit?.id == visit.id { chat.stop() }
         }

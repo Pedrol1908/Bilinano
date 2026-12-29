@@ -2,6 +2,7 @@
 import SwiftUI
 
 @MainActor enum CompanionSkillStore {
+    static let changed = Notification.Name("BiliPai.CompanionSkills.changed")
     private static func key(_ scope:HistoryScope) -> String { "companion.skills.v1.\(scope.primary)" }
     static func read(_ scope:HistoryScope) -> CompanionSkillPolicy? {
         CompanionSkillPolicy.decode(UserDefaults.standard.data(forKey:key(scope)))
@@ -9,6 +10,7 @@ import SwiftUI
     static func save(_ value:CompanionSkillPolicy,scope:HistoryScope) -> Bool {
         guard let data = try? JSONEncoder().encode(value) else { return false }
         UserDefaults.standard.set(data,forKey:key(scope))
+        NotificationCenter.default.post(name:changed,object:scope.primary)
         return true
     }
 }

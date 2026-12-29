@@ -77,6 +77,14 @@ struct CompanionGeneration:Codable,Sendable {
             modern = ["gpt-5","gpt-6","o1","o3","o4"].contains { name.hasPrefix($0) }
         }
         var efforts:[Effort] { Effort.allCases.filter { effective($0) == $0 } }
+        // VideoFreeAiChatController.cycleReasoningEffort. A setting saved
+        // for a different provider may no longer be in the supported list.
+        func next(_ generation:CompanionGeneration) -> CompanionGeneration {
+            let options = efforts
+            guard !options.isEmpty else { return generation }
+            let index = (options.firstIndex(of:generation.effort) ?? -1) + 1
+            return .init(effort:options[index % options.count],temperature:generation.temperature)
+        }
         func effective(_ effort:Effort) -> Effort {
             if effort == .off {
                 if alwaysThinking { return .low }
