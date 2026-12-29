@@ -7148,7 +7148,9 @@ private final class StereoTap {
             self.retainSwitchPosition()
             if SourceRecovery.classify(status:0,error:error) != .denied {
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
-                if self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil) { return }
+                let local = SourceRecovery.localDecoder(Self.decoderFailed(error),
+                    status:video ? videoStatus : audioStatus,error:error)
+                if !local,self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil) { return }
                 if self.restoreVoiceIfNeeded(video:video,soundFailed:sound,revision:revision,
                     videoStatus:videoStatus,audioStatus:audioStatus) { return }
             }
@@ -7469,9 +7471,16 @@ private final class StereoTap {
         }
         if !storySwitching,storyPrompt == nil,owner == library?.account?.id {
             if video,!sound,fault == .other,status != 403,recoverDecoder(error) { return }
-            let skipAudioMirrors = AudioRecovery.skipMirrors(selected:currentAudio,video:video,sound:sound,listen:audioOnly,
-                                                              decoder:Self.decoderFailed(error),fault:fault)
+            let localDecoder = SourceRecovery.localDecoder(Self.decoderFailed(error),status:status,error:error)
+            let failedFallback = audioRecovery.losslessDecoderFallback && currentAudio?.kind == .standard &&
+                localDecoder && (audioOnly ? video : sound && !video)
+            let skipAudioMirrors = failedFallback || AudioRecovery.skipMirrors(selected:currentAudio,video:video,
+                sound:sound,listen:audioOnly,decoder:localDecoder,fault:fault)
             if retryMedia(video:video,sound:sound,skipAudioMirrors:skipAudioMirrors) { return }
+            if skipAudioMirrors,!offline,!live,!compatible {
+                finishRecovery(AudioRecovery.decoderStop(options:audioOptions),code:error?.code ?? status)
+                return
+            }
             #if DEBUG && targetEnvironment(simulator)
             if testingMedia {
                 finishRecovery("模拟器备用轨道不可用",code:status)
@@ -8514,13 +8523,19 @@ private final class StereoTap {
                 self.retainSwitchPosition()
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
                 let localOutput = outputMissing || alignment
-                if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!localOutput) { return }
+                let localDecoder = SourceRecovery.localDecoder(Self.decoderFailed(playerError),status:status,error:playerError)
+                if !localDecoder,status != 403,
+                   self.reopenWarmPair(video:video,sound:!video,status:status,network:!localOutput) { return }
                 // A missing layer or disabled audio track is not a failed
                 // network transfer. Do not cool a healthy host on that basis.
-                if (!localOutput || status != 0 || failed),
+                if !localDecoder,(!localOutput || status != 0 || failed),
                    self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
                 if self.restoreVoiceIfNeeded(video:video,soundFailed:!video,revision:revision,
                     videoStatus:videoStatus,audioStatus:audioStatus) { return }
+                if localDecoder {
+                    self.handleFailure(video:video,sound:!video,error:playerError,status:status)
+                    return
+                }
                 if !localOutput,status != 403,let key = self.source?.key,let scope = self.historyScope,
                    scope == self.library?.historyScope {
                     let audio = !video || (self.audioOnly && !self.audioHosts.isEmpty)
@@ -8622,9 +8637,12 @@ private final class StereoTap {
                 manualSound = nil
             }
             currentAudio = ordinary
-            audioHint = "音轨加载失败，暂用 " + ordinary.label
+            audioHint = (plan.recovery.losslessDecoderFallback ? "Hi-Res 解码失败，暂用 " : "音轨加载失败，暂用 ") + ordinary.label
         }
         audioRecovery = plan.recovery
+        let fallbackMessage = plan.ordinary.map {
+            (plan.recovery.losslessDecoderFallback ? "Hi-Res 解码失败，已临时切换至 " : "已改用 ") + $0.label
+        }
         videoHosts = plan.picture
         audioHosts = plan.sound
         if nextAudio,!nextVideo,!audioOnly,let url = audioHosts.first,
@@ -8634,7 +8652,7 @@ private final class StereoTap {
             recoveryHint = "正在更换音频线路"
             replaceAudio(url,main:main)
             if suspended { resumeAfterSoundReplacement() }
-            awaitCDNOutput(plan.ordinary.map { "已改用 " + $0.label } ?? "音频线路已切换")
+            awaitCDNOutput(fallbackMessage ?? "音频线路已切换")
             return true
         }
         let keepSound = nextVideo && !nextAudio && canKeepMirrorAudio(audioHosts)
@@ -8642,7 +8660,7 @@ private final class StereoTap {
         recoveryHint = nextVideo ? "正在更换视频线路" : "正在更换音频线路"
         install(video:videoHosts[0],audio:audioHosts.first,jump:requestedTime,autoplay:requestedPlay,
                 retainingSound:keepSound)
-        awaitCDNOutput(nextVideo && nextAudio ? "音视频线路已切换" : nextVideo ? "视频线路已切换" : "音频线路已切换")
+        awaitCDNOutput(fallbackMessage ?? (nextVideo && nextAudio ? "音视频线路已切换" : nextVideo ? "视频线路已切换" : "音频线路已切换"))
         return true
     }
 

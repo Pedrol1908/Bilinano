@@ -550,6 +550,12 @@ enum PlaybackCDNSample {
 struct SourceRecovery {
     enum Action:Equatable { case refresh,lower(Int),stop }
     enum Fault:Equatable { case network,denied,other }
+    // A local decoder failure says nothing about other encodings, or
+    // audio representations served by the same CDN. HTTP faults still win.
+    static func localDecoder(_ decoder:Bool,status:Int,error:NSError?) -> Bool {
+        decoder && (status == 0 || (200...299).contains(status)) &&
+            classify(status:status,error:error) == .other
+    }
     private var refreshed = false
     private var reduced = false
 
@@ -650,6 +656,14 @@ struct PlaybackDeadline {
 // Work through the ordinary audio candidates exposed by AudioStreamSelectionPolicy.
 // Leave the saved preference intact and never promote a track to Dolby or Hi-Res.
 struct AudioRecovery {
+    private(set) var losslessDecoderFallback = false
+    mutating func beginLosslessFallback() { losslessDecoderFallback = true }
+    static func decoderStop(options:[Streams.Sound]) -> String {
+        if options.contains(where:{ $0.kind == .standard }) {
+            return "Hi-Res 解码失败，普通音轨也无法播放，请检查音质设置后重试"
+        }
+        return "当前设备无法解码该 Hi-Res 音轨，视频没有提供可回退的普通音轨"
+    }
     // PremiumAudioPlaybackFailurePolicy: changing mirrors cannot repair an
     // unsupported decoder. A video renderer failure must not demote the audio.
     static func skipMirrors(selected:Streams.Sound?,video:Bool,sound:Bool,listen:Bool,
@@ -846,6 +860,7 @@ struct PlaybackTrackRetry {
             if a.isEmpty {
                 let choices = options.filter { !candidates($0.track.urls,audio:true).isEmpty }
                 guard let current,let fallback = next.next(after:current,options:choices) else { return nil }
+                if skipAudioMirrors,current.kind == .lossless { next.beginLosslessFallback() }
                 replacement = fallback
                 a = candidates(fallback.track.urls,audio:true)
                 guard !a.isEmpty else { return nil }

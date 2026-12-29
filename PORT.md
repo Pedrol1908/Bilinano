@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P02 对照 PlayerErrorRecoveryPolicy 和 fallbackFromPremiumAudioPlaybackError。纯本机解码错误不再把同主机的其他音画文件判为故障，卡顿监测发现解码错误也交给同一恢复逻辑。Hi-Res 解码失败跳过同编码镜像，保留原音质请求和画面，普通轨输出后再提示临时降级，无普通音轨和普通音轨不可用分开提示。网络、拒绝、过期续期优先。checkLocalDecode703 已写，未运行。
+
 - P02 对应 703 的 PlaybackCooldownManager、VideoPlaybackUseCase 和 retryPlayback。普通视频前台起播的可重试故障按 BV 记录，同一视频 3 次后本机等待 60 秒，连续 8 次后全局等待 120 秒，最多保留 50 条，切换会话清空。内嵌、全屏、竖屏显示倒计时，允许手动解除本次本机等待。取消、平台拒绝、预取和解码故障不计入，服务端限制及画质验证规则独立保留。checkPlaybackCooldown703 已写，未运行。
 
 - P02 对应 703 的 VideoLoadError、VideoRepository.classifyPlayUrlError 和 VideoDetailPlaybackErrorNotice。普通视频详情、取流和续期把服务拒绝、验证、地区/会员、下架、网络与空流分开，业务码不与 CDN 错误混用，提示不带原始服务文本。内嵌与全屏共用可滚动提示，登录由用户操作，明确拒绝不展示无效重试或兼容播放。竖屏、迷你窗及 AVKit 菜单跟随同一条件。checkPlaybackLoad703 已写，尚未编译、运行或进行 UI 验收。

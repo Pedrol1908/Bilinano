@@ -26581,5 +26581,34 @@ func checkPlaybackCooldown703() {
 }
 checkPlaybackCooldown703()
 
+func checkLocalDecode703(_ streams:Streams) {
+    let timeout = URLError(.timedOut) as NSError
+    check(SourceRecovery.localDecoder(true,status:0,error:nil) &&
+          SourceRecovery.localDecoder(true,status:206,error:nil) &&
+          !SourceRecovery.localDecoder(false,status:0,error:nil) &&
+          !SourceRecovery.localDecoder(true,status:0,error:timeout) &&
+          [401,403,404,412,429,500].allSatisfy { !SourceRecovery.localDecoder(true,status:$0,error:nil) },
+          "a local decoder fault must not penalize the CDN or outrank network and authentication failures")
+    let lossless = streams.sounds.first { $0.kind == .lossless }!
+    let video = streams.select(80).url
+    let ordinary = streams.sounds.first { $0.kind == .standard }!
+    let premium = streams.sounds.filter { $0.kind != .standard }
+    func plan(_ sounds:[Streams.Sound],skip:Bool) -> PlaybackTrackRetry? {
+        PlaybackTrackRetry(video:false,audio:true,picture:[video],sound:[lossless.track.url],
+            variants:[],current:lossless,options:sounds,skipAudioMirrors:skip,recovery:.init(),
+            missing:MissingMediaFiles(),eligible:{ _ in true })
+    }
+    let result = plan(streams.sounds,skip:true)
+    check(result?.ordinary == ordinary && result?.sound.first?.host == lossless.track.url.host &&
+          result?.picture == [video] && result?.recovery.losslessDecoderFallback == true,
+          "same CDN ordinary audio replaces lossless without replacing video")
+    check(plan(streams.sounds,skip:false)?.recovery.losslessDecoderFallback == false,
+          "ordinary network recovery must not announce an unsupported decoder")
+    check(plan(premium,skip:true) == nil &&
+          AudioRecovery.decoderStop(options:premium) != AudioRecovery.decoderStop(options:streams.sounds),
+          "distinguish no ordinary audio from failed ordinary audio and do not select Dolby")
+}
+checkLocalDecode703(allStreams)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
