@@ -2440,7 +2440,21 @@ private func checkFullscreenEpisodeSwipes() throws {
         later.append([direct.before[0],seed,unknown])
         let previous = later.expand(second,at:seed,enabled:true,reverse:false)
         check(previous == 1 && later.rows.map(\.cid) == [100,201,0,0],"recommendations expand parts but do not inject unrelated seasons")
+        check(!later.includesSeason(second,at:seed) &&
+              later.end(second,at:seed,mode:.ordered,automatic:true) == .feed &&
+              later.end(second,at:seed,mode:.automatic,automatic:true) == .stop,
+              "刷到推荐合集按原竖屏模式推进，不强制取合集下一集")
+        var incidental = later
+        let sameBV = incidental.select(part2,from:part1.key,series:first,explicit:false)
+        let outside = incidental.select(next,from:seed.key,series:second,explicit:false)
+        check(sameBV == seed.key && !incidental.includesSeason(second,at:seed) && outside == nil,
+              "自动切到同 BV 下一分 P 不激活偶遇的合集")
+        check(deck.includesSeason(second,at:seed) && deck.end(second,at:seed,mode:.ordered,automatic:true) == .target(next),
+              "入口合集仍按发布时间续播")
         let chosen = later.select(next,from:seed.key,series:second)
+        check(later.includesSeason(second,at:seed) &&
+              later.end(second,at:seed,mode:.ordered,automatic:true) == .target(next),
+              "手动选集激活合集，前后台使用同一续播规则")
         check(chosen == unknown.key && later.cid(unknown) == next.cid,"explicit season tap binds a CID-less recommendation")
         var invalid = next
         invalid.cid = 999
@@ -25163,6 +25177,21 @@ private func checkPortraitResize701() {
     check(keep() && !keep(false) && !keep(true,9) && !keep(true,8,UUID()) && !keep(true,8,output,false),"只跨同源、同一次跳转和同一输出保留时间目标")
 }
 checkPortraitResize701()
+
+private func checkPlaybackRead703() {
+    let token = UUID(),scope = HistoryScope(primary:15)
+    var attempt = PlaybackStart.ScopeRefresh(request:token,scope:scope)
+    func retry(_ current:Int?,_ live:Bool = true,_ id:UUID? = nil,_ session:HistoryScope? = nil) -> Bool {
+        attempt.consume(request:id ?? token,scope:session ?? scope,user:15,loading:live,previous:6,current:current)
+    }
+    check(!retry(nil) && !retry(6) && !retry(7,false) && !retry(7,true,UUID()) &&
+          !retry(7,true,token,HistoryScope(primary:15)) && !attempt.retried,
+          "退出、重登、任务替换和普通取消均不触发权益重取")
+    check(retry(7) && !retry(8),"原请求限一次按新权益重新取流")
+    attempt = .init(request:UUID(),scope:scope)
+    check(retry(9,true,attempt.request),"同 BV 再次进入有独立次数")
+}
+checkPlaybackRead703()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

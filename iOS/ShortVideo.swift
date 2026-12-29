@@ -436,8 +436,7 @@ struct StoryFeed: View {
         guard externalList == nil,player.ready,!player.busy,player.error == nil,!player.offline,
               !library.privacy.locked,library.activeVideo === player,
               let slot = currentSlot,ownsSlot(slot),
-              let source = player.source,source.bv == slot.bv,
-              slot.cid == 0 || slot.cid == source.cid else { return nil }
+              let source = player.source,deck.accepts(source,slot:slot) else { return nil }
         return PortraitSeries(source:source,guide:player.episodeGuide,inherited:deck.inherited)
     }
     private var seriesKey:String? {
@@ -1868,9 +1867,11 @@ struct StoryFeed: View {
     private func navigate(_ target:Media,series current:PortraitSeries,completed:Bool) {
         guard active,!scrolling,focus == nil,let slot = currentSlot,owns(slot.key),
               player.source?.key == current.identity else { return }
-        deck.confirm(current.source,slot:slot)
-        guard let key = deck.select(target,from:slot.key,series:current),
-              pager.handoff(from:slot.key,to:key,keys:keys,completed:completed) else { return }
+        var pages = deck
+        pages.confirm(current.source,slot:slot)
+        guard let key = pages.select(target,from:slot.key,series:current,explicit:!completed),
+              pager.handoff(from:slot.key,to:key,keys:pages.rows.map(\.key),completed:completed) else { return }
+        deck = pages
         focus = Focus(key:key,manual:!completed)
     }
     private func cancelFocus() {
@@ -1944,7 +1945,7 @@ struct StoryFeed: View {
         let current = playbackSeries
         let action:PortraitSeries.End
         if let current,current.available {
-            action = current.end(mode:mode,autoParts:automatic,autoList:automatic)
+            action = pages.end(current,at:slot,mode:mode,automatic:automatic)
         } else { action = .feed }
         let key:String
         switch action {
@@ -1953,7 +1954,7 @@ struct StoryFeed: View {
         case .target(let target):
             guard let current else { return }
             pages.confirm(current.source,slot:slot)
-            guard let destination = pages.select(target,from:slot.key,series:current),
+            guard let destination = pages.select(target,from:slot.key,series:current,explicit:false),
                   next.handoff(from:slot.key,to:destination,keys:pages.rows.map(\.key),completed:true) else { return }
             key = destination
         case .feed:
@@ -2042,8 +2043,8 @@ struct StoryFeed: View {
             mainVisit?.observe(source,position:player.clock,play:false,final:true)
         }
         let mode = CompletionChoice(rawValue:completion) ?? .automatic
-        if let current = series,current.available {
-            switch current.end(mode:mode,autoParts:continueParts,autoList:continueParts) {
+        if let current = series,current.available,let slot = currentSlot {
+            switch deck.end(current,at:slot,mode:mode,automatic:continueParts) {
             case .target(let target):navigate(target,series:current,completed:true);return
             case .stop:return
             case .replay:player.replayPortrait();return

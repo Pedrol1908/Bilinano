@@ -1926,6 +1926,15 @@ actor Service {
         else { throw CancellationError() }
         try validateSession(scope,version:version)
     }
+    // The UI can still be showing the outgoing profile. Confirm the same
+    // primary, login and history binding before retrying a cancelled read.
+    func refreshedPlaybackRevision(_ scope:HistoryScope,after previous:Int) -> Int? {
+        guard scope.primary > 0,generation != previous else { return nil }
+        do {
+            try validateSession(scope,version:generation)
+            return generation
+        } catch { return nil }
+    }
     private func validateSession(_ scope:HistoryScope,version:Int,writing:Bool = false) throws {
         try Task.checkCancellation()
         guard generation == version else { throw CancellationError() }

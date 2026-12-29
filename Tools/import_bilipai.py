@@ -616,6 +616,8 @@ ports["PlaybackCDNDiagnostics.swift PlaybackInformation.swift Recovery.swift Tra
 ports["Discussion.swift ReplyThreadPolicy.swift"] = "VideoComposerDraftState VideoCommentViewModel VideoCommentSheetHost"
 ports["CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift"] = "DanmakuConfig DanmakuOverlayViewPolicy DanmakuManager VideoPlayerSection PlayerPanelViewport PortraitSubtitleOverlay BiliSubtitlePolicy"
 ports["PortraitProgressBar.swift PortraitProgressPolicy.swift ShortVideo.swift"] = "PortraitVideoPager PortraitPageSupplement PortraitProgressSyncPolicy ChapterListPanel PbpProgressPolicy"
+ports["PortraitSwitchPolicy.swift ShortVideo.swift"] = "PortraitCollectionPolicy PortraitVideoPager PortraitPlaybackAdvancePolicy"
+ports["Recovery.swift Network.swift Transport.swift"] = "PlaybackRequest VideoPlaybackViewModel VideoRepository"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -623,6 +625,8 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitSwitchPolicy.swift ShortVideo.swift": ["PortraitCollectionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],
+    "Recovery.swift Network.swift Transport.swift": ["PlaybackRequestPolicyTest", "VideoLoadRequestPolicyTest"],
     "PlaybackCDNDiagnostics.swift PlaybackInformation.swift Recovery.swift Transport.swift": ["CdnRegionPolicyTest", "CdnMirrorPoolPolicyTest"],
     "Discussion.swift ReplyThreadPolicy.swift": ["VideoComposerDraftStateTest", "VideoCommentThreadRecoveryTest"],
     "CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift": ["PlayerPanelViewportTest", "DanmakuVisibilityTest", "PortraitSubtitleOverlayPolicyTest"],

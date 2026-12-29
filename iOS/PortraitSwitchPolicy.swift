@@ -68,14 +68,14 @@ struct PortraitSeries {
     enum End:Equatable { case feed,stop,replay,target(Media) }
     // NextWatchSuggestion.resolveCollectionNextWatch. Display reversal
     // changes swipe neighbors only. Completion follows publication order.
-    func end(mode:CompletionChoice,autoParts:Bool,autoList:Bool) -> End {
+    func end(mode:CompletionChoice,autoParts:Bool,autoList:Bool,includeSeason:Bool = true) -> End {
         if mode == .stop { return .stop }
         if mode == .repeatOne { return .replay }
         if let i = parts.firstIndex(where:{ $0.item.cid == source.cid }),i+1 < parts.count {
             guard mode != .automatic || autoParts else { return .stop }
             return .target(video(parts[i+1]))
         }
-        guard let i = episodes.firstIndex(where:{ $0.item.bv == source.bv }) else {
+        guard includeSeason,let i = episodes.firstIndex(where:{ $0.item.bv == source.bv }) else {
             // Automatic continuation never falls through to a recommendation.
             return mode == .automatic ? .stop : .feed
         }
@@ -90,12 +90,14 @@ struct PortraitDeck {
     private(set) var rows:[Media] = []
     private(set) var resolved:[String:Int] = [:]
     private var activated = Set<Int>()
+    private var external = false
     private(set) var inherited:EpisodeGuide?
     private var received = 0
     // Explicit playlists are already filtered and keyed by BV + CID.
     // They do not advance the recommendation cursor.
     mutating func install(_ list:PortraitMainPlayerSyncPolicy.External) {
         self = PortraitDeck()
+        external = true
         rows = list.rows
     }
     // Subsequent feed responses are cumulative. A late response cannot
@@ -133,14 +135,27 @@ struct PortraitDeck {
         if series.season.collectionID > 0 { activated.insert(series.season.collectionID) }
         inherited = series.season
     }
+    // PortraitCollectionPolicy.resolvePortraitActiveSeasonPlaybackInfo.
+    // A recommendation may have a full episode picker without owning the
+    // next page. An explicit playlist keeps its own order for every part.
+    func includesSeason(_ series:PortraitSeries,at slot:Media) -> Bool {
+        guard !external,!series.episodes.isEmpty,accepts(series.source,slot:slot),
+              rows.contains(where:{ $0.key == slot.key }) else { return false }
+        return slot.bv == initialBV || (series.season.collectionID > 0 && activated.contains(series.season.collectionID))
+    }
+    func end(_ series:PortraitSeries,at slot:Media,mode:CompletionChoice,automatic:Bool) -> PortraitSeries.End {
+        guard !external,accepts(series.source,slot:slot),rows.contains(where:{ $0.key == slot.key }) else { return .feed }
+        return series.end(mode:mode,autoParts:automatic,autoList:automatic,includeSeason:includesSeason(series,at:slot))
+    }
     // Resolve the original CID-less recommendation as an alias, keeping
     // its existing scroll identity, AVKit host and saved snapshot intact.
     @discardableResult mutating func expand(_ series:PortraitSeries,at slot:Media,enabled:Bool,reverse:Bool) -> Int {
         guard let i = rows.firstIndex(where:{ $0.key == slot.key }),accepts(series.source,slot:slot) else { return 0 }
         confirm(series.source,slot:slot)
-        guard enabled,series.available else { return 0 }
-        let include = slot.bv == initialBV || activated.contains(series.season.collectionID)
+        guard !external,series.available else { return 0 }
+        let include = includesSeason(series,at:slot)
         if include { activate(series) }
+        guard enabled else { return 0 }
         let plan = series.neighbors(includeSeason:include,reverse:reverse)
         var keys = Set(rows.map(\.key))
         var unknown = Set<String>()
@@ -200,20 +215,25 @@ struct PortraitDeck {
     // Tapping an episode activates that season even on a recommendation.
     // Exact BV+CID takes priority. An unresolved slot can take a known CID,
     // but a different known part of the same BV must not steal the tap.
-    mutating func select(_ target:Media,from key:String,series:PortraitSeries) -> String? {
-        guard let origin = rows.firstIndex(where:{ $0.key == key }),
+    mutating func select(_ target:Media,from key:String,series:PortraitSeries,explicit:Bool = true) -> String? {
+        guard !external,let origin = rows.firstIndex(where:{ $0.key == key }),
               rows[origin].bv == series.source.bv,cid(rows[origin]) == series.source.cid,
               target.key != series.source.key,series.includes(target) else { return nil }
-        activate(series)
+        let include = explicit || includesSeason(series,at:rows[origin])
+        guard include || (target.bv == series.source.bv && series.parts.contains(where:{ $0.item.key == target.key })) else { return nil }
         if target.cid > 0,let item = rows.first(where:{ $0.bv == target.bv && cid($0) == target.cid }) {
-            return item.key == key ? nil : item.key
+            guard item.key != key else { return nil }
+            if include { activate(series) }
+            return item.key
         }
         if let item = rows.first(where:{ $0.bv == target.bv && (target.cid <= 0 || cid($0) == nil) }) {
             guard item.key != key else { return nil }
             confirm(target,slot:item)
+            if include { activate(series) }
             return item.key
         }
         guard !rows.contains(where:{ $0.key == target.key }) else { return nil }
+        if include { activate(series) }
         rows.insert(target,at:origin+1)
         return target.key
     }

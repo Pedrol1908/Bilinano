@@ -830,6 +830,24 @@ struct AudioTrackWatch {
 // VideoPlaybackUseCase and PlayerLifecyclePlaybackPolicy. Only seed intent
 // once per new item. A completed request must not restore its initial value.
 enum PlaybackStart {
+    // PlaybackRequest.retryAfterScopeChange. One budget per start, never
+    // one per BV. The load keeps its current intent and seek parameters.
+    struct ScopeRefresh {
+        let request:UUID
+        let scope:HistoryScope
+        private(set) var retried = false
+        init(request:UUID,scope:HistoryScope) {
+            self.request = request
+            self.scope = scope
+        }
+        mutating func consume(request:UUID,scope:HistoryScope,user:Int?,loading:Bool,
+                              previous:Int,current:Int?) -> Bool {
+            guard !retried,loading,request == self.request,self.scope.primary > 0,
+                  self.scope.accepts(scope,loggedIn:user),let current,current != previous else { return false }
+            retried = true
+            return true
+        }
+    }
     static func requested(forced:Bool?,live:Bool,continuing:Bool,audio:Bool,autoplay:Bool) -> Bool {
         forced ?? (live || continuing || audio || autoplay)
     }

@@ -5838,12 +5838,45 @@ private final class StereoTap {
         observeOutput(AVAudioSession.sharedInstance())
         configureRemote()
         let token = iteration
+        let loadScope = library.historyScope
         runner = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,
-                                       selectedEpisode:selectedEpisode,warmNext:warmNext,inherited:inherited,
-                                       preparedPart:preparedPart,portraitCursor:portraitCursor)
+                var refresh = PlaybackStart.ScopeRefresh(request:token,scope:loadScope)
+                while true {
+                    try Task.checkCancellation()
+                    guard self.iteration == token else { return }
+                    var revision:Int?
+                    do {
+                        try await self.resolve(chosen,jump:jump,explicitPart:part != nil,cacheOnly:cacheOnly,
+                            selectedEpisode:selectedEpisode,warmNext:refresh.retried ? nil : warmNext,
+                            inherited:inherited,preparedPart:preparedPart,portraitCursor:portraitCursor,
+                            startedRead:{ revision = $0 })
+                        break
+                    } catch {
+                        let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+                        guard cancelled,!Task.isCancelled,token == self.iteration else { throw error }
+                        guard let revision,!refresh.retried,!audioOnly,!cacheOnly,preparedPart == nil,
+                              chosen.kind == .video,chosen.episode == 0,chosen.interactive != true,
+                              self.stage == "view" || self.stage == "playurl" else {
+                            throw Failure("取流已中断，请重试")
+                        }
+                        let latest = await Service.shared.refreshedPlaybackRevision(loadScope,after:revision)
+                        try Task.checkCancellation()
+                        let loading = self.busy && !self.ready && self.error == nil && !self.offline &&
+                            self.historyScope == loadScope && self.source?.bv == chosen.bv &&
+                            self.owner == library.account?.id && library.activeVideo === self &&
+                            !library.privacy.locked && !library.showLogin && self.displacedIntent == nil
+                        guard refresh.consume(request:self.iteration,scope:library.historyScope,user:library.account?.id,
+                                              loading:loading,previous:revision,current:latest) else {
+                            throw Failure("取流已中断，请重试")
+                        }
+                        // Keep the existing player, callbacks, exact link position,
+                        // voice and quality. Play/Pause may have changed during
+                        // either await. Only install() consumes requestedPlay.
+                        self.stage = "start"
+                    }
+                }
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
@@ -5871,7 +5904,8 @@ private final class StereoTap {
     private func resolve(_ input: Media, jump: Int?, explicitPart: Bool,cacheOnly:Bool,selectedEpisode:Bool,
                          warmNext:WarmContinuation? = nil,inherited:AdaptiveVideoPolicy.Part? = nil,
                          preparedPart:PreparedPart? = nil,
-                         portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil) async throws {
+                         portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil,
+                         startedRead:(Int) -> Void) async throws {
         // Keep the same network probe across the old and new detail. A
         // second monitor can initially report no path and miss a handover.
         let partProbe = preparedPart?.items?.path
@@ -5991,6 +6025,7 @@ private final class StereoTap {
         let preference = TrackPreference.playback(defaults)
         let revision = await Service.shared.playbackRevision
         try Task.checkCancellation()
+        startedRead(revision)
         var preparedNext:WarmContinuation?
         if let value = warmNext,let historyScope,discover,inheritedVoice.isEmpty,!library.privacy.locked,
            network.canReusePreheat || (portraitPager && network.cellular && !network.constrained &&
@@ -6162,6 +6197,9 @@ private final class StereoTap {
         defer { for task in preload { task.cancel() } }
         let fetchedHistory = await history
         let response = loadRemote ? (preparedPart?.history ?? fetchedHistory) : nil
+        if preparedPart == nil,loadRemote,await Service.shared.playbackRevision != revision {
+            throw CancellationError()
+        }
         if preparedPart?.items != nil {
             guard await Service.shared.playbackRevision == revision,library.activeVideo === self,
                   !library.privacy.locked,!library.showLogin,historyScope == scope,displacedIntent == nil else {
