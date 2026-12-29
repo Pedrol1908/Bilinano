@@ -121,38 +121,40 @@ struct PostReceipt: Codable,Identifiable {
     let type: Int
     let root,text: String
     let when: Int
+    var visibility:CommentVisibilityPolicy.Status? = nil
+    var checkedAt:Int? = nil
 }
 struct CommentLog: View {
     @Environment(Library.self) private var library
     @AppStorage("logComments") private var enabled = false
-    @State private var result: [String:String] = [:]
+    @AppStorage("privateMode") private var hidden = false
+    @State private var target:CommentVisibilityPolicy.Target?
     @State private var confirm = false
     var body: some View {
         List {
             Section {
                 Toggle("保存本机发布的评论",isOn:$enabled)
-            } footer: { Text("仅记录本账号此后发布的最近 150 条评论，隐私模式除外。访客查询仅检查接口返回的当前评论页，查不到并不代表评论被删除。") }
+            } footer: { Text("仅保留本账号最近 150 条发布记录。手动查询会先查看访客结果，必要时再以作者身份查看。隐私模式下不保存或查询。") }
             ForEach(library.posted) { receipt in
                 VStack(alignment:.leading,spacing:8) {
                     Text(receipt.text).lineLimit(5)
                     Text(Format.age(receipt.when)).font(.caption).foregroundStyle(.secondary)
-                    Button("查看访客可见性") { Task { await check(receipt) } }
-                        .disabled(result[receipt.id] == "查询中")
-                    if let value = result[receipt.id] { Text(value).foregroundStyle(.secondary).font(.footnote) }
+                    if let status = receipt.visibility,let stamp = receipt.checkedAt {
+                        Text(status.title+" · "+Format.age(stamp)).foregroundStyle(.secondary).font(.footnote)
+                    }
+                    if let key = CommentVisibilityPolicy.Target(subject:Subject(id:receipt.oid,type:receipt.type),
+                        reply:receipt.id,parent:receipt.root,scope:library.historyScope,author:library.account?.id ?? 0) {
+                        Button("查看访客可见性") { target = key }.disabled(hidden)
+                    }
                 }
             }
             if !library.posted.isEmpty { Button("清空本机评论记录",role:.destructive) { confirm = true } }
         }.navigationTitle("评论可见性").confirmationDialog("只清空本机记录？",isPresented:$confirm) {
             Button("清空本机记录",role:.destructive) { library.clearReceipts() }
+        }.sheet(item:$target) { key in
+            CommentVisibilitySheet(key:key,current:{
+                target == key && library.posted.contains { $0.id == String(key.reply) && $0.oid == String(key.oid) && $0.type == key.type }
+            })
         }
-    }
-    private func check(_ entry:PostReceipt) async {
-        result[entry.id] = "查询中"
-        do {
-            let data = try await Service.shared.guestComment(["oid":entry.oid,"type":String(entry.type),"root":entry.root])
-            let values = [data["root"]] + data["root"]["replies"].list + data["replies"].list
-            let found = values.contains { $0.first("rpid_str","rpid") == entry.id }
-            result[entry.id] = found ? "访客接口可见" : "当前返回页未包含此条评论"
-        } catch { result[entry.id] = error.localizedDescription }
     }
 }

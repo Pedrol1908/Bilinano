@@ -71,6 +71,55 @@ struct CommentTranslateButton:View {
     }
 }
 
+struct CommentVisibilitySheet:View {
+    let key:CommentVisibilityPolicy.Target
+    let current:()->Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage("logComments") private var logging = false
+    @State private var result:CommentVisibilityPolicy.Status?
+    @State private var attempt = UUID()
+    private var valid:Bool {
+        !privateMode && !library.privacy.locked && !library.showLogin &&
+            key.scope.accepts(library.historyScope,loggedIn:library.account?.id) && current()
+    }
+    private func lookup(_ token:UUID) async {
+        guard valid else { return }
+        result = nil
+        let status:CommentVisibilityPolicy.Status
+        do { status = try await Service.shared.commentVisibility(key) }
+        catch { status = .unknown }
+        guard valid,token == attempt,!Task.isCancelled else { return }
+        result = status
+        if logging { library.recordVisibility(status,for:key) }
+    }
+    var body:some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing:16) {
+                    if valid,let result {
+                        Image(systemName:result == .visible ? "eye" : "info.circle")
+                            .font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
+                        Text(result.title).font(.headline)
+                        Text(result.detail).font(.callout).foregroundStyle(.secondary)
+                        Button("重新查询") { resultRetry() }.buttonStyle(.bordered)
+                    } else if valid {
+                        ProgressView("正在查询评论可见性")
+                        Text("先以访客身份查看，必要时再用发布账号查询。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }.multilineTextAlignment(.center).frame(maxWidth:.infinity).padding()
+            }
+            .navigationTitle("评论可见性").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("关闭") { dismiss() } } }
+        }
+        .presentationDetents([.medium,.large])
+        .task(id:attempt) { await lookup(attempt) }
+        .onChange(of:valid,initial:true) { if !valid { dismiss() } }
+    }
+    private func resultRetry() { result = nil; attempt = UUID() }
+}
+
 struct CommentMentionField:View {
     let draft:VideoReplyDraft
     private var text:String { draft.text }

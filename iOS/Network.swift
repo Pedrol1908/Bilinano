@@ -1221,7 +1221,7 @@ actor Service {
         http = URLSession(configuration: config, delegate: SameOrigin(), delegateQueue: nil)
     }
 
-    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false, portraitWarm:Bool = false, videoShare:Bool = false) async throws -> (Data, HTTPURLResponse) {
+    private func exchange(_ api: Endpoint, _ query: [String: String], override: [String: String]? = nil, json: Data? = nil, verification: LoginContinuation? = nil, image:ImageForm? = nil, wifi:Bool = false, videoAction:Bool = false, preheat:Bool = false, portraitWarm:Bool = false, videoShare:Bool = false, commentProbe:Bool = false) async throws -> (Data, HTTPURLResponse) {
         let snapshot = generation
         var fields = query
         let login = api.url.hasPrefix("https://passport.bilibili.com/")
@@ -1240,6 +1240,13 @@ actor Service {
         guard let url = URL(string: api.url + ((api.post && !asQuery) || body.isEmpty ? "" : "?" + body)),
               url.scheme == "https", let host = url.host, host.hasSuffix(".bilibili.com") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        if commentProbe {
+            guard !api.post,[Endpoint.getReplyListMain.url,Endpoint.getReplyReply.url,Endpoint.getReplyDetail.url].contains(api.url)
+            else { throw URLError(.badURL) }
+            request.httpShouldHandleCookies = false
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("no-cache, no-store",forHTTPHeaderField:"Cache-Control")
+        }
         request.allowsCellularAccess = !wifi && !preheat
         if preheat {
             try Task.checkCancellation()
@@ -1556,6 +1563,44 @@ actor Service {
     func guestComment(_ fields:[String:String]) async throws -> Wire {
         let data = try await exchange(.getReplyDetail,fields,override:[:])
         return try decode(data.0)
+    }
+
+    private func visibilityRead(_ api:Endpoint,_ fields:[String:String],guest:Bool,scope:HistoryScope,version:Int) async throws -> Wire {
+        func valid() throws {
+            try validateSession(scope,version:version)
+            guard scope.primary > 0,!UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        }
+        try valid()
+        let bytes = try await exchange(api,fields,override:guest ? [:] : nil,commentProbe:true).0
+        try valid()
+        return try Wire(data:bytes)
+    }
+    private func visibilityProbe(_ key:CommentVisibilityPolicy.Target,guest:Bool,version:Int) async throws -> CommentVisibilityPolicy.Probe {
+        var page = 1
+        while true {
+            let response = try await visibilityRead(.getReplyReply,key.thread(page),guest:guest,scope:key.scope,version:version)
+            switch key.step(response,page:page) {
+            case .result(let result):return result
+            case .next(let next):page = next
+            case .detail:
+                let target = try await visibilityRead(.getReplyDetail,key.detail,guest:guest,scope:key.scope,version:version)
+                return key.direct(target)
+            }
+        }
+    }
+    func commentVisibility(_ key:CommentVisibilityPolicy.Target) async throws -> CommentVisibilityPolicy.Status {
+        let version = generation
+        if key.isRoot {
+            do {
+                let latest = try await visibilityRead(.getReplyListMain,key.latest,guest:true,scope:key.scope,version:version)
+                if let hit = key.listed(latest) { return CommentVisibilityPolicy.status(hit) }
+            } catch is CancellationError { throw CancellationError() }
+            catch { try Task.checkCancellation() } // Latest can be unavailable even when the thread is public.
+        }
+        let guest = try await visibilityProbe(key,guest:true,version:version)
+        guard guest.needsAuthor else { return CommentVisibilityPolicy.status(guest) }
+        let author = try await visibilityProbe(key,guest:false,version:version)
+        return CommentVisibilityPolicy.status(guest,author)
     }
 
     // ActionRepository and VideoInteractionUseCase. Pass credentials only to the

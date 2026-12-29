@@ -510,6 +510,15 @@ private struct Shelf: Codable {
         posted = [receipt] + posted.filter { $0.id != receipt.id }.prefix(149)
         try? LibraryFiles.write(posted,name:"comments-\(me.id).json")
     }
+    func recordVisibility(_ status:CommentVisibilityPolicy.Status,for key:CommentVisibilityPolicy.Target) {
+        guard key.scope.accepts(historyScope,loggedIn:account?.id),!privacy.locked,
+              UserDefaults.standard.bool(forKey:"logComments"),!UserDefaults.standard.bool(forKey:"privateMode"),
+              let index = posted.firstIndex(where:{ $0.id == String(key.reply) && $0.oid == String(key.oid) &&
+                  $0.type == key.type && $0.root == String(key.isRoot ? key.reply : key.root) }) else { return }
+        posted[index].visibility = status
+        posted[index].checkedAt = Int(Date.now.timeIntervalSince1970)
+        try? LibraryFiles.write(posted,name:"comments-\(key.scope.primary).json")
+    }
     func clearReceipts() {
         guard let me = account else { return }
         posted = []

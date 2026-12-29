@@ -128,6 +128,130 @@ enum CommentPostPolicy {
     }
 }
 
+// CommentFraudDetectionPolicy.kt and CommentRepository.checkCommentStatus.
+// The guest and owner reads are independent. A transport failure is never
+// evidence that a platform restricted a post.
+enum CommentVisibilityPolicy {
+    enum Status:String,Sendable,Codable {
+        case visible,authorOnly,invisible,notFound,deleted,unknown
+        var title:String {
+            switch self {
+            case .visible:return "访客可以看到"
+            case .authorOnly:return "作者能看到，访客未查到"
+            case .invisible:return "平台标记为隐身"
+            case .notFound:return "平台未找到这条评论"
+            case .deleted:return "平台返回已删除"
+            case .unknown:return "暂时无法确认"
+            }
+        }
+        var detail:String {
+            switch self {
+            case .visible:return "访客请求中包含这条评论。其他用户的屏蔽和筛选设置仍可能影响显示。"
+            case .authorOnly:return "两次查询结果不同。审核进度、列表更新或可见范围都可能导致差异，建议稍后再查。"
+            case .invisible:return "接口返回了隐身标记，具体原因以平台为准。"
+            case .notFound:return "作者查询也未找到目标。评论可能尚未同步。"
+            case .deleted:return "作者查询收到删除提示，可能涉及所在的楼层。"
+            case .unknown:return "请求失败、数据不完整或没有足够证据。可稍后重新查询。"
+            }
+        }
+    }
+    enum Probe:Equatable,Sendable {
+        case found(hidden:Bool),absent,notFound,deleted,unavailable
+        var needsAuthor:Bool { self == .absent || self == .notFound || self == .deleted }
+    }
+    static func status(_ guest:Probe,_ author:Probe = .unavailable) -> Status {
+        switch guest {
+        case .found(let hidden):return hidden ? .invisible : .visible
+        case .unavailable:return .unknown
+        case .absent,.notFound,.deleted:break
+        }
+        switch author {
+        case .found(let hidden):return hidden ? .invisible : .authorOnly
+        case .notFound:return .notFound
+        case .deleted:return .deleted
+        case .absent,.unavailable:return .unknown
+        }
+    }
+    enum Step:Equatable { case result(Probe),next(Int),detail }
+    struct Target:Hashable,Sendable,Identifiable {
+        let scope:HistoryScope
+        let oid,type,root,reply:Int
+        var id:Self { self }
+        var subject:Subject { Subject(id:String(oid),type:type) }
+        var isRoot:Bool { root == 0 }
+        init?(subject:Subject,reply:String,parent:String?,scope:HistoryScope,author:Int) {
+            guard author > 0,scope.primary == author,subject.type > 0,
+                  let oid = Int(subject.id),oid > 0,let id = Int(reply),id > 0,
+                  let floor = Int(parent ?? "0"),floor >= 0 else { return nil }
+            self.oid = oid
+            type = subject.type
+            self.reply = id
+            // Existing Apple receipts use the comment's own ID for a root.
+            root = floor == id ? 0 : floor
+            self.scope = scope
+        }
+        var latest:[String:String] {
+            subject.fields.merging(["mode":"2","pagination_str":#"{"offset":""}"#]) { _,v in v }
+        }
+        func thread(_ page:Int) -> [String:String] {
+            subject.fields.merging(["root":String(isRoot ? reply : root),"pn":String(page),"ps":"20","sort":"1"]) { _,v in v }
+        }
+        var detail:[String:String] { subject.fields.merging(["root":String(reply)]) { _,v in v } }
+        private func match(_ row:Wire,direct:Bool) -> Probe? {
+            guard row.first("rpid_str","rpid") == String(reply) else { return nil }
+            let object = row.first("oid_str","oid")
+            let enclosing = row.first("root_str","root")
+            let author = row.first("mid").or(row["member"]["mid"].text)
+            guard (!direct && object.isEmpty || Int(object) == oid),
+                  (!row["type"].exists ? type == 1 : row["type"].actionCount.intValue == type),
+                  (enclosing.isEmpty ? !direct || isRoot : Int(enclosing) == root),
+                  author.isEmpty || Int(author) == scope.primary else { return .unavailable }
+            return .found(hidden:row["invisible"].yes)
+        }
+        func listed(_ response:Wire) -> Probe? {
+            guard VideoMutation.responseCode(response) == 0 else { return nil }
+            let data = response["data"],top = data["top"]
+            let pins = [data["upper"]["top"],top["upper"],top["admin"],top["vote"]]
+            for item in data["replies"].list + data["top_replies"].list + pins {
+                if let result = match(item,direct:false),result != .unavailable { return result }
+            }
+            return nil
+        }
+        func direct(_ response:Wire) -> Probe {
+            switch VideoMutation.responseCode(response) {
+            case 12006:return .notFound
+            case 12022:return .deleted
+            case 0:return match(response["data"]["root"],direct:true) ?? .unavailable
+            default:return .unavailable
+            }
+        }
+        func step(_ response:Wire,page:Int) -> Step {
+            if isRoot { return .result(direct(response)) }
+            switch VideoMutation.responseCode(response) {
+            case 12006:return .detail
+            case 12022:return .result(.deleted)
+            case 0:break
+            default:return .result(.unavailable)
+            }
+            let data = response["data"],paging = data["page"]
+            let enclosing = data["root"].first("rpid_str","rpid")
+            guard data.valueMap != nil,enclosing.isEmpty || Int(enclosing) == root,
+                  !data["replies"].exists || data["replies"].isList else { return .result(.unavailable) }
+            let entries = data["replies"].list
+            for row in entries {
+                if let result = match(row,direct:false) { return .result(result) }
+            }
+            guard !entries.isEmpty else { return .result(data["replies"].isList ? .absent : .unavailable) }
+            guard page > 0,paging["num"].actionCount.intValue == page,
+                  let size = paging["size"].actionCount.intValue,size > 0 else { return .result(.unavailable) }
+            if let count = paging["count"].actionCount.intValue,count > 0,page > (count-1)/size { return .result(.absent) }
+            // Bound a manual query on very long threads. Confirm the actual
+            // child by its own ID before drawing any conclusion.
+            return page < 10 ? .next(page+1) : .detail
+        }
+    }
+}
+
 enum CommentTranslationPolicy {
     struct Key:Sendable,Hashable {
         let scope:HistoryScope

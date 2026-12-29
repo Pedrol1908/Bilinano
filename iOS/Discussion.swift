@@ -1407,6 +1407,7 @@ struct Discussion: View {
     @State private var conversation:VideoConversationPolicy.Visit?
     @Environment(\.videoReplySource) private var replySource
     @State private var replyExport:ExportVisit?
+    @State private var visibilityTarget:CommentVisibilityPolicy.Target?
     private struct ExportVisit:Identifiable {
         let key:ListKey
         let reply:String
@@ -2418,6 +2419,12 @@ struct Discussion: View {
         .onChange(of:listKey) { searchingComments = false }
         .onChange(of:picture || !canAct || privateComments) { if picture || !canAct || privateComments { searchingComments = false } }
         .sheet(item:$conversation) { visit in conversationSheet(visit) }
+        .sheet(item:$visibilityTarget) { key in
+            CommentVisibilitySheet(key:key,current:{
+                visibilityTarget == key && key.subject == subject && !picture && canAct &&
+                    !confirmed.deleted(String(key.reply)) && (key.isRoot || root?.id == String(key.root))
+            })
+        }
         .sheet(item:$replyExport) { export in
             ReplySharePreview(document:export.document,scope:export.key.scope,current:{
                 canExportReply && export.key == listKey && replyExport?.id == export.id && !confirmed.deleted(export.reply) &&
@@ -2518,6 +2525,7 @@ struct Discussion: View {
         }
         .problem($failure)
         .onChange(of:listKey) { _,_ in
+            visibilityTarget = nil
             conversation = nil
             openedThread = nil
             if target != nil { publishing?.cancel(); replySession = nil }
@@ -2828,6 +2836,18 @@ struct Discussion: View {
         }
         .modifier(CommentSampleVisibility(key:demand,load:{ await loadPreview(item,key:$0) }))
     }
+    @ViewBuilder private func visibilityAction(_ item:Remark) -> some View {
+        if videoActions,!privateComments,library.account?.id == item.mid,
+           let key = CommentVisibilityPolicy.Target(subject:subject,reply:item.id,parent:root?.id,
+               scope:library.historyScope,author:item.mid) {
+            Button("查看评论可见性",systemImage:"eye") {
+                guard canAct,!working,!picture,!privateComments,!confirmed.deleted(item.id),
+                      key.scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+                editing = false
+                visibilityTarget = key
+            }.accessibilityIdentifier("comment-visibility-"+item.id)
+        }
+    }
     private func replyRowContent(_ item:Remark,filter:LocalCommentFilter,replyTo:String?,tree:Bool,
                                  choice:Binding<BpxRowChoice?>?) -> some View {
         let pending = changesOwner?.pendingReaction(item.id)
@@ -2847,6 +2867,7 @@ struct Discussion: View {
                     Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     Spacer()
                     Menu {
+                        visibilityAction(item)
                         replyExports(item,compact:false)
                         if let choice {
                             BpxRowMenu(options:.comment(id:item.id,author:item.name,content:item.text),selection:choice)
@@ -2894,6 +2915,7 @@ struct Discussion: View {
             Button("复制正文",systemImage:"doc.on.doc") {
                 if canAct,!confirmed.deleted(item.id) { UIPasteboard.general.string = item.text }
             }
+            visibilityAction(item)
             replyExports(item,compact:true)
             if let choice {
                 BpxRowMenu(options:.comment(id:item.id,author:item.name,content:item.text),selection:choice)

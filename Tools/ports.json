@@ -4974,5 +4974,16 @@
     "core-data/src/test/java/com/android/purebilibili/core/network/CommentPostRequestTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/PostedCommentVisibilityTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt"
+  ],
+  "CommentActionPolicy.swift CommentActionView.swift Discussion.swift Management.swift Network.swift Library.swift": [
+    "app/src/main/java/com/android/purebilibili/data/repository/CommentFraudRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentFraudDetectionPolicy.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/CommentFraudStatus.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentFraudDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/CommentFraudHistoryScreen.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentFraudDetectionPolicyTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/PostedCommentVisibilityTest.kt"
   ]
 }

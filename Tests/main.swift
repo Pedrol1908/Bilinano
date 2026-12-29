@@ -25267,5 +25267,41 @@ private func checkCommentPost703() {
 }
 checkCommentPost703()
 
+private func checkVisibility703() {
+    typealias V = CommentVisibilityPolicy
+    let scope = HistoryScope(primary:7)
+    let subject = Subject(id:"11",type:1)
+    func target(_ parent:String?,_ author:Int = 7) -> V.Target? {
+        V.Target(subject:subject,reply:"42",parent:parent,scope:scope,author:author)
+    }
+    guard let root = target("42"),let child = target("20") else { check(false,"可见性目标");return }
+    check(root.isRoot && child.thread(1)["root"] == "20" && child.detail["root"] == "42" &&
+          target("20",8) == nil && target("x") == nil,"作者、主楼和子回复查询不串号")
+    func row(_ floor:Int,_ object:Int = 11,_ author:Int = 7) -> [String:Any] {
+        ["rpid_str":"42","root":floor,"oid":object,"type":1,"mid":author]
+    }
+    func response(_ data:[String:Any]) -> Wire { Wire(["code":0,"data":data]) }
+    var pinned = row(0)
+    pinned["invisible"] = true
+    check(root.listed(response(["top":["upper":pinned]])) == .found(hidden:true) &&
+          root.direct(response(["root":row(0)])) == .found(hidden:false),"置顶隐身标记与楼层直接读取")
+    check(root.direct(response(["root":row(20)])) == .unavailable &&
+          child.direct(response(["root":row(20,12)])) == .unavailable &&
+          child.direct(response(["root":row(20,11,8)])) == .unavailable,"作者、对象与归属楼层必须一致")
+    let notFound = Wire(["code":12006])
+    check(child.step(notFound,page:1) == .detail && root.direct(notFound) == .notFound &&
+          child.direct(Wire(["code":12022])) == .deleted,"楼层不可用时单查子回复")
+    func page(_ index:Int) -> Wire { response(["page":["num":index,"size":20,"count":240],"replies":[["rpid":31]]]) }
+    check(child.step(page(1),page:1) == .next(2) && child.step(page(2),page:1) == .result(.unavailable) &&
+          child.step(page(10),page:10) == .detail,"分页必须推进，超出预算转查子回复")
+    check(child.step(response(["replies":[row(20)]]),page:2) == .result(.found(hidden:false)) &&
+          child.step(response(["replies":[]]),page:3) == .result(.absent),"命中与完整缺席分别处理")
+    check(V.status(.unavailable,.found(hidden:false)) == .unknown && V.status(.absent,.absent) == .unknown &&
+          V.status(.notFound,.found(hidden:false)) == .authorOnly && V.status(.deleted,.found(hidden:true)) == .invisible &&
+          V.status(.notFound,.deleted) == .deleted && V.status(.notFound,.notFound) == .notFound &&
+          V.status(.found(hidden:false)) == .visible,"单页无结果和服务错误不等于删除或限制可见性")
+}
+checkVisibility703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
