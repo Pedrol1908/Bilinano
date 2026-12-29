@@ -4277,6 +4277,10 @@ private final class StereoTap {
     @ObservationIgnored private var hasPlayed = false
     @ObservationIgnored private var lastCorrection = -Double.infinity
     private var audioSeek:UUID?
+    @ObservationIgnored private var pausedAlignment = SoundSync.Paused()
+    private var soundAnchor:SoundSync.Anchor {
+        .init(pair:failurePair,output:outputRevision,seek:seekRevision,offset:syncOffset)
+    }
     @ObservationIgnored private var audioRecovery = AudioRecovery()
     @ObservationIgnored private var finishToken: NSObjectProtocol?
     @ObservationIgnored private var failureTokens:[NSObjectProtocol] = []
@@ -4461,20 +4465,21 @@ private final class StereoTap {
         if resume != requestedTime { clock = resume; requestedTime = resume }
     }
     private func alignPausedSound() {
-        guard hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
-              player.rate == 0,sound.rate == 0,player.currentItem?.status == .readyToPlay,
-              sound.currentItem?.status == .readyToPlay,clock.isFinite else { return }
-        let target = audioTarget(clock)
-        guard SoundSync.alignOnPause(target:target,audio:sound.currentTime().seconds,
-                                     seeking:pendingSeek != nil || audioSeek != nil) else { return }
-        // Issue this once on the pause transition. The seek ticket keeps a
-        // pending correction from being treated as a settled media clock.
+        guard ready,!busy,error == nil,hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
+              !dlna.active,!dlna.busy,!interruption.active,displacedIntent == nil,audioHandoff == nil,
+              player.timeControlStatus == .paused,player.rate == 0,sound.rate == 0,
+              player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay,
+              let picture = PlayerRestart.sample(player.currentTime().seconds,playable:true,seeking:pendingSeek != nil)
+        else { return }
+        let target = audioTarget(picture)
+        guard pausedAlignment.claim(soundAnchor,target:target,audio:sound.currentTime().seconds,
+                                    seeking:audioSeek != nil) else { return }
         alignAudio(to:target)
     }
-    private func alignRunningSound() -> Bool {
+    private func alignRunningSound(starting:Bool = false) -> Bool {
         guard hasSeparateAudio,!live,!usingProjection,!player.isExternalPlaybackActive,
               player.timeControlStatus == .playing,player.rate == rate,requestedPlay,!interruption.active,
-              pendingSeek == nil,audioSeek == nil,sound.timeControlStatus == .playing,
+              pendingSeek == nil,audioSeek == nil,sound.timeControlStatus == (starting ? .paused : .playing),
               sound.status == .readyToPlay,sound.currentItem?.status == .readyToPlay else { return false }
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         guard let next = SoundSync.anchor(video:player.currentTime().seconds,rate:rate,
@@ -4491,7 +4496,7 @@ private final class StereoTap {
     }
     private func alignAudio(to target:Double) {
         guard let item = sound.currentItem,target.isFinite,target >= 0 else { return }
-        let ticket = UUID()
+        let ticket = UUID(),anchor = soundAnchor
         audioSeek = ticket
         lastCorrection = ProcessInfo.processInfo.systemUptime
         soundDeadline.repositioned()
@@ -4499,8 +4504,9 @@ private final class StereoTap {
             Task { @MainActor in
                 guard let self,let item,self.audioSeek == ticket,self.sound.currentItem === item else { return }
                 self.audioSeek = nil
+                guard self.soundAnchor == anchor else { return }
                 self.soundDeadline.repositioned()
-                if finished,self.requestedPlay,self.pendingSeek == nil { self.resumeAlignedSound() }
+                if finished,self.requestedPlay,self.pendingSeek == nil { self.resumeAlignedSound(afterSeek:true) }
             }
         }
     }
@@ -9531,6 +9537,12 @@ private final class StereoTap {
         checkWeakPlayback(main)
         updateStallNotice(main)
         if inspectOutput(main) || switchStalledTrack(main) { return false }
+        // A paused picture may have reached its destination several ticks
+        // before audio. Do this before releasing any part or track rollback.
+        if player.rate == 0,player.timeControlStatus == .paused {
+            if sound.rate != 0 { sound.pause() }
+            alignPausedSound()
+        } else if player.timeControlStatus == .playing { pausedAlignment.reset() }
         observePartOpening(main)
         if pendingRateAudio,partPhase.mayChangeTracks,!confirmingLanguage,!changingLanguage,
            pendingSeek == nil,audioSeek == nil,qualitySwitch.pending == nil,choosingCDN == nil,
@@ -9581,7 +9593,6 @@ private final class StereoTap {
         }
         let total = main.duration.seconds
         if !live && total.isFinite && total > 0 { duration = total }
-        let nativePause = playing && player.rate == 0 && player.timeControlStatus == .paused
         playing = player.rate > 0
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if main.status == .readyToPlay,player.timeControlStatus == .paused {
@@ -9713,20 +9724,27 @@ private final class StereoTap {
             let hold = PlaybackSeekPolicy.holdSound(picture:pendingSeek,online:onlineSeek,offline:offline,
                                                      soundSeeking:audioSeek != nil,silent:sound.rate == 0)
             if (!running || hold) && sound.rate != 0 { sound.pause() }
-            if nativePause { alignPausedSound() }
-            if !hold,main.status == .readyToPlay,audio.status == .readyToPlay {
-                // A native AVKit scrub only seeks the main AVPlayer, including while paused.
+            if running,!hold,main.status == .readyToPlay,audio.status == .readyToPlay {
                 let audioTime = sound.currentTime().seconds
                 let target = audioTarget(clock)
                 let elapsed = ProcessInfo.processInfo.systemUptime-lastCorrection
                 let correction = SoundSync.correct(video:target,sound:audioTime,playing:running,rate:rate,elapsed:elapsed)
-                let restarting = running && sound.rate == 0 && abs(target-audioTime) > 0.035
+                let restarting = sound.rate == 0 && SoundSync.alignOnPause(target:target,audio:audioTime,
+                    seeking:pendingSeek != nil || audioSeek != nil)
                 // Never keep interrupting a network preroll with correction seeks.
-                if audioSeek == nil,sound.timeControlStatus != .waitingToPlayAtSpecifiedRate,correction || restarting {
-                    if !running || !alignRunningSound() { alignAudio(to:target) }
+                if pendingSeek == nil,audioSeek == nil,sound.timeControlStatus != .waitingToPlayAtSpecifiedRate,
+                   correction || restarting {
+                    if !alignRunningSound() { alignAudio(to:target) }
                 }
-                if running && target > 0 && sound.rate != rate { sound.playImmediately(atRate:rate) }
-                if running && target == 0 && syncOffset > 0 && sound.rate != 0 { sound.pause() }
+                // alignAudio may have started a seek in this very tick.
+                if target == 0,syncOffset > 0 {
+                    if sound.rate != 0 { sound.pause() }
+                } else if sound.rate == 0 {
+                    resumeAlignedSound()
+                } else if sound.rate != rate,pendingSeek == nil,audioSeek == nil,requestedPlay,
+                          !queuedAudioPause,!sleepDeadlinePassed,sound.timeControlStatus == .playing {
+                    sound.playImmediately(atRate:rate)
+                }
             }
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -10857,17 +10875,22 @@ private final class StereoTap {
         else { resumeAlignedSound() }
         updateNowPlaying()
     }
-    private func resumeAlignedSound() {
+    private func resumeAlignedSound(afterSeek:Bool = false) {
         guard ready,requestedPlay,!interruption.active,displacedIntent == nil,audioHandoff == nil,
               !usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
               !sleepDeadlinePassed,!queuedAudioPause,hasSeparateAudio,player.timeControlStatus == .playing,
               sound.rate == 0,sound.timeControlStatus == .paused,
               player.currentItem?.status == .readyToPlay,sound.currentItem?.status == .readyToPlay else { return }
         let now = player.currentTime().seconds
-        guard now.isFinite,now >= 0,
-              SoundSync.canResume(video:audioTarget(now),audio:sound.currentTime().seconds,
-                                  offset:syncOffset,rate:rate,seeking:pendingSeek != nil || audioSeek != nil) else { return }
-        sound.playImmediately(atRate:rate)
+        guard now.isFinite,now >= 0,pendingSeek == nil,audioSeek == nil else { return }
+        let target = audioTarget(now),actual = sound.currentTime().seconds
+        if SoundSync.canResume(video:target,audio:actual,offset:syncOffset,rate:rate,seeking:false) {
+            sound.playImmediately(atRate:rate)
+        } else if afterSeek,target > 0,actual.isFinite,actual >= 0 {
+            // The main timeline may advance past the original point during
+            // a slow audio seek. Rejoin it at a common host-clock instant.
+            _ = alignRunningSound(starting:true)
+        }
     }
     // Also checked at installation. A timer can expire while the old monitor
     // is gone and the new source is still loading.

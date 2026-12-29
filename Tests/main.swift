@@ -26673,5 +26673,35 @@ private func checkTierHandoff703() {
 }
 checkTierHandoff703()
 
+private func checkPausedAudio703() {
+    var pending = SoundSync.Paused()
+    let original = SoundSync.Anchor(pair:UUID(),output:UUID(),seek:1,offset:150)
+    let target = SoundCalibration.position(10,offset:150,duration:30)
+    check(!pending.claim(original,target:target,audio:.nan,seeking:false) &&
+          !pending.claim(original,target:target,audio:target-0.06,seeking:true),
+          "独立音轨还未就绪或正在定位时，暂停校准仍可稍后处理")
+    check(pending.claim(original,target:target,audio:target-0.06,seeking:false) &&
+          !pending.claim(original,target:target,audio:target-0.06,seeking:false),
+          "音轨延迟就绪时处理 60 毫秒偏差，暂停期间相同目标不重复定位")
+    check(pending.claim(original,target:0,audio:target,seeking:false) &&
+          !pending.claim(original,target:0.01,audio:target,seeking:false),
+          "AVKit 暂停回拖到零秒也触发校准，小幅时间抖动不重复发起")
+    let pair = SoundSync.Anchor(pair:UUID(),output:original.output,seek:1,offset:150)
+    let output = SoundSync.Anchor(pair:pair.pair,output:UUID(),seek:1,offset:150)
+    let seek = SoundSync.Anchor(pair:pair.pair,output:output.output,seek:2,offset:150)
+    let offset = SoundSync.Anchor(pair:pair.pair,output:output.output,seek:2,offset:0)
+    for anchor in [pair,output,seek,offset] {
+        check(pending.claim(anchor,target:0,audio:0.1,seeking:false),
+              "新音画组合、输出设备、定位请求和校准值分别拥有独立的暂停目标")
+    }
+    check(!pending.claim(offset,target:0,audio:0.01,seeking:false) &&
+          pending.claim(offset,target:0,audio:0.08,seeking:false),
+          "曾经对齐后再次漂移可重新校准")
+    pending.reset()
+    check(pending.claim(offset,target:0,audio:0.08,seeking:false),
+          "恢复播放后再暂停不受上一轮的校准记录影响")
+}
+checkPausedAudio703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

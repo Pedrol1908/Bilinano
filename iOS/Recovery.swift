@@ -875,6 +875,31 @@ struct PlaybackTrackRetry {
 }
 
 enum SoundSync {
+    // Media3 seeks the combined timeline. With two AVPlayers the companion
+    // can become ready after Pause, or after AVKit moved only the picture.
+    struct Anchor:Equatable,Sendable {
+        let pair,output:UUID
+        let seek:UInt
+        let offset:Int
+    }
+    struct Paused:Sendable {
+        private var applied:Anchor?
+        private var last:Double = 0
+        mutating func reset() { applied = nil }
+        mutating func claim(_ anchor:Anchor,target:Double,audio:Double,seeking:Bool) -> Bool {
+            guard !seeking,target.isFinite,target >= 0,audio.isFinite,audio >= 0 else { return false }
+            if !SoundSync.alignOnPause(target:target,audio:audio,seeking:false) {
+                reset()
+                return false
+            }
+            // An imprecise audio timestamp must not trigger repeated seeks
+            // on every tick. Native scrubbing can move without a seek token.
+            if anchor == applied,abs(target-last) <= SoundSync.resumeTolerance { return false }
+            applied = anchor
+            last = target
+            return true
+        }
+    }
     enum Output:Equatable { case buffering,aligning,rendering }
     // Count only audio that can confirm the new playback pair. Corrections
     // and a running AVPlayer clock can both move time without usable output.

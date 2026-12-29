@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P02 对照 VideoPlaybackUseCase.seekTo 和 VideoPlaybackViewModel.refreshPlaybackAudio。暂停时独立音轨稍后就绪，也在换轨和分 P 确认前按实际画面位置与校准值定位。相同暂停目标避免连续定位。旧回调须匹配播放组合、输出、跳转和偏移，定位同一轮不再直接唤起声音。播放中校时较慢时以主时钟安排恢复。checkPausedAudio703 已写，未运行，双轨实听和蓝牙延迟待集中验收。
+
 - P01 对照 703 的 VideoPlaybackViewModel.requestQuality、refreshPlaybackAudio。手选档位在暂停和拖动时保留，等视频和独立音轨都已定位后，按最新播放位置和意图接入。预热时遇到跳转、暂停或换网丢弃旧预热项，保留明确选择，等待时显示阶段并可取消。自动升档仍按原规则撤回。账号、分 P、输出、清单或播放实例变化时禁止旧操作接管。checkTierHandoff703 已写，未执行。
 
 - 为 P01/P02 补充 VideoLoadError、错误提示、PlaybackCooldownManager、PlaybackSessionStore、VideoCodecSessionPolicy 与高级音轨故障的来源映射。Tools/import_bilipai.py 登记上游 703 的 242 个 API 方法和 1,507 个来源文件。只生成来源与对应表，未运行任何复核、编译或测试。
