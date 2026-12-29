@@ -26995,5 +26995,67 @@ private func checkChapterLists703() {
 }
 checkChapterLists703()
 
+private func checkCommentFloorRemoval703() throws {
+    typealias Search = VideoCommentSearchPolicy
+    let subject = Subject(id:"93",type:1),session = HistoryScope(primary:31)
+    func sample(_ id:Int,root:Int = 0) throws -> Remark {
+        let raw:[String:Any] = ["rpid":id,"mid":31,"oid":93,"root":root,"type":1,
+            "count":root == 0 ? 3 : 0,"content":["message":"评论样本 \(id)"]]
+        guard let row = Remark(Wire(raw)) else { throw Failure("缺少删除楼层样本") }
+        return row
+    }
+    let original = try sample(810),next = try sample(820),child = try sample(811,root:810)
+    let filter = LocalCommentFilter(LocalCommentRules())
+    var writes = CommentWritePolicy(subject:subject,scope:session)
+    var search = Search(seed:[original,next],subject:subject)
+    guard let start = search.next,let anchor = CommentAnchor(type:1,oid:93,root:810,target:811) else {
+        throw Failure("未建立主楼请求")
+    }
+    search.accept(VideoCommentBatch(items:[original,next],next:nil),for:start)
+    guard let reading = search.next,reading.root == original.id else { throw Failure("缺少第一个楼层") }
+    var capped = Search(seed:[original,next],limit:2,subject:subject)
+    capped.accept(VideoCommentBatch(items:[original,next],next:nil),for:start)
+    var ready = search
+    ready.accept(VideoCommentBatch(items:[child],next:nil),for:reading)
+    guard let target = ready.results("811",scope:.all,sort:.likes,mid:31,filter:filter).first else {
+        throw Failure("缺少子回复搜索样本")
+    }
+    func survivor(_ root:Remark?,_ scope:HistoryScope) -> Remark? {
+        VideoCommentPolicy.Preview.survivingRoot(root,anchor:anchor,scope:scope,writes:writes)
+    }
+    check(survivor(original,session) == nil,"没有确认删除时不抢占原有定位")
+    _ = writes.record(.removed(child.id),under:original)
+    check(survivor(original,session)?.id == original.id && survivor(next,session) == nil &&
+          survivor(original,HistoryScope(primary:31)) == nil && survivor(nil,session) == nil,
+          "删子回复只保留同会话已知主楼，不用其他楼或消息路由补位")
+    check(!ready.available(target,filter:filter,confirmed:writes) &&
+          ready.available(target,filter:filter,confirmed:writes,retainingFloor:true) &&
+          ready.results("811",scope:.all,sort:.likes,mid:31,filter:filter,confirmed:writes).isEmpty,
+          "只延续已打开的楼层，搜索结果和新操作排除已删回复")
+    check(!search.skipRemovedFloors(writes,completed:reading) && search.requests == 1,
+          "只删一条子回复不跳过其余同楼回复")
+    _ = writes.record(.removed(original.id),under:nil)
+    check(survivor(original,session) == nil &&
+          !ready.available(target,filter:filter,confirmed:writes,retainingFloor:true),
+          "主楼删除后连同已打开的详情一起失效")
+    check(search.skipRemovedFloors(writes,completed:reading) && search.requests == 2 &&
+          search.next?.root == next.id && !search.skipRemovedFloors(writes,completed:reading) && search.requests == 2,
+          "只计一次已删主楼的在途请求，跳过其旧游标")
+    search.accept(VideoCommentBatch(items:[child],next:reading.cursor),for:reading)
+    check(search.next?.root == next.id && search.end == nil && search.count == 2,
+          "晚到的重复页不能让下一个楼层停止搜索")
+    check(capped.skipRemovedFloors(writes,completed:reading) && capped.requests == 2 && capped.end == .budget,
+          "已经发出的请求应计入搜索上限")
+    var count = ReplyThreadPolicy.Count()
+    let floor = VideoCommentPolicy.Floor(subject:subject,root:next.id,scope:session)
+    count.enter(floor,declared:8,balance:0)
+    count.report(9,in:floor,reset:true,started:0)
+    check(count.current(floor,balance:-1,loaded:3) == 8,"竖屏回复数按读取后确认删除的数量调整")
+    count.report(8,in:floor,reset:true,started:-1)
+    check(count.current(floor,balance:-1,loaded:3) == 8 &&
+          count.current(floor,balance:0,loaded:3) == 9,"刷新已含删除回执，不重复扣减，再发送一次增一")
+}
+try checkCommentFloorRemoval703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

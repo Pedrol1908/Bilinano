@@ -136,11 +136,12 @@ struct VideoCommentSearch:View {
             do {
                 let raw = try await Service.shared.searchCommentPage(page.subject,scope:page.session,request:request)
                 guard generation == tag,!Task.isCancelled,expected == work else { return }
+                if data.skipRemovedFloors(page.confirmed,completed:request) { continue }
                 data.accept(raw,for:request)
                 await Task.yield()
             } catch {
                 guard !Task.isCancelled,generation == tag,expected == work else { return }
-                if let root = request.root,page.confirmed.deleted(root) { continue }
+                if data.skipRemovedFloors(page.confirmed,completed:request) { continue }
                 failed = true
                 return
             }
@@ -290,27 +291,27 @@ struct VideoCommentSearch:View {
     }
     private func owns(_ visit:Selection) -> Bool {
         selection?.id == visit.id && visit.query == searchKey && ObjectIdentifier(page) == visit.page &&
-            page.session == library.historyScope && !page.confirmed.deleted(visit.hit.id) &&
-            !page.confirmed.deleted(visit.hit.root.id)
+            page.session == library.historyScope && !page.confirmed.deleted(visit.hit.root.id)
     }
     private func permits(_ visit:Selection) -> Bool {
         guard owns(visit),let snapshot = published else { return false }
-        return snapshot.rows.available(visit.hit,filter:snapshot.filter,confirmed:page.confirmed)
+        return snapshot.rows.available(visit.hit,filter:snapshot.filter,confirmed:page.confirmed,retainingFloor:true)
     }
     // Preserve the editor, loaded cursor and nested settings while the
     // search evidence is recomputed. The sheet's own Discussion observes
     // current rules. Hide it meanwhile and recheck each timestamp action.
     @ViewBuilder private func thread(_ visit:Selection,filter:LocalCommentFilter?) -> some View {
         let hit = visit.hit
+        let retired = page.confirmed.deleted(hit.id)
         let jump:(Double) -> Void = { seconds in
-            guard permits(visit) else { return }
+            guard permits(visit),retired == page.confirmed.deleted(hit.id) else { return }
             selection = nil
             seek(seconds)
         }
         if let child = hit.child,let oid = Int(page.subject.id),let root = Int(hit.root.id),
            let target = Int(child.id),let anchor = CommentAnchor(type:page.subject.type,oid:oid,root:root,target:target) {
             LocatedDiscussion(anchor:anchor,parentComments:page,duration:duration,creator:creator,
-                              filter:filter,seek:jump)
+                              filter:filter,seek:jump,knownRoot:hit.root)
         } else if hit.child == nil {
             LocatedReplyScroll { viewport in
                 Discussion(subject:page.subject,root:hit.root,replyViewport:viewport,seek:jump,
@@ -346,7 +347,7 @@ struct VideoCommentSearch:View {
                 }
             }
             .id(visit.id)
-            .navigationTitle(visit.hit.child == nil ? "评论详情" : "定位到的回复")
+            .navigationTitle(visit.hit.child == nil || page.confirmed.deleted(visit.hit.id) ? "评论详情" : "定位到的回复")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("返回搜索") { if selection?.id == visit.id { selection = nil } } }
             .destinations()
@@ -386,6 +387,12 @@ struct VideoCommentSearch:View {
         .onChange(of:page.confirmed.revision) {
             if let selection,!owns(selection) {
                 self.selection = nil
+            }
+            // A failed page may have lost its root in another live host.
+            // Resume at the next readable floor without retrying the old one.
+            if failed,let root = data.next?.root,page.confirmed.deleted(root) {
+                failed = false
+                retry &+= 1
             }
         }
         .onChange(of:library.historyScope) { editingRules = false; dismiss() }

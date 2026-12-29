@@ -192,6 +192,20 @@ struct PictureStrip: View {
     var current:CommentScrollMemory.Session { positions.current }
     private(set) var authoritativeCount:Int?
     private(set) var replyTotal:Int?
+    @ObservationIgnored private weak var threadOwner:VideoCommentPage?
+    private var portraitCount = ReplyThreadPolicy.Count()
+    private var portraitFloor:VideoCommentPolicy.Floor? {
+        guard let threadID,let threadOwner,threadOwner.subject == subject,threadOwner.session == session,
+              !threadOwner.confirmed.deleted(threadID) else { return nil }
+        return .init(subject:subject,root:threadID,scope:session)
+    }
+    // The portrait header and the thread row read the same receipts. The
+    // remote page can predate a local removal or include a freshly sent row.
+    func portraitTotal(loaded:Int? = nil) -> Int? {
+        guard let floor = portraitFloor,let threadID,let writes = threadOwner?.confirmed else { return nil }
+        let rows = loaded ?? writes.replies(selected.items,root:threadID,includeSends:true).count
+        return portraitCount.current(floor,balance:writes.replyBalance(threadID),loaded:rows)
+    }
     private(set) var confirmed:CommentWritePolicy
     private var pendingRemovals = VideoCommentPolicy.Removals()
     private var reactions = VideoCommentPolicy.Reactions()
@@ -306,7 +320,7 @@ struct PictureStrip: View {
     let threadID:String?
     var previewRevision = 0
     init(aid:Int,session:HistoryScope,threadID:String? = nil,expectedCount:Int = 0,knownChildren:Int = 0,
-         draft:VideoReplyDraft? = nil) {
+         draft:VideoReplyDraft? = nil,parent:VideoCommentPage? = nil) {
         commentDraft = draft ?? VideoReplyDraft()
         self.threadID = threadID
         self.subject = Subject(id:String(aid),type:1)
@@ -317,7 +331,14 @@ struct PictureStrip: View {
         var initial = PlaybackCommentPositions(aid:aid)
         initial.select(VideoCommentPolicy.defaultSort(thread:threadID != nil))
         self.positions = initial
-        if threadID != nil { secondary = CursorPage() }
+        if let threadID {
+            secondary = CursorPage()
+            threadOwner = parent
+            if let floor = portraitFloor,let parent {
+                let balance = parent.confirmed.replyBalance(threadID)
+                portraitCount.enter(floor,declared:self.knownChildren,balance:balance)
+            }
+        }
         else { VideoCommentPreviewCache.shared.register(self) }
     }
     func select(_ sort:Int) {
@@ -330,6 +351,9 @@ struct PictureStrip: View {
         else { secondary = CursorPage() }
         headers[sort] = nil
         replyTotal = nil
+        if let floor = portraitFloor,let threadID,let parent = threadOwner {
+            portraitCount.report(nil,in:floor,reset:true,started:parent.confirmed.replyBalance(threadID))
+        }
         positions.select(sort)
     }
     @discardableResult
@@ -345,15 +369,18 @@ struct PictureStrip: View {
         var replaced = false
         var fresh:VideoCommentBatch?
         let started = confirmed.revision
+        let entry = portraitFloor
+        let balance = threadID.flatMap { threadOwner?.confirmed.replyBalance($0) } ?? 0
         let outcome = await paging.fetch(cursor,reset:reset,subject:subject,root:threadID,sort:origin.sort,
             scope:session,expectedCount:authoritativeCount ?? expectedCount,knownChildren:max(knownChildren,children),
-            current:{ current === origin && selected === cursor && stillCurrent() },
+            current:{ current === origin && selected === cursor && entry == portraitFloor && stillCurrent() },
             merge:{ rows,restart in
-                if let threadID { return confirmed.replies(rows,root:threadID,includeSends:false) }
+                if let threadID { return (threadOwner?.confirmed ?? confirmed).replies(rows,root:threadID,includeSends:false) }
                 return confirmed.main(rows,includeSends:restart,started:started)
             },
             accept:{ response,restart,firstPage in
                 accept(response,reset:restart,started:started)
+                if let entry { portraitCount.report(response.total,in:entry,reset:restart,started:balance) }
                 replaced = restart
                 if firstPage,!confirmed.hasWrites { fresh = response }
             })
@@ -374,9 +401,6 @@ struct PictureStrip: View {
     func refreshInline(stillCurrent:() -> Bool) async -> Bool? {
         guard threadID == nil else { return nil }
         return await fetch(true,stillCurrent:stillCurrent)
-    }
-    func refreshPortrait() async {
-        await fetch(true)
     }
 }
 
@@ -1147,7 +1171,7 @@ struct Discussion: View {
                 if ownsThread(visit) {
                     if routed,let route = visit.route,let source = visit.source {
                         LocatedDiscussion(anchor:route,parentComments:source,duration:duration,creator:commentCreator,
-                                          seek:jump,threadMemory:visit.memory)
+                                          seek:jump,threadMemory:visit.memory,knownRoot:visit.row)
                     } else {
                         LocatedReplyScroll { viewport in
                             let live = visit.source?.selected.items.first(where:{ $0.id == visit.row.id }) ?? visit.row
@@ -2165,7 +2189,7 @@ struct Discussion: View {
     private func repliesTitle(_ row:Remark,loaded:Int) -> String {
         guard displayReplyCount,videoActions else { return "回复" }
         let adjusted = floor.flatMap { floorCount.current($0,balance:confirmed.replyBalance(row.id),loaded:loaded) }
-        let count = adjusted ?? ThreadPaging.total(declared:max(row.replies,row.previews.count),
+        let count = videoPage?.portraitTotal(loaded:loaded) ?? adjusted ?? ThreadPaging.total(declared:max(row.replies,row.previews.count),
             remote:videoPage?.replyTotal ?? replyTotal,loaded:loaded)
         return count > 0 ? "回复 · " + Format.count(count) : "回复"
     }

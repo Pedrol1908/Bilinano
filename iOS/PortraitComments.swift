@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable final class PortraitCommentVisit:Identifiable {
     struct Thread:Identifiable {
+        let visit = UUID()
         let root:Remark
         let page:VideoCommentPage
         var id:String { root.id }
@@ -28,10 +29,19 @@ import SwiftUI
             !engine.inFullScreen && !engine.storySwitching && engine.storyPrompt == nil
     }
     func show(_ item:Remark) {
-        guard !writing,thread == nil,let current = page.selected.items.first(where:{ $0.id == item.id }) else { return }
+        guard !writing,thread == nil,!page.confirmed.deleted(item.id),
+              let current = page.selected.items.first(where:{ $0.id == item.id }) else { return }
         let draft = page.portraitReplyDraft(current.id,privateMode:UserDefaults.standard.bool(forKey:"privateMode"))
         thread = Thread(root:current,page:VideoCommentPage(aid:aid,session:page.session,threadID:current.id,
-                                                         knownChildren:current.replies,draft:draft))
+            knownChildren:max(current.replies,current.previews.count),draft:draft,parent:page))
+    }
+    func owns(_ candidate:Thread?) -> Bool {
+        guard thread?.visit == candidate?.visit else { return false }
+        return candidate.map { !page.confirmed.deleted($0.id) } ?? true
+    }
+    func retireRemovedFloor() {
+        guard !writing,let thread,page.confirmed.deleted(thread.id) else { return }
+        self.thread = nil
     }
     func back() { if !writing { thread = nil } }
     func beginWrite() -> Bool {
@@ -39,7 +49,10 @@ import SwiftUI
         writing = true
         return true
     }
-    func endWrite() { writing = false }
+    func endWrite() {
+        writing = false
+        retireRemovedFloor()
+    }
     // Keep the parent row in place when a child is posted or removed. A new
     // preview generation prevents an older background preview replacing it.
     func updateParent(added:CommentPreview? = nil,deleted:String? = nil) {
@@ -96,7 +109,7 @@ struct PortraitComments:ViewModifier {
         let title = count.map { "评论 " + Format.count($0) } ?? "视频评论"
         let heading:String
         if let thread = item.thread {
-            let total = VideoCommentPolicy.ThreadPaging.total(
+            let total = thread.page.portraitTotal() ?? VideoCommentPolicy.ThreadPaging.total(
                 declared:max(thread.root.replies,thread.root.previews.count),
                 remote:thread.page.replyTotal,loaded:thread.page.selected.items.count)
             heading = showCommentTotal && total > 0 ? "回复 · " + Format.count(total) : "评论详情"
@@ -131,14 +144,15 @@ struct PortraitComments:ViewModifier {
         .disabled(item.writing)
     }
     private func refresh(_ item:PortraitCommentVisit,thread:PortraitCommentVisit.Thread?) async {
-        guard owns(item),item.thread?.id == thread?.id,!item.writing else { return }
-        await (thread?.page ?? item.page).refreshPortrait()
+        await (thread?.page ?? item.page).fetch(true,stillCurrent:{
+            owns(item) && item.owns(thread) && !item.writing
+        })
     }
     private func list(_ item:PortraitCommentVisit,thread:PortraitCommentVisit.Thread?) -> some View {
         let page = thread?.page ?? item.page
         let duration = engine.duration.isFinite && engine.duration > 0 && engine.duration < Double(Int.max)
             ? Int(engine.duration) : 0
-        let active = { owns(item) && item.thread?.id == thread?.id }
+        let active = { owns(item) && item.owns(thread) }
         return ScrollView {
             Discussion(subject:page.subject,root:thread?.root,seek:{ [session = engine.dlna.sessionID] seconds in
                 guard active(),phase == .active,engine.ready,!engine.busy,seconds.isFinite,
@@ -163,11 +177,13 @@ struct PortraitComments:ViewModifier {
                     .allowsHitTesting(item.thread == nil)
                     .accessibilityHidden(item.thread != nil)
                 if let thread = item.thread {
-                    list(item,thread:thread).id(thread.id)
+                    list(item,thread:thread).id(thread.visit)
+                        .allowsHitTesting(item.owns(thread))
+                        .accessibilityHidden(!item.owns(thread))
                         .transition(reduce || steady ? .identity : .move(edge:.trailing))
                 }
             }
-            .animation(motion,value:item.thread?.id)
+            .animation(motion,value:item.thread?.visit)
             .clipped()
         }
         .frame(maxWidth:.infinity)
@@ -179,6 +195,9 @@ struct PortraitComments:ViewModifier {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close(item,oneLevel:true) }
         .accessibilityIdentifier("portrait-comments")
+        .onChange(of:item.page.confirmed.revision,initial:true) {
+            if owns(item) { item.retireRemovedFloor() }
+        }
     }
     func body(content:Content) -> some View {
         let item = presented

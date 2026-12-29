@@ -9,6 +9,7 @@ struct LocatedDiscussion:View {
     var filter:LocalCommentFilter? = nil
     var seek:((Double) -> Void)? = nil
     var threadMemory:ReplyThreadVisitMemory? = nil
+    var knownRoot:Remark? = nil
     @AppStorage(LocalCommentRules.storage) private var rules = Data()
     @AppStorage("privateMode") private var privacy = false
     @Environment(Library.self) private var library
@@ -37,10 +38,32 @@ struct LocatedDiscussion:View {
         return parentComments?.confirmed.deleted(row.id) == true ||
             parentComments?.confirmed.deleted(row.threadRoot) == true || filter?.blocks(row.content) == true
     }
+    private var removed:Bool {
+        guard let parentComments,parentComments.subject == anchor.subject,
+              parentComments.session == library.historyScope else { return false }
+        let writes = parentComments.confirmed
+        return writes.deleted(String(anchor.root)) || writes.deleted(String(anchor.target))
+    }
+    private var lookup:Request? { removed ? nil : request }
+    private var surviving:Remark? {
+        // Leave a resolved list mounted. Its own cursor, folds and drafts
+        // already handle removal of the highlighted reply.
+        guard request.active,loaded != request || result?.root == nil,let parentComments else { return nil }
+        return VideoCommentPolicy.Preview.survivingRoot(knownRoot,anchor:anchor,scope:request.scope,
+                                                       writes:parentComments.confirmed)
+    }
 
     var body:some View {
         Group {
-            if let result,loaded == request {
+            if let root = surviving,!hidden(root) {
+                LocatedReplyScroll { viewport in
+                    Discussion(subject:anchor.subject,root:root,replyViewport:viewport,seek:seek,
+                               duration:duration,commentCreator:creator,parentComments:parentComments,
+                               threadMemory:threadMemory)
+                }.id(request)
+            } else if removed && (loaded != request || result?.root == nil) {
+                Label("这条评论已删除或被本机规则屏蔽",systemImage:"eye.slash")
+            } else if let result,loaded == request {
                 // Deleting the located child must not discard its readable
                 // siblings. Discussion observes the confirmed tombstone and
                 // retires the highlight without re-opening the floor.
@@ -80,8 +103,8 @@ struct LocatedDiscussion:View {
             else { ProgressView("正在定位评论") }
         }
         .navigationTitle("评论详情").navigationBarTitleDisplayMode(.inline)
-        .task(id:request) {
-            let expected = request
+        .task(id:lookup) {
+            guard let expected = lookup else { return }
             let me = library.account?.id
             guard loaded != expected else { return }
             loaded = nil; error = nil; result = nil
@@ -101,9 +124,9 @@ struct LocatedDiscussion:View {
                     thread = try await Service.shared.locate(expected.anchor,user:me)
                 }
                 try Task.checkCancellation()
-                if me == library.account?.id,expected == request { result = thread; loaded = expected }
+                if me == library.account?.id,expected == lookup { result = thread; loaded = expected }
             } catch {
-                if !Task.isCancelled,me == library.account?.id,expected == request {
+                if !Task.isCancelled,me == library.account?.id,expected == lookup {
                     self.error = error.localizedDescription
                     loaded = expected
                 }

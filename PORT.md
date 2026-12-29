@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P07 对照 VideoCommentViewModel、CommentSearchLoader、CommentSearchWorkGate、CommentSearchSheet 与 PortraitCommentSheet。主楼已删除时竖屏返回评论列表，子回复删除仍保留已打开的主楼。定位中被删只回到已确认主楼，搜索忽略已删楼层的晚到响应和重复游标，仍记录已用请求数。checkCommentFloorRemoval703 已写，未运行。
+
 - P06 对照 ChapterListPanel 和 ViewPointSegmentBarPolicy。普通详情、横向卡片和横屏抽屉与原生章节列表共用原始跳转起点、实际时长及重叠章节高亮。进度条继续按裁剪后的段落绘制。抽屉跟随当前输出的播放时间，选中行支持读屏，切换会话、分 P、输出或失效按钮不触发跳转，重选当前章从原起点播放。checkChapterLists703 已写，未执行。
 
 - P03 对照 PortraitVideoPager、PortraitMainPlayerSyncPolicy 和 PortraitProgressSyncPolicy。选集和抽屉重访保留当前竖屏会话相同分 P 的暂停和小数秒，明确点播放可覆盖。取流和首帧前记录翻页、退回详情或退后台的意图。未确定 CID 不套用其他分集的进度，首次进入新页从零秒开始，显式队列仍需实际开始后确认。checkPortraitLoading703 已写，未运行。

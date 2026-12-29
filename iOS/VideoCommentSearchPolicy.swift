@@ -127,13 +127,21 @@ struct VideoCommentSearchPolicy {
         else { stop(incomplete || total > count ? .incomplete : .finished) }
     }
     @discardableResult
-    mutating func skipRemovedFloors(_ confirmed:CommentWritePolicy) -> Bool {
+    mutating func skipRemovedFloors(_ confirmed:CommentWritePolicy,completed:Request? = nil) -> Bool {
+        guard subject == nil || subject == confirmed.subject else { return false }
+        // If a floor disappeared in flight, discard its rows and continuation
+        // before PageTrail sees them. A completed fetch still used a request.
+        if let completed {
+            guard completed == next,let root = completed.root,confirmed.deleted(root) else { return false }
+            requests += 1
+        }
         var skipped = false
         while let root = next?.root,confirmed.deleted(root) {
             index += 1
             advance()
             skipped = true
         }
+        if skipped,next != nil,requests >= limit { stop(.budget) }
         return skipped
     }
     mutating func accept(_ data:Wire,for request:Request) {
@@ -242,11 +250,16 @@ struct VideoCommentSearchPolicy {
         return confirmed?.deleted(row.id) != true && filter.classified(content) &&
             !filter.blocks(content) && filter.projection?.decision(content).label == nil
     }
-    func available(_ hit:Match,filter:LocalCommentFilter,confirmed:CommentWritePolicy?) -> Bool {
+    func available(_ hit:Match,filter:LocalCommentFilter,confirmed:CommentWritePolicy?,
+                   retainingFloor:Bool = false) -> Bool {
+        if let subject,let confirmed,subject != confirmed.subject { return false }
         guard let root = roots[hit.root.id],root.content == hit.root.content,
               searchable(root,under:nil,filter:filter,confirmed:confirmed) else { return false }
         guard let child = hit.child else { return hit.row.content == root.content }
         guard parents[child.id] == root.id,children[child.id]?.content == child.content else { return false }
+        // This exception belongs only to an already open detail. Deleted
+        // children can never appear in results or start a new navigation.
+        if retainingFloor,confirmed?.deleted(child.id) == true { return true }
         return searchable(child,under:root.id,filter:filter,confirmed:confirmed)
     }
     func results(_ query:String,scope:Scope,sort:Sort,mid:Int,filter:LocalCommentFilter,

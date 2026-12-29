@@ -232,6 +232,17 @@ enum VideoCommentPolicy {
             guard let root else { return true } // verified target-only conversation
             return route(CommentPreview(confirmed:target),in:root,subject:anchor.subject) == anchor
         }
+        // A search result or inline preview already supplied a trusted root.
+        // If its child is removed during DetailList, only the highlight is lost.
+        // A generic message route has no such evidence and cannot synthesize it.
+        static func survivingRoot(_ known:Remark?,anchor:CommentAnchor,scope:HistoryScope,
+                                  writes:CommentWritePolicy) -> Remark? {
+            guard let known,anchor.subject.type == 1,anchor.root > 0,anchor.target > 0,
+                  anchor.target != anchor.root,known.id == String(anchor.root),known.canReply,
+                  writes.matches(anchor.subject,scope),main(known.content,subject:anchor.subject),
+                  !writes.deleted(known.id),writes.deleted(String(anchor.target)) else { return nil }
+            return writes.main([known],includeSends:false,started:0).first
+        }
     }
     // ReplyPreviewState.ReplyPreviewCache. Share raw supplements across this
     // video's mounted panes only. No static cache and no display decisions.
