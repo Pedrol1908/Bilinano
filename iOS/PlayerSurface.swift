@@ -2060,40 +2060,30 @@ struct PlayerChapters: View {
     @ScaledMetric(relativeTo:.subheadline) private var stripHeight:CGFloat = 64
     let engine: Transport
     let chapters: [Chapter]
-    private var active: Double? { ChapterBar.current(at:engine.surfaceClock,chapters:chapters)?.id }
-    private func select(_ chapter:Chapter,key:String?,session:UUID?) {
-        guard key != nil,key == engine.source?.key,session == engine.dlna.sessionID,
-              engine.chapters.contains(chapter) else { return }
-        if session != nil {
-            guard engine.surfaceSeekable,chapter.seek.isFinite,chapter.seek >= 0,
-                  chapter.seek < engine.surfaceDuration else { return }
-            engine.surfaceSeek(chapter.seek,session:session)
-        } else {
-            engine.jumpChapter(chapter)
-        }
-    }
     var body: some View {
-        let session = engine.dlna.sessionID
-        let key = engine.source?.key
+        let origin = engine.chapterListOrigin
+        let list = NativeChapterList(chapters,duration:engine.surfaceDuration)
+        let active = list.current(engine.surfaceClock)?.id
         VStack(alignment:.leading,spacing:8) {
             HStack {
                 Label("视频章节",systemImage:"list.bullet.rectangle").font(.subheadline.weight(.semibold))
-                Text("\(chapters.count)").font(.caption).foregroundStyle(.secondary)
+                Text("\(list.rows.count)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 ChapterPlacementMenu()
-                step(false)
-                step(true)
+                step(false,list:list,origin:origin)
+                step(true,list:list,origin:origin)
             }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(alignment:.top,spacing:9) {
-                        ForEach(chapters) { chapter in
-                            Button { select(chapter,key:key,session:session) } label: {
-                                card(chapter,playing:active == chapter.id)
-                            }.buttonStyle(.plain).id(chapter.id)
-                                .disabled(session != nil && (!engine.surfaceSeekable || chapter.seek >= engine.surfaceDuration))
-                                .accessibilityIdentifier("pai-chapter-card-\(Int(chapter.seek))")
-                                .accessibilityAddTraits(active == chapter.id ? .isSelected : [])
+                        ForEach(list.rows) { row in
+                            Button { engine.selectChapter(row,list:list,from:origin) } label: {
+                                card(row,playing:active == row.id)
+                            }.buttonStyle(.plain).id(row.id)
+                                .disabled(origin == nil)
+                                .accessibilityLabel(row.chapter.text).accessibilityValue(row.range)
+                                .accessibilityIdentifier("pai-chapter-card-\(row.from)")
+                                .accessibilityAddTraits(active == row.id ? .isSelected : [])
                         }
                     }
                 }
@@ -2105,19 +2095,19 @@ struct PlayerChapters: View {
             }
         }
     }
-    private func step(_ forward:Bool) -> some View {
-        let next = Chapter.adjacent(engine.surfaceClock,in:chapters,forward:forward)
-        let session = engine.dlna.sessionID
-        let key = engine.source?.key
-        return Button { if let next { select(next,key:key,session:session) } } label: {
+    private func step(_ forward:Bool,list:NativeChapterList,origin:NativeChapterList.Origin?) -> some View {
+        let next = list.adjacent(engine.surfaceClock,forward:forward)
+        return Button { if let next { engine.selectChapter(next,list:list,from:origin) } } label: {
             Image(systemName:forward ? "forward.end.fill" : "backward.end.fill")
-                .font(.footnote).frame(width:32,height:32)
-        }.disabled(next == nil || (session != nil && (!engine.surfaceSeekable || (next?.seek ?? 0) >= engine.surfaceDuration)))
+                .font(.footnote).frame(width:36,height:44).contentShape(.rect)
+        }.disabled(next == nil || origin == nil)
             .accessibilityLabel(forward ? "下一章" : "上一章")
+            .accessibilityValue(next?.chapter.text ?? "")
             .accessibilityIdentifier(forward ? "pai-chapter-next" : "pai-chapter-previous")
     }
-    private func card(_ chapter:Chapter, playing:Bool) -> some View {
-        HStack(spacing:8) {
+    private func card(_ row:NativeChapterList.Row, playing:Bool) -> some View {
+        let chapter = row.chapter
+        return HStack(spacing:8) {
             if !engine.offline,!chapter.image.isEmpty {
                 Cover(chapter.image).frame(width:64,height:40).clipShape(.rect(cornerRadius:7))
             }
@@ -2125,15 +2115,15 @@ struct PlayerChapters: View {
                 Text(chapter.text).font(.subheadline.weight(.medium)).lineLimit(1)
                 HStack(spacing:4) {
                     if playing { Image(systemName:"waveform") }
-                    Text(Format.clock(Int(chapter.seek))).monospacedDigit()
+                    Text(row.range).monospacedDigit().lineLimit(1)
                 }.font(.caption2).foregroundStyle(playing ? Color.accentColor : Color.secondary)
-            }.frame(width:102,alignment:.leading)
+            }.frame(minWidth:112,idealWidth:136,maxWidth:210,alignment:.leading)
         }
         .padding(10)
         .background(playing ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.09),in:.rect(cornerRadius:12))
         .overlay(alignment:.bottom) {
             if playing {
-                ProgressView(value:chapter.fraction(engine.surfaceClock)).padding(.horizontal,9).accessibilityHidden(true)
+                ProgressView(value:row.fraction(engine.surfaceClock)).padding(.horizontal,9).accessibilityHidden(true)
             }
         }
     }

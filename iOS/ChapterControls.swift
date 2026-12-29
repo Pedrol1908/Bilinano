@@ -262,24 +262,31 @@ struct ChapterList: View {
     let segments:[Chapter]
     var body: some View {
         if !segments.isEmpty {
-            let visit = ChapterSurfaceVisit(engine)
-            let position = engine.surfaceClock
+            let origin = engine.chapterListOrigin
+            let list = NativeChapterList(segments,duration:engine.surfaceDuration)
+            let active = list.current(engine.surfaceClock)
             DisclosureGroup {
-                ForEach(segments) { part in
-                    Button { visit.jump(part,engine:engine) } label: {
+                ForEach(list.rows) { row in
+                    let part = row.chapter
+                    Button { engine.selectChapter(row,list:list,from:origin) } label: {
                         HStack {
-                            if !part.image.isEmpty {
+                            if !engine.offline,!part.image.isEmpty {
                                 Cover(part.image).frame(width:80,height:45).clipShape(.rect(cornerRadius:6))
+                                    .accessibilityHidden(true)
                             }
-                            Text(Format.clock(Int(part.seek))).monospacedDigit()
-                            Text(part.text).foregroundStyle(.primary).lineLimit(2)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(part.text).foregroundStyle(.primary).fixedSize(horizontal:false,vertical:true)
+                                Text(row.range).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
                             Spacer()
-                            if ChapterBar.current(at:position,chapters:segments)?.id == part.id { Image(systemName:"waveform") }
+                            if active?.id == row.id { Image(systemName:"waveform").accessibilityHidden(true) }
                         }.font(.subheadline).padding(.vertical,3)
-                    }.disabled(visit.session != nil && !engine.surfaceSeekable)
+                    }.disabled(origin == nil)
+                        .accessibilityAddTraits(active?.id == row.id ? .isSelected : [])
+                        .accessibilityIdentifier("detail-chapter-\(row.id)")
                 }
             } label: {
-                Label("章节 · " + (ChapterBar.current(at:position,chapters:segments)?.text ?? "\(segments.count) 节"),systemImage:"list.bullet.rectangle")
+                Label("章节 · " + (active?.chapter.text ?? "\(list.rows.count) 节"),systemImage:"list.bullet.rectangle")
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
             }
         }

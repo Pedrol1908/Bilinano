@@ -279,15 +279,18 @@ struct PlayerDrawer:View {
         }.id(session)
     }
     private var chapterList:some View {
-        let active = ChapterBar.current(at:engine.clock,chapters:engine.chapters)?.id
+        let origin = engine.chapterListOrigin
+        let list = NativeChapterList(engine.chapters,duration:engine.surfaceDuration)
+        let active = list.current(engine.surfaceClock)?.id
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing:6) {
-                    ForEach(engine.chapters) { chapter in
-                        let playing = chapter.id == active
+                    ForEach(list.rows) { row in
+                        let chapter = row.chapter
+                        let playing = row.id == active
                         Button {
-                            engine.jumpChapter(chapter)
-                            open = false
+                            guard phase == .active,open,current == 2 else { return }
+                            if engine.selectChapter(row,list:list,from:origin) { open = false }
                         } label: {
                             HStack(spacing:12) {
                                 if !engine.offline,!chapter.image.isEmpty {
@@ -298,8 +301,8 @@ struct PlayerDrawer:View {
                                         .frame(width:30,height:40)
                                 }
                                 VStack(alignment:.leading,spacing:6) {
-                                    Text(chapter.text).font(.subheadline.bold()).lineLimit(2)
-                                    Text(Format.clock(Int(chapter.start)) + " – " + Format.clock(Int(chapter.end)))
+                                    Text(chapter.text).font(.subheadline.bold()).fixedSize(horizontal:false,vertical:true)
+                                    Text(row.range)
                                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -307,10 +310,15 @@ struct PlayerDrawer:View {
                             }
                             .padding(10).contentShape(Rectangle())
                             .background(playing ? Color.accentColor.opacity(0.17) : .clear,in:.rect(cornerRadius:12))
-                        }.id(chapter.id).accessibilityIdentifier("drawer-chapter-\(Int(chapter.start))")
+                        }.id(row.id).disabled(origin == nil)
+                            .accessibilityLabel(chapter.text).accessibilityValue(row.range)
+                            .accessibilityAddTraits(playing ? .isSelected : [])
+                            .accessibilityIdentifier("drawer-chapter-\(row.from)")
                     }
                 }.padding(10)
-            }.onAppear { if let active { proxy.scrollTo(active,anchor:.center) } }
+            }.onAppear {
+                if let target = list.focus(engine.surfaceClock) { proxy.scrollTo(target,anchor:.center) }
+            }
         }
     }
     private func queueControls(_ state:VideoUpNext) -> some View {

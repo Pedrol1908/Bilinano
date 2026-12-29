@@ -48,6 +48,14 @@ struct Chapter: Identifiable, Equatable, Codable, Sendable {
 // ChapterListPanel uses the original fromMs for the list, even when the
 // normalized progress ribbon clips the start of an overlapping segment.
 struct NativeChapterList {
+    // The same BV/CID can be opened twice. Bind a list to the playback
+    // visit and its output, including offline items with no access log.
+    struct Origin:Hashable,Sendable {
+        let visit,session,pair,output:UUID
+        let page,receiver:UUID?
+        let media:String
+        let full:Bool
+    }
     struct Row:Identifiable,Equatable {
         let id:Int
         let chapter:Chapter
@@ -56,6 +64,11 @@ struct NativeChapterList {
         func contains(_ position:Double) -> Bool {
             position >= chapter.seek && position < limit
         }
+        func fraction(_ position:Double) -> Double {
+            guard position.isFinite,limit > chapter.seek else { return 0 }
+            return max(0,min(1,(position-chapter.seek)/(limit-chapter.seek)))
+        }
+        var range:String { Format.clock(from) + " – " + Format.clock(to) }
     }
     let rows:[Row]
     init(_ chapters:[Chapter],duration:Double) {
@@ -73,6 +86,10 @@ struct NativeChapterList {
         return rows.last { $0.contains(position) }
     }
     func focus(_ position:Double) -> Int? { current(position)?.id ?? rows.first?.id }
+    func adjacent(_ position:Double,forward:Bool) -> Row? {
+        guard let target = Chapter.adjacent(position,in:rows.map(\.chapter),forward:forward) else { return nil }
+        return rows.first { $0.chapter == target }
+    }
     func mayJump(_ row:Row,in available:[Chapter],duration:Double) -> Bool {
         duration.isFinite && row.chapter.seek < duration && rows.contains(row) &&
             available.indices.contains(row.id) && available[row.id] == row.chapter

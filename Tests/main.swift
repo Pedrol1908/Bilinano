@@ -26971,5 +26971,29 @@ private func checkPortraitLoading703() {
 }
 checkPortraitLoading703()
 
+private func checkChapterLists703() {
+    let start = Chapter(start:0,end:10,seek:0,text:"开场",image:"")
+    let overlap = Chapter(start:10,end:18,seek:8,text:"访谈",image:"")
+    let out = Chapter(start:22,end:30,seek:22,text:"片尾",image:"")
+    let chapters = [start,overlap,out]
+    let list = NativeChapterList(chapters,duration:16)
+    check(list.current(9)?.chapter == overlap && Chapter.at(9,in:chapters) == start,
+          "分段进度条按裁剪位置绘制，列表按原始起点高亮重叠章节")
+    check(list.current(10)?.fraction(10) == 0.25 &&
+          list.current(10)?.range == Format.clock(8) + " – " + Format.clock(16) &&
+          list.current(16) == nil,"卡片范围和填充按可播放区间计算，片尾不继续高亮")
+    check(list.adjacent(4,forward:true)?.id == 1 && list.adjacent(9,forward:false)?.id == 0 &&
+          list.adjacent(10,forward:true) == nil,"下一章跳过当前线路时长以外的条目")
+    let pass = UUID(),account = UUID(),pair = UUID(),audio = UUID(),page = UUID()
+    func capture(_ route:UUID? = nil,visit:UUID? = nil,output:UUID? = nil,full:Bool = false) -> NativeChapterList.Origin {
+        .init(visit:visit ?? pass,session:account,pair:pair,output:output ?? audio,page:page,
+              receiver:route,media:"BVchapter#22",full:full)
+    }
+    check(capture() == capture() && capture() != capture(UUID()) && capture() != capture(visit:UUID()) &&
+          capture() != capture(output:UUID()) && capture() != capture(full:true),
+          "同一分 P 重开、转为投屏、换输出或进出全屏均不能重用旧章节操作")
+}
+checkChapterLists703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

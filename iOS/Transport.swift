@@ -10527,6 +10527,27 @@ private final class StereoTap {
             self.fetchBullets()
         }
     }
+    var chapterListOrigin:NativeChapterList.Origin? {
+        guard let library,let scope = historyScope,let source,ownsMute(library),library.ready,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !library.privacy.locked,!library.showLogin,!controlsLocked,!audioOnly,!live,
+              !storySwitching,storyPrompt == nil,!inPictureInPicture,!requestingPicture,
+              !interruption.active,surfaceSeekable,dlna.active || (ready && !busy && error == nil)
+        else { return nil }
+        return .init(visit:iteration,session:scope.session,pair:failurePair,output:outputRevision,
+                     page:seat.detail,receiver:dlna.sessionID,media:source.key,full:inFullScreen)
+    }
+    @discardableResult func selectChapter(_ row:NativeChapterList.Row,list:NativeChapterList,
+                                         from origin:NativeChapterList.Origin?) -> Bool {
+        guard let origin,origin == chapterListOrigin,UIApplication.shared.applicationState == .active,
+              list.mayJump(row,in:chapters,duration:surfaceDuration) else { return false }
+        if list.current(surfaceClock)?.id != row.id,
+           UserDefaults.standard.object(forKey:OfficialVibration.master) as? Bool != false {
+            UIImpactFeedbackGenerator(style:.light).impactOccurred()
+        }
+        surfaceSeek(row.chapter.seek,session:origin.receiver)
+        return true
+    }
     func jumpChapter(_ chapter:Chapter) {
         guard ready,!live,!audioOnly,!storySwitching,storyPrompt == nil,chapters.contains(chapter),
               chapter.seek.isFinite,chapter.seek >= 0,chapter.seek < surfaceDuration else { return }
