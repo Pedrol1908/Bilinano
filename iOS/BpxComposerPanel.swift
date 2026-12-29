@@ -74,6 +74,35 @@ struct BpxComposerCatalog {
     }
 }
 
+// Manifest spans and accessibility layout are identical for installed scripts
+// and data-only sticker packs. The owning panel handles the actual press.
+struct BpxInputGrid<Cell:View>:View {
+    let tab:BpxComposerPolicy.Tab
+    let rows:[[BpxComposerPolicy.Key]]
+    let cell:(BpxComposerPolicy.Key) -> Cell
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var body:some View {
+        VStack(spacing:6) {
+            ForEach(rows.indices,id:\.self) { index in
+                let row = rows[index]
+                if typeSize.isAccessibilitySize {
+                    ForEach(row.indices,id:\.self) { i in cell(row[i]) }
+                } else {
+                    GeometryReader { geo in
+                        let unit = max(0,(geo.size.width-6*CGFloat(tab.columns-1))/CGFloat(tab.columns))
+                        HStack(spacing:6) {
+                            ForEach(row.indices,id:\.self) { i in
+                                let width = tab.layout == "keyboard" ? row[i].span : 1
+                                cell(row[i]).frame(width:unit*CGFloat(width)+6*CGFloat(width-1))
+                            }
+                        }
+                    }.frame(height:68)
+                }
+            }
+        }
+    }
+}
+
 struct BpxComposerPanel:View {
     private typealias P = BpxComposerPolicy
     private typealias Tool = BpxComposerCatalog.Tool
@@ -88,7 +117,6 @@ struct BpxComposerPanel:View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
     @AppStorage("privateMode") private var privateMode = false
     @State private var selected:String?
@@ -274,25 +302,7 @@ struct BpxComposerPanel:View {
         }
     }
     private func keyboard(_ tool:Tool) -> some View {
-        let columns = tool.tab.columns
-        return VStack(spacing:6) {
-            ForEach(tool.rows.indices,id:\.self) { index in
-                let row = tool.rows[index]
-                if typeSize.isAccessibilitySize {
-                    ForEach(row.indices,id:\.self) { i in button(row[i],tool:tool) }
-                } else {
-                    GeometryReader { geo in
-                        let unit = max(0,(geo.size.width-6*CGFloat(columns-1))/CGFloat(columns))
-                        HStack(spacing:6) {
-                            ForEach(row.indices,id:\.self) { i in
-                                let width = tool.tab.layout == "keyboard" ? row[i].span : 1
-                                button(row[i],tool:tool).frame(width:unit*CGFloat(width)+6*CGFloat(width-1))
-                            }
-                        }
-                    }.frame(height:68)
-                }
-            }
-        }
+        BpxInputGrid(tab:tool.tab,rows:tool.rows) { key in button(key,tool:tool) }
     }
     @ViewBuilder private var suggestions:some View {
         if running != nil {

@@ -1,4 +1,4 @@
-// GPL-3.0 · BpxLocalStickerPackImporter, BpxStickerCache, BpxComposerPolicy (701).
+// GPL-3.0 · BpxLocalStickerPackImporter, BpxStickerCache, BpxComposerPolicy (703).
 import Foundation
 import CoreFoundation
 #if canImport(zlib)
@@ -56,8 +56,21 @@ enum BpxStickerPolicy {
         let offline:Bool
         let domains:Set<String>
         let tabs:[BpxComposerPolicy.Tab]
-        var count:Int { tabs.reduce(0) { $0 + $1.keys.count } }
+        var count:Int { tabs.reduce(0) { $0 + $1.keys.filter { $0.imageURL != nil }.count } }
+        var inputCount:Int { tabs.reduce(0) { $0 + ($1.layout == "stickers" ? 0 : $1.keys.count) } }
         func contains(_ url:URL) -> Bool { tabs.contains { $0.keys.contains { $0.imageURL == url } } }
+        func input(tab:String,key:BpxComposerPolicy.Key,variant:String?) -> BpxComposerPolicy.Key? {
+            guard !offline,key.action != .script,key.entry == nil,
+                  let source = tabs.first(where:{ $0.id == tab }),source.layout != "stickers",
+                  source.keys.contains(key) else { return nil }
+            if let variant {
+                guard key.variants.contains(variant) else { return nil }
+                return .init(label:variant,insert:variant)
+            }
+            // An image-only key must never delete selected text.
+            if key.action == .insert && key.insert.isEmpty { return nil }
+            return key
+        }
     }
     struct Image:Sendable {
         let label,name:String
@@ -89,10 +102,10 @@ enum BpxStickerPolicy {
         let mounts:[Mount]
     }
     static func pack(_ data:Data,id:String,offline:Bool) throws -> Pack {
-        let invalid = Failure("仅支持 BPX 1 或 2 的纯图片贴纸包，挂载点须为 comment.composer。")
+        let invalid = Failure("请使用 BPX 1 或 2 的评论贴纸包，至少需要一个图片贴纸标签。")
         guard validID(id),data.count <= manifestLimit,
               let header = try? JSONDecoder().decode(Header.self,from:data),
-              (1...2).contains(header.bpxVersion),(1...701).contains(header.minAppVersionCode ?? 1),
+              (1...2).contains(header.bpxVersion),(1...BpxLocalTrack.hostBuild).contains(header.minAppVersionCode ?? 1),
               header.id.utf8.count <= 64,
               header.id.range(of:#"^[a-z0-9]+(\.[a-z0-9_]+){1,4}\z"#,options:.regularExpression) != nil,
               offline ? header.id == "local.stickers." + id : !header.id.hasPrefix("local.stickers."),
@@ -100,6 +113,7 @@ enum BpxStickerPolicy {
                   $0.slot == "comment.composer" && !$0.id.trimmed.isEmpty && ($0.entry ?? "").isEmpty
               }),
               let raw = try JSONSerialization.jsonObject(with:data) as? [String:Any],
+              raw["script"] == nil,raw["entry"] == nil,raw["code"] == nil,
               let permissions = (raw["permissions"] ?? [String:Any]()) as? [String:Any],
               let names = (permissions["networkDomains"] ?? [String]()) as? [String] else { throw invalid }
         let domains = try BpxImagePolicy.domains(names)
@@ -111,10 +125,20 @@ enum BpxStickerPolicy {
             throw Failure("贴纸包不能申请草稿、剪贴板、播放器或其他额外权限。")
         }
         let spec = try BpxComposerPolicy.Spec(raw["composer"],priority:6,entry:nil,version:header.bpxVersion,
-                                             form:try BpxForm(nil),imageDomains:domains,localPack:offline ? id : nil)
+                                             form:try BpxForm(nil),imageDomains:domains,localPack:offline ? id : nil,
+                                             dataOnly:true)
         let title = label(header.name,limit:64),author = label(header.author.name,limit:64)
-        guard !title.isEmpty,!author.isEmpty,spec.tabs.allSatisfy({ tab in
-            tab.layout == "stickers" && tab.keys.allSatisfy {
+        guard !title.isEmpty,!author.isEmpty,spec.tabs.contains(where:{ $0.layout == "stickers" }),
+              spec.tabs.allSatisfy({ tab in
+            if tab.layout != "stickers" {
+                // Fixed host operations only. Dynamic settings and executable
+                // handlers belong to the separately approved .bpx.js host.
+                return !offline && tab.settingsKey == nil && tab.keys.allSatisfy { key in
+                    key.action != .script && key.entry == nil &&
+                        (key.action != .insert || !key.insert.isEmpty || key.imageURL != nil)
+                }
+            }
+            return tab.keys.allSatisfy {
                 $0.imageURL != nil && $0.action == .insert && $0.insert.isEmpty && $0.variants.isEmpty
             }
         }) else { throw invalid }

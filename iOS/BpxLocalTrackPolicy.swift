@@ -136,6 +136,7 @@ private struct TrackManifestReader {
 }
 
 struct BpxLocalTrack:Identifiable,Sendable {
+    static let hostBuild = 703
     static let maxSource = 192 * 1024
     let source,id,title,author,version,summary,license:String
     let entry,digest:String
@@ -287,8 +288,8 @@ struct BpxLocalTrack:Identifiable,Sendable {
         var reader = TrackManifestReader(source)
         let manifest = try reader.manifest()
         guard let level = Self.integer(manifest["bpxVersion"],default:2),(1...2).contains(level),
-              let minimum = Self.integer(manifest["minAppVersionCode"],default:1),(1...701).contains(minimum)
-        else { throw Failure("仅支持 BPX 1 和 2，兼容上游构建 701。") }
+              let minimum = Self.integer(manifest["minAppVersionCode"],default:1),(1...Self.hostBuild).contains(minimum)
+        else { throw Failure("仅支持 BPX 1 和 2，兼容上游构建 \(Self.hostBuild)。") }
         guard let id = manifest["id"] as? String,id.count <= 64,
               id.range(of:#"^[a-z0-9]+(\.[a-z0-9_]+){1,4}\z"#,options:.regularExpression) != nil,
               let title = (manifest["name"] as? String)?.trimmed,!title.isEmpty,

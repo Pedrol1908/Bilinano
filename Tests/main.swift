@@ -12039,7 +12039,8 @@ func checkBpxOfflineManifest() {
           "unsupported, duplicate and malformed grants fail closed")
     check((try? BpxLocalTrack(source().replacingOccurrences(of:"player.track",with:"player.control"))) == nil &&
           (try? BpxLocalTrack(source().replacingOccurrences(of:"bpxVersion: 2",with:"bpxVersion: 3"))) == nil &&
-          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 702"))) == nil,
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 703"))) != nil &&
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 704"))) == nil,
           "only an offline player.track on a compatible protocol and host can be installed")
     check((try? BpxLocalTrack(source().replacingOccurrences(of:"type:\"text\"",with:"type:\"secret\""))) == nil,
           "local tracks cannot collect secrets")
@@ -25654,6 +25655,44 @@ private func checkPortraitTravel703() {
     check(visit.snapshot.seconds == 0 && !visit.snapshot.play,"明确拖到片头后仍保持暂停")
 }
 checkPortraitTravel703()
+
+private func checkBpxMixed703() {
+    typealias P = BpxComposerPolicy
+    let source = """
+    {"bpxVersion":2,"minAppVersionCode":703,"id":"demo.mix","name":"混合","author":{"name":"A"},
+    "mounts":[{"slot":"comment.composer","id":"mix"}],"permissions":{"networkDomains":["cdn.example.com"]},
+    "composer":{"tabs":[
+      {"id":"a","title":"图","layout":"stickers","keys":[{"label":"图","imageUrl":"https://cdn.example.com/a.png"}]},
+      {"id":"b","title":"输入","columns":3,"layout":"keyboard","keys":[
+       {"label":"时间","insert":"{{time}} {{selection}}{{cursor}}！","variants":["嘿"],"span":2},
+       {"label":"撤销","action":"undo"},{"label":"图","imageUrl":"https://cdn.example.com/b.png"}]},
+      {"id":"c","title":"表情","layout":"kaomoji","keys":[{"label":"笑","insert":"^_^"}]}]}}
+    """
+    func pack(_ old:String = "",_ new:String = "") -> BpxStickerPolicy.Pack? {
+        let text = old.isEmpty ? source : source.replacingOccurrences(of:old,with:new)
+        return try? BpxStickerPolicy.pack(Data(text.utf8),id:"pack_mix",offline:false)
+    }
+    guard let mixed = pack(),let tab = mixed.tabs.first(where:{ $0.id == "b" }),
+          let key = tab.keys.first,let photo = tab.keys.last,
+          let edit = mixed.input(tab:tab.id,key:key,variant:nil),
+          let draft = P.Draft("好",selection:NSRange(location:0,length:1)) else {
+        check(false,"703 mixed pack fixture"); return
+    }
+    check(mixed.count == 2 && mixed.inputCount == 4 && tab.rows([:]).map(\.count) == [2,1],
+          "703 mixed image and keyboard inventory, span and wrapping")
+    let context = P.Context(positionMS:65000,date:"",replyTo:"",bvid:"",title:"",owner:"",aid:1,cid:1,ownerMID:0,duration:100,details:"")
+    let value = P.edit(edit,draft:draft,context:context)
+    check(value?.text == "01:05 好！" && value?.selection == NSRange(location:7,length:0) &&
+          mixed.input(tab:"b",key:key,variant:"嘿")?.insert == "嘿", "703 host time, selection, cursor and variant")
+    check(mixed.input(tab:"b",key:photo,variant:nil) == nil && mixed.input(tab:"a",key:key,variant:nil) == nil &&
+          mixed.input(tab:"b",key:key,variant:"未声明") == nil, "703 image-only, stale tab and foreign variant cannot replace text")
+    check(pack("703","704") == nil && pack(#""action":"undo""#,#""action":"script","entry":"run""#) == nil &&
+          pack(#""action":"undo""#,#""action":"undo","entry":"run""#) == nil &&
+          pack("https://cdn.example.com/b.png","https://other.example.com/b.png") == nil &&
+          pack(#""columns":3"#,#""settingsKey":"user""#) == nil,
+          "703 fixed inputs cannot import handlers, settings, future hosts or undeclared images")
+}
+checkBpxMixed703()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1,4 +1,4 @@
-// GPL-3.0 · BpxLocalStickerPackImporter, BpxInstaller, BpxComposerPanelContent, CommentInputDialog (701).
+// GPL-3.0 · BpxLocalStickerPackImporter, BpxInstaller, BpxComposerPanelContent, CommentInputDialog (703).
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -152,11 +152,15 @@ private struct BpxStickerCell:View {
 
 struct BpxStickerPanel:View {
     private typealias Pack = BpxStickerPolicy.Pack
+    private typealias P = BpxComposerPolicy
     private typealias Access = BpxComposerPolicy.ImageAccess
     var page:BpxComposerPage? = nil
     var pictures:PictureDraft? = nil
     var current:() -> Bool = { true }
     var attach:((DraftPhoto,[UUID]) -> Bool)? = nil
+    var original:BpxComposerPolicy.Draft? = nil
+    var undo:BpxComposerPolicy.Draft? = nil
+    var commit:((BpxComposerPolicy.Draft,Bool) -> Void)? = nil
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -174,7 +178,15 @@ struct BpxStickerPanel:View {
     @State private var operation:UUID?
     @State private var issue:String?
     @State private var choice:Choice?
+    @State private var proposal:Proposal?
     @State private var image:BpxImageFetch.Sticker?
+    private struct Proposal {
+        let id = UUID()
+        let context:Access.Context
+        let original,result:P.Draft
+        let key,resolved:P.Key
+        let variant:String?
+    }
     private struct Choice {
         let id = UUID()
         let pack:Pack
@@ -188,12 +200,15 @@ struct BpxStickerPanel:View {
     private var active:Bool { permitted && phase == .active && seen == version }
     private var pack:Pack? { packs.first { $0.id == selected } ?? packs.first }
     private var tab:BpxComposerPolicy.Tab? { pack?.tabs.first { $0.id == tabID } ?? pack?.tabs.first }
-    private var context:Access.Context? {
+    private var editing:Access.Context? {
         guard let page,let pictures,let pack,let tab,permitted,!pictures.loading,
-              pictures.owner == nil || pictures.owner == page.scope.primary,
-              pictures.photos.count < PictureUse.comment.limit else { return nil }
+              pictures.owner == nil || pictures.owner == page.scope.primary else { return nil }
         return Access.Context(scope:page.scope,parent:page.parent,cid:page.cid,
                               tool:pack.id + "/" + tab.id,revision:seen,photos:pictures.photos.map(\.id))
+    }
+    private var context:Access.Context? {
+        guard let editing,editing.photos.count < PictureUse.comment.limit else { return nil }
+        return editing
     }
     private func cancel() {
         work?.cancel()
@@ -201,6 +216,7 @@ struct BpxStickerPanel:View {
         operation = nil
         candidate = nil
         choice = nil
+        proposal = nil
         image = nil
         removal = nil
     }
@@ -260,7 +276,7 @@ struct BpxStickerPanel:View {
         }
     }
     private func choose(_ pack:Pack,url:URL,label:String) {
-        guard active,operation == nil,choice == nil,self.pack?.id == pack.id,
+        guard active,operation == nil,choice == nil,proposal == nil,self.pack?.id == pack.id,
               tab?.keys.contains(where:{ $0.imageURL == url }) == true else { return }
         guard page == nil || context != nil else {
             issue = "请等待选图完成，确认当前评论的图片少于 9 张。"
@@ -300,9 +316,77 @@ struct BpxStickerPanel:View {
         }
         cancel()
     }
+    private func press(_ key:P.Key,pack:Pack,tab:P.Tab,variant:String? = nil) {
+        guard active,operation == nil,choice == nil,proposal == nil,candidate == nil,
+              pack.id == self.pack?.id,tab.id == self.tab?.id else { return }
+        if let url = key.imageURL,variant == nil,key.action == .insert,key.insert.isEmpty {
+            choose(pack,url:url,label:key.label)
+            return
+        }
+        guard let resolved = pack.input(tab:tab.id,key:key,variant:variant) else { return }
+        guard let page,let original,let editing,let snapshot = page.context(library),commit != nil else {
+            issue = page == nil ? "请从视频评论或回复框使用这个按键。" : "请等待图片处理完成或重新打开评论框。"
+            return
+        }
+        let value = resolved.action == .undo ? undo : P.edit(resolved,draft:original,context:snapshot)
+        guard let value,value != original else {
+            issue = "草稿无需改动、选区无效或结果超过 1000 字。"
+            return
+        }
+        proposal = Proposal(context:editing,original:original,result:value,key:key,resolved:resolved,variant:variant)
+    }
+    private func owns(_ item:Proposal) -> Bool {
+        guard active,operation == nil,proposal?.id == item.id,editing == item.context,
+              let tab,let pack,original == item.original,
+              pack.input(tab:tab.id,key:item.key,variant:item.variant) == item.resolved else { return false }
+        return item.resolved.action != .undo || undo == item.result
+    }
+    @ViewBuilder private func editPreview(_ item:Proposal) -> some View {
+        Section("当前草稿") {
+            Text(verbatim:item.original.text.isEmpty ? "（空）" : item.original.text)
+        }
+        Section("应用「\(item.resolved.label)」后") {
+            Text(verbatim:item.result.text.isEmpty ? "（空）" : item.result.text)
+            Text("只修改这次评论草稿，保留已选的 \(item.context.photos.count) 张图片。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("确认修改草稿") {
+                guard owns(item),let commit else { cancel(); return }
+                proposal = nil
+                commit(item.result,item.resolved.action == .undo)
+            }.disabled(!owns(item)).accessibilityIdentifier("sticker-pack-edit")
+            Button("返回贴纸包",role:.cancel) { cancel() }
+        }
+    }
+    private func inputButton(_ key:P.Key,pack:Pack,tab:P.Tab) -> some View {
+        Button { press(key,pack:pack,tab:tab) } label: {
+            VStack(spacing:3) {
+                if key.imageURL != nil { Image(systemName:"photo").accessibilityLabel("按键附图") }
+                Text(verbatim:key.label).font(.subheadline).lineLimit(3).minimumScaleFactor(0.7)
+            }.frame(maxWidth:.infinity,minHeight:40)
+        }
+        .buttonStyle(.bordered)
+        .tint(key.style == "accent" ? Color.accentColor : key.style == "muted" ? Color.secondary : Color.primary)
+        .accessibilityHint(Text(verbatim:key.hint))
+        .contextMenu {
+            if let url = key.imageURL {
+                Button("查看按键图片") {
+                    guard self.tab?.id == tab.id else { return }
+                    choose(pack,url:url,label:key.label)
+                }
+            }
+            ForEach(key.variants.indices,id:\.self) { index in
+                let variant = key.variants[index]
+                Button { press(key,pack:pack,tab:tab,variant:variant) } label: { Text(verbatim:variant) }
+            }
+        }
+    }
     @ViewBuilder private func info(_ pack:Pack) -> some View {
         Text(verbatim:pack.title).font(.headline)
-        Text(verbatim:pack.author + " · \(pack.count) 张").font(.subheadline)
+        Text(verbatim:pack.author + " · \(pack.count) 张图片 · \(pack.inputCount) 个文字页按键").font(.subheadline)
+        if pack.inputCount > 0 {
+            Text("含键盘或颜文字。由应用在本机处理选区、时间点和文字替换，确认后才会修改评论。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         if pack.offline {
             Label("本地图片，预览无需联网",systemImage:"internaldrive")
         } else {
@@ -366,16 +450,24 @@ struct BpxStickerPanel:View {
                 }
             }
             if let tab {
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:1),spacing:6),count:tab.columns)) {
-                    ForEach(tab.keys.indices,id:\.self) { i in
-                        let key = tab.keys[i]
-                        if let url = key.imageURL {
-                            Button { choose(pack,url:url,label:key.label) } label: {
-                                BpxStickerCell(pack:pack,url:url,label:key.label)
-                            }.buttonStyle(.borderless).accessibilityLabel(Text(verbatim:key.label))
+                if tab.layout == "stickers" {
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(minimum:1),spacing:6),count:tab.columns)) {
+                        ForEach(tab.keys.indices,id:\.self) { i in
+                            let key = tab.keys[i]
+                            if let url = key.imageURL {
+                                Button { choose(pack,url:url,label:key.label) } label: {
+                                    BpxStickerCell(pack:pack,url:url,label:key.label)
+                                }.buttonStyle(.borderless).accessibilityLabel(Text(verbatim:key.label))
+                            }
                         }
-                    }
-                }.id(pack.id + "/" + tab.id)
+                    }.id(pack.id + "/" + tab.id)
+                } else {
+                    BpxInputGrid(tab:tab,rows:tab.rows([:])) { key in
+                        inputButton(key,pack:pack,tab:tab)
+                    }.id(pack.id + "/" + tab.id)
+                    Text(page == nil ? "文字按键仅供预览，请从评论框使用。" : "点按预览文字，长按查看可选文字或附图。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Button("移除此贴纸包",role:.destructive) { removal = pack }
                 .accessibilityIdentifier("sticker-pack-remove")
@@ -396,6 +488,7 @@ struct BpxStickerPanel:View {
                 if operation != nil { ProgressView("正在处理贴纸") }
                 if let candidate { review(candidate) }
                 else if let choice { preview(choice) }
+                else if let proposal { editPreview(proposal) }
                 else {
                     Group {
                         if let pack { browse(pack) }
@@ -404,7 +497,7 @@ struct BpxStickerPanel:View {
                                 Label("导入贴纸包",systemImage:"folder.badge.plus")
                             }.accessibilityIdentifier("sticker-pack-import")
                         } footer: {
-                            Text("可导入本地图片 ZIP 或纯图片 BPX JSON。ZIP 最多取 60 张，支持 PNG、JPEG、GIF、WebP。每张不超过 4 MiB，总解压量不超过 32 MiB。")
+                            Text("可导入本地图片 ZIP 或含图片页的 BPX JSON。JSON 可附带固定键盘和颜文字页。ZIP 最多取 60 张，支持 PNG、JPEG、GIF、WebP。每张不超过 4 MiB，总解压量不超过 32 MiB。")
                         }
                     }.disabled(!active || operation != nil)
                 }
@@ -437,7 +530,9 @@ struct BpxStickerPanel:View {
         .task(id:permitted ? "open-" + version : "hidden") { await refresh() }
         .onChange(of:permitted) { if !permitted { cancel(); packs = []; pickedFile = nil } }
         .onChange(of:context) { if let choice,choice.context != context { cancel() } }
+        .onChange(of:editing) { if let proposal,proposal.context != editing { cancel() } }
         .onChange(of:phase) {
+            if phase != .active,proposal != nil || choice != nil { cancel() }
             if phase == .active { importIfReady() }
             if phase == .background { cancel(); pickedFile = nil }
         }

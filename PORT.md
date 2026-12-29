@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 对照 703 的 BpxComposerPolicy、BpxInstaller 和 CommentInputDialog。评论贴纸 JSON 可同时带图片、固定键盘和颜文字页。按键支持长按变体、插入时间、替换选区、撤销与预览。按下时固定播放时间，确认时核对评论会话、选区、图片顺序、包与页签。附图逐张授权。设置页只浏览，代码型扩展另行安装，ZIP 不接收外部清单。未编译或实测。
+
 - 对照 703 的 PortraitVideoPager、PortraitProgressSyncPolicy 与 PortraitMainPlayerSyncPolicy。竖屏滑动从触摸到减速停稳都记住原播放页和队列顺序。中途变更窗口尺寸，即使变回原尺寸也不把偏移误作切页。列表末尾追加内容允许继续翻页，原页面重排则回到原播放项。暂停后主动定位到零或移动不足一秒也会更新详情页进度，普通播放仍按一秒间隔记录。未实测分屏连续缩放、外接键盘翻页和后台返回。
 
 - 对照 703 的 VideoPlaybackViewModel.changeAudioLanguage、PlaybackQualityMode 和 PlaybackStallRecoveryPolicy。切配音时独立读取当前网络，菜单显示连接、重取、准备和确认阶段。换网、断线和省流改档共用一次重取机会，从点选起最多等 15 秒，首次取得目录后最多再准备 8 秒且不延长总时限。安装前重读路径、目标档位、播放位置和暂停意图。没有旧轨可回退时也等新音画输出，恢复旧轨时检查服务修订和两轨拒绝码，回退只允许一次。未实测网络丢失、系统音频路由变化或播放器同步。

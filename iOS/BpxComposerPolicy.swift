@@ -79,7 +79,7 @@ enum BpxComposerPolicy {
         var hasImages:Bool { tabs.contains { $0.keys.contains { $0.imageURL != nil } } }
         var canOfferImages:Bool { hasImages || tabs.contains { $0.keys.contains { $0.action == .script } } }
         init(_ raw:Any?,priority:Int,entry:String?,version:Int,form:BpxForm,imageDomains:Set<String> = [],
-             localPack:String? = nil) throws {
+             localPack:String? = nil,dataOnly:Bool = false) throws {
             let invalid = Failure("请检查评论扩展的标签、按键、处理函数和常用语设置。")
             guard let raw,let bytes = try? JSONSerialization.data(withJSONObject:raw,options:.fragmentsAllowed),
                   let parsed = try? JSONDecoder().decode(RawSpec.self,from:bytes),
@@ -99,6 +99,9 @@ enum BpxComposerPolicy {
                 else { throw invalid }
                 let loaded = try keys.map { key -> Key in
                     let action = key.action ?? .insert
+                    if dataOnly,action == .script || key.entry != nil {
+                        throw Failure("贴纸数据包不能包含脚本按键。脚本请在本地扩展中另行授权。")
+                    }
                     let span = key.span ?? 1
                     let style = key.style ?? "normal"
                     let choices = key.variants ?? []

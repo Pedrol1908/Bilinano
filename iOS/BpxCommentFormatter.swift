@@ -125,7 +125,7 @@ struct BpxCommentFormatter:View {
         return true
     }
     private func applyExtension(_ visit:Visit,_ approved:Policy.Draft,undo:Bool) {
-        guard !visit.stickers,owns(visit),history.applyApproved(original:visit.draft,approved:approved,current:text,undo:undo) else {
+        guard phase == .active,owns(visit),history.applyApproved(original:visit.draft,approved:approved,current:text,undo:undo) else {
             if panel?.id == visit.id { invalidate() }
             return
         }
@@ -185,7 +185,9 @@ struct BpxCommentFormatter:View {
             if visit.stickers,let source = visit.source,let pictures {
                 NavigationStack {
                     BpxStickerPanel(page:source,pictures:pictures,current:{ owns(visit) },
-                        attach:{ image,ids in attach(visit,image,expected:ids) })
+                        attach:{ image,ids in attach(visit,image,expected:ids) },
+                        original:visit.draft,undo:visit.undo,
+                        commit:{ approved,undoing in applyExtension(visit,approved,undo:undoing) })
                 }.id(visit.id)
             } else if let tools = visit.tools,let source = visit.source {
                 BpxComposerPanel(catalog:tools,page:source,original:visit.draft,undo:visit.undo,
