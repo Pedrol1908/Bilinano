@@ -104,6 +104,15 @@ private struct FailedPartActions:View {
     }
 }
 
+private struct PartStatusIcon:View {
+    let mark:EpisodeGuide.PartStatus.Mark
+    var body:some View {
+        Image(systemName:mark == .loading ? "hourglass" : "exclamationmark.circle")
+            .foregroundStyle(mark == .loading ? Color.accentColor : Color.orange)
+            .accessibilityLabel(Text(mark.rawValue))
+    }
+}
+
 private struct DetailPartPreview:View {
     typealias Preview = EpisodeSheetPolicy.Preview
     let engine:Transport
@@ -147,9 +156,10 @@ private struct DetailPartPreview:View {
             FailedPartActions(engine:engine,ticket:ticket)
         }
     }
-    private func card(_ row:EpisodeGuide.Row) -> some View {
+    private func card(_ row:EpisodeGuide.Row,status:EpisodeGuide.PartStatus?) -> some View {
         let selected = row.item.key == entry.key
-        let loading = row.item.cid == engine.pendingPartCID
+        let mark = status?.marker(for:row.item)
+        let loading = mark == .loading
         let request = engine.pendingPartToken
         return Button {
             guard enabled,engine.source?.key == entry.key,engine.ready,!engine.storySwitching,
@@ -162,7 +172,7 @@ private struct DetailPartPreview:View {
         } label: {
             HStack(spacing:6) {
                 if selected { EpisodePlaybackBars(engine:engine) }
-                else if loading { Image(systemName:"hourglass") }
+                else if let mark { PartStatusIcon(mark:mark) }
                 Text(label(row)).font(.footnote).lineLimit(1)
             }
             .foregroundStyle(selected ? Color.accentColor : Color.primary)
@@ -177,13 +187,15 @@ private struct DetailPartPreview:View {
     var body:some View {
         let position = EpisodeSheetPolicy.PreviewPosition(source:entry.id,ids:parts.map(\.item.cid),
             current:entry.cid,viewport:bounds.width)
+        let status = enabled ? EpisodeGuide.PartStatus(source:entry,pending:engine.pendingPartCID,
+            failed:engine.partRetry?.target) : nil
         VStack(spacing:2) {
             heading
             pending
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing:Preview.spacing) {
-                        ForEach(parts) { row in card(row).id(row.item.cid) }
+                        ForEach(parts) { row in card(row,status:status).id(row.item.cid) }
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -323,6 +335,7 @@ struct EpisodePanel:View {
     @AppStorage("reduceMotion") private var steady = false
     @AppStorage(OfficialVibration.master) private var haptics = true
     @State private var previousList:EpisodeSheetPolicy.ListPosition?
+    @State private var locateRequest = UUID()
     @State private var sortShift:CGFloat = 0
     @State private var pulse = false
     @State private var temporaryRecent = false
@@ -357,16 +370,21 @@ struct EpisodePanel:View {
     }
     var body:some View {
         let guide = engine.episodeGuide
-        let active = engine.source.flatMap { guide.current($0,collection:collection) }
+        let focus = engine.source.map { guide.focus($0,collection:collection) }
+        let active = focus?.current
+        let location = focus?.location
+        let progress = engine.pendingPartProgress
+        let retry = engine.partRetry
+        let status = EpisodeGuide.PartStatus(source:engine.source,pending:engine.pendingPartCID,failed:retry?.target)
         let groups = guide.groups.filter { $0.id >= 0 }
-        let section = EpisodeSheetPolicy.section(groups,chosen:sectionID,current:active)
+        let section = EpisodeSheetPolicy.section(groups,chosen:sectionID,current:location)
         let browsing = nested && query.trimmed.isEmpty
-        let matches = guide.visible(collection:collection,query:query,reversed:reversed,recent:recent,current:active)
+        let matches = guide.visible(collection:collection,query:query,reversed:reversed,recent:recent,current:location)
         let filtered = browsing ? matches.filter { $0.id == section } : matches
         let flipped = browsing && section.map { flippedSections.contains($0) } == true
         let edges = EpisodeGuide.boundaries(filtered,nested:nested)
-        let anchor = nested ? active?.anchor : active?.id
-        let showingCurrent = filtered.contains { group in group.rows.contains { $0.id == active?.id } }
+        let anchor = nested ? location?.anchor : location?.id
+        let showingCurrent = filtered.contains { group in group.rows.contains { $0.id == location?.id } }
         let target = showingCurrent ? anchor : (flipped ? edges?.last : edges?.first)
         let position = EpisodeSheetPolicy.ListPosition(collection:collection,section:section,order:order,
             flipped:flipped,search:!query.trimmed.isEmpty,target:target)
@@ -382,12 +400,19 @@ struct EpisodePanel:View {
                 if browsing,groups.count > 1 {
                     sectionTabs(groups,selected:section)
                 }
+                // The initial scroll normally centers the current episode.
+                // Keep the request controls reachable even when that puts
+                // the first row far off screen or a search filters it out.
+                if let progress {
+                    LoadingPartActions(engine:engine,progress:progress)
+                        .padding(.horizontal).frame(minHeight:44)
+                    Divider()
+                } else if let retry {
+                    FailedPartActions(engine:engine,ticket:retry)
+                        .padding(.horizontal).frame(minHeight:44)
+                    Divider()
+                }
                 List {
-                    if let progress = engine.pendingPartProgress {
-                        LoadingPartActions(engine:engine,progress:progress)
-                    } else if !collection,query.isEmpty,let ticket = engine.partRetry {
-                        FailedPartActions(engine:engine,ticket:ticket)
-                    }
                     if collection,query.isEmpty {
                         HStack {
                             CollectionButton(engine:engine,compact:false)
@@ -408,7 +433,7 @@ struct EpisodePanel:View {
                         let cards = flipped ? Array(original.reversed()) : original
                         Section("\(group.name) · \(cards.count)") {
                             ForEach(cards) { card in
-                                episodeCard(card,active:active).id(card.id)
+                                episodeCard(card,active:active,status:status).id(card.id)
                             }
                         }
                     }
@@ -469,13 +494,17 @@ struct EpisodePanel:View {
                             Spacer()
                         }
                         Button {
+                            // Changing section or clearing search already
+                            // queues the cancellable list-position task.
+                            let here = query.trimmed.isEmpty && showingCurrent
                             query = ""
                             sectionID = nil
-                            Task { @MainActor in
-                                await Task.yield()
-                                jump(anchor,.center,scroll)
-                            }
-                        } label: { Label("定位当前",systemImage:"scope") }.disabled(anchor == nil)
+                            locateRequest = UUID()
+                            if here { jump(anchor,.center,scroll) }
+                        } label: {
+                            Label(active == nil && anchor != nil ? "定位同一视频" : "定位当前",systemImage:"scope")
+                        }.disabled(anchor == nil)
+                            .accessibilityIdentifier("episode-locate-current")
                         if engine.regularEpisodes {
                             Spacer()
                             Button { jump(flipped ? edges?.first : edges?.last,.bottom,scroll) } label: {
@@ -545,45 +574,56 @@ struct EpisodePanel:View {
             }
         }
     }
-    private func episodeCard(_ card:EpisodeGuide.Card,active:EpisodeGuide.Row?) -> some View {
+    private func episodeCard(_ card:EpisodeGuide.Card,active:EpisodeGuide.Row?,
+                             status:EpisodeGuide.PartStatus?) -> some View {
         let first = card.first
         let multiple = card.rows.count > 1
         let selected = card.contains(active)
+        let mark = status?.marker(for:first.item)
         let request = engine.pendingPartToken
         return VStack(alignment:.leading,spacing:6) {
             Button {
                 guard !selected else { engine.cancelPartRequest(request); return }
+                guard mark != .loading else { return }
+                if haptics { pulse.toggle() }
                 play(first)
                 close()
             } label: {
-            EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple,
+                EpisodeLine(row:first,active:selected,progress:multiple ? nil : progress(first),grouped:multiple,
                             regular:engine.regularEpisodes,online:!engine.offline,
-                            lookup:nested && !engine.offline && !privateMode)
-            }.buttonStyle(.plain)
+                            lookup:nested && !engine.offline && !privateMode,mark:multiple ? nil : mark)
+            }.buttonStyle(.plain).disabled(!selected && mark == .loading)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("episode-\(multiple ? card.id : first.id)")
                 .contextMenu { queueActions(first) }
-            if multiple { partStrip(card,active:active) }
+            if multiple { partStrip(card,active:active,status:status) }
         }
     }
-    private func partStrip(_ card:EpisodeGuide.Card,active:EpisodeGuide.Row?) -> some View {
+    private func partStrip(_ card:EpisodeGuide.Card,active:EpisodeGuide.Row?,
+                           status:EpisodeGuide.PartStatus?) -> some View {
         ScrollViewReader { horizontal in
             ScrollView(.horizontal) {
                 LazyHStack(spacing:8) {
                     ForEach(card.rows) { row in
                         let selected = row.id == active?.id
+                        let mark = status?.marker(for:row.item)
                         let request = engine.pendingPartToken
                         Button {
                             guard !selected else { engine.cancelPartRequest(request); return }
+                            guard mark != .loading else { return }
+                            if haptics { pulse.toggle() }
                             play(row)
                             close()
                         } label: {
                             VStack(alignment:.leading,spacing:2) {
-                                if row.item.bv == engine.source?.bv,row.item.cid == engine.pendingPartCID {
-                                    Label(row.partTitle,systemImage:"hourglass").lineLimit(1)
-                                } else { Text(row.partTitle).lineLimit(1) }
+                                HStack(spacing:4) {
+                                    if let mark { PartStatusIcon(mark:mark) }
+                                    Text(row.partTitle).lineLimit(1)
+                                }
                                 if let value = progress(row) { ProgressView(value:value) }
                             }.frame(minHeight:45).frame(maxWidth:220)
                         }.buttonStyle(.bordered).tint(selected ? Color.accentColor : Color.secondary)
+                            .disabled(!selected && mark == .loading)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("episode-\(row.id)")
                             .contextMenu { queueActions(row) }.id(row.id)
@@ -594,6 +634,9 @@ struct EpisodePanel:View {
                 guard card.contains(active),let active else { return }
                 await Task.yield()
                 if !Task.isCancelled { horizontal.scrollTo(active.id,anchor:.center) }
+            }
+            .onChange(of:locateRequest) {
+                if card.contains(active) { jump(active?.id,.center,horizontal) }
             }
         }
     }
@@ -672,6 +715,7 @@ private struct EpisodeLine:View {
     let regular:Bool
     let online:Bool
     let lookup:Bool
+    let mark:EpisodeGuide.PartStatus.Mark?
     var body:some View {
         let source = grouped ? row.item.cover.or(row.cover) : row.cover
         let cover = regular && online ? source.or(row.item.cover) : source
@@ -693,6 +737,7 @@ private struct EpisodeLine:View {
             VStack(alignment:.leading,spacing:5) {
                 HStack(spacing:5) {
                     if active { Image(systemName:"waveform").accessibilityLabel("正在播放") }
+                    else if let mark { PartStatusIcon(mark:mark) }
                     Text(grouped ? String(row.episodeIndex+1) : row.number).monospacedDigit()
                     if cover.isEmpty { EpisodeAccessBadge(row:row,lookup:lookup) }
                     Spacer(minLength:2)

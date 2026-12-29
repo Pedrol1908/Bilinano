@@ -491,15 +491,48 @@ struct EpisodeGuide:Sendable {
         guide.groups = [Group(id:0,name:guide.title,rows:rows)]
         return guide
     }
-    func current(_ media:Media,collection:Bool) -> Row? {
+    // CollectionEpisodePolicy.resolveCurrentUgcEpisodeIndex may scroll to
+    // the same BV even when its selected page isn't listed. isCurrentUgcEpisode
+    // must not disable a different, explicitly identified CID in that case.
+    func focus(_ media:Media,collection:Bool) -> (current:Row?,location:Row?) {
+        guard !media.id.isEmpty else { return (nil,nil) }
         var fallback:Row?
+        var unspecified:Row?
         for group in groups where (group.id >= 0) == collection {
             for row in group.rows where row.item.id == media.id {
-                if row.item.cid == media.cid { return row }
+                if row.item.cid == media.cid { return (row,row) }
                 if fallback == nil && collection { fallback = row }
+                if unspecified == nil && collection && row.item.cid <= 0 { unspecified = row }
             }
         }
-        return fallback
+        // External queues and episodes without explicit page identities
+        // still use the existing video-level match.
+        let current = media.cid <= 0 || published.isEmpty ? fallback : unspecified
+        return (current,fallback)
+    }
+    func current(_ media:Media,collection:Bool) -> Row? {
+        focus(media,collection:collection).current
+    }
+    func location(_ media:Media,collection:Bool) -> Row? {
+        focus(media,collection:collection).location
+    }
+    // The committed page remains selected during switchPage. Bind the
+    // provisional status to the exact outgoing BV and requested CID.
+    struct PartStatus:Sendable {
+        enum Mark:String,Sendable { case loading = "正在载入",failed = "上次切换失败" }
+        let bv:String
+        let cid:Int
+        let mark:Mark
+        init?(source:Media?,pending:Int?,failed:Int?) {
+            guard let source,source.kind == .video,source.episode == 0,!source.bv.isEmpty,
+                  let target = pending ?? failed,target > 0,target != source.cid else { return nil }
+            bv = source.bv
+            cid = target
+            mark = pending != nil ? .loading : .failed
+        }
+        func marker(for item:Media) -> Mark? {
+            item.kind == .video && item.episode == 0 && item.bv == bv && item.cid == cid ? mark : nil
+        }
     }
     func visible(collection:Bool,query:String,reversed:Bool,recent:Bool = false,current:Row? = nil) -> [Group] {
         let term = query.trimmed

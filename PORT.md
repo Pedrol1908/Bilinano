@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 按 CollectionEpisodePolicy 区分按 BV 定位与当前分 P 精确选中。合集无当前 CID 时，同 BV 条目可定位但不会阻止点击，嵌套横向列表也跟随居中。选集面板、预览及嵌套分 P 绑定待切和上次失败目标，搜索中仍可取消或重试。对照 CollectionSheet 和 VideoPlaybackViewModel.switchPage。新增 checkEpisodeFocus703，未运行。
+
 - 普通详情、竖屏、自定义和系统全屏共用音质菜单状态，按实际音轨显示勾选，另列请求的音质偏好和编码。全屏菜单加入切换配音、切回原声和取消请求。系统已展开菜单按打开瞬间显示，下次打开更新。对照 AudioQualitySelectionMenu、AudioStreamSelectionPolicy 与 BottomControlBar。新增 checkAudioVoiceMenus703，未运行。
 
 - 切换配音失败时按原分 P、原语言和当前倍速回退，先尝试仍可用的旧音画线路。合法地址全部过期时在本次剩余额度内重取原配音，保留原画质、最新定位和暂停。异步返回须对应原授权、输出和会话，原有限制不能因回退放宽。依据 VideoPlaybackViewModel.changeAudioLanguage、recoverFailedTrack 与 VideoPlaybackUseCase。新增 checkVoiceReturn703，未运行。

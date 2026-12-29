@@ -26427,5 +26427,36 @@ private func checkAudioVoiceMenus703() {
 }
 checkAudioVoiceMenus703()
 
+private func checkEpisodeFocus703(_ guide:EpisodeGuide,_ playing:Media) {
+    // guideData has CID 2 in two sections and CID 3 in a multipart card.
+    let exact = guide.focus(playing,collection:true)
+    check(exact.current?.item.cid == 3 && exact.current?.id == exact.location?.id &&
+          exact.current?.parentID != nil,"同一个 BV 跨分区应先找正在播放的精确分 P")
+    var absent = playing
+    absent.cid = 99
+    let fallback = guide.location(absent,collection:true)
+    check(fallback?.item.cid == 2 && guide.current(absent,collection:true) == nil,
+          "合集遗漏当前 CID 时，同视频的首条只用于定位，不能选中或阻止点击")
+    check(guide.location(absent,collection:false) == nil && guide.current(absent,collection:false) == nil,
+          "普通分 P 列表不按 BV 猜测选中项或位置")
+    var unsplit = playing
+    unsplit.cid = 0
+    check(guide.current(unsplit,collection:true)?.id == fallback?.id && fallback != nil,
+          "平台没有提供当前分 P 编号时保留视频级定位")
+    guard let target = fallback?.item else { check(false,"构造待切分 P"); return }
+    var other = target
+    other.bv = "BV0000000011"
+    let pending = EpisodeGuide.PartStatus(source:playing,pending:target.cid,failed:absent.cid)
+    check(pending?.marker(for:target) == .loading && pending?.marker(for:other) == nil &&
+          pending?.marker(for:playing) == nil && pending?.marker(for:absent) == nil,
+          "待选分 P 同时绑定 BV 和 CID，新请求优先于旧失败")
+    let failed = EpisodeGuide.PartStatus(source:playing,pending:nil,failed:target.cid)
+    check(failed?.marker(for:target) == .failed && failed?.marker(for:other) == nil &&
+          EpisodeGuide.PartStatus(source:playing,pending:playing.cid,failed:nil) == nil &&
+          EpisodeGuide.PartStatus(source:nil,pending:nil,failed:target.cid) == nil,
+          "失败图标只属于当前视频的目标分 P，不能覆盖当前选中或跨视频")
+}
+checkEpisodeFocus703(menuGuide,guideCurrent)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

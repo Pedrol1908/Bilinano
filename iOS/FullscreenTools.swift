@@ -493,7 +493,7 @@ import SwiftUI
         let bullets = UserDefaults.standard.object(forKey:"danmaku") as? Bool ?? true
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
         if let source = engine.source,engine.episodeGuide.available {
-            let current = engine.episodeGuide.current(source,collection:true)
+            let current = engine.episodeGuide.location(source,collection:true)
             let request = engine.pendingPartToken
             if let progress = engine.pendingPartProgress {
                 result.append(action(progress.title + " · 取消") { $0.cancelPartRequest(progress.id) })
