@@ -227,6 +227,60 @@ struct AdaptiveVideoPolicy:Sendable {
         }
     }
 
+    // changeAudioLanguage reloads the current CID. AVKit keeps playing
+    // the old pair while the requested voice is being located and primed.
+    struct VoiceLookup:Sendable {
+        typealias Link = PlaybackQualityMode.Connection
+        enum Step:Equatable { case wait,load,prepare,expired,unstable }
+        private var lookup:VideoPartSwitchPolicy.Lookup
+        private var issued:Link?
+        private var tier:Int?
+        private var disconnected = false
+        private var changed = false
+        private var preparedAt:TimeInterval?
+        init(began:TimeInterval) { lookup = .init(began:began) }
+        func remaining(at now:TimeInterval) -> Int? {
+            guard let limit = lookup.remainingMS(at:now) else { return nil }
+            guard let start = preparedAt else { return limit }
+            guard VoicePreparation.withinBudget(start:start,now:now) else { return nil }
+            return min(limit,max(1,Int(((8-(now-start))*1000).rounded(.down))))
+        }
+        mutating func received(at now:TimeInterval) {
+            if preparedAt == nil { preparedAt = now }
+        }
+        mutating func step(_ link:Link?,target:Int,now:TimeInterval) -> Step {
+            guard remaining(at:now) != nil else { return .expired }
+            guard let link else {
+                if issued != nil { disconnected = true }
+                return .wait
+            }
+            if issued == nil {
+                issued = link
+                tier = target
+                return .load
+            }
+            if !disconnected,link == issued,target == tier { return .prepare }
+            guard !changed else { return .unstable }
+            changed = true
+            disconnected = false
+            issued = link
+            tier = target
+            return .load
+        }
+        mutating func retry(_ error:NSError,on link:Link?,now:TimeInterval) -> Bool {
+            guard !changed,remaining(at:now) != nil,issued != nil,
+                  lookup.retry(error,changed:link != issued,now:now) else { return false }
+            // Spend the same reconnect allowance as a successful manifest
+            // whose path became stale. Refusals and cancellation never retry.
+            disconnected = true
+            return true
+        }
+        func permitsInstall(_ link:Link?,target:Int,now:TimeInterval) -> Bool {
+            link != nil && issued == link && tier == target && !disconnected &&
+                preparedAt != nil && remaining(at:now) != nil
+        }
+    }
+
     struct VoicePreparation:Sendable {
         let start:TimeInterval
         let position:Double

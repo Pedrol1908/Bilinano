@@ -137,7 +137,7 @@ struct TrackControls:View {
                 }
             } label: {
                 Label("音质 · " + (engine.audioName ?? "选择音轨"),systemImage:"waveform")
-            }.disabled(engine.changingLanguage || engine.storySwitching)
+            }.disabled(engine.changingLanguage || engine.confirmingLanguage || engine.storySwitching)
         }
         if let menu = engine.voiceMenu,!engine.languages.isEmpty || !engine.language.isEmpty {
             Menu {
@@ -152,8 +152,9 @@ struct TrackControls:View {
                 ForEach(engine.languages) { option in language(option.name,code:option.id,menu:menu) }
             } label: {
                 let current = engine.languages.first { $0.id == engine.language }?.name ?? engine.language.or("原声")
-                Label(engine.changingLanguage ? "正在切换配音" : "AI 配音 · " + current,systemImage:"person.wave.2")
-            }.disabled(engine.storySwitching || engine.storyPrompt != nil)
+                let title = engine.confirmingLanguage ? "正在确认配音和画面" : (engine.voiceStage ?? "AI 配音 · " + current)
+                Label(title,systemImage:"person.wave.2")
+            }.disabled(engine.confirmingLanguage || engine.storySwitching || engine.storyPrompt != nil)
         }
     }
     private func selection(_ name:String,id:Int,menu:AdaptiveVideoPolicy.TrackMenu) -> some View {
@@ -187,7 +188,7 @@ struct MissingSoundMenu:View {
                 Label("选择声音",systemImage:"speaker.slash.fill")
                     .font(.footnote.weight(.medium)).padding(10)
                     .foregroundStyle(.white).background(.black.opacity(0.76),in:.capsule)
-            }.disabled(engine.checkingMP4 || engine.changingLanguage || engine.storySwitching)
+            }.disabled(engine.checkingMP4 || engine.changingLanguage || engine.confirmingLanguage || engine.storySwitching)
         }
     }
 }

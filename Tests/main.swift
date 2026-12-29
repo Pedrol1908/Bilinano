@@ -25579,5 +25579,47 @@ private func checkNoteVersions703() throws {
 }
 try checkNoteVersions703()
 
+private func checkVoiceNetwork703() {
+    typealias Request = AdaptiveVideoPolicy.VoiceLookup
+    typealias Link = PlaybackQualityMode.Connection
+    let wifi = Link(wifi:true,cellular:false)
+    let mobile = Link(wifi:false,cellular:true,expensive:true)
+    var plan = Request(began:10)
+    check(plan.step(nil,target:80,now:10) == .wait,"配音没有可用路径时保留现有音画")
+    check(plan.step(wifi,target:80,now:11) == .load,"首次连接读取配音目录")
+    plan.received(at:12)
+    check(plan.step(wifi,target:80,now:12.1) == .prepare && plan.permitsInstall(wifi,target:80,now:12.2),
+          "同一路径允许准备与交接")
+    check(!plan.permitsInstall(mobile,target:32,now:12.3),"异步返回后不能在移动网络安装旧高档配音")
+    check(plan.step(nil,target:80,now:12.4) == .wait,"断网立即暂停预滚")
+    check(plan.step(mobile,target:32,now:13) == .load,"恢复后重新取符合省流限制的画质")
+    plan.received(at:16)
+    check(plan.remaining(at:19) == 1000 && !plan.permitsInstall(wifi,target:32,now:19),
+          "换网不能重置第一次读到目录后的八秒预算")
+    check(plan.step(wifi,target:80,now:19.5) == .unstable && plan.step(mobile,target:32,now:20) == .expired,
+          "第二次切网停止，不会在两个网络上反复取流")
+    var slow = Request(began:0)
+    _ = slow.step(wifi,target:64,now:1)
+    slow.received(at:13)
+    check(slow.remaining(at:14) == 1000 && slow.step(wifi,target:64,now:15) == .expired &&
+          slow.remaining(at:.nan) == nil,"最慢目录仍受总时限约束")
+    var same = Request(began:0)
+    _ = same.step(wifi,target:80,now:0)
+    check(!same.retry(URLError(.cancelled) as NSError,on:mobile,now:1) &&
+          !same.retry(URLError(.userAuthenticationRequired) as NSError,on:mobile,now:1),
+          "取消、授权失败不进入换网重试")
+    check(same.retry(URLError(.networkConnectionLost) as NSError,on:wifi,now:2),
+          "网络断开后同一类连接也可以恢复一次")
+    check(same.step(wifi,target:80,now:3) == .load &&
+          !same.retry(URLError(.networkConnectionLost) as NSError,on:wifi,now:4),
+          "取流错误与网络切换共用恢复次数")
+    var saver = Request(began:0)
+    _ = saver.step(wifi,target:80,now:0)
+    saver.received(at:1)
+    check(!saver.permitsInstall(wifi,target:32,now:1.1) && saver.step(wifi,target:32,now:1.2) == .load,
+          "原网络中途开启省流也需重选档位")
+}
+checkVoiceNetwork703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
