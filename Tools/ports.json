@@ -4961,5 +4961,18 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/TopControlBarLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/LandscapeEndDrawerLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/UpPreviewSheetPolicyTest.kt"
+  ],
+  "CommentActionPolicy.swift CommentActionView.swift PlaybackUI.swift Discussion.swift PortraitComments.swift Network.swift": [
+    "core-data/src/main/java/com/android/purebilibili/core/network/ApiClient.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentMentionInsertPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentMention.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentMentionTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/core/network/CommentPostRequestTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/PostedCommentVisibilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt"
   ]
 }

@@ -1027,6 +1027,7 @@ struct VideoShareDelivery:Sendable {
     }
     static func outcome(_ root:Wire,comment:Bool) -> VideoDynamicShare.Result {
         guard let code = VideoMutation.responseCode(root) else { return comment ? .commentUncertain : .uncertain }
+        if comment,code == 0,CommentPostPolicy.receipt(root.payload) == nil { return .commentUncertain }
         if code == 0 { return .done }
         return comment ? .retryComment : .failed
     }
@@ -1909,6 +1910,41 @@ actor Service {
             throw Failure("此评论没有可用译文")
         }
         return result
+    }
+    // CommentRepository.addCommentForSubject. A new login to the same UID
+    // must not inherit an older draft's upload or authorization to publish.
+    private func requireCommentWriter(_ scope:HistoryScope,version:Int,privacy:Bool) throws {
+        try validateSession(scope,version:version,writing:true)
+        let profile = try SessionVault.read()
+        guard scope.primary > 0,profile.active == scope.primary,profile.scope == scope,
+              let csrf = cookies["bili_jct"],!csrf.trimmed.isEmpty,csrf == profile.current["bili_jct"],
+              privacy == UserDefaults.standard.bool(forKey:"privateMode") else {
+            throw Failure("登录状态或隐私设置已变化，请重新打开评论区")
+        }
+    }
+    func prepareComment(_ photos:[DraftPhoto],scope:HistoryScope,privacy:Bool) async throws -> (pictures:String?,version:Int) {
+        let version = generation
+        try requireCommentWriter(scope,version:version,privacy:privacy)
+        let images = try await upload(photos,for:.comment,user:scope.primary)
+        try requireCommentWriter(scope,version:version,privacy:privacy)
+        return (try UploadedPicture.comments(images),version)
+    }
+    func postComment(_ fields:[String:String],scope:HistoryScope,version:Int,privacy:Bool) async throws -> (id:String,data:Wire) {
+        try requireCommentWriter(scope,version:version,privacy:privacy)
+        let bytes:Data
+        do {
+            bytes = try await exchange(.addReply,fields,videoAction:true).0
+            try requireCommentWriter(scope,version:version,privacy:privacy)
+        } catch let failure as Failure where (400...499).contains(failure.code) && failure.code != 408 {
+            throw failure
+        } catch { throw CommentPostPolicy.Unconfirmed() }
+        guard let root = try? Wire(data:bytes),let code = VideoMutation.responseCode(root) else {
+            throw CommentPostPolicy.Unconfirmed()
+        }
+        if code != 0 { throw Failure(root.first("message","msg").or("评论发布失败") + "（\(code)）",code) }
+        let data = root.payload
+        guard let id = CommentPostPolicy.receipt(data) else { throw CommentPostPolicy.Unconfirmed() }
+        return (id,data)
     }
     func scopedRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope,signed:Bool = false) async throws -> Wire {
         let requestGeneration = generation

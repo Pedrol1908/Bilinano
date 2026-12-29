@@ -10070,7 +10070,8 @@ private func checkVideoDynamicShare() {
           "ignore stale completion and comment replay")
     let ok = Wire(["code":0])
     let failure = Wire(["code":-101])
-    check(Gate.outcome(ok,comment:false) == .done && Gate.outcome(ok,comment:true) == .done &&
+    check(Gate.outcome(ok,comment:false) == .done && Gate.outcome(ok,comment:true) == .commentUncertain &&
+          Gate.outcome(Wire(["code":0,"data":["rpid_str":"42"]]),comment:true) == .done &&
           Gate.outcome(failure,comment:false) == .failed && Gate.outcome(failure,comment:true) == .retryComment,
           "separate create and reply acknowledgements")
     check(Gate.outcome(Wire(),comment:false) == .uncertain &&
@@ -25229,6 +25230,42 @@ private func checkPlaybackRead703() {
     check(retry(9,true,attempt.request),"同 BV 再次进入有独立次数")
 }
 checkPlaybackRead703()
+
+private func checkCommentPost703() {
+    typealias M = CommentMentionPolicy
+    typealias P = CommentPostPolicy
+    let ming = M.User(name:"小明",uid:5000000001)
+    let other = M.User(name:"小明同学",uid:21)
+    let inserted = "😀@小明 @小明同学 "
+    let tags = M.edited([],before:"😀@小",after:inserted,cursor:inserted.utf16.count,selected:[ming,other])
+    let text = "你好" + inserted
+    let shifted = M.replacing(tags,before:inserted,after:text,oldEnd:0)
+    check(tags.map(\.start) == [2,6] && shifted.map(\.start) == [4,8],"emoji 与多选提及使用 UTF-16 偏移")
+    check(M.ids(shifted,text:text,message:text.trimmed) == ["小明":5000000001,"小明同学":21] &&
+          M.ids(shifted,text:text,message:"另一条").isEmpty,"恢复草稿保留有效选择，禁止跨消息借用")
+    check(M.edited(shifted,before:text,after:"你好😀@小明仔 @小明同学 ",cursor:8).map(\.user) == [other],
+          "延长昵称废弃对应 UID，保留相邻选择")
+    let single = "@小明 ",both = single + single
+    let first = M.edited([],before:single,after:both,cursor:4,selected:[ming])
+    let deleted = M.replacing(first,before:both,after:single,oldEnd:4)
+    check(first.count == 1 && deleted.isEmpty && M.edited(deleted,before:single,after:both,cursor:4).isEmpty,
+          "删除第一处并重打同名文字不恢复选人身份")
+    check(M.replacing(first,before:both,after:single,oldEnd:8) == first &&
+          M.replacing(first,before:both,after:single,oldEnd:nil).isEmpty,"重复删除可定位时保留，来源不明时舍弃")
+    let changed = M.edited([.init(start:0,user:.init(name:ming.name,uid:1))],before:single,after:single,cursor:4,selected:[ming])
+    check(changed.map(\.user) == [ming],"原样替换也更新选中的 UID")
+    check((try? P.encoded([ming.name:ming.uid])) == #"{"小明":5000000001}"# &&
+          (try? P.encoded([:])) == nil,"表单使用 64 位数字，空映射不发送")
+    check(P.receipt(Wire(["reply":["rpid":9],"rpid":10,"rpid_str":"11"])) == "9" &&
+          P.receipt(Wire(["reply":["rpid":0],"rpid":10,"rpid_str":"11"])) == "10" &&
+          P.receipt(Wire(["rpid_str":"5000000001"])) == "5000000001","只接受正数回执，按服务优先顺序取值")
+    check(P.receipt(Wire(["rpid":true,"rpid_str":"-1"])) == nil && P.receipt(Wire()) == nil &&
+          P.row(Wire(["rpid":42]),id:"42",user:5) == nil,"缺号保稿，单独编号不能生成空白评论")
+    let full = Wire(["reply":["rpid":42,"mid":5,"content":["message":"正文"]]])
+    check(P.row(full,id:"42",user:5)?.text == "正文" && P.row(full,id:"42",user:6) == nil &&
+          P.row(full,id:"43",user:5) == nil,"只在账号和编号一致时显示返回行")
+}
+checkCommentPost703()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

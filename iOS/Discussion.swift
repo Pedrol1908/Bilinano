@@ -294,13 +294,20 @@ struct PictureStrip: View {
             if delta < 0 { authoritativeCount = max(0,count-1) }
         }
     }
-    var commentDraft = ""
+    let commentDraft:VideoReplyDraft
+    func portraitReplyDraft(_ root:String,privateMode:Bool) -> VideoReplyDraft {
+        guard let key = ReplyThreadPolicy.DraftKey(subject:subject,scope:session,root:root,target:root,
+                  viewer:session.primary,privateMode:privateMode),!confirmed.deleted(root) else { return VideoReplyDraft() }
+        return replyDrafts.open(key)
+    }
     fileprivate let replyDrafts = VideoReplyDrafts()
     private(set) var secondary:CursorPage<Remark>?
     var selected:CursorPage<Remark> { secondary ?? page }
     let threadID:String?
     var previewRevision = 0
-    init(aid:Int,session:HistoryScope,threadID:String? = nil,expectedCount:Int = 0,knownChildren:Int = 0) {
+    init(aid:Int,session:HistoryScope,threadID:String? = nil,expectedCount:Int = 0,knownChildren:Int = 0,
+         draft:VideoReplyDraft? = nil) {
+        commentDraft = draft ?? VideoReplyDraft()
         self.threadID = threadID
         self.subject = Subject(id:String(aid),type:1)
         self.session = session
@@ -940,18 +947,58 @@ private struct ReplyPagingTrigger:View {
 // Only a live VideoCommentPage retains these. Never serialize unpublished
 // text, picture handles or a reply target to defaults or the preview cache.
 @MainActor @Observable final class VideoReplyDraft {
-    var text = "" { didSet { revision = UUID() } }
+    private(set) var text = ""
+    private(set) var mentions:[CommentMentionPolicy.Mention] = []
+    var syncDynamic = false { didSet { if syncDynamic != oldValue { revision = UUID() } } }
     let attachments = PictureDraft()
     private(set) var session = UUID()
     private var revision = UUID()
+    private(set) var pending:UUID?
+    private(set) var uncertain:UUID?
     var version:ReplyThreadPolicy.DraftVersion {
         .init(session:session,revision:revision,photos:attachments.photos.map(\.id))
     }
     var hasContent:Bool { !text.isEmpty || !attachments.photos.isEmpty }
+    func replace(_ next:String,oldEnd:Int? = nil) {
+        guard !text.utf16.elementsEqual(next.utf16) else { return }
+        mentions = CommentMentionPolicy.replacing(mentions,before:text,after:next,oldEnd:oldEnd)
+        text = next
+        revision = UUID()
+    }
+    func insert(_ users:[CommentMentionPolicy.User],cursor:Int,expected:ReplyThreadPolicy.DraftVersion) -> Int? {
+        guard version == expected,pending == nil,!users.isEmpty,users.allSatisfy({ $0.uid > 0 }),
+              let edit = CommentMentionPolicy.inserting(users.map(\.name),in:text,cursor:cursor) else { return nil }
+        let updated = CommentMentionPolicy.edited(mentions,before:text,after:edit.text,cursor:edit.cursor,selected:users)
+        let start = edit.cursor - users.reduce(0) { $0 + $1.name.utf16.count + 2 }
+        guard updated.filter({ $0.start >= start && $0.start < edit.cursor }).map(\.user) == users else { return nil }
+        mentions = updated
+        text = edit.text
+        revision = UUID()
+        return edit.cursor
+    }
+    func beginSend() -> UUID? {
+        guard pending == nil,uncertain == nil,!attachments.loading else { return nil }
+        let token = UUID()
+        pending = token
+        return token
+    }
+    func finish(_ token:UUID,unknown:Bool = false) {
+        guard pending == token else { return }
+        pending = nil
+        if unknown { uncertain = token }
+    }
+    func acknowledge(_ token:UUID) {
+        if uncertain == token { uncertain = nil }
+    }
     func open() { session = UUID() }
     func clear() {
         open()
+        pending = nil
+        uncertain = nil
+        mentions = []
+        syncDynamic = false
         text = ""
+        revision = UUID()
         attachments.clear()
     }
     @discardableResult func complete(_ sent:ReplyThreadPolicy.DraftVersion) -> Bool {
@@ -1915,18 +1962,10 @@ struct Discussion: View {
     }
     @State private var replyFailure:String?
     @FocusState private var replyEditing:Bool
-    @State private var standaloneDraft = ""
-    private var draft:String {
-        get { videoPage?.commentDraft ?? floorMemory?.composer.text ?? standaloneDraft }
-        nonmutating set {
-            if let videoPage { videoPage.commentDraft = newValue }
-            else if let floorMemory { floorMemory.composer.text = newValue }
-            else { standaloneDraft = newValue }
-        }
-    }
-    @State private var localPictures = PictureDraft()
-    private var pictures:PictureDraft { floorMemory?.composer.attachments ?? localPictures }
-    @State private var syncDynamic = false
+    @State private var standaloneDraft = VideoReplyDraft()
+    private var composerDraft:VideoReplyDraft { videoPage?.commentDraft ?? floorMemory?.composer ?? standaloneDraft }
+    private var draft:String { composerDraft.text }
+    private var pictures:PictureDraft { composerDraft.attachments }
     @State private var publishing:Task<Void,Never>?
     @State private var working = false
     @State private var failure: String?
@@ -2490,7 +2529,7 @@ struct Discussion: View {
             clearPrivateDrafts()
             clearReply()
             localTranslation = VideoCommentTranslations()
-            publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; replySession = nil; openedThread = nil
+            publishing?.cancel(); standaloneDraft.clear(); replySession = nil; openedThread = nil
             previews.removeAll(); previewRefused = nil; undo = nil; removing = nil
         }
         .onDisappear { publishing?.cancel() }
@@ -2506,12 +2545,10 @@ struct Discussion: View {
             // The prior account's owner is no longer returned by changesOwner.
             for owner in [initial,parentComments,portrait?.page].compactMap({ $0 }) where owner.subject == subject {
                 owner.replyDrafts.reset()
-                owner.commentDraft = ""
+                owner.commentDraft.clear()
             }
             threadMemory?.composer.clear()
-            standaloneDraft = ""
-            localPictures.clear()
-            syncDynamic = false
+            standaloneDraft.clear()
         }
     }
     private func clearReply() {
@@ -2519,20 +2556,40 @@ struct Discussion: View {
         replyFailure = nil
         replyEditing = false
     }
+    @ViewBuilder private func pendingNotice(_ value:VideoReplyDraft,reply:Bool) -> some View {
+        if let token = value.uncertain {
+            VStack(alignment:.leading,spacing:6) {
+                Text("未收到明确的发布回执。请先查看评论区，避免重复发送。")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("刷新评论") {
+                        guard value.uncertain == token,canAct,!working,!page.busy else { return }
+                        if reply,replySession?.retained == true { replySession = nil }
+                        Task { await load(true) }
+                    }.disabled(page.busy)
+                    Button("已核对，保留草稿") {
+                        guard canAct,!working else { return }
+                        value.acknowledge(token)
+                        if reply { replyFailure = nil }
+                    }
+                }.buttonStyle(.bordered)
+            }.font(.footnote).accessibilityIdentifier("comment-post-unconfirmed")
+        }
+    }
     private func replyEditor(_ session:ReplyEditor) -> some View {
         let item = session.item
         let value = session.value
         let replyPictures = value.attachments
         let text = Binding<String>(get:{ activeReply(session) ? value.text : "" },set:{ next in
             guard activeReply(session),!working else { return }
-            value.text = next
+            value.replace(next)
         })
         return NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
                     Text(item.text).lineLimit(3).font(.callout).foregroundStyle(.secondary)
                     if videoActions {
-                        CommentMentionField(text:text,focus:$replyEditing,reply:true,enabled:!working,
+                        CommentMentionField(draft:value,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
                             current:{ activeReply(session) && !working && !picture },
                             replyToName:item.name,inputHint:childHint,pictures:replyPictures)
@@ -2554,8 +2611,9 @@ struct Discussion: View {
                         .disabled(replyPictures.loading)
                         .accessibilityIdentifier("comment-discard-reply-draft")
                     }
+                    pendingNotice(value,reply:true)
                     if let replyFailure { Text(replyFailure).font(.footnote).foregroundStyle(.red) }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working || !activeReply(session))
+                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working || value.pending != nil || !activeReply(session))
             }
             .navigationTitle("回复 @" + item.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2569,7 +2627,7 @@ struct Discussion: View {
                         guard activeReply(session),!working else { return }
                         publishing = Task { await post(reply:item,editor:session) }
                     }
-                    .disabled(!activeReply(session) || working || replyPictures.loading ||
+                    .disabled(!activeReply(session) || working || value.pending != nil || value.uncertain != nil || replyPictures.loading ||
                               (value.text.trimmed.isEmpty && replyPictures.photos.isEmpty))
                 }
             }
@@ -2603,28 +2661,30 @@ struct Discussion: View {
         }
     }
     private var composer: some View {
-        VStack(alignment: .leading) {
+        let value = composerDraft
+        return VStack(alignment: .leading) {
+            pendingNotice(value,reply:false)
             if library.account != nil {
                 PicturePicker(draft:pictures,use:.comment)
                 if root == nil && target == nil && (editing || !draft.trimmed.isEmpty || !pictures.photos.isEmpty) {
-                    Toggle("同时公开发布到动态",isOn:$syncDynamic).font(.footnote)
+                    Toggle("同时公开发布到动态",isOn:Binding(get:{ value.syncDynamic },set:{ value.syncDynamic = $0 })).font(.footnote)
                 }
             }
             HStack(alignment: .bottom) {
                 if videoActions {
-                    CommentMentionField(text:Binding(get:{ draft },set:{ draft = $0 }),focus:$editing,
+                    CommentMentionField(draft:value,focus:$editing,
                         reply:false,enabled:!working,scope:library.historyScope,parent:subject.id+"/"+(root?.id ?? "0"),
                         current:{ canAct && target == nil && !working && !picture && openedThread == nil },
                         replyToName:root?.name ?? "",
                         inputHint:root == nil ? (pageHeader?.mainHint ?? "") : childHint.or("写下回复"),pictures:pictures)
                 } else {
-                    TextField("写下评论", text: Binding(get:{ draft },set:{ draft = $0 }), axis: .vertical).lineLimit(1...6)
+                    TextField("写下评论", text: Binding(get:{ value.text },set:{ value.replace($0) }), axis: .vertical).lineLimit(1...6)
                         .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
                 }
                 Button("发布") { publishing = Task { await post() } }.buttonStyle(.borderedProminent)
-                    .disabled(working || pictures.loading || (draft.trimmed.isEmpty && pictures.photos.isEmpty))
+                    .disabled(working || value.uncertain != nil || pictures.loading || (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
-        }.disabled(working)
+        }.disabled(working || value.pending != nil)
     }
     private var placeholder:some View {
         Button("此评论已在本机屏蔽，管理规则") { showRules = true }
@@ -2921,76 +2981,63 @@ struct Discussion: View {
               editor?.item.id == recipient?.id,editor.map({ activeReply($0) }) ?? true,
               !inputDisabled,recipient.map({ confirmed.deleted($0.id) }) != true,
               dialogVisit == nil || recipient != nil else { return }
-        if portrait?.uncertain == true {
-            if recipient != nil { replyFailure = "上次发布结果未知，请先刷新评论核对" }
-            else { failure = "上次发布结果未知，请先刷新评论核对" }
-            return
-        }
         guard let me = library.account else {
             if recipient != nil { replyFailure = "请先登录后再回复" }
             else { library.showLogin = true }
             return
         }
-        let editorBody = editor?.value ?? (videoPage == nil ? floorMemory?.composer : nil)
-        let captured = editorBody?.version
+        let value = editor?.value ?? composerDraft
+        let captured = value.version
         let privacyAtSend = privateComments
-        let attachments = editorBody?.attachments ?? pictures
-        let message = editorBody?.text ?? draft
+        let attachments = value.attachments
+        let message = value.text
         guard !attachments.loading,!message.trimmed.isEmpty || !attachments.photos.isEmpty else { return }
         let key = listKey
         let current = page
         let thread = root ?? recipient
         let child = root == nil ? nil : recipient
-        let sync = thread == nil && syncDynamic
-        guard portrait?.beginWrite() != false else { return }
+        let sync = thread == nil && value.syncDynamic
+        let mentions = CommentMentionPolicy.ids(value.mentions,text:message,message:message.trimmed)
+        guard key.scope.primary == me.id,portrait?.beginWrite() != false else { return }
+        defer { portrait?.endWrite() }
+        guard let token = value.beginSend() else { return }
         working = true
-        var submitted = false
-        defer { working = false; portrait?.endWrite() }
+        defer { value.finish(token); working = false }
         func active() -> Bool {
-            canAct && !inputDisabled && !library.privacy.locked && !Task.isCancelled &&
-                privacyAtSend == privateComments && (editor.map({ activeReply($0) }) ?? true) &&
+            canAct && !inputDisabled && !library.privacy.locked && !library.showLogin && !Task.isCancelled &&
+                privacyAtSend == privateComments && (editor.map({ activeReply($0) }) ?? (value === composerDraft)) &&
                 recipient.map({ confirmed.deleted($0.id) }) != true && library.account?.id == me.id && listKey == key &&
                 current === page && target?.id == recipient?.id
         }
         do {
             let imageList = try attachments.snapshot(for:me.id)
-            let uploads = try await Service.shared.upload(imageList,for:.comment,user:me.id)
-            guard active(),captured == editorBody?.version else { return }
-            let params = try subject.submission(message,thread:thread,reply:child,
-                pictures:try UploadedPicture.comments(uploads),sync:sync)
+            let upload = try await Service.shared.prepareComment(imageList,scope:key.scope,privacy:privacyAtSend)
+            guard active(),value.pending == token,captured.completed(by:value.version,loading:attachments.loading),
+                  portrait == nil || UIApplication.shared.applicationState == .active else { return }
+            var params = try subject.submission(message,thread:thread,reply:child,pictures:upload.pictures,sync:sync)
+            params["at_name_to_mid"] = try CommentPostPolicy.encoded(mentions)
             let write = VideoCommentPreviewCache.shared.beginWrite(key.subject)
             defer { VideoCommentPreviewCache.shared.endWrite(write) }
-            let data:Wire
-            if let portrait {
-                guard UIApplication.shared.applicationState == .active else { return }
-                submitted = true
-                data = try await Service.shared.scopedRequest(.addReply,params,scope:portrait.page.session)
-            } else { data = try await Service.shared.owned(.addReply,params,user:me.id) }
-            // Close only the editor that posted this exact snapshot. The
-            // original receipt may arrive after a new editor has the same text.
+            let receipt = try await Service.shared.postComment(params,scope:key.scope,version:upload.version,privacy:privacyAtSend)
+            guard privacyAtSend == privateComments,library.historyScope == key.scope,library.account?.id == me.id else { return }
+            // An ID confirms publication even if the server omitted the row.
+            // Do not synthesize a blank card or clear a newer editing session.
             let visible = active()
-            if let editorBody,let captured {
-                if privacyAtSend == privateComments,library.historyScope == key.scope,library.account?.id == me.id {
-                    editorBody.complete(captured)
-                }
-            } else if visible {
-                attachments.clear()
-                if draft == message { draft = "" }
+            let cleared = value.pending == token && value.complete(captured)
+            if !privacyAtSend,UserDefaults.standard.bool(forKey:"logComments") {
+                library.saveReceipt(PostReceipt(id:receipt.id,oid:key.subject.id,type:key.subject.type,
+                    root:thread?.id ?? receipt.id,text:params["message"] ?? message,when:Int(Date.now.timeIntervalSince1970)))
             }
             guard visible else { return }
-            if recipient == nil {
-                syncDynamic = false
-                editing = false
-            } else if replySession?.id == editor?.id { replySession = nil }
-            if var fresh = Remark(data["reply"]) {
+            if cleared {
+                if recipient == nil { editing = false }
+                else if replySession?.id == editor?.id { replySession = nil }
+            }
+            if var fresh = CommentPostPolicy.row(receipt.data,id:receipt.id,user:me.id) {
                 // The reply service sometimes omits parent. The confirmed
                 // composer target is authoritative for this local echo.
                 if let thread {
                     VideoConversationPolicy.confirm(&fresh,root:thread.id,child:child)
-                }
-                if fresh.mid == library.account?.id && UserDefaults.standard.bool(forKey:"logComments") {
-                    library.saveReceipt(PostReceipt(id:fresh.id,oid:subject.id,type:subject.type,root:thread?.id ?? fresh.id,
-                                                    text:fresh.text,when:Int(Date.now.timeIntervalSince1970)))
                 }
                 let known:Bool
                 if let recipient,root == nil {
@@ -3004,11 +3051,12 @@ struct Discussion: View {
                 }
             } else { await load(true) }
         } catch {
-            if active() {
-                let code = (error as? Failure)?.code ?? 0
-                let unknown = submitted && (code == 0 || code == 408 || (500...599).contains(code))
-                if unknown { portrait?.unconfirmed() }
-                let message = unknown ? "发布结果未知，请先刷新评论核对，不要重复提交" : error.localizedDescription
+            if error is CommentPostPolicy.Unconfirmed {
+                // A delayed transport error can arrive after closing a sheet.
+                // Block only this draft, including its next visit on the page.
+                value.finish(token,unknown:true)
+            } else if active() {
+                let message = error.localizedDescription
                 if recipient != nil { replyFailure = message }
                 else { failure = message }
             }

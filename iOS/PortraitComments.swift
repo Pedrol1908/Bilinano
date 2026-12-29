@@ -13,7 +13,6 @@ import SwiftUI
     let page:VideoCommentPage
     private(set) var thread:Thread?
     private(set) var writing = false
-    private(set) var uncertain = false
     init?(_ item:Media,scope:HistoryScope) {
         guard item.kind == .video,item.episode == 0,item.aid > 0,!item.bv.isEmpty,item.cid > 0 else { return nil }
         key = item.key
@@ -30,7 +29,9 @@ import SwiftUI
     }
     func show(_ item:Remark) {
         guard !writing,thread == nil,let current = page.selected.items.first(where:{ $0.id == item.id }) else { return }
-        thread = Thread(root:current,page:VideoCommentPage(aid:aid,session:page.session,threadID:current.id,knownChildren:current.replies))
+        let draft = page.portraitReplyDraft(current.id,privateMode:UserDefaults.standard.bool(forKey:"privateMode"))
+        thread = Thread(root:current,page:VideoCommentPage(aid:aid,session:page.session,threadID:current.id,
+                                                         knownChildren:current.replies,draft:draft))
     }
     func back() { if !writing { thread = nil } }
     func beginWrite() -> Bool {
@@ -39,7 +40,6 @@ import SwiftUI
         return true
     }
     func endWrite() { writing = false }
-    func unconfirmed() { uncertain = true }
     // Keep the parent row in place when a child is posted or removed. A new
     // preview generation prevents an older background preview replacing it.
     func updateParent(added:CommentPreview? = nil,deleted:String? = nil) {
@@ -155,10 +155,6 @@ struct PortraitComments:ViewModifier {
     private func drawer(_ item:PortraitCommentVisit,layout:PortraitCommentPolicy) -> some View {
         VStack(spacing:0) {
             header(item,height:layout.height)
-            if item.uncertain {
-                Text("未确认发布结果。请下拉刷新，核对后再重新打开评论区。")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
-            }
             Divider()
             ZStack {
                 // Keep the original scroll view, page, composer and sort alive.

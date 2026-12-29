@@ -620,6 +620,7 @@ ports["PortraitSwitchPolicy.swift ShortVideo.swift"] = "PortraitCollectionPolicy
 ports["Recovery.swift Network.swift Transport.swift"] = "PlaybackRequest VideoPlaybackViewModel VideoRepository"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift NextWatchPolicy.swift"] = "NextWatchSuggestion NextWatchOverlay PortraitVideoPager PortraitCollectionPolicy"
 ports["UPPreviewPolicy.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift"] = "TopControlBar TopControlBarLayoutPolicy LandscapeUpVideosDrawerContent LandscapeEndDrawerLayoutPolicy VideoPlayerOverlay ApiClient"
+ports["CommentActionPolicy.swift CommentActionView.swift PlaybackUI.swift Discussion.swift PortraitComments.swift Network.swift"] = "CommentMention CommentMentionInsertPolicy VideoComposerDraftState VideoCommentViewModel CommentRepository ApiClient CommentInputDialog"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -627,6 +628,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentActionPolicy.swift CommentActionView.swift PlaybackUI.swift Discussion.swift PortraitComments.swift Network.swift": ["CommentMentionTest", "CommentPostRequestTest", "PostedCommentVisibilityTest", "VideoComposerDraftStateTest"],
     "UPPreviewPolicy.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift": ["TopControlBarLayoutPolicyTest", "LandscapeEndDrawerLayoutPolicyTest", "UpPreviewSheetPolicyTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift NextWatchPolicy.swift": ["PortraitCollectionPolicyTest", "NextWatchSuggestionTest"],
     "PortraitSwitchPolicy.swift ShortVideo.swift": ["PortraitCollectionPolicyTest", "PortraitPlaybackAdvancePolicyTest"],

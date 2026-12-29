@@ -72,7 +72,15 @@ struct CommentTranslateButton:View {
 }
 
 struct CommentMentionField:View {
-    @Binding var text:String
+    let draft:VideoReplyDraft
+    private var text:String { draft.text }
+    private func binding(useCaret:Bool) -> Binding<String> {
+        Binding(get:{ text },set:{ next in
+            guard enabled,current(),!library.privacy.locked,!library.showLogin,
+                  scope == library.historyScope,draft.pending == nil else { return }
+            draft.replace(next,oldEnd:useCaret && selection != nil ? cursor : nil)
+        })
+    }
     let focus:FocusState<Bool>.Binding
     let reply:Bool
     let enabled:Bool
@@ -91,7 +99,7 @@ struct CommentMentionField:View {
         let id = UUID()
         let scope:HistoryScope
         let parent:String
-        let text:String
+        let version:ReplyThreadPolicy.DraftVersion
         let cursor:Int
         let query:String
     }
@@ -111,16 +119,15 @@ struct CommentMentionField:View {
         let caret = cursor
         let fragment = CommentMentionPolicy.query(text,cursor:caret)?.text ?? ""
         insertedCursor = nil
-        picker = Draft(scope:scope,parent:parent,text:text,cursor:caret,query:fragment)
+        picker = Draft(scope:scope,parent:parent,version:draft.version,cursor:caret,query:fragment)
         focus.wrappedValue = false
     }
     private func valid(_ input:Draft) -> Bool {
-        permitted && picker?.id == input.id && input.scope == scope && input.parent == parent && text == input.text
+        permitted && picker?.id == input.id && input.scope == scope && input.parent == parent && draft.version == input.version
     }
-    private func insert(_ names:[String],input:Draft) -> Bool {
-        guard valid(input),let edit = CommentMentionPolicy.inserting(names,in:input.text,cursor:input.cursor) else { return false }
-        insertedCursor = edit.cursor
-        text = edit.text
+    private func insert(_ users:[CommentMentionPolicy.User],input:Draft) -> Bool {
+        guard valid(input),let offset = draft.insert(users,cursor:input.cursor,expected:input.version) else { return false }
+        insertedCursor = offset
         return true
     }
     private func refocus() {
@@ -132,12 +139,12 @@ struct CommentMentionField:View {
     }
     var body:some View {
         HStack(alignment:.bottom,spacing:5) {
-            TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:$text,selection:$selection,axis:.vertical)
+            TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:binding(useCaret:true),selection:$selection,axis:.vertical)
                 .lineLimit(reply ? 3...8 : 1...6)
                 .textFieldStyle(.roundedBorder).focused(focus)
                 .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
             if enabled,scope.primary > 0,!privateMode {
-                BpxCommentFormatter(text:$text,selection:$selection,focus:focus,scope:scope,
+                BpxCommentFormatter(text:binding(useCaret:false),selection:$selection,focus:focus,scope:scope,
                                     parent:parent,reply:reply,replyToName:replyToName,current:{ permitted && picker == nil },
                                     pictures:pictures)
                 Button(action:open) {

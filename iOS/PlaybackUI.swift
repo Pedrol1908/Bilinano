@@ -24,9 +24,9 @@ struct VideoDynamicPicker:View {
     let scope:HistoryScope
     let valid:()->Bool
     let choose:(String,Int) -> Void
-    private let commitMentions:(([String])->Bool)?
+    private let commitMentions:(([CommentMentionPolicy.User])->Bool)?
     init(kind:Kind,scope:HistoryScope,valid:@escaping ()->Bool,seed:String = "",
-         commitMentions:(([String])->Bool)? = nil,choose:@escaping (String,Int)->Void) {
+         commitMentions:(([CommentMentionPolicy.User])->Bool)? = nil,choose:@escaping (String,Int)->Void) {
         self.kind = kind
         self.scope = scope
         self.valid = valid
@@ -98,7 +98,7 @@ struct VideoDynamicPicker:View {
                         Button("插入（\(selected.count)）") {
                             guard active,!selected.isEmpty else { return }
                             if let commitMentions {
-                                guard commitMentions(selected.map(\.name)) else {
+                                guard commitMentions(selected.map { .init(name:$0.name,uid:$0.id) }) else {
                                     warning = "无法插入，请确认草稿未变化、用户名有效且总长度不超过 1000。"
                                     return
                                 }
