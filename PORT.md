@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P08 对照 VideoNoteEditorStatePolicy、VideoPlaybackViewModel.loadVideoNote、VideoNoteSection 和 VideoNoteContentCodec。云端版本可手动重读，字段顺序不同不单独触发冲突，未知属性与编号变化仍需选择。比较和合并预览带格式、引用和分 P 时间点。删除云端版需确认并重读，保留本机修改。保存或删除结果不明确时重进也须先读状态，不重复写入。checkVideoNoteRecovery703 已写，未执行或访问真实笔记。
+
 - P07 对照 VideoCommentViewModel、CommentSearchLoader、CommentSearchWorkGate、CommentSearchSheet 与 PortraitCommentSheet。主楼已删除时竖屏返回评论列表，子回复删除仍保留已打开的主楼。定位中被删只回到已确认主楼，搜索忽略已删楼层的晚到响应和重复游标，仍记录已用请求数。checkCommentFloorRemoval703 已写，未运行。
 
 - P06 对照 ChapterListPanel 和 ViewPointSegmentBarPolicy。普通详情、横向卡片和横屏抽屉与原生章节列表共用原始跳转起点、实际时长及重叠章节高亮。进度条继续按裁剪后的段落绘制。抽屉跟随当前输出的播放时间，选中行支持读屏，切换会话、分 P、输出或失效按钮不触发跳转，重选当前章从原起点播放。checkChapterLists703 已写，未执行。

@@ -53,6 +53,8 @@ struct VideoNoteDraftState:Sendable {
     private(set) var tokens = Set<UUID>()
     private(set) var undo:Undo?
     var submitted:VideoNoteDocument?
+    var removalID:String?
+    var awaitingReceipt:Bool { submitted != nil || removalID != nil }
     init(_ editor:VideoNoteDocument? = nil,savedCount:Int = 0) {
         if let editor { origins = editor.blocks.indices.map { $0 < savedCount ? $0 : nil } }
     }
@@ -150,6 +152,78 @@ struct VideoNoteDraftState:Sendable {
             node = cause.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         return false
+    }
+}
+
+// VideoPlaybackViewModel.loadVideoNote / VideoNoteEditorStatePolicy.afterPrivateNoteDeleted.
+// A delete belongs to the exact saved note the user confirmed. A refresh
+// only reads its status and must never issue the write again.
+extension VideoNoteDraftState {
+    struct Removal:Equatable,Sendable {
+        let key:FrameNotePolicy.Key
+        let noteID:String
+        let baseline:FrameNotePolicy.Baseline
+        let editor:VideoNoteDocument
+        let origins:[Int?]
+        var keepsDraft:Bool { editor != baseline.saved }
+
+        init?(key:FrameNotePolicy.Key,baseline:FrameNotePolicy.Baseline,editor:VideoNoteDocument,
+              edits:VideoNoteDraftState) {
+            guard let id = baseline.id,!id.isEmpty,baseline.saved != nil,!edits.awaitingReceipt,
+                  editor.blocks.count == edits.origins.count else { return nil }
+            self.key = key
+            noteID = id
+            self.baseline = baseline
+            self.editor = editor
+            origins = edits.origins
+        }
+    }
+
+    enum Refresh:Equatable,Sendable {
+        case removed,stillPresent,current,adopt,conflict
+    }
+
+    // Compare the complete Quill operations, including attributes that
+    // the editor does not display. Whitespace and key order can differ
+    // between a save payload and the next HTTP response.
+    static func sameVersion(_ lhs:FrameNotePolicy.Baseline,_ rhs:FrameNotePolicy.Baseline) -> Bool {
+        if lhs == rhs { return true }
+        guard lhs.id != nil,lhs.id == rhs.id,let saved = lhs.saved,saved == rhs.saved else { return false }
+        func canonical(_ raw:String?) -> Data? {
+            guard let raw,let ops = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [[String:Any]],
+                  ops.count == saved.blocks.count else { return nil }
+            return try? JSONSerialization.data(withJSONObject:ops,options:[.sortedKeys])
+        }
+        guard let previous = canonical(lhs.raw),let next = canonical(rhs.raw) else { return false }
+        return previous == next
+    }
+
+    func refresh(baseline:FrameNotePolicy.Baseline,remote:FrameNotePolicy.Baseline,
+                 editor:VideoNoteDocument,changed:Bool) -> Refresh {
+        if let removalID {
+            guard baseline.id == removalID,submitted == nil else { return .conflict }
+            if remote == .empty { return .removed }
+            if Self.sameVersion(baseline,remote) { return .stillPresent }
+        } else if Self.sameVersion(baseline,remote) { return .current }
+        // A clean offline editor can display the freshly downloaded
+        // document. Preserve a distinct local title or deliberate clear.
+        if !changed && submitted == nil { return .adopt }
+        if (baseline.id == nil || baseline.id == remote.id),editor == remote.saved { return .adopt }
+        return .conflict
+    }
+
+    static func afterPrivateNoteDeleted(editor:VideoNoteDocument,saved:VideoNoteDocument?) -> VideoNoteDocument? {
+        guard let saved,VideoNoteEditor.hasUnsavedDraft(editor:editor,saved:saved,hasLocalEdit:true) else { return nil }
+        var draft = editor
+        // A split text fragment cannot inherit an operation from the
+        // deleted note when it is next saved as a new private note.
+        for index in draft.blocks.indices {
+            if case .text(var text) = draft.blocks[index] {
+                text.continuedSource = nil
+                draft.blocks[index] = .text(text)
+            }
+        }
+        return draft
     }
 }
 
@@ -950,8 +1024,8 @@ enum VideoNoteEditor {
     }
 
     // hasUnsavedVideoNoteDraft
-    static func hasUnsavedDraft(editor: VideoNoteDocument, saved: VideoNoteDocument?) -> Bool {
-        hasBody(editor) && editor != saved
+    static func hasUnsavedDraft(editor: VideoNoteDocument, saved: VideoNoteDocument?,hasLocalEdit:Bool = false) -> Bool {
+        (hasLocalEdit || hasBody(editor)) && editor != saved
     }
 
     // resolveVideoNotePrimaryActionLabel

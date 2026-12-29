@@ -27057,5 +27057,62 @@ private func checkCommentFloorRemoval703() throws {
 }
 try checkCommentFloorRemoval703()
 
+private func checkVideoNoteRecovery703() {
+    typealias Draft = VideoNoteDraftState
+    typealias Cloud = FrameNotePolicy.Baseline
+    let saved = VideoNoteDocument(title:"旧标题",blocks:[.text(.init(text:"原文",bold:true))])
+    let first = Cloud(id:"19",saved:saved,raw:#"[{"insert":"原文","attributes":{"bold":true,"custom":1}}]"#)
+    let ordered = Cloud(id:"19",saved:saved,raw:#"[ { "attributes": {"custom":1,"bold":true}, "insert":"原文" } ]"#)
+    let styled = Cloud(id:"19",saved:saved,raw:#"[{"insert":"原文","attributes":{"bold":true,"custom":2}}]"#)
+    let replacement = Cloud(id:"37",saved:saved,raw:first.raw)
+    check(Draft.sameVersion(first,ordered) && !Draft.sameVersion(first,styled) &&
+          !Draft.sameVersion(first,replacement),"云端笔记只重排键可继续，未知样式和笔记编号变化需要重新选择")
+    var local = saved
+    local.title = "只改了标题"
+    var edits = Draft(local,savedCount:1)
+    check(edits.refresh(baseline:first,remote:ordered,editor:local,changed:true) == .current &&
+          edits.refresh(baseline:first,remote:styled,editor:local,changed:true) == .conflict,
+          "刷新保留标题修改，不覆盖云端未知属性")
+    let blank = VideoNoteDocument(title:"未填写",blocks:[])
+    check(edits.refresh(baseline:.empty,remote:first,editor:blank,changed:false) == .adopt &&
+          edits.refresh(baseline:.empty,remote:first,editor:blank,changed:true) == .conflict,
+          "恢复联网后，未编辑的离线页面能加载云端正文，主动清空的正文不会被覆盖")
+    check(Draft.afterPrivateNoteDeleted(editor:saved,saved:saved) == nil &&
+          Draft.afterPrivateNoteDeleted(editor:local,saved:saved) == local &&
+          Draft.afterPrivateNoteDeleted(editor:blank,saved:saved) == blank,
+          "删除后不复活未编辑的原文，单独改标题或清空正文时保留本机稿")
+    let stamp = VideoNoteStamp(seconds:0,cid:7,index:1,cidCount:2,label:"下一集")
+    let pasted = VideoNoteDocument(title:"分段",blocks:[.quote(.init(text:"摘录")),.stamp(stamp),
+        .text(.init(text:"后半段",italic:true,continuedSource:0))])
+    let expected = VideoNoteDocument(title:"分段",blocks:[.quote(.init(text:"摘录")),.stamp(stamp),
+        .text(.init(text:"后半段",italic:true))])
+    check(Draft.afterPrivateNoteDeleted(editor:pasted,saved:saved) == expected,
+          "重新建笔记前解除旧的云端操作索引，保留引用、零秒分 P 标记和斜体")
+    guard let key = FrameNotePolicy.Key(scope:HistoryScope(primary:39),aid:52) else {
+        check(false,"视频笔记账号和稿件编号"); return
+    }
+    let pending = Draft.Removal(key:key,baseline:first,editor:local,edits:edits)
+    check(pending?.keepsDraft == true && pending != Draft.Removal(key:key,baseline:first,editor:saved,edits:edits) &&
+          Draft.Removal(key:key,baseline:.empty,editor:local,edits:edits) == nil,
+          "确认删除只作用于原云端版本及所展示的本机草稿")
+    edits.removalID = first.id
+    check(edits.awaitingReceipt && Draft.Removal(key:key,baseline:first,editor:local,edits:edits) == nil &&
+          edits.refresh(baseline:first,remote:.empty,editor:local,changed:true) == .removed &&
+          edits.refresh(baseline:first,remote:ordered,editor:local,changed:true) == .stillPresent &&
+          edits.refresh(baseline:first,remote:replacement,editor:local,changed:true) == .conflict,
+          "删除回执不明时只允许重读，区分已删除、仍在和新笔记")
+    var sessions = FrameNotePolicy.Sessions()
+    let owner = UUID()
+    check(sessions.acquire(key,owner:owner),"获取当前账号的视频笔记编辑权")
+    sessions.finish(key,owner:owner,draft:.init(baseline:first,editor:local,last:nil,fromSummary:false,state:edits))
+    check(sessions.draft(key)?.state?.removalID == first.id,
+          "关闭后重新进入同一视频仍需确认删除结果")
+    edits.removalID = nil
+    edits.submitted = local
+    check(edits.awaitingReceipt && Draft.Removal(key:key,baseline:first,editor:local,edits:edits) == nil,
+          "保存结果不明也不能发起删除")
+}
+checkVideoNoteRecovery703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

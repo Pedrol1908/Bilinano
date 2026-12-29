@@ -42,7 +42,7 @@ struct VideoNoteSheet: View {
     @State private var latest:FrameNotePolicy.Baseline?
     @State private var refreshing = false
     @State private var requiresRefresh = false
-    private var unverified:Bool { requiresRefresh || edits.submitted != nil }
+    private var unverified:Bool { requiresRefresh || edits.awaitingReceipt }
     @Environment(\.scenePhase) private var phase
     @State private var lease:FrameNotePolicy.Key?
     @State private var owner = UUID()
@@ -54,6 +54,7 @@ struct VideoNoteSheet: View {
     @State private var applied:FrameNotePolicy.Resolution?
     @State private var discard = false
     @State private var confirmRemoval = false
+    @State private var removalRequest:VideoNoteDraftState.Removal?
     @State private var retry = 0
     private var registry:FrameNoteSession { FrameNoteSession.shared }
     private var dirty:Bool { initial != nil && editor != initial }
@@ -67,7 +68,7 @@ struct VideoNoteSheet: View {
         var retained = registry.edits.draft(lease)
         if !keep { retained = nil }
         else if let baseline,initial != nil {
-            retained = (dirty || edits.submitted != nil) ? FrameNotePolicy.Pending(baseline:baseline,editor:editor,
+            retained = (dirty || edits.awaitingReceipt) ? FrameNotePolicy.Pending(baseline:baseline,editor:editor,
                 last:lastFrame,fromSummary:fromSummary,state:edits) : nil
         }
         registry.edits.finish(lease,owner:owner,draft:retained)
@@ -368,13 +369,12 @@ struct VideoNoteSheet: View {
                                     Button("取消",role:.cancel) {}
                                 }
                         }
-                    } else if noteID != nil && frameDraft == nil {
+                    }
+                    if !conflict && !unverified {
                         Section {
-                            Button("删除这条笔记",role:.destructive) { confirmRemoval = true }
-                                .confirmationDialog("确定删除云端私有笔记？",isPresented:$confirmRemoval,titleVisibility:.visible) {
-                                    Button("删除",role:.destructive) { Task { await remove() } }
-                                    Button("取消",role:.cancel) {}
-                                }
+                            Button(refreshing ? "正在读取" : "重新读取云端笔记") { Task { await refreshNote() } }
+                                .accessibilityIdentifier("note-read-latest")
+                            if noteID != nil && frameDraft == nil { removalControl }
                         }
                     }
                 }
@@ -383,6 +383,34 @@ struct VideoNoteSheet: View {
                     if frameDraft == nil,draftInput == nil,aiSummary == nil,!privateMode { officialSection }
                 }
             }
+    }
+
+    private var removal:VideoNoteDraftState.Removal? {
+        guard current,phase == .active,!library.showLogin,let lease,let baseline,noteID == baseline.id,
+              !forbid,!loading,!saving,!removing,!conflict,!refreshing,!unverified,!formatting,!openingOfficial,
+              frameDraft == nil,transfer == nil else { return nil }
+        return .init(key:lease,baseline:baseline,editor:editor,edits:edits)
+    }
+
+    private var removalControl:some View {
+        Button(dirty ? "删除云端版，保留本机草稿" : "删除这条笔记",role:.destructive) {
+            guard let removal else { return }
+            removalRequest = removal
+            confirmRemoval = true
+        }
+        .accessibilityIdentifier("note-delete-cloud")
+        .confirmationDialog("确定删除云端私有笔记？",isPresented:$confirmRemoval,
+                            titleVisibility:.visible,presenting:removalRequest) { request in
+            Button("删除云端版",role:.destructive) {
+                removalRequest = nil
+                Task { await remove(request) }
+            }
+            Button("取消",role:.cancel) { removalRequest = nil }
+        } message: { request in
+            Text(request.keepsDraft
+                ? "云端版将被删除。当前草稿只在本次登录会话中保留，重新保存会新建笔记。其他客户端的额外格式不随草稿复制。"
+                : "将删除这条私有笔记，删除后无法撤销。")
+        }
     }
 
     private var officialSection:some View {
@@ -564,10 +592,11 @@ struct VideoNoteSheet: View {
         return value
     }
 
-    private func inlineText(_ line:VideoNoteDocument.Line,links:Bool) -> AttributedString {
+    private func inlineText(_ line:VideoNoteDocument.Line,links:Bool,in source:VideoNoteDocument? = nil) -> AttributedString {
+        let document = source ?? editor
         var output = AttributedString()
-        for index in line.indices where editor.blocks.indices.contains(index) {
-            switch editor.blocks[index] {
+        for index in line.indices where document.blocks.indices.contains(index) {
+            switch document.blocks[index] {
             case .text(let text):
                 NoteSelectionEditor.append(text,to:&output,lineStart:line.id == index)
             case .stamp(let stamp):
@@ -849,6 +878,8 @@ struct VideoNoteSheet: View {
     private func adopt(_ remote:FrameNotePolicy.Baseline) {
         proposal = nil
         applied = nil
+        removalRequest = nil
+        confirmRemoval = false
         styles = VideoNoteStyles()
         selectionHistory = .init()
         formatting = false
@@ -903,17 +934,42 @@ struct VideoNoteSheet: View {
         publicPage = nil
     }
 
+    // Conflict previews use the chosen document for both styling and
+    // timestamp labels. A preview may not navigate or edit the live note.
+    private func snapshot(_ document:VideoNoteDocument) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(verbatim:document.title).font(.headline)
+            if !VideoNoteEditor.hasBody(document) {
+                Text("空白笔记").foregroundStyle(.secondary)
+            } else {
+                ForEach(document.lines()) { line in
+                    if case .quote(let value) = document.blocks[line.id] {
+                        Text(verbatim:value.text).foregroundStyle(.secondary).padding(.leading,10)
+                            .overlay(alignment:.leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width:3) }
+                    } else {
+                        Text(inlineText(line,links:false,in:document))
+                    }
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth:.infinity,alignment:.leading)
+    }
+
     private var verification:some View {
         Section {
-            Text(conflict ? "云端笔记有新修改。请先对比两个版本，当前草稿仍保留在本机。" :
-                "暂时无法确认云端版本。刷新核对之前不会再次提交。").font(.footnote)
+            if edits.removalID != nil {
+                Text("云端删除结果待确认。刷新只读取云端状态，不会再次删除。").font(.footnote)
+            } else {
+                Text(conflict ? "云端笔记有新修改。请先对比两个版本，当前草稿仍保留在本机。" :
+                    "暂时无法确认云端版本。刷新核对之前不会再次提交。").font(.footnote)
+            }
             Button(refreshing ? "正在核对" : "刷新核对") { Task { await refreshNote() } }
                 .accessibilityIdentifier("note-refresh-snapshot")
             if let latest,conflict {
                 DisclosureGroup("查看云端版本") {
                     if let document = latest.saved {
-                        Text(document.title).font(.headline)
-                        Text(VideoNoteCodec.plainText(document)).textSelection(.enabled)
+                        snapshot(document)
                     } else { Text("云端目前没有私有笔记。") }
                 }
                 if !unverified,let initial {
@@ -974,10 +1030,12 @@ struct VideoNoteSheet: View {
                     Text("本次只修改本机草稿。点击保存到 B 站时才会再次读取云端版本并提交。")
                 }
                 Section("选择后的草稿") {
-                    Text(plan.document.title).font(.headline)
-                    Text(VideoNoteCodec.plainText(plan.document).or("空白笔记")).textSelection(.enabled)
-                    ForEach(VideoNoteReading(plan.document).links) { entry in
-                        Label(stampTitle(entry.stamp),systemImage:"clock")
+                    snapshot(plan.document)
+                }
+                Section("选择前的版本") {
+                    DisclosureGroup("本机草稿") { snapshot(plan.before.editor) }
+                    if let remote = plan.remote.saved {
+                        DisclosureGroup("云端版本") { snapshot(remote) }
                     }
                 }
                 Section {
@@ -1024,15 +1082,32 @@ struct VideoNoteSheet: View {
         conflict = true
         issue = "已恢复选择前的本机草稿，云端没有改动。"
     }
+    private func finishRemoval(confirmed:Bool) {
+        let local = VideoNoteDraftState.afterPrivateNoteDeleted(editor:editor,saved:saved)
+        let summary = fromSummary,frame = lastFrame
+        // Do not inherit old row indices, the deletion ticket, undo or
+        // append tokens when creating a note after the cloud copy is gone.
+        adopt(.empty)
+        if let local {
+            editor = local
+            edits = VideoNoteDraftState(local)
+            fromSummary = summary
+            lastFrame = frame
+        }
+        let message = confirmed ? "云端笔记已删除。" : "重新读取时未发现云端笔记。"
+        issue = local == nil ? message : message + "已保留本机修改，保存时将新建笔记。"
+    }
+
     private func reconcile(_ remote:FrameNotePolicy.Baseline) {
+        guard let baseline else { return }
         requiresRefresh = false
         if let submitted = edits.submitted,let saved = remote.saved,
-           (baseline?.id == nil || baseline?.id == remote.id),
+           (baseline.id == nil || baseline.id == remote.id),
            submitted == saved,let clean = try? edits.normalized(editor) {
             // The server sees one operation per inline run. Compare that
             // representation so a timed-out save is never appended twice.
             var local = clean.document.operations.document
-            if let baseline,let encoded = try? baseline.encode(clean.document,origins:clean.origins) {
+            if let encoded = try? baseline.encode(clean.document,origins:clean.origins) {
                 local = VideoNoteCodec.decode(title:clean.document.title,content:encoded.content)
             }
             if local == submitted {
@@ -1057,18 +1132,29 @@ struct VideoNoteSheet: View {
             }
             return
         }
+        let update = edits.refresh(baseline:baseline,remote:remote,editor:editor,changed:dirty)
+        edits.removalID = nil
         edits.submitted = nil
-        conflict = remote != baseline
+        conflict = update == .conflict
         latest = conflict ? remote : nil
-        issue = conflict ? "云端已变化，已停止覆盖。" : "已核对云端版本，保留本机修改。"
+        switch update {
+        case .removed:finishRemoval(confirmed:false)
+        case .stillPresent:issue = "云端笔记仍在，未再次删除。本机内容已保留。"
+        case .current:issue = dirty ? "已核对云端版本，保留本机修改。" : "当前已是最新版本。"
+        case .adopt:
+            adopt(remote)
+            issue = remote.saved == nil ? "云端目前没有私有笔记。" : "已读取云端最新版本。"
+        case .conflict:issue = "云端已变化，已停止覆盖。"
+        }
     }
     private func refreshNote() async {
-        guard let key = lease,current,!loading,!refreshing,!saving,!removing,phase == .active else { return }
+        guard let key = lease,current,!loading,!refreshing,!saving,!removing,phase == .active,
+              !forbid,!openingOfficial,!library.showLogin,!formatting,transfer == nil,proposal == nil else { return }
         refreshing = true
         defer { refreshing = false }
         do {
             let remote = try await Service.shared.privateNoteSnapshot(key)
-            guard current,!Task.isCancelled,lease == key,phase == .active else { return }
+            guard current,!Task.isCancelled,lease == key,phase == .active,!library.showLogin else { return }
             reconcile(remote)
         } catch {
             guard current,lease == key else { return }
@@ -1079,8 +1165,8 @@ struct VideoNoteSheet: View {
 
     private func unchanged(_ key:FrameNotePolicy.Key) async throws -> Bool {
         let latest = try await Service.shared.privateNoteSnapshot(key)
-        guard current,phase == .active,!Task.isCancelled,lease == key else { return false }
-        guard latest == baseline else {
+        guard current,phase == .active,!Task.isCancelled,lease == key,!library.showLogin,let baseline else { return false }
+        guard VideoNoteDraftState.sameVersion(latest,baseline) else {
             self.latest = latest
             conflict = true
             issue = "云端笔记已变化，已停止操作。请比较两个版本，选择要保留的内容。"
@@ -1095,6 +1181,7 @@ struct VideoNoteSheet: View {
         saving = true
         defer { saving = false }
         do {
+            let snapshot = editor,origins = edits.origins
             let clean = try edits.normalized(editor)
             var document = clean.document
             if document.title.trimmed.isEmpty { document.title = item.title }
@@ -1107,11 +1194,20 @@ struct VideoNoteSheet: View {
                 summary:encoded.summary,content:encoded.content,tags:encoded.tags,
                 contentLength:encoded.contentLength,publish:false)
             guard try await unchanged(key) else { return }
+            guard snapshot == editor,origins == edits.origins else {
+                issue = "本机草稿刚刚发生变化，请确认后再保存。"
+                return
+            }
             edits.submitted = submitted
             let id = try await Service.shared.commitPrivateNote(payload,key:key)
             guard current,lease == key else { return }
             let summary = fromSummary
-            adopt(.init(id:id,saved:submitted,raw:encoded.content))
+            let remote = FrameNotePolicy.Baseline(id:id,saved:submitted,raw:encoded.content)
+            guard snapshot == editor,origins == edits.origins else {
+                reconcile(remote)
+                return
+            }
+            adopt(remote)
             issue = VideoNoteEditor.saveFeedback(fromSummary:summary)
         } catch {
             guard current,lease == key else { return }
@@ -1123,20 +1219,30 @@ struct VideoNoteSheet: View {
         }
     }
 
-    private func remove() async {
-        guard current,let key = lease,let noteID,!loading,!forbid,!saving,!removing,!conflict,
-              phase == .active,!dirty,!unverified,!refreshing,frameDraft == nil else { return }
+    private func remove(_ request:VideoNoteDraftState.Removal) async {
+        guard request == removal else {
+            if current { issue = "笔记或编辑状态已变化，未删除云端笔记。" }
+            return
+        }
+        let key = request.key
         applied = nil
         removing = true
         defer { removing = false }
         do {
             guard try await unchanged(key) else { return }
-            try await Service.shared.removePrivateNote(noteID,key:key)
+            guard baseline == request.baseline,noteID == request.noteID,
+                  editor == request.editor,edits.origins == request.origins,!edits.awaitingReceipt else {
+                issue = "本机草稿已变化，未删除云端笔记。"
+                return
+            }
+            edits.removalID = request.noteID
+            try await Service.shared.removePrivateNote(request.noteID,key:key)
             guard current,lease == key else { return }
-            adopt(.empty)
-            issue = "笔记已删除"
+            finishRemoval(confirmed:true)
         } catch {
-            if current { issue = error.localizedDescription }
+            guard current,lease == key else { return }
+            issue = edits.removalID == nil ? error.localizedDescription :
+                "暂时无法确认删除结果，已保留当前内容。请刷新云端状态。"
         }
     }
 }
