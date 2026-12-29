@@ -222,25 +222,27 @@ private struct PortraitChapterVisit:Identifiable {
     let id = UUID()
     let page:PortraitPageOwner
     let chapters:[Chapter]
-    let list:NativeChapterList
+    let output:UUID
 }
 
 // ChapterListPanel. Opening or dismissing this list never changes play intent.
 private struct PortraitChapterPanel:View {
     let engine:Transport
     let visit:PortraitChapterVisit
-    let current:() -> Bool
+    let access:() -> PortraitProgressPolicy.ChapterAccess
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(OfficialVibration.master) private var haptics = true
 
     private func entry(_ row:NativeChapterList.Row,selected:Bool) -> some View {
         Button {
-            guard current(),visit.list.mayJump(row,in:engine.chapters,duration:engine.surfaceDuration) else {
+            guard access() == .ready else { return }
+            let list = NativeChapterList(visit.chapters,duration:engine.surfaceDuration)
+            guard list.mayJump(row,in:engine.chapters,duration:engine.surfaceDuration) else {
                 dismiss()
                 return
             }
-            if haptics,visit.list.current(engine.surfaceClock)?.id != row.id {
+            if haptics,list.current(engine.surfaceClock)?.id != row.id {
                 UIImpactFeedbackGenerator(style:.light).impactOccurred()
             }
             engine.jumpChapter(row.chapter)
@@ -267,20 +269,22 @@ private struct PortraitChapterPanel:View {
             .accessibilityIdentifier("portrait-chapter-row-\(row.id)")
     }
     var body:some View {
-        let valid = current()
-        let active = visit.list.current(engine.surfaceClock)?.id
+        let state = access()
+        let valid = state == .ready
+        let list = NativeChapterList(visit.chapters,duration:engine.surfaceDuration)
+        let active = list.current(engine.surfaceClock)?.id
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
-                    if valid {
-                        ForEach(visit.list.rows) { row in
-                            entry(row,selected:row.id == active).id(row.id)
+                    if state != .dismiss {
+                        ForEach(list.rows) { row in
+                            entry(row,selected:row.id == active).disabled(!valid).id(row.id)
                         }
                     }
                 }
                 .listStyle(.plain)
                 .onAppear {
-                    if valid,let target = visit.list.focus(engine.surfaceClock) { proxy.scrollTo(target,anchor:.center) }
+                    if valid,let target = list.focus(engine.surfaceClock) { proxy.scrollTo(target,anchor:.center) }
                 }
                 .navigationTitle("视频章节").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -291,16 +295,16 @@ private struct PortraitChapterPanel:View {
                     }
                     ToolbarItem(placement:.primaryAction) {
                         Button("定位当前章节",systemImage:"scope") {
-                            if current(),let target = visit.list.current(engine.surfaceClock)?.id {
+                            if access() == .ready,let target = list.current(engine.surfaceClock)?.id {
                                 proxy.scrollTo(target,anchor:.center)
                             }
-                        }.disabled(active == nil)
+                        }.disabled(!valid || active == nil)
                     }
                 }
             }
         }
         .presentationDetents([.medium,.large])
-        .onChange(of:valid,initial:true) { _,value in if !value { dismiss() } }
+        .onChange(of:state,initial:true) { _,value in if value == .dismiss { dismiss() } }
     }
 }
 
@@ -325,6 +329,7 @@ struct StoryFeed: View {
     @State private var window:PortraitPreloadPolicy.Position?
     @AppStorage("playerHeat") private var playerHeat = false
     @State private var hiddenHeatPart:PortraitProgressPolicy.HeatPart?
+    @State private var displayedHeat:HeatRequest?
     @AppStorage("prefetchVideo") private var prefetchVideo = false
     @AppStorage("portraitMobileMetadata") private var mobileMetadata = false
     @AppStorage("privateMode") private var privateMode = false
@@ -588,7 +593,7 @@ struct StoryFeed: View {
         .sheet(item:$chapterVisit) { visit in
             PrivacyGate {
                 PortraitChapterPanel(engine:player,visit:visit) {
-                    chapterVisit?.id == visit.id && ownsChapters(visit)
+                    chapterVisit?.id == visit.id ? chapterAccess(visit) : .dismiss
                 }
             }
         }
@@ -1109,9 +1114,9 @@ struct StoryFeed: View {
     // A sheet can outlive a layout pass (for example when the feed appends
     // a page or iOS opens the document picker). Its player, resolved part
     // and committed slot must still be the same throughout the operation.
-    private var presentedPage:PortraitPageOwner? {
-        guard currentStory,!scrolling,focus == nil,pendingDetail == nil,pager.pendingPresentation == nil,
-              selected == pager.committed,!library.showLogin,library.activeVideo === player,
+    private var boundPage:PortraitPageOwner? {
+        guard currentStory,pendingDetail == nil,pager.pendingPresentation == nil,
+              !library.showLogin,library.activeVideo === player,
               mainVisit?.ownsProgress(loan:player.portraitLoan,scope:library.historyScope,user:library.account?.id) != false,
               player.portraitPager,!player.inFullScreen,
               !player.inPictureInPicture,!player.requestingPicture,!player.dlna.active,
@@ -1125,6 +1130,10 @@ struct StoryFeed: View {
             generation:pageGeneration,slot:slot.key,key:source.key,bv:source.bv,
             aid:source.aid,cid:source.cid,captions:player.subtitles.identity,item:ObjectIdentifier(item),pair:player.logPair)
     }
+    private var presentedPage:PortraitPageOwner? {
+        guard !scrolling,focus == nil,selected == pager.committed else { return nil }
+        return boundPage
+    }
     // PortraitPageSupplement and PortraitVideoPager. Only the settled, visible
     // page can start or receive player-info or heatmap requests.
     private var supplementOwner:PortraitPageOwner? {
@@ -1133,28 +1142,31 @@ struct StoryFeed: View {
               player.ownsVideoEnhancement,!player.awaitingPortraitOutput,player.firstFrame,!player.busy else { return nil }
         return presentedPage
     }
-    private func ownsChapters(_ visit:PortraitChapterVisit) -> Bool {
-        supplementOwner == visit.page && !manipulating && !scrubbing && !portraitLocked &&
-            !player.controlsLocked && !player.storySwitching && player.storyPrompt == nil &&
-            !player.dlna.busy && player.surfaceSeekable && player.chapters == visit.chapters
+    private func chapterAccess(_ visit:PortraitChapterVisit) -> PortraitProgressPolicy.ChapterAccess {
+        let same = active && boundPage == visit.page && (focus == nil || focus?.key == visit.page.slot) &&
+            !manipulating && !scrubbing && !portraitLocked && !player.controlsLocked &&
+            !player.storySwitching && player.storyPrompt == nil && !player.dlna.busy
+        return .init(samePage:same,sameOutput:visit.output == player.outputRevision,
+                     original:visit.chapters,current:player.chapters,
+                     aligned:supplementOwner == visit.page && player.surfaceSeekable)
     }
     private func openChapterList(_ page:PortraitPageOwner,_ chapters:[Chapter]) {
         guard acceptsPortrait,showChrome,page == supplementOwner,chapters == player.chapters else { return }
         let list = NativeChapterList(chapters,duration:player.surfaceDuration)
-        let visit = PortraitChapterVisit(page:page,chapters:chapters,list:list)
-        guard !list.rows.isEmpty,ownsChapters(visit) else { return }
+        let visit = PortraitChapterVisit(page:page,chapters:chapters,output:player.outputRevision)
+        guard !list.rows.isEmpty,chapterAccess(visit) == .ready else { return }
         chapterVisit = visit
     }
     @ViewBuilder private func chapterMenuEntry(_ identifier:String) -> some View {
         if let page = supplementOwner,!player.chapters.isEmpty {
             let list = NativeChapterList(player.chapters,duration:player.surfaceDuration)
             if !list.rows.isEmpty {
-                let visit = PortraitChapterVisit(page:page,chapters:player.chapters,list:list)
+                let visit = PortraitChapterVisit(page:page,chapters:player.chapters,output:player.outputRevision)
                 Button {
-                    guard acceptsPortrait,ownsChapters(visit) else { return }
+                    guard acceptsPortrait,chapterAccess(visit) == .ready else { return }
                     chapterVisit = visit
                 } label: { Label("视频章节 · \(list.rows.count)",systemImage:"list.bullet.rectangle") }
-                .disabled(!acceptsPortrait || !ownsChapters(visit))
+                .disabled(!acceptsPortrait || chapterAccess(visit) != .ready)
                 .accessibilityIdentifier(identifier)
             }
         }
@@ -1164,14 +1176,16 @@ struct StoryFeed: View {
         let key:String
         let enabled:Bool
         let durationMS:Int
+        let privateMode:Bool
     }
     private var portraitHeatRequest:HeatRequest? {
         guard let page = supplementOwner,!player.heatKey.isEmpty,
               let milliseconds = Int(exactly:(player.duration*1000).rounded()),milliseconds > 0 else { return nil }
-        return HeatRequest(page:page,key:player.heatKey,enabled:playerHeat,durationMS:playerHeat ? milliseconds : 0)
+        return HeatRequest(page:page,key:player.heatKey,enabled:playerHeat,
+                           durationMS:playerHeat ? milliseconds : 0,privateMode:privateMode)
     }
     private var portraitHeatPart:PortraitProgressPolicy.HeatPart? {
-        guard let request = portraitHeatRequest else { return nil }
+        guard let request = portraitHeatRequest,displayedHeat == request else { return nil }
         return .init(bv:request.page.bv,cid:request.page.cid,enabled:request.enabled,
                      samples:player.heat?.points.count ?? 0)
     }
@@ -1201,12 +1215,19 @@ struct StoryFeed: View {
         }
     }
     private func updatePortraitHeat(_ request:HeatRequest?) async {
-        guard let request,!Task.isCancelled,request == portraitHeatRequest else { return }
+        guard !Task.isCancelled,request == portraitHeatRequest else { return }
+        displayedHeat = nil
+        guard let request else { return }
         // Recheck the live page on each suspension. The borrowed player can
         // outlive the entire feed, including a complete offscreen round trip.
-        await player.loadHeat(request.enabled ? request.key : "",portraitCache:privateMode ? nil : heatMemory,portraitOwner:{
+        await player.loadHeat(request.enabled ? request.key : "",portraitCache:request.privateMode ? nil : heatMemory,portraitOwner:{
             request == portraitHeatRequest
         })
+        // The transport's heat may still be the outgoing density curve
+        // before this task starts. Publish the matching request only.
+        guard !Task.isCancelled,request.enabled,request == portraitHeatRequest,
+              let heat = player.heat,heat.points.count > 1 else { return }
+        displayedHeat = request
     }
     // Screen drags belong to the gesture recognizer on NativePlayer. The
     // progress overlay only mirrors its target; it must never seek on release.
@@ -1373,8 +1394,11 @@ struct StoryFeed: View {
         focus = Focus(key:key,previous:command == .previous)
     }
     private var recenter:PortraitSwitchPolicy.Recenter? {
+        // A chapter sheet prevents user paging but must allow restoration
+        // of its own underlying page after an iPad resize or rotation.
+        let aligning = chapterVisit.map { chapterAccess($0) == .aligning } ?? false
         guard active,pendingDetail == nil,!player.inFullScreen,!player.requestingPicture,!player.inPictureInPicture,
-              !portraitBlocked,!manipulating,!scrubbing,focus == nil else { return nil }
+              !portraitBlocked || aligning,!manipulating,!scrubbing,focus == nil else { return nil }
         return .init(layout:settled,keys:keys,generation:pageGeneration,owner:pager.committed,
                      pending:pager.pendingPresentation,busy:scrolling || trackingPage)
     }

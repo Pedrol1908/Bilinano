@@ -4891,5 +4891,42 @@
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnOptimizationPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRangeRequestTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCdnFallbackPolicyTest.kt"
+  ],
+  "PlaybackCDNDiagnostics.swift PlaybackInformation.swift Recovery.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRangeRequest.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnSpeedTest.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackCdnPreferenceMenu.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRegionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicyTest.kt"
+  ],
+  "Discussion.swift ReplyThreadPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
+  ],
+  "CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuConfig.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuOverlayViewPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerPanelViewport.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/PlayerPanelViewportTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuVisibilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PortraitSubtitleOverlayPolicyTest.kt"
+  ],
+  "PortraitProgressBar.swift PortraitProgressPolicy.swift ShortVideo.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ChapterListPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPageSupplement.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPagerPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/progress/PbpProgressPolicyTest.kt"
   ]
 }

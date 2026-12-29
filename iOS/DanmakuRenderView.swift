@@ -395,6 +395,9 @@ private struct DanmakuCanvas:View {
         let light = sample != nil && contrastSample?.item == sample?.item && contrastSample?.light == true
         BulletOverlay(snapshot:engine.bullets,time:clock.standard,
             videoBounds:engine.bulletBounds,hits:engine.bulletHits,chrome:engine.canvasChrome,
+            captions:engine.subtitles.visibleLines(seek:engine.seekRevision,full:engine.inFullScreen,
+                                                 portrait:engine.portraitPager),
+            panels:engine.portraitPager ? nil : engine.subtitles.placementTiming(seek:engine.seekRevision).space,
             portraitFrame:engine.portraitBulletFrame,
             hotVotes:engine.portraitPager || state.release || state.scrubbing ? nil : engine.hotDanmakuVotes,
             hotVoteRevision:engine.hotVoteRevision,

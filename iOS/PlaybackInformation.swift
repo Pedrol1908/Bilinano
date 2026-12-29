@@ -95,6 +95,7 @@ struct PlaybackLogEvent:Sendable {
     let bytes:Int64
     let bitrate:Double
     let requests,stalls,dropped:Int
+    var matched:Int = 0
     func append(to info:inout PlaybackInformation,label:String,video:Bool) {
         if bytes >= 0 {
             info.add(label+"已传输",ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file))

@@ -612,6 +612,10 @@ ports["CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.sw
 ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift"] = "PortraitVideoPager PortraitWifiPreloadQueue PortraitPrefetchWindowExecutor PortraitVideoLoadPolicy"
 ports["DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnUrlClassifier SettingsManager VideoPlaybackViewModel VideoRepository PortraitWifiPreloadQueue NextContinuationPreheater"
 ports["PlaybackCDNDiagnostics.swift Recovery.swift Transport.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnSpeedTest VideoPlaybackViewModel CdnRangeRequest"
+ports["PlaybackCDNDiagnostics.swift PlaybackInformation.swift Recovery.swift Transport.swift"] = "CdnSpeedTest PlaybackCdnPreferenceMenu CdnTransferRuntime CdnRangeRequest"
+ports["Discussion.swift ReplyThreadPolicy.swift"] = "VideoComposerDraftState VideoCommentViewModel VideoCommentSheetHost"
+ports["CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift"] = "DanmakuConfig DanmakuOverlayViewPolicy DanmakuManager VideoPlayerSection PlayerPanelViewport PortraitSubtitleOverlay BiliSubtitlePolicy"
+ports["PortraitProgressBar.swift PortraitProgressPolicy.swift ShortVideo.swift"] = "PortraitVideoPager PortraitPageSupplement PortraitProgressSyncPolicy ChapterListPanel PbpProgressPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -619,6 +623,10 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackCDNDiagnostics.swift PlaybackInformation.swift Recovery.swift Transport.swift": ["CdnRegionPolicyTest", "CdnMirrorPoolPolicyTest"],
+    "Discussion.swift ReplyThreadPolicy.swift": ["VideoComposerDraftStateTest", "VideoCommentThreadRecoveryTest"],
+    "CaptionPlacementPolicy.swift SubtitleUI.swift DanmakuRenderPolicy.swift DanmakuRenderView.swift PlaybackUI.swift": ["PlayerPanelViewportTest", "DanmakuVisibilityTest", "PortraitSubtitleOverlayPolicyTest"],
+    "PortraitProgressBar.swift PortraitProgressPolicy.swift ShortVideo.swift": ["PortraitProgressSyncPolicyTest", "PortraitVideoPagerPolicyTest", "PbpProgressPolicyTest"],
     "PlaybackCDNDiagnostics.swift Recovery.swift Transport.swift": ["CdnRegionPolicyTest", "CdnOptimizationPolicyTest", "CdnRangeRequestTest", "PlaybackCdnFallbackPolicyTest"],
     "DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift": ["CdnRegionPolicyTest", "CdnOptimizationPolicyTest", "NextContinuationPreheaterTest", "PlaybackCdnFallbackPolicyTest"],
     "ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift": ["PortraitPrefetchWindowExecutorTest", "PortraitVideoLoadPolicyTest", "PortraitVideoPagerPolicyTest"],

@@ -25080,5 +25080,89 @@ private func checkCDNRank392() {
 }
 checkCDNRank392()
 
+private func checkCDNDisplay701() {
+    typealias P = PlaybackCDNSample
+    let id = PlaybackCDN.Identity(item:"video",session:UUID(),iteration:UUID(),response:UUID(),pair:UUID())
+    func row(_ index:Int,_ speed:Int?,_ latency:Int,requests:Int? = nil,status:Int = 206) -> P.Row {
+        let option = PlaybackCDN.Option(id:index,identity:id,title:"line",current:index == 0)
+        let sample = P.Result(status:status,latencyMS:latency,kbps:speed)
+        return .init(option:option,record:speed == nil ? nil : .init(at:2,result:sample),requests:requests)
+    }
+    let current = row(0,1000,140,requests:8),fast = row(1,1500,220,requests:2)
+    let error = row(2,9000,10,requests:9,status:403),other = row(3,1000,90)
+    let list = [current,error,fast,other]
+    check(P.ranked(list,by:.speed).map(\.id) == [1,3,0,2] &&
+          P.ranked(list,by:.usage).map(\.id) == [2,0,1,3] &&
+          P.fastest(P.ranked(list,by:.usage)) == fast.option,"使用次数和测速排序独立，HTTP 失败不进入换线建议")
+    check(P.fastest([current,other]) == other.option && P.ratio(list) == 1.5 &&
+          P.ratio([current,row(1,1149,90)]) == nil && P.ratio([current,row(1,1150,90)]) != nil &&
+          P.ratio([error,fast]) == nil,"同速按首字节，当前样本有效且增幅达到 15% 才显示倍率")
+    let empty = row(4,nil,0)
+    let start = P.Progress(option:empty.option,index:1,total:2,received:0,elapsed:0)
+    let next = P.Progress(option:empty.option,index:1,total:2,received:P.bytes/2,elapsed:0.05)
+    let previous = P.Progress(option:current.option,index:0,total:2,received:P.bytes,elapsed:0.1)
+    check(start.kbps == nil && start.fraction == 0.5 && next.fraction == 0.75 && next.kbps == 2621 &&
+          next.advances(start) && !start.advances(next) && !previous.advances(start),"测速进度不被旧回调回退")
+    check(P.ranked([current,empty],by:.speed,live:next).first?.id == 4 &&
+          P.fastest([current,empty]) == current.option,"测速中的读数只参与界面排序")
+}
+checkCDNDisplay701()
+
+private func checkReplyDraft701() {
+    typealias Key = ReplyThreadPolicy.DraftKey
+    typealias Version = ReplyThreadPolicy.DraftVersion
+    let owner = HistoryScope(primary:9)
+    func destination(_ root:String,_ target:String,video:String = "88",scope:HistoryScope? = nil,viewer:Int? = 9,privacy:Bool = false) -> Key? {
+        Key(subject:Subject(id:video,type:1),scope:scope ?? owner,root:root,target:target,viewer:viewer,privateMode:privacy)
+    }
+    guard let a = destination("12","15"),let b = destination("12","16") else { check(false,"回复草稿缺少来源"); return }
+    check(a != b && a != destination("13","15") && a != destination("12","15",video:"89") &&
+          a != destination("12","15",scope:HistoryScope(primary:9)),"切换目标、父楼、视频或重新登录都使用独立草稿")
+    check(destination("12","15",privacy:true) == nil && destination("12","15",viewer:nil) == nil &&
+          destination("12","15",viewer:10) == nil && destination("0","15") == nil,"无痕、游客、账号错配及无效楼层不复用草稿")
+    check(a.removed({ $0 == "15" }) && !b.removed({ $0 == "15" }) && a.removed({ $0 == "12" }) && b.removed({ $0 == "12" }),"删除子回复只清当前目标，删除父楼清除所有下属草稿")
+    let session = UUID(), revision = UUID(), images = [UUID(),UUID()]
+    let sent = Version(session:session,revision:revision,photos:images)
+    check(sent.completed(by:sent,loading:false) && !sent.completed(by:sent,loading:true) &&
+          !sent.completed(by:.init(session:session,revision:UUID(),photos:images),loading:false) &&
+          !sent.completed(by:.init(session:UUID(),revision:revision,photos:images),loading:false) &&
+          !sent.completed(by:.init(session:session,revision:revision,photos:Array(images.reversed())),loading:false),"只清发送原版本，等值重写、重开、图片变化和选图中都保留")
+}
+checkReplyDraft701()
+
+private func checkOverlaySpace701() {
+    typealias P = CaptionPlacementPolicy
+    let size = CGSize(width:800,height:400)
+    let caption = P.Owner(mount:UUID(),session:UUID(),size:size,portrait:false,full:true,top:false,locked:true,mode:1,primary:"a",secondary:"b")
+    let lines = P.Hit(owner:caption,box:CGRect(x:80,y:280,width:420,height:25),second:CGRect(x:80,y:312,width:480,height:25))
+    let available = BulletChrome.Band(top:20,bottom:380)
+    let band = DanmakuDisplayBand(size:size,available:available,area:1,fill:false,captions:lines,panels:nil)
+    check(band.rows(after:22) == .init(top:42,bottom:276),"锁定的双语字幕上方给热榜留出位置，底部弹幕不遮字幕")
+    let rotated = DanmakuDisplayBand(size:CGSize(width:400,height:800),available:available,area:0.5,fill:false,captions:lines,panels:nil)
+    check(rotated.rows(after:20) == .init(top:40,bottom:200) && rotated.rows(after:190).height == 0,"旋转后不复用字幕旧位置，热榜不推低弹幕下界")
+    let space = P.Space(size:size,leading:90,trailing:16,bottom:110)
+    let room = P.Room(viewport:size,space:space,portrait:false,safeTop:8,safeBottom:8,reservedTop:0,reservedBottom:48,safeLeading:18,safeTrailing:26)
+    check(room.width == 684 && room.bottom == 118,"抽屉和窗口安全区取同侧最大宽度，避免重复扣除")
+    let film = DanmakuDisplayBand(size:size,available:available,area:1,fill:false,captions:nil,panels:space)
+    check(film.rows(after:0).bottom == 282,"预览胶片底部避让")
+}
+checkOverlaySpace701()
+
+private func checkPortraitResize701() {
+    typealias Access = PortraitProgressPolicy.ChapterAccess
+    let list = [Chapter(start:1,end:8,seek:1,text:"opening",image:"")]
+    check(Access(samePage:true,sameOutput:true,original:list,current:list,aligned:false) == .aligning &&
+          Access(samePage:true,sameOutput:true,original:list,current:list,aligned:true) == .ready,"竖屏章节旋转途中暂时不可点，重新对齐后可定位")
+    check(Access(samePage:false,sameOutput:true,original:list,current:list,aligned:true) == .dismiss &&
+          Access(samePage:true,sameOutput:false,original:list,current:list,aligned:true) == .dismiss &&
+          Access(samePage:true,sameOutput:true,original:list,current:[],aligned:true) == .dismiss,"换页、换输出和章节重建不复用旧按钮")
+    let output = UUID()
+    func keep(_ media:Bool = true,_ seek:UInt = 8,_ route:UUID? = nil,_ local:Bool = true) -> Bool {
+        PortraitProgressPolicy.followsResize(sameMedia:media,oldSeek:8,newSeek:seek,oldOutput:output,newOutput:route ?? output,oldLocal:true,newLocal:local)
+    }
+    check(keep() && !keep(false) && !keep(true,9) && !keep(true,8,UUID()) && !keep(true,8,output,false),"只跨同源、同一次跳转和同一输出保留时间目标")
+}
+checkPortraitResize701()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

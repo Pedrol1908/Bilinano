@@ -57,6 +57,26 @@ enum PortraitProgressPolicy {
         }
     }
 
+    // ChapterListPanel remains mounted while the same page is being laid
+    // out again. Its buttons are inert until that page owns the viewport.
+    enum ChapterAccess:Equatable,Sendable {
+        case dismiss,aligning,ready
+        init(samePage:Bool,sameOutput:Bool,original:[Chapter],current:[Chapter],aligned:Bool) {
+            guard samePage,sameOutput,!original.isEmpty,original == current else {
+                self = .dismiss
+                return
+            }
+            self = aligned ? .ready : .aligning
+        }
+    }
+
+    // A pending seek and a full-screen gesture both represent time in
+    // the playing item. A bar drag instead represents an old finger X.
+    static func followsResize(sameMedia:Bool,oldSeek:UInt,newSeek:UInt,oldOutput:UUID,
+                              newOutput:UUID,oldLocal:Bool,newLocal:Bool) -> Bool {
+        sameMedia && oldSeek == newSeek && oldOutput == newOutput && oldLocal == newLocal
+    }
+
     // A horizontal progress gesture belongs to the actual bar rectangle.
     // A height-only resize or swapping the safe sides of a landscape phone
     // can move the target without changing its usable width.

@@ -282,6 +282,7 @@ struct PictureStrip: View {
         guard writes.matches(subject,session) else { return }
         let before = confirmed.revision
         confirmed = writes
+        replyDrafts.removeDeleted(writes)
         guard threadID == nil else { return }
         // The hot tablet preview and currently selected sort can coexist.
         // Keep both in sync even when the write came from a detail sheet.
@@ -294,6 +295,7 @@ struct PictureStrip: View {
         }
     }
     var commentDraft = ""
+    fileprivate let replyDrafts = VideoReplyDrafts()
     private(set) var secondary:CursorPage<Remark>?
     var selected:CursorPage<Remark> { secondary ?? page }
     let threadID:String?
@@ -935,13 +937,59 @@ private struct ReplyPagingTrigger:View {
     }
 }
 
-// The parent holds this only for OpenedThread.id. Changing hosts may
-// recreate the SwiftUI subtree but must not drop the floor's composer.
+// Only a live VideoCommentPage retains these. Never serialize unpublished
+// text, picture handles or a reply target to defaults or the preview cache.
+@MainActor @Observable final class VideoReplyDraft {
+    var text = "" { didSet { revision = UUID() } }
+    let attachments = PictureDraft()
+    private(set) var session = UUID()
+    private var revision = UUID()
+    var version:ReplyThreadPolicy.DraftVersion {
+        .init(session:session,revision:revision,photos:attachments.photos.map(\.id))
+    }
+    var hasContent:Bool { !text.isEmpty || !attachments.photos.isEmpty }
+    func open() { session = UUID() }
+    func clear() {
+        open()
+        text = ""
+        attachments.clear()
+    }
+    @discardableResult func complete(_ sent:ReplyThreadPolicy.DraftVersion) -> Bool {
+        guard sent.completed(by:version,loading:attachments.loading) else { return false }
+        clear()
+        return true
+    }
+}
+
+@MainActor private final class VideoReplyDrafts {
+    typealias Key = ReplyThreadPolicy.DraftKey
+    private var values:[Key:VideoReplyDraft] = [:]
+    func open(_ key:Key) -> VideoReplyDraft {
+        let value = values[key] ?? VideoReplyDraft()
+        value.open()
+        values[key] = value
+        return value
+    }
+    func removeDeleted(_ writes:CommentWritePolicy) {
+        for key in values.keys.filter({ $0.removed { writes.deleted($0) } }) {
+            values.removeValue(forKey:key)?.clear()
+        }
+    }
+    func reset() {
+        for value in values.values { value.clear() }
+        values.removeAll()
+    }
+}
+
+// The parent holds the navigation state only for OpenedThread.id.
+// The reply draft can outlive that visit on the same video page.
 @MainActor @Observable final class ReplyThreadVisitMemory {
     var visit:ReplyThreadPolicy.Visit
-    var text = ""
-    let attachments = PictureDraft()
-    init(_ floor:VideoCommentPolicy.Floor) { visit = .init(owner:floor) }
+    let composer:VideoReplyDraft
+    init(_ floor:VideoCommentPolicy.Floor,composer:VideoReplyDraft) {
+        visit = .init(owner:floor)
+        self.composer = composer
+    }
 }
 
 struct Discussion: View {
@@ -1014,7 +1062,8 @@ struct Discussion: View {
         if let portrait { portrait.show(item) }
         else {
             let owner = VideoCommentPolicy.Floor(subject:subject,root:item.id,scope:library.historyScope)
-            let memory = videoPage != nil && videoActions && !privateComments ? ReplyThreadVisitMemory(owner) : nil
+            let memory = videoPage != nil && videoActions && !privateComments
+                ? ReplyThreadVisitMemory(owner,composer:replyBody(item).value) : nil
             openedThread = .init(row:item,list:listKey,source:videoPage,route:route,privacy:privateComments,memory:memory)
         }
     }
@@ -1842,22 +1891,41 @@ struct Discussion: View {
             if open { content() }
         } else { content() }
     }
-    @State private var target: Remark?
-    @State private var replyDraft = ""
-    @State private var replyPictures = PictureDraft()
+    private struct ReplyEditor:Identifiable {
+        let id:UUID
+        let item:Remark
+        let scope:HistoryScope
+        let privacy,retained,restored:Bool
+        let value:VideoReplyDraft
+    }
+    @State private var replySession:ReplyEditor?
+    private var target:Remark? { replySession?.item }
+    private func replyBody(_ item:Remark) -> (value:VideoReplyDraft,retained:Bool) {
+        let rootID = root?.id ?? item.id
+        guard videoActions,let owner = changesOwner,owner.subject == subject,owner.session == library.historyScope,
+              let key = ReplyThreadPolicy.DraftKey(subject:subject,scope:owner.session,root:rootID,target:item.id,
+                  viewer:library.account?.id,privateMode:privateComments),
+              !key.removed({ owner.confirmed.deleted($0) }) else { return (VideoReplyDraft(),false) }
+        return (owner.replyDrafts.open(key),true)
+    }
+    private func activeReply(_ session:ReplyEditor) -> Bool {
+        replySession?.id == session.id && session.value.session == session.id &&
+            session.privacy == privateComments && session.scope == library.historyScope &&
+            !library.privacy.locked && !library.showLogin && !confirmed.deleted(session.item.id) && canAct
+    }
     @State private var replyFailure:String?
     @FocusState private var replyEditing:Bool
     @State private var standaloneDraft = ""
     private var draft:String {
-        get { videoPage?.commentDraft ?? floorMemory?.text ?? standaloneDraft }
+        get { videoPage?.commentDraft ?? floorMemory?.composer.text ?? standaloneDraft }
         nonmutating set {
             if let videoPage { videoPage.commentDraft = newValue }
-            else if let floorMemory { floorMemory.text = newValue }
+            else if let floorMemory { floorMemory.composer.text = newValue }
             else { standaloneDraft = newValue }
         }
     }
     @State private var localPictures = PictureDraft()
-    private var pictures:PictureDraft { floorMemory?.attachments ?? localPictures }
+    private var pictures:PictureDraft { floorMemory?.composer.attachments ?? localPictures }
     @State private var syncDynamic = false
     @State private var publishing:Task<Void,Never>?
     @State private var working = false
@@ -2324,6 +2392,7 @@ struct Discussion: View {
         .interactiveDismissDisabled(dialogVisit != nil && working)
         .onChange(of:privateComments) { _,hidden in
             stopLocating(keepExcerpt:true)
+            clearPrivateDrafts()
             threadReading = nil
             openedThread = nil
             videoPage?.clearSamples()
@@ -2335,15 +2404,19 @@ struct Discussion: View {
             conversation = nil
         }
         .onChange(of:library.privacy.locked) {
-            if library.privacy.locked { discardCommentProjection(); showRules = false }
+            if library.privacy.locked {
+                discardCommentProjection()
+                showRules = false
+                if !working { replySession = nil }
+            }
         }
         .onChange(of:canAct) { if !canAct { stopLocating(keepExcerpt:true); conversation = nil } }
-        .sheet(item:$target,onDismiss:clearReply) { item in
-            replyEditor(item)
+        .sheet(item:$replySession,onDismiss:clearReply) { session in
+            replyEditor(session)
         }
         .onChange(of:previewRevision) { previews.removeAll() }
         .onChange(of:inputDisabled) {
-            if inputDisabled { editing = false; replyEditing = false; if !working { target = nil } }
+            if inputDisabled { editing = false; replyEditing = false; if !working { replySession = nil } }
         }
         .onChange(of:floor) { _,next in
             sentReplies.retain(next)
@@ -2371,13 +2444,13 @@ struct Discussion: View {
             videoPage?.clearSamples()
             if location.run != nil { stopLocating(keepExcerpt:true) }
             revealedComments.removeAll()
-            if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { self.target = nil }
+            if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { replySession = nil }
         }
         .onChange(of:confirmed.revision) {
             let writes = confirmed
             if let openedThread,!ownsThread(openedThread) { self.openedThread = nil }
             if let removing,writes.deleted(removing.id) { self.removing = nil }
-            if let target,writes.deleted(target.id) { self.target = nil }
+            if let target,writes.deleted(target.id) { replySession = nil }
             if let replyExport,writes.deleted(replyExport.reply) { self.replyExport = nil }
             if let highlighted,writes.deleted(highlighted.id) {
                 stopLocating()
@@ -2386,7 +2459,7 @@ struct Discussion: View {
             if let root,writes.deleted(root.id) {
                 stopLocating()
                 conversation = nil
-                target = nil
+                replySession = nil
                 removing = nil
             }
         }
@@ -2408,15 +2481,16 @@ struct Discussion: View {
         .onChange(of:listKey) { _,_ in
             conversation = nil
             openedThread = nil
-            if target != nil { publishing?.cancel(); target = nil }
+            if target != nil { publishing?.cancel(); replySession = nil }
         }
         .onChange(of:library.historyScope) {
             discardCommentProjection()
             privateReplyIDs.removeAll()
             showRules = false
+            clearPrivateDrafts()
             clearReply()
             localTranslation = VideoCommentTranslations()
-            publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; target = nil; openedThread = nil
+            publishing?.cancel(); pictures.clear(); syncDynamic = false; draft = ""; replySession = nil; openedThread = nil
             previews.removeAll(); previewRefused = nil; undo = nil; removing = nil
         }
         .onDisappear { publishing?.cancel() }
@@ -2424,46 +2498,86 @@ struct Discussion: View {
             Button("删除评论", role: .destructive) { Task { await change(item, action: .deleteReply) } }
         }
     }
+    private func clearPrivateDrafts() {
+        publishing?.cancel()
+        replySession?.value.clear()
+        replySession = nil
+        if subject.type == 1 {
+            // The prior account's owner is no longer returned by changesOwner.
+            for owner in [initial,parentComments,portrait?.page].compactMap({ $0 }) where owner.subject == subject {
+                owner.replyDrafts.reset()
+                owner.commentDraft = ""
+            }
+            threadMemory?.composer.clear()
+            standaloneDraft = ""
+            localPictures.clear()
+            syncDynamic = false
+        }
+    }
     private func clearReply() {
-        replyDraft = ""
-        replyPictures.clear()
+        guard replySession == nil else { return }
         replyFailure = nil
         replyEditing = false
     }
-    private func replyEditor(_ item:Remark) -> some View {
-        NavigationStack {
+    private func replyEditor(_ session:ReplyEditor) -> some View {
+        let item = session.item
+        let value = session.value
+        let replyPictures = value.attachments
+        let text = Binding<String>(get:{ activeReply(session) ? value.text : "" },set:{ next in
+            guard activeReply(session),!working else { return }
+            value.text = next
+        })
+        return NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
                     Text(item.text).lineLimit(3).font(.callout).foregroundStyle(.secondary)
                     if videoActions {
-                        CommentMentionField(text:$replyDraft,focus:$replyEditing,reply:true,enabled:!working,
+                        CommentMentionField(text:text,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
-                            current:{ canAct && target?.id == item.id && !working && !picture },
+                            current:{ activeReply(session) && !working && !picture },
                             replyToName:item.name,inputHint:childHint,pictures:replyPictures)
                     } else {
-                        TextField("写下回复",text:$replyDraft,axis:.vertical)
+                        TextField("写下回复",text:text,axis:.vertical)
                             .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
                             .accessibilityIdentifier("comment-reply-field")
                     }
                     if library.account != nil { PicturePicker(draft:replyPictures,use:.comment) }
+                    if session.retained,value.hasContent {
+                        Text(session.restored ? "已恢复这条回复的草稿。离开当前视频评论页后可能清除。" :
+                             "关闭后可在当前视频评论页继续回复。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("丢弃这条回复的草稿",role:.destructive) {
+                            guard activeReply(session),!working,!replyPictures.loading else { return }
+                            value.clear()
+                            replySession = nil
+                        }
+                        .disabled(replyPictures.loading)
+                        .accessibilityIdentifier("comment-discard-reply-draft")
+                    }
                     if let replyFailure { Text(replyFailure).font(.footnote).foregroundStyle(.red) }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working || !activeReply(session))
             }
             .navigationTitle("回复 @" + item.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
-                    Button("取消回复") { target = nil }.disabled(working)
+                    Button(session.retained && value.hasContent ? "留存草稿" : "取消回复") {
+                        if replySession?.id == session.id { replySession = nil }
+                    }.disabled(working || replyPictures.loading)
                 }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("发布") { publishing = Task { await post(reply:item) } }
-                        .disabled(working || replyPictures.loading || (replyDraft.trimmed.isEmpty && replyPictures.photos.isEmpty))
+                    Button("发布") {
+                        guard activeReply(session),!working else { return }
+                        publishing = Task { await post(reply:item,editor:session) }
+                    }
+                    .disabled(!activeReply(session) || working || replyPictures.loading ||
+                              (value.text.trimmed.isEmpty && replyPictures.photos.isEmpty))
                 }
             }
             .task(id:item.id) {
                 await Task.yield()
-                if !Task.isCancelled,target?.id == item.id { replyEditing = true }
+                if !Task.isCancelled,activeReply(session) { replyEditing = true }
             }
-        }.presentationDetents([.medium,.large]).interactiveDismissDisabled(working)
+        }.presentationDetents([.medium,.large]).interactiveDismissDisabled(working || replyPictures.loading)
     }
     private func beginReply(_ item:Remark) {
         guard canAct,!working,target == nil,openedThread == nil,conversation == nil,
@@ -2479,7 +2593,11 @@ struct Discussion: View {
             hasThread:root == nil && (item.replies > 0 || !item.previews.isEmpty))
         editing = false
         switch action {
-        case .reply: target = item
+        case .reply:
+            let body = replyBody(item)
+            replyFailure = nil
+            replySession = ReplyEditor(id:body.value.session,item:item,scope:library.historyScope,
+                privacy:privateComments,retained:body.retained,restored:body.value.hasContent,value:body.value)
         case .thread: openThread(item)
         case .none: break
         }
@@ -2798,8 +2916,9 @@ struct Discussion: View {
             }
         }
     }
-    private func post(reply recipient:Remark? = nil) async {
+    private func post(reply recipient:Remark? = nil,editor:ReplyEditor? = nil) async {
         guard !Task.isCancelled,canAct,!working,!library.privacy.locked,target?.id == recipient?.id,
+              editor?.item.id == recipient?.id,editor.map({ activeReply($0) }) ?? true,
               !inputDisabled,recipient.map({ confirmed.deleted($0.id) }) != true,
               dialogVisit == nil || recipient != nil else { return }
         if portrait?.uncertain == true {
@@ -2812,8 +2931,11 @@ struct Discussion: View {
             else { library.showLogin = true }
             return
         }
-        let attachments = recipient == nil ? pictures : replyPictures
-        let message = recipient == nil ? draft : replyDraft
+        let editorBody = editor?.value ?? (videoPage == nil ? floorMemory?.composer : nil)
+        let captured = editorBody?.version
+        let privacyAtSend = privateComments
+        let attachments = editorBody?.attachments ?? pictures
+        let message = editorBody?.text ?? draft
         guard !attachments.loading,!message.trimmed.isEmpty || !attachments.photos.isEmpty else { return }
         let key = listKey
         let current = page
@@ -2826,13 +2948,14 @@ struct Discussion: View {
         defer { working = false; portrait?.endWrite() }
         func active() -> Bool {
             canAct && !inputDisabled && !library.privacy.locked && !Task.isCancelled &&
+                privacyAtSend == privateComments && (editor.map({ activeReply($0) }) ?? true) &&
                 recipient.map({ confirmed.deleted($0.id) }) != true && library.account?.id == me.id && listKey == key &&
                 current === page && target?.id == recipient?.id
         }
         do {
             let imageList = try attachments.snapshot(for:me.id)
             let uploads = try await Service.shared.upload(imageList,for:.comment,user:me.id)
-            guard active() else { return }
+            guard active(),captured == editorBody?.version else { return }
             let params = try subject.submission(message,thread:thread,reply:child,
                 pictures:try UploadedPicture.comments(uploads),sync:sync)
             let write = VideoCommentPreviewCache.shared.beginWrite(key.subject)
@@ -2843,13 +2966,22 @@ struct Discussion: View {
                 submitted = true
                 data = try await Service.shared.scopedRequest(.addReply,params,scope:portrait.page.session)
             } else { data = try await Service.shared.owned(.addReply,params,user:me.id) }
-            guard active() else { return }
-            attachments.clear()
+            // Close only the editor that posted this exact snapshot. The
+            // original receipt may arrive after a new editor has the same text.
+            let visible = active()
+            if let editorBody,let captured {
+                if privacyAtSend == privateComments,library.historyScope == key.scope,library.account?.id == me.id {
+                    editorBody.complete(captured)
+                }
+            } else if visible {
+                attachments.clear()
+                if draft == message { draft = "" }
+            }
+            guard visible else { return }
             if recipient == nil {
                 syncDynamic = false
-                if draft == message { draft = "" }
                 editing = false
-            } else { target = nil }
+            } else if replySession?.id == editor?.id { replySession = nil }
             if var fresh = Remark(data["reply"]) {
                 // The reply service sometimes omits parent. The confirmed
                 // composer target is authoritative for this local echo.
@@ -2984,7 +3116,7 @@ struct Discussion: View {
                 }
                 if highlighted?.id == item.id { removedHighlight = true }
                 page.items.removeAll { $0.id == item.id }
-                if target?.id == item.id { target = nil }
+                if target?.id == item.id { replySession = nil }
                 return
             }
             // The page may have refreshed while the reaction was pending.

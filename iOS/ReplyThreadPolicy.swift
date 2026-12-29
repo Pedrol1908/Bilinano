@@ -2,6 +2,29 @@
 import Foundation
 
 enum ReplyThreadPolicy {
+    // VideoComposerDraftState / CommentComposerDraftState. A root reply
+    // opened from the list and the same floor's inline composer share a key.
+    struct DraftKey:Hashable {
+        let subject:Subject
+        let scope:HistoryScope
+        let root,target:String
+        init?(subject:Subject,scope:HistoryScope,root:String,target:String,viewer:Int?,privateMode:Bool) {
+            guard !privateMode,subject.type == 1,(Int(subject.id) ?? 0) > 0,
+                  let viewer,viewer > 0,viewer == scope.primary,
+                  let owner = Int(root),owner > 0,String(owner) == root,
+                  let child = Int(target),child > 0,String(child) == target else { return nil }
+            self.subject = subject
+            self.scope = scope
+            self.root = root
+            self.target = target
+        }
+        func removed(_ deleted:(String) -> Bool) -> Bool { deleted(root) || deleted(target) }
+    }
+    struct DraftVersion:Equatable {
+        let session,revision:UUID
+        let photos:[UUID]
+        func completed(by current:Self,loading:Bool) -> Bool { !loading && current == self }
+    }
     // A single open floor may move between a sheet and the tablet column.
     // The text and photos stay in the UI. Only read state is carried here.
     struct Visit {

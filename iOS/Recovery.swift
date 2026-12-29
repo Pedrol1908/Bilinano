@@ -440,19 +440,64 @@ enum PlaybackCDNSample {
     struct Row:Identifiable {
         let option:PlaybackCDN.Option
         let record:Record?
+        var requests:Int? = nil
         var id:Int { option.id }
+        var speed:Int? {
+            guard let result = record?.result,result.status == 206,
+                  let latency = result.latencyMS,latency >= 0,let speed = result.kbps,speed > 0 else { return nil }
+            return speed
+        }
+    }
+    enum Sort:String,CaseIterable {
+        case speed = "从快到慢", usage = "最常用"
+    }
+    // CdnSpeedTest.rankCdnSpeedResults. Only the presentation uses usage.
+    // An unmeasured or failed line must never become the fastest suggestion.
+    static func ranked(_ rows:[Row],by order:Sort,live:Progress? = nil) -> [Row] {
+        func displaySpeed(_ row:Row) -> Int? {
+            guard row.record == nil,let live,live.option == row.option else { return row.speed }
+            return live.kbps
+        }
+        return rows.sorted { a,b in
+            if order == .usage,(a.requests ?? 0) != (b.requests ?? 0) {
+                return (a.requests ?? 0) > (b.requests ?? 0)
+            }
+            let left = displaySpeed(a),right = displaySpeed(b)
+            if left != right { return (left ?? 0) > (right ?? 0) }
+            guard left != nil else { return false }
+            let x = a.record?.result.latencyMS ?? Int.max,y = b.record?.result.latencyMS ?? Int.max
+            if x != y { return x < y }
+            return a.option.current && !b.option.current
+        }
     }
     static func fastest(_ rows:[Row]) -> PlaybackCDN.Option? {
-        var selected:PlaybackCDN.Option?
-        var top = 0
-        for row in rows {
-            guard let speed = row.record?.result.kbps,speed > 0 else { continue }
-            if speed > top || (speed == top && row.option.current) {
-                top = speed
-                selected = row.option
-            }
+        ranked(rows,by:.speed).first { $0.speed != nil }?.option
+    }
+    static func ratio(_ rows:[Row]) -> Double? {
+        guard let best = fastest(rows),!best.current,
+              let current = rows.first(where:{ $0.option.current && $0.option.identity == best.identity })?.speed,
+              let measured = rows.first(where:{ $0.option == best })?.speed else { return nil }
+        let factor = Double(measured)/Double(current)
+        return factor >= 1.15 ? factor : nil
+    }
+    struct Progress:Sendable {
+        let option:PlaybackCDN.Option
+        let index,total,received:Int
+        let elapsed:TimeInterval
+        var fraction:Double {
+            guard total > 0,index >= 0,index < total else { return 0 }
+            let part = Double(min(bytes,max(0,received)))/Double(bytes)
+            return (Double(index)+part)/Double(total)
         }
-        return selected
+        var kbps:Int? {
+            guard received > 0,received <= bytes,elapsed.isFinite,elapsed > 0,elapsed <= 120 else { return nil }
+            return max(1,received*8/max(1,Int(elapsed*1000)))
+        }
+        func advances(_ last:Self?) -> Bool {
+            guard let last else { return true }
+            return option.identity == last.option.identity && total == last.total &&
+                (index > last.index || (index == last.index && option == last.option && received >= last.received))
+        }
     }
     static func valid(status:Int,range:String?,encoding:String?,length:Int64) -> Bool {
         guard status == 206,length == -1 || length == Int64(bytes),

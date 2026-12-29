@@ -5,6 +5,49 @@ import CoreGraphics
 import zlib
 #endif
 
+// DanmakuConfig.resolveRenderConfig / resolveEffectiveDanmakuDisplayAreaRatio.
+// Apply the configured fraction to the viewport once. Reserving a hot bar
+// consumes rows at the top and cannot push bottom-pinned text down.
+struct DanmakuDisplayBand {
+    let visible:BulletChrome.Band
+    private let lowerLimit:Double
+
+    init(size:CGSize,available:BulletChrome.Band,area:Double,fill:Bool,
+         captions:CaptionPlacementPolicy.Hit?,panels:CaptionPlacementPolicy.Space?) {
+        let fraction = fill || !area.isFinite ? 1 : min(1,max(0.1,area))
+        let limit = available.top + max(0,available.height) * fraction
+        lowerLimit = limit
+        var top = available.top
+        var bottom = available.bottom
+        if let panels,panels.current(size,portrait:false),panels.bottom > 0 {
+            bottom = min(bottom,Double(size.height-panels.bottom)-8)
+        }
+        // The two captions can wrap independently. Their measured union
+        // only affects the current player, never the previous window size.
+        if let captions,abs(captions.owner.size.width-size.width) < 1,
+           abs(captions.owner.size.height-size.height) < 1 {
+            let pair = captions.second.map { captions.box.union($0) } ?? captions.box
+            let upper = Double(pair.minY)-4,lower = Double(pair.maxY)+4
+            if !pair.isEmpty,upper.isFinite,lower.isFinite,upper < bottom,lower > top {
+                // Keep one continuous bank of lanes. A caption dragged into
+                // the middle leaves the larger side of the selected area.
+                let end = min(limit,bottom)
+                let above = max(0,min(end,upper)-top)
+                let below = max(0,end-max(top,lower))
+                if above > below || (above == below && !captions.owner.top) {
+                    bottom = min(bottom,upper)
+                } else { top = min(bottom,max(top,lower)) }
+            }
+        }
+        visible = .init(top:top,bottom:max(top,bottom))
+    }
+    func rows(after hotBar:Double) -> BulletChrome.Band {
+        let end = max(visible.top,min(visible.bottom,lowerLimit))
+        let slot = hotBar.isFinite ? max(0,hotBar) : 0
+        return .init(top:min(end,visible.top+slot),bottom:end)
+    }
+}
+
 // WebMaskParser / PlayerInfoResponse. Bytes and times belong to one player
 // incarnation. Never reuse a signed file URL across a CID or account change.
 enum OfficialMask {

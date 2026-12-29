@@ -1828,8 +1828,9 @@ private final class StereoTap {
         return pick.prefer(pictures:track.urls,sounds:sound?.track.urls ?? [],eligibleVideo:eligible,
             eligibleAudio:audio,wall:wall,cooling:{ self.cdnHealth.cooling($0,item:item.key,session:scope.session,now:now) })
     }
-    func measureCDN(_ identity:PlaybackCDN.Identity,path:NWPath) async {
-        await cdnMeasurements.measure(identity,path:path) { [weak self] in
+    func measureCDN(_ identity:PlaybackCDN.Identity,path:NWPath,
+                    update:@escaping @MainActor @Sendable (PlaybackCDNSample.Progress) -> Void) async {
+        await cdnMeasurements.measure(identity,path:path,update:update) { [weak self] in
             guard let self,self.canMeasureCDN else { return nil }
             return self.playbackCDN
         }
@@ -1924,13 +1925,20 @@ private final class StereoTap {
         guard let issueSample else { playbackIssues.hide(); return }
         playbackIssues.sample(issueSample)
     }
-    private static func diagnosticEvent(_ item:AVPlayerItem) async -> PlaybackLogEvent? {
+    private static func diagnosticEvent(_ item:AVPlayerItem,host:String?) async -> PlaybackLogEvent? {
         await withCheckedContinuation { reply in
             item.fetchAccessLog { log in
                 guard let event = log?.events.last else { reply.resume(returning:nil); return }
+                var matched = 0
+                if let host,let events = log?.events {
+                    for entry in events where entry.numberOfMediaRequests > 0 && entry.numberOfBytesTransferred > 0 {
+                        guard let uri = entry.uri,URL(string:uri)?.host?.lowercased() == host else { continue }
+                        matched += min(Int.max-matched,entry.numberOfMediaRequests)
+                    }
+                }
                 reply.resume(returning:PlaybackLogEvent(bytes:event.numberOfBytesTransferred,
                     bitrate:event.observedBitrate,requests:event.numberOfMediaRequests,
-                    stalls:event.numberOfStalls,dropped:event.numberOfDroppedVideoFrames))
+                    stalls:event.numberOfStalls,dropped:event.numberOfDroppedVideoFrames,matched:matched))
             }
         }
     }
@@ -1940,10 +1948,14 @@ private final class StereoTap {
         var output = PlaybackInformation()
         for (label,item) in [("主轨",main as AVPlayerItem?),("音轨",audio)] {
             guard let item else { continue }
-            let event = await Self.diagnosticEvent(item)
+            let target = main === item ? playbackCDN?.probeTargets.first(where:{ $0.option.current }) : nil
+            let event = await Self.diagnosticEvent(item,host:target?.host)
             guard !Task.isCancelled,logPair == pair else { return .init() }
             let status = await Self.mediaStatus(item)
             guard !Task.isCancelled,logPair == pair,main === player.currentItem,audio === sound.currentItem else { return .init() }
+            if let target,let event,playbackCDN?.probeTargets.contains(where:{ $0.option == target.option }) == true {
+                cdnMeasurements.record(event.matched,host:target.host,item:main,scope:target.option.identity.session)
+            }
             if let event { event.append(to:&output,label:label,video:main === item && !audioOnly) }
             if status.code != 0 { output.add(label+"最近错误码",String(status.code)) }
         }

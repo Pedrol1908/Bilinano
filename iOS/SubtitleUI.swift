@@ -128,6 +128,22 @@ enum SubtitleFontRegistry {
     func placementTiming(seek:UInt) -> CaptionPlacementPolicy.Timing {
         .init(revision:timingRevision,seek:seek,offset:offset,space:captionSpace)
     }
+    // Publish geometry, never cue text or display-clock ticks. The canvas
+    // checks the actual window size again when SwiftUI issues a draw.
+    private var paintedLines:CaptionPlacementPolicy.Hit?
+    func publishLines(_ hit:CaptionPlacementPolicy.Hit?,for mount:UUID) {
+        if let hit {
+            guard hit.owner.mount == mount,hit.owner.session == identity else { return }
+        } else if paintedLines?.owner.mount != mount { return }
+        if paintedLines != hit { paintedLines = hit }
+    }
+    func visibleLines(seek:UInt,full:Bool,portrait:Bool) -> CaptionPlacementPolicy.Hit? {
+        guard let hit = paintedLines,
+              hit.owner.matches(session:identity,size:hit.owner.size,portrait:portrait,full:full,
+                                mode:mode.rawValue,primary:primary?.id,secondary:secondary?.id,
+                                timing:placementTiming(seek:seek)) else { return nil }
+        return hit
+    }
     private var lines:[String:[Subtitle]] = [:] {
         didSet { timingRevision = UUID() }
     }
@@ -187,6 +203,7 @@ enum SubtitleFontRegistry {
         sourceLibrary = nil
         captionSpace = nil
         spaceOwner = nil
+        paintedLines = nil
         directoryLoad = nil
         identity = UUID()
         selection = UUID()
@@ -563,7 +580,8 @@ struct CaptionViewportReader:ViewModifier {
     private var active:Bool {
         phase == .active && engine.seat.detail == seat && engine.source?.key == media &&
             !engine.portraitPager && !engine.inPictureInPicture && !engine.requestingPicture &&
-            !engine.live && !engine.audioOnly && !engine.dlna.active && engine.subtitles.mode != .off
+            !engine.live && !engine.audioOnly && !engine.dlna.active &&
+            (engine.subtitles.mode != .off || !engine.bullets.isEmpty)
     }
     func body(content:Content) -> some View {
         let session = engine.subtitles.identity
@@ -698,7 +716,9 @@ struct CaptionOverlay: View {
             let timing = session.placementTiming(seek:seek)
             let room = CaptionPlacementPolicy.Room(viewport:viewport,space:timing.space,portrait:portrait,
                 safeTop:geo.safeAreaInsets.top,safeBottom:fullScreen ? geo.safeAreaInsets.bottom : 0,
-                reservedTop:reservedTop,reservedBottom:reservedBottom)
+                reservedTop:max(reservedTop,locked ? 0 : CGFloat(chrome.top)),
+                reservedBottom:max(reservedBottom,locked ? 0 : CGFloat(chrome.bottom)),
+                safeLeading:geo.safeAreaInsets.leading,safeTrailing:geo.safeAreaInsets.trailing)
             let useGlass = glassEnabled && !external
             let insets = style.insets(width:room.width,glass:useGlass,portrait:portrait)
             let count = (lines.primary == nil ? 0 : 1) + (lines.secondary == nil ? 0 : 1)
@@ -728,6 +748,7 @@ struct CaptionOverlay: View {
             .backgroundPreferenceValue(CaptionLineBounds.self) { lines in
                 Color.clear.onChange(of:lines,initial:true) { _,samples in
                     placement.measure(samples,owner:owner)
+                    session.publishLines(placement.hit,for:mounted)
                 }
             }
             .padding(.horizontal,insets.horizontal)
@@ -740,7 +761,10 @@ struct CaptionOverlay: View {
             .clipped()
         }
         .allowsHitTesting(false)
-        .onDisappear { placement.detach(mounted) }
+        .onDisappear {
+            placement.detach(mounted)
+            session.publishLines(nil,for:mounted)
+        }
     }
     private func line(_ cue:Subtitle,secondary:Bool,prominent:Bool,
                       style:CaptionPlacementPolicy.Appearance,owner:CaptionPlacementPolicy.Owner,

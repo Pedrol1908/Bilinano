@@ -1483,6 +1483,8 @@ struct BulletOverlay: View {
     var videoBounds:CGRect = .zero
     var hits:BulletHitMap? = nil
     var chrome = BulletChrome()
+    var captions:CaptionPlacementPolicy.Hit? = nil
+    var panels:CaptionPlacementPolicy.Space? = nil
     var portraitFrame:PortraitDanmakuFrame? = nil
     @AppStorage("dmPortraitArea") private var portraitArea = PortraitDanmakuFrame.Mode.above.rawValue
     var hotVotes:[String:DanmakuVote]? = nil
@@ -1637,7 +1639,9 @@ struct BulletOverlay: View {
         let bounds = region?.rect ?? CGRect(origin:.zero,size:size)
         let viewport = Double(bounds.width)
         let timing = flow.timing(width:viewport)
-        let bar = HotDanmakuBar.draw(hot,index:timeline.hot,time:clock.media,band:available,
+        let layout = DanmakuDisplayBand(size:size,available:available,area:area,fill:region?.fill == true,
+                                        captions:captions,panels:panels)
+        let bar = HotDanmakuBar.draw(hot,index:timeline.hot,time:clock.media,band:layout.visible,
                                      width:Double(size.width),line:25*fontScale,context:context)
         // Empty layouts retire exited numbers and their animation tasks.
         // The two hit targets retain the original fixed-width geometry.
@@ -1654,18 +1658,15 @@ struct BulletOverlay: View {
             lanes = liveStyle.lanes(height:sourceBand.height,stroke:contrast.width,density:Double(displayScale))
             guard lanes > 0 else { return }
         } else {
-            band = sourceBand
-            let share = region?.fill == true ? 1.0 : max(0.2,min(area,1.0))
-            lanes = max(1,min(10,Int(band.height * share / (25*fontScale)) - 1))
+            band = layout.rows(after:bar.slot)
+            lanes = band.height > 0 ? max(1,min(10,Int(band.height / (25*fontScale)) - 1)) : 0
         }
         var occupied = Array(repeating:DanmakuLane(),count:lanes)
         var fixed = [4: -1.0,5: -1.0]
         var drawn:[BulletHitMap.Hit] = []
         var standard = context
-        if liveStyle != nil {
-            standard.clip(to:Path(CGRect(x:0,y:band.top,width:size.width,height:band.height)))
-        }
-        if let region { standard.clip(to:Path(region.rect)) }
+        let drawable = CGRect(x:bounds.minX,y:band.top,width:bounds.width,height:band.height)
+        standard.clip(to:Path(drawable))
         let placement = officialMask?.placed(in:portraitFrame?.video ?? videoBounds,flip:videoFlip)
         if let mask = placement {
             // The SVG is a visibility matte. Letterboxes stay untouched.
@@ -1764,16 +1765,16 @@ struct BulletOverlay: View {
             if owner != nil {
                 let rect = CGRect(x:center.x-metrics.width/2,y:center.y-metrics.height/2,width:metrics.width,height:metrics.height)
                 let hit = rect.insetBy(dx:-2,dy:-3)
-                let clipped = region.map { hit.intersection($0.rect) } ?? hit
+                let clipped = hit.intersection(drawable)
                 if !clipped.isEmpty { drawn.append(.init(rect:clipped,row:row,textCenter:center)) }
             }
         }
-        if let frozen {
+        if let frozen,frozen.rect.intersects(drawable) {
             let center = frozen.center
             let label = standard.resolve(styled(frozen.row))
             paintText(frozen.row,label,at:center,width:label.measure(in:CGSize(width:6000,height:120)).width)
             // The player may stay paused after dismissal without another frame.
-            drawn.append(frozen)
+            drawn.append(.init(rect:frozen.rect.intersection(drawable),row:frozen.row,textCenter:center))
             visibleCount += 1
         }
         if let owner {

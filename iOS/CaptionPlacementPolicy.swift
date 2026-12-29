@@ -74,14 +74,16 @@ enum CaptionPlacementPolicy {
     struct Room:Equatable,Sendable {
         let leading,trailing,top,bottom,width,height:CGFloat
         init(viewport:CGSize,space:Space?,portrait:Bool,safeTop:CGFloat,safeBottom:CGFloat,
-             reservedTop:CGFloat,reservedBottom:CGFloat) {
+             reservedTop:CGFloat,reservedBottom:CGFloat,safeLeading:CGFloat = 0,safeTrailing:CGFloat = 0) {
             let active = space?.current(viewport,portrait:portrait) == true ? space : nil
             func band(_ height:CGFloat,_ safe:CGFloat) -> CGFloat {
                 guard !portrait,height.isFinite,height > 0 else { return 0 }
                 return height+8+(safe.isFinite ? max(0,safe) : 0)
             }
-            leading = active?.leading ?? 0
-            trailing = active?.trailing ?? 0
+            // The cutout and an open drawer can occupy the same edge.
+            // Use the current window's insets after a resize or rotation.
+            leading = max(active?.leading ?? 0,safeLeading.isFinite ? safeLeading : 0)
+            trailing = max(active?.trailing ?? 0,safeTrailing.isFinite ? safeTrailing : 0)
             top = band(reservedTop,safeTop)
             bottom = max(band(reservedBottom,safeBottom),band(active?.bottom ?? 0,0))
             width = viewport.width.isFinite ? max(0,viewport.width-leading-trailing) : 0

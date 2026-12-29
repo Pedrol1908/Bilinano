@@ -8,6 +8,7 @@ private struct PortraitShotOwner:Equatable {
     let page:PortraitPageOwner
     let offline:Bool
     let duration:Double
+    let output:UUID
 }
 
 private struct PortraitTrackOwner:Equatable {
@@ -15,9 +16,13 @@ private struct PortraitTrackOwner:Equatable {
     let revision:UInt
     let frame:PortraitProgressPolicy.TrackFrame
     let local:Bool
-    let output:UUID
+    var output:UUID { media.output }
     var width:Double { frame.width }
     var duration:Double { media.duration }
+    func follows(_ old:Self) -> Bool {
+        PortraitProgressPolicy.followsResize(sameMedia:media == old.media,oldSeek:old.revision,newSeek:revision,
+            oldOutput:old.output,newOutput:output,oldLocal:old.local,newLocal:local)
+    }
 }
 
 // Capture the owner on touch-down, before the pan recognizer decides its
@@ -313,10 +318,10 @@ struct PortraitProgressBar:View {
               page.scope == library.historyScope,page.loan == engine.portraitLoan?.id,
               page.item == ObjectIdentifier(item),page.pair == engine.logPair,
               page.captions == engine.subtitles.identity else { return nil }
-        let media = PortraitShotOwner(page:page,offline:engine.offline,duration:engine.duration)
+        let media = PortraitShotOwner(page:page,offline:engine.offline,duration:engine.duration,
+                                      output:engine.outputRevision)
         return PortraitTrackOwner(media:media,revision:engine.seekRevision,frame:frame,
-                                  local:!engine.usingProjection && engine.dlna.sessionID == nil,
-                                  output:engine.outputRevision)
+                                  local:!engine.usingProjection && engine.dlna.sessionID == nil)
     }
     private func current(_ snapshot:PortraitTrackOwner) -> Bool {
         // Resolve the parent's settled page again at delivery time. The old
@@ -544,8 +549,19 @@ struct PortraitProgressBar:View {
             .onChange(of:snapshot,initial:true) { _,next in
                 rendered = next
                 if owner != nil,owner != next { clearDrag() }
-                if swipe != nil,swipe?.owner != next { swipe = nil }
-                if pending != nil,pending?.owner != next { clearPending() }
+                // A full-screen gesture already has a time target. Keep its
+                // original delta across a resize and give the new dimensions
+                // a fresh loader ticket. Never rebase the bar's finger X.
+                if let old = swipe,old.owner != next {
+                    if let next,next.follows(old.owner),swipeTarget != nil {
+                        swipe = Swipe(owner:next,start:old.start)
+                    } else { swipe = nil }
+                }
+                if let old = pending,old.owner != next {
+                    if let next,next.follows(old.owner) {
+                        pending = Committed(owner:next,position:old.position,earlierEnd:old.earlierEnd)
+                    } else { clearPending() }
+                }
             }
             .onChange(of:swipeTarget != nil,initial:true) { _,active in
                 guard active,let snapshot,!scrubbing else { swipe = nil; return }
