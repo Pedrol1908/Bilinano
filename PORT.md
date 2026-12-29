@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P01 对照 703 的 VideoPlaybackViewModel.requestQuality、refreshPlaybackAudio。手选档位在暂停和拖动时保留，等视频和独立音轨都已定位后，按最新播放位置和意图接入。预热时遇到跳转、暂停或换网丢弃旧预热项，保留明确选择，等待时显示阶段并可取消。自动升档仍按原规则撤回。账号、分 P、输出、清单或播放实例变化时禁止旧操作接管。checkTierHandoff703 已写，未执行。
+
 - 为 P01/P02 补充 VideoLoadError、错误提示、PlaybackCooldownManager、PlaybackSessionStore、VideoCodecSessionPolicy 与高级音轨故障的来源映射。Tools/import_bilipai.py 登记上游 703 的 242 个 API 方法和 1,507 个来源文件。只生成来源与对应表，未运行任何复核、编译或测试。
 
 - P01/P02 接入 703 VideoCodecSessionPolicy 与 PlaybackSessionStore 的会话屏蔽。普通视频 AV1 解码出错且存在设备支持的替代编码时，同一播放会话的重试和连续播放保留屏蔽。若长期首选 AV1，本次取流临时首选 AVC。分 P、配音、补档和续期排除坏编码，普通原声起播可按上游目录查询缺失低档，账号与会话切换不继承。checkCodecContinuity703 已写，未运行。

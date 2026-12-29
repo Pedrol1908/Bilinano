@@ -291,6 +291,8 @@ struct AdaptiveVideoPolicy:Sendable {
             case requesting = "获取中"
             case offline = "等待网络"
             case reconnecting = "重新获取"
+            case positioning = "等待定位"
+            case preparing = "准备中"
         }
         let id = UUID()
         let pair,response:UUID
@@ -299,9 +301,25 @@ struct AdaptiveVideoPolicy:Sendable {
         func owns(_ token:UUID,pair:UUID?,response:UUID?) -> Bool {
             token == id && pair == self.pair && response == self.response
         }
+        // requestQuality keeps the chosen tier until the actual handoff.
+        // A pending seek, including an audio-only correction, must finish
+        // before sampling the new position. Paused playback is valid.
+        static func positioning(dragging:Bool,preview:Bool,video:Bool,audio:Bool) -> Bool {
+            dragging || preview || video || audio
+        }
+        enum Handoff:Equatable { case keepPreparing,wait(Stage),installCurrent,expired }
+        // A speculative decoder is tied to the clock and path it buffered.
+        // Discard that decoder after a discontinuity, not the manual choice.
+        static func handoff(start:TimeInterval,now:TimeInterval,invalidated:Bool,
+                            online:Bool,positioning:Bool) -> Handoff {
+            guard VoicePreparation.withinBudget(start:start,now:now) else { return .expired }
+            guard online else { return .wait(.offline) }
+            guard !positioning else { return .wait(.positioning) }
+            return invalidated ? .installCurrent : .keepPreparing
+        }
     }
     // Both per-language and exact-quality reads keep the previous pair
-    // playing. Only a voice preflight starts the extra preparation timer.
+    // playing. A received result starts the shorter preparation timer.
     typealias VoiceLookup = TrackLookup
     struct TrackLookup:Sendable {
         typealias Link = PlaybackQualityMode.Connection

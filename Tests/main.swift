@@ -26642,5 +26642,36 @@ func checkCodecContinuity703(_ original:Streams) throws {
 }
 try checkCodecContinuity703(allStreams)
 
+private func checkTierHandoff703() {
+    typealias Tier = AdaptiveVideoPolicy.TierRead
+    for mask in 0..<16 {
+        let waiting = Tier.positioning(dragging:mask & 1 != 0,preview:mask & 2 != 0,
+                                       video:mask & 4 != 0,audio:mask & 8 != 0)
+        check(waiting == (mask != 0),"手动画质在拖动、预览和双轨定位全部结束后才能安装")
+    }
+    func step(_ t:Double,_ stale:Bool,_ online:Bool,_ moving:Bool) -> Tier.Handoff {
+        Tier.handoff(start:100,now:t,invalidated:stale,online:online,positioning:moving)
+    }
+    check(step(101,false,true,false) == .keepPreparing &&
+          step(101,true,true,false) == .installCurrent,"普通预热可以继续，暂停或回拖后应重新采样当前播放位置")
+    check(step(102,true,false,true) == .wait(.offline) &&
+          step(103,true,true,true) == .wait(.positioning) &&
+          step(107.9,true,true,false) == .installCurrent,"断网与拖动重叠时先恢复连接，再按最新进度安装手选档")
+    check(step(108,true,true,false) == .expired && step(99,false,false,false) == .expired &&
+          step(.infinity,true,true,true) == .expired,"手动画质等待不能延长原来的准备时限")
+    let wifi = PlaybackQualityMode.Connection(wifi:true,cellular:false)
+    let phone = PlaybackQualityMode.Connection(wifi:false,cellular:true,expensive:true)
+    var read = AdaptiveVideoPolicy.TrackLookup(began:10)
+    check(read.step(wifi,target:112,now:11) == .load,"首次获取手选画质")
+    read.received(at:12)
+    check(read.step(wifi,target:112,now:13) == .prepare && read.step(nil,target:112,now:14) == .wait &&
+          !read.permitsInstall(wifi,target:112,now:14),"拖动期间重新断网使旧目录失效")
+    check(read.step(phone,target:112,now:15) == .load,"新网络只允许重取一次")
+    read.received(at:16)
+    check(read.permitsInstall(phone,target:112,now:19.9) && !read.permitsInstall(phone,target:112,now:20),
+          "换网返回不能重置首次响应后的等待时限")
+}
+checkTierHandoff703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
