@@ -25353,5 +25353,31 @@ private func checkDanmakuFrame703() {
 }
 checkDanmakuFrame703()
 
+private func checkPartRead703() {
+    typealias P = VideoPartSwitchPolicy
+    let account = HistoryScope(primary:15,history:81)
+    let origin = P.Origin(scope:account,visit:UUID(),pair:UUID(),detail:UUID(),bv:"BV1xx411c7mD",cid:10,seek:4)
+    func pick(_ cid:Int) -> P.Selection {
+        P.Selection(origin:origin,cid:cid,play:true,command:6,initiallyRunning:true)
+    }
+    let first = pick(12)
+    var request = P.Refresh(first,began:100)
+    func retry(_ pending:P.Selection?,_ current:Int?,_ now:Double = 101,_ scope:HistoryScope? = nil) -> Bool {
+        request.consume(pending,origin:origin,scope:scope ?? account,user:15,previous:2,current:current,now:now)
+    }
+    check(!retry(nil,3) && !retry(pick(12),3) && !retry(pick(13),3) && !retry(first,2) &&
+          !retry(first,3,101,HistoryScope(primary:15,history:81)) && !retry(first,nil),
+          "相同 CID 新请求、另一分 P、重新登录和普通中断不应复用旧任务")
+    check(retry(first,3) && !retry(first,4) && !first.autoplay(command:7,running:false),
+          "一次选集至多刷新一次，等待时用户暂停后不能恢复自动播放")
+    request = P.Refresh(first,began:100)
+    check(!retry(first,3,115) && !retry(first,3,.nan),"重新取流不能延长原有地址查询期限")
+    check(P.Phase(pending:false,awaitingOutput:true,needsSound:false) == .opening &&
+          P.Phase(pending:false,awaitingOutput:true,needsSound:true).mayChangeTracks &&
+          P.Phase(pending:true,awaitingOutput:true,needsSound:true) == .loading,
+          "放弃回滚不等于出画，必须保留缺音轨时的手选能力")
+}
+checkPartRead703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

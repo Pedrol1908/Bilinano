@@ -5010,5 +5010,14 @@
     "danmaku-engine/src/test/java/com/bytedance/danmaku/render/engine/render/layer/scroll/ScrollLinePauseAndHitTest.kt",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/ReverseScrollLayerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayPolicyTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift Recovery.swift Transport.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/VideoRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackFirstFrameTrackerTest.kt"
   ]
 }

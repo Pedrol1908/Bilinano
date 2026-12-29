@@ -11,6 +11,12 @@ enum VideoPartSwitchPolicy {
         init(pending:Bool,opening:Bool) {
             self = pending ? .loading : opening ? .opening : .idle
         }
+        // Discarding the previous pair (route change, seek, timeout) does
+        // not confirm the new one. An explicitly missing audio selection
+        // still needs a way out before any frame can be delivered.
+        init(pending:Bool,awaitingOutput:Bool,needsSound:Bool) {
+            self.init(pending:pending,opening:awaitingOutput && !needsSound)
+        }
         var mayChangeTracks:Bool { self == .idle }
         var message:String? {
             switch self {
@@ -175,6 +181,25 @@ enum VideoPartSwitchPolicy {
             if let completedAt,completedAt == command { return play }
             if self.command != command || running != initiallyRunning { return running }
             return play
+        }
+    }
+    // Same cancellation policy as PlaybackRequest.retryAfterScopeChange,
+    // scoped to this single switchPage call and its original lookup clock.
+    struct Refresh {
+        let target:Int
+        let deadline:Lookup
+        private var change:PlaybackStart.ScopeRefresh
+        init(_ selection:Selection,began:TimeInterval) {
+            target = selection.cid
+            deadline = .init(began:began)
+            change = .init(request:selection.id,scope:selection.origin.scope)
+        }
+        mutating func consume(_ selection:Selection?,origin:Origin?,scope:HistoryScope,user:Int?,
+                              previous:Int,current:Int?,now:TimeInterval) -> Bool {
+            guard let selection,selection.cid == target,selection.origin == origin,
+                  deadline.remainingMS(at:now) != nil else { return false }
+            return change.consume(request:selection.id,scope:scope,user:user,loading:true,
+                                  previous:previous,current:current)
         }
     }
     // VideoPlaybackPolicies.buildPlaybackCdnFallbackState / mediaFileKey.

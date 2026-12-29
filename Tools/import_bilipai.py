@@ -624,6 +624,7 @@ ports["CommentActionPolicy.swift CommentActionView.swift PlaybackUI.swift Discus
 ports["CommentActionPolicy.swift CommentActionView.swift Discussion.swift Management.swift Network.swift Library.swift"] = "CommentFraudDetectionPolicy CommentFraudStatus CommentFraudDialog CommentRepository CommentFraudRepository VideoCommentViewModel CommentFraudHistoryScreen"
 ports["CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Social.swift VideoCommentSearch.swift CommentBlockSettings.swift Preferences.swift"] = "ReplyComponents CommentSearchSheet UserSexText CompositionLocals SettingsManager"
 ports["DanmakuInteractionPolicy.swift DanmakuRenderPolicy.swift PlaybackUI.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "DanmakuManager DanmakuClickPolicy DanmakuHitTest DanmakuTapAnchor DanmakuActionToolbar ScrollLine ReverseScrollLayer RenderEngine CommandDanmakuOverlay CommandDanmakuPolicy"
+ports["VideoPartSwitchPolicy.swift Recovery.swift Transport.swift Network.swift"] = "VideoPlaybackViewModel PlaybackRequest VideoRepository VideoDetailSessionPolicy"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -631,6 +632,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoPartSwitchPolicy.swift Recovery.swift Transport.swift Network.swift": ["PlaybackRequestPolicyTest", "VideoLoadRequestPolicyTest", "PlaybackFirstFrameTrackerTest"],
     "DanmakuInteractionPolicy.swift DanmakuRenderPolicy.swift PlaybackUI.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift": ["DanmakuActionToolbarPolicyTest", "DanmakuHitTestTest", "ScrollLinePauseAndHitTest", "ReverseScrollLayerTest", "CommandDanmakuOverlayPolicyTest"],
     "CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Social.swift VideoCommentSearch.swift CommentBlockSettings.swift Preferences.swift": ["ReplyComponentsPolicyTest"],
     "CommentActionPolicy.swift CommentActionView.swift Discussion.swift Management.swift Network.swift Library.swift": ["CommentFraudDetectionPolicyTest", "PostedCommentVisibilityTest"],

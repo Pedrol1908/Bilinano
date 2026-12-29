@@ -5094,7 +5094,7 @@ private final class StereoTap {
     // lifetimes. Losing a rollback checkpoint is never a successful frame.
     private var awaitingPartOutput = false
     private var partPhase:VideoPartSwitchPolicy.Phase {
-        .init(pending:partSelection != nil,opening:partOpening != nil)
+        .init(pending:partSelection != nil,awaitingOutput:awaitingPartOutput,needsSound:awaitingSound)
     }
     // A second part tap can supersede the first one. Track menu actions
     // still refer to the displayed part and must never cancel the new CID.
@@ -5643,19 +5643,22 @@ private final class StereoTap {
             defer { if !transferred { probe.cancel() } }
             let began = ProcessInfo.processInfo.systemUptime
             let initial = await self.startupNetwork(probe)
-            let revision = await Service.shared.playbackRevision
+            var revision = await Service.shared.playbackRevision
             guard owns() else { return }
-            let normal = initial.initial(defaults,portrait:false,video:true)
-            let mode = inherited?.effectiveRequest(saving:normal.saving) ?? normal
-            self.partStage(.manifest,for:selected)
-            do {
-                async let history:Wire? = remote ? Self.partHistory(fields,scope:origin.scope) : nil
+            var refresh = VideoPartSwitchPolicy.Refresh(selected,began:began)
+            @MainActor func read(_ revision:Int,reuse:Bool) async throws -> (PartItems,PlaybackQualityMode.Connection,Streams,Wire?) {
+                let normal = initial.initial(defaults,portrait:false,video:true)
+                let mode = inherited?.effectiveRequest(saving:normal.saving) ?? normal
+                let useHistory = remote && !defaults.bool(forKey:"privateMode") &&
+                    defaults.object(forKey:"remember") as? Bool != false && defaults.object(forKey:"cloudResume") as? Bool != false
+                self.partStage(.manifest,for:selected)
+                async let history:Wire? = useHistory ? Self.partHistory(fields,scope:origin.scope) : nil
                 let result:Streams
                 let fetchedQuality:Int
                 let key = NextContinuation.Key(scope:origin.scope,source:prepared?.key.source ?? "",
                     target:target.key,quality:mode.key,preference:preference,speed:self.rate,
                     saving:mode.saving,continuingPart:mode.continuingPart)
-                if let prepared,prepared.part == target.key,voice.isEmpty,initial.canReusePreheat,
+                if reuse,let prepared,prepared.part == target.key,voice.isEmpty,initial.canReusePreheat,
                    Self.canPreheat(probe.currentPath),
                    self.source?.key == prepared.key.source,!defaults.bool(forKey:"privateMode"),
                    prepared.key.reusable(for:key,revision:prepared.revision,currentRevision:revision,
@@ -5668,16 +5671,38 @@ private final class StereoTap {
                     result = response.0
                     fetchedQuality = response.1
                 }
-                guard owns() else { return }
-                if remote { self.partStage(.history,for:selected) }
-                let progress = await history
-                guard await Service.shared.playbackRevision == revision,owns() else { return }
+                guard owns() else { throw CancellationError() }
+                if useHistory { self.partStage(.history,for:selected) }
+                let historyResult = await history
+                guard await Service.shared.playbackRevision == revision,owns() else { throw CancellationError() }
+                let progress = !defaults.bool(forKey:"privateMode") && defaults.object(forKey:"remember") as? Bool != false &&
+                    defaults.object(forKey:"cloudResume") as? Bool != false ? historyResult : nil
                 guard let available = result.compatible(with:VideoCodec.available.subtracting(partCodecs.failed)) else {
                     throw Failure("所选分 P 没有可用的画质或编码")
                 }
                 let (items,network,preparedStreams) = try await self.preparePartItems(target,streams:available,progress:progress,
                     jump:jump,inherited:inherited,library:library,probe:probe,initialQuality:fetchedQuality,
                     codecs:partCodecs,selected:selected,revision:revision)
+                return (items,network,preparedStreams,progress)
+            }
+            do {
+                let preparedOutput:(PartItems,PlaybackQualityMode.Connection,Streams,Wire?)
+                do {
+                    preparedOutput = try await read(revision,reuse:true)
+                } catch {
+                    guard owns(),error is CancellationError || (error as? URLError)?.code == .cancelled else { throw error }
+                    let current = await Service.shared.refreshedPlaybackRevision(origin.scope,after:revision)
+                    guard owns() else { return }
+                    guard let current,refresh.consume(self.partSelection,origin:self.partOrigin,scope:library.historyScope,
+                              user:library.account?.id,previous:revision,current:current,
+                              now:ProcessInfo.processInfo.systemUptime) else { throw Failure("获取分 P 播放地址中断，请重试") }
+                    // The preheated URLs belonged to the previous service
+                    // revision. Retain only the user's CID and live intent.
+                    revision = current
+                    self.partStage(.reconnect,for:selected)
+                    preparedOutput = try await read(current,reuse:false)
+                }
+                let (items,network,preparedStreams,progress) = preparedOutput
                 guard owns(),let latest = self.partSelection,!self.expireSleepTimer() else { return }
                 let resolved = PreparedPart(items:items,detail:detail,item:target,streams:preparedStreams,revision:revision,
                     scope:origin.scope,network:network,codecs:partCodecs,inherited:inherited,history:progress,
@@ -5688,16 +5713,17 @@ private final class StereoTap {
                 transferred = true
                 self.beginPlayback(input,library:library,jump:jump,part:cid,continuing:true,
                     forcedPlay:autoplay,online:online,selectedEpisode:true,preparedPart:resolved)
-            } catch is CancellationError { return }
-            catch {
+            } catch {
                 guard owns() else { return }
-                let status = (error as? Failure)?.code ?? 0
-                if SourceRecovery.classify(status:status,error:error as NSError) != .denied,
+                let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+                let reason:Error = cancelled ? Failure("重新获取播放地址中断，请重试") : error
+                let status = (reason as? Failure)?.code ?? 0
+                if SourceRecovery.classify(status:status,error:reason as NSError) != .denied,
                    VideoPartSwitchPolicy.Opening.permitsReturn(videoStatus:status,audioStatus:0),
                    status >= 0,self.outgoingFailure == nil {
                     self.failedPart = .init(origin:origin,target:cid,number:page.number,jump:jump,afterOpening:false)
                 }
-                self.notice = "未切换到 P\(page.number)，已保留当前分 P。\(error.localizedDescription)"
+                self.notice = "未切换到 P\(page.number)，已保留当前分 P。\(reason.localizedDescription)"
             }
         }
         return true
@@ -7119,7 +7145,7 @@ private final class StereoTap {
             #endif
             if rendered,pendingSeek == nil,!firstFrame {
                 firstFrame = true
-                if partOpening == nil { confirmDrawerSelection() }
+                if !awaitingPartOutput { confirmDrawerSelection() }
                 if let source = self.source,source.episode > 0,let scope = self.historyScope {
                     self.library?.didRenderEpisode(source,scope:scope)
                 }
