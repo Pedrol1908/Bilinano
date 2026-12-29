@@ -85,6 +85,8 @@ struct SurfaceWatch {
     private var lostSince:TimeInterval?
     private var restoredPause = false
     private var startPosition:Double?
+    private var switchAttempts = 0
+    private var lastSwitchAttempt:TimeInterval?
 
     mutating func bind(_ token:Output) {
         guard identity != token else { return }
@@ -93,13 +95,14 @@ struct SurfaceWatch {
     }
 
     mutating func check(now:TimeInterval,visible:Bool,starting:Bool,hasFrame:Bool,inline:Bool,
-                        token:Output? = nil,pausedLoss:Bool = false,position:Double? = nil) -> Action {
+                        token:Output? = nil,pausedLoss:Bool = false,position:Double? = nil,
+                        switched:Bool = false,resumeIntent:Bool = true) -> Action {
         if let token {
             if identity == nil { identity = token }
             guard identity == token else { return .wait }
         }
         if hasFrame {
-            if since != nil || lostSince != nil || rebound || restoredPause {
+            if since != nil || lostSince != nil || rebound || restoredPause || switchAttempts > 0 {
                 let keep = identity
                 self = SurfaceWatch()
                 identity = keep
@@ -114,7 +117,12 @@ struct SurfaceWatch {
             // No new frame can be decoded by advancing a paused player.
             // Reattach just the lost output once. Never replace the source.
             since = nil; startPosition = nil
-            guard pausedLoss,inline,!restoredPause else { lostSince = nil; return .wait }
+            // A new part can be paused before its first decoded frame,
+            // while the old AVKit controller still reports an attached player.
+            guard pausedLoss || (switched && !resumeIntent),inline,!restoredPause else {
+                lostSince = nil
+                return .wait
+            }
             guard let lost = lostSince,now >= lost else { lostSince = now; return .wait }
             guard (now-lost)*1000 >= Double(Pai.surfaceDelayMS) else { return .wait }
             restoredPause = true
@@ -129,6 +137,20 @@ struct SurfaceWatch {
             return .wait
         }
         let waited = (now-start)*1000
+        // VideoPlayerSurfaceRecoveryEffects retries READY output only.
+        // Measure from the latest actual rebind, so a delayed tick cannot
+        // burst both retries. Neither retry restarts the media deadline.
+        if switched,inline,resumeIntent,!restoredPause {
+            let elapsed = now-max(start,lastSwitchAttempt ?? start)
+            if switchAttempts < Pai.mediaSwitchRetries,elapsed*1000 >= Double(Pai.mediaSwitchRetryMS),
+               waited < Double(Pai.frameTimeoutMS) {
+                switchAttempts += 1
+                lastSwitchAttempt = now
+                rebound = true
+                return .rebind
+            }
+            return waited >= Double(Pai.frameTimeoutMS) ? .replace : .wait
+        }
         if restoredPause {
             // A paused rebind may need one retry after Play. A stall, seek
             // or pause is not evidence of advancing video with lost output.

@@ -115,6 +115,7 @@ private final class StereoTap {
         return true
     }
     @ObservationIgnored private var surfaceWatch = SurfaceWatch()
+    @ObservationIgnored private var waitingForSwitchFrame = false
     @ObservationIgnored private var trackWatch = AudioTrackWatch()
     private(set) var firstFrame = false
     private(set) var automaticEntry = false
@@ -6059,7 +6060,10 @@ private final class StereoTap {
                 loop:abLoop,cursor:sponsorCursor.forReload(target))
             if !sponsorConfig.enabled || sponsorConfig != SponsorBlock.config() { reload?.cursor = SponsorCursor() }
         }
+        let reusingSurface = sameScope && !audioOnly && !self.audioOnly && !live && input.kind != .live &&
+            source != nil && !keepPicture && !keepReceiver && display != nil
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
+        waitingForSwitchFrame = reusingSurface
         pendingPartReload = reload
         if let reload { requestedTime = reload.position }
         missingMedia.resetStalls()
@@ -7391,16 +7395,23 @@ private final class StereoTap {
             #endif
             if rendered,pendingSeek == nil,!firstFrame {
                 firstFrame = true
+                waitingForSwitchFrame = false
                 if !awaitingPartOutput { confirmDrawerSelection() }
                 if let source = self.source,source.episode > 0,let scope = self.historyScope {
                     self.library?.didRenderEpisode(source,scope:scope)
                 }
             }
+            let direct = !requestingPicture && !usingProjection && !dlna.active && !dlna.busy &&
+                !interacting && !bulletScrubbing && dragPreview == nil && library?.privacy.locked == false
+            let paused = !requestedPlay && player.timeControlStatus == .paused
             let pausedLoss = !rendered && (firstFrame || !attached) && main.status == .readyToPlay &&
-                !requestedPlay && player.timeControlStatus == .paused && pendingSeek == nil && !usingProjection
-            switch surfaceWatch.check(now:now,visible:visible,starting:running,hasFrame:rendered,
+                paused && pendingSeek == nil
+            let switched = waitingForSwitchFrame && !firstFrame && pendingSeek == nil && main.status == .readyToPlay &&
+                (paused || (running && requestedPlay && !queuedAudioPause))
+            switch surfaceWatch.check(now:now,visible:visible && direct,starting:running,hasFrame:rendered,
                 inline:!inFullScreen,token:.init(main,display),pausedLoss:pausedLoss,
-                position:!rendered && running ? main.currentTime().seconds : nil) {
+                position:!rendered && running ? main.currentTime().seconds : nil,
+                switched:switched,resumeIntent:requestedPlay) {
             case .wait: break
             case .rebind:
                 // Keep the same item, playback position and audio player. Only
@@ -8816,6 +8827,7 @@ private final class StereoTap {
         soundDeadline = PlaybackDeadline()
         watchStallPath()
         resetStallNotice()
+        if !live,!audioOnly,player.currentItem != nil,display != nil { waitingForSwitchFrame = true }
         firstFrame = false
         sponsorCompletion = SponsorSkipTransition.Completion()
         resetZoom()
@@ -11684,6 +11696,7 @@ private final class StereoTap {
         onlineRequested = false
         projectionExport?.discard(); projectionExport = nil
         videoHosts = []; audioHosts = []; requestedTime = 0; pendingSeek = nil
+        waitingForSwitchFrame = false
         firstFrame = false
         entryPoster = nil
         bulletPlacement = nil

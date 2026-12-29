@@ -26037,5 +26037,38 @@ private func checkPortraitEndSlot703() {
 }
 checkPortraitEndSlot703()
 
+private func checkSwitchSurface703() {
+    let main = NSObject(),host = NSObject(),other = NSObject()
+    let owned = SurfaceWatch.Output(main,host),stale = SurfaceWatch.Output(other,host)
+    var watch = SurfaceWatch()
+    watch.bind(owned)
+    func sample(_ now:Double,play:Bool = true,ready:Bool = true,visible:Bool = true,
+                inline:Bool = true,old:Bool = false,rendered:Bool = false) -> SurfaceWatch.Action {
+        watch.check(now:now,visible:visible,starting:play && ready,hasFrame:rendered,
+                    inline:inline,token:old ? stale : owned,position:play ? now : nil,
+                    switched:ready,resumeIntent:play)
+    }
+    check(Pai.mediaSwitchRetries == 2 && Pai.mediaSwitchRetryMS == 750,
+          "媒体切换后的输出重接次数与间隔来自安卓 703")
+    check(sample(0,play:false,ready:false) == .wait && sample(1,play:false) == .wait &&
+          sample(1.06,play:false) == .wait && sample(1.1,play:false) == .rebind &&
+          sample(30,play:false) == .wait,"暂停切换只在播放器就绪后重接一次，无需播放或换源")
+    check(sample(31) == .wait && sample(31.8) == .wait && sample(32.3) == .rebind &&
+          sample(33,rendered:true) == .wait,"暂停期间的恢复由实际播放进度接管，首帧清除恢复状态")
+    watch = SurfaceWatch()
+    watch.bind(owned)
+    check(sample(0) == .wait && sample(0.74) == .wait && sample(2,old:true) == .wait &&
+          sample(0.75) == .rebind && sample(1.49) == .wait && sample(1.5) == .rebind &&
+          sample(2.4) == .wait && sample(2.5) == .replace,
+          "只有当前画面的就绪播放可重接两次，仍按原首帧超时恢复")
+    watch = SurfaceWatch()
+    check(sample(1,ready:false) == .wait && sample(4,ready:false) == .wait &&
+          sample(5,visible:false) == .wait && sample(10) == .wait && sample(10.4) == .wait &&
+          sample(11,rendered:true) == .wait,"缓冲与页面覆盖不消耗首帧重接次数")
+    check(sample(20,play:false,inline:false) == .wait && sample(25,play:false,inline:false) == .wait,
+          "暂停时不得拆除系统全屏播放器")
+}
+checkSwitchSurface703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

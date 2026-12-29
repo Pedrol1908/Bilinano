@@ -78,6 +78,7 @@ loginScreen = kotlin("LoginScreen")
 
 stalls = kotlin("VideoPlaybackPolicies")
 surface = kotlin("VideoPlayerSectionPolicy")
+surface_effects = kotlin("VideoPlayerSurfaceRecoveryEffects")
 fade = kotlin("SleepTimerFadePolicy")
 tabs = kotlin("HomeTopCategoryPolicy")
 grid = kotlin("HomeFeedGridPolicy")
@@ -174,6 +175,8 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "    static let frameTimeoutMS = " + extract(stalls,r'PLAYBACK_CDN_FIRST_FRAME_FALLBACK_TIMEOUT_MS = ([\d_]+)L'),
         "    static let surfaceDelayMS = " + extract(surface,r'FOREGROUND_SURFACE_RECOVERY_DELAY_MS = ([\d_]+)L'),
         "    static let surfaceTimeoutMS = " + extract(surface,r'FOREGROUND_SURFACE_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
+        "    static let mediaSwitchRetries = " + extract(surface_effects,r'MEDIA_SWITCH_SURFACE_RETRY_ATTEMPTS = ([\d_]+)'),
+        "    static let mediaSwitchRetryMS = " + extract(surface_effects,r'MEDIA_SWITCH_SURFACE_RETRY_INTERVAL_MS = ([\d_]+)L'),
         "    static let startTimeoutMS = " + extract(stalls,r'PLAYBACK_STARTUP_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let stallTimeoutMS = " + extract(stalls,r'PLAYBACK_STALL_RECOVERY_TIMEOUT_MS = ([\d_]+)L'),
         "    static let startupBufferMS = " + extract(stalls,r'if \(firstFrameRendered\) 0L else (\d+)L'),

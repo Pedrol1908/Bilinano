@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 接入 VideoPlayerSurfaceRecoveryEffects 的媒体切换输出恢复。复用播放窗口时若切换后立即暂停且没有首帧，稳定后只重连一次本机画面，不发播放命令。仍在播放且缺少首帧时按上游 750 毫秒间隔最多重连两次，原首帧超时不重置。播放器已有持续观察，无需轮询未创建的媒体对象。排除画中画接管、投屏、后台和系统全屏拆挂。`checkSwitchSurface703` 待执行，AVKit 输出时序未实测。
+
 - 对照 PortraitVideoPager.handlePlaybackEnd 与 pendingAutoAdvanceSlot。竖屏片尾才自动接管下一播放源并对齐页面，不再等待滚动完成。手动滑动仍等落位。保留读屏、减少动态效果、洗牌及回绕时的直接定位。前后台共用片尾条件，后台另查下一项的播放选择，待处理的系统暂停阻止自动连播。`checkPortraitEndSlot703` 尚未执行，切后台、连续极短片与动画中断待实测。
 
 - 按 VideoCommentViewModel.setSubReplySortMode、applyDeletedSubComment 和 SubReplySortPolicy，楼中楼分页进行中可以换排序，旧列表菜单和旧游标不再接管新列表。删除确认绑定账号、列表、来源及展示实例，删除已定位的子回复后仅在原排序和阅读位置没变时恢复相邻回复。播放页双栏与弹窗之间切换时沿用已知主楼。扩展 `checkReplySheetReturn701`，尚未执行，独立路由缺主楼时不猜测目标。

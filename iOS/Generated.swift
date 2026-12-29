@@ -273,6 +273,8 @@ enum Pai {
     static let frameTimeoutMS = 2_500
     static let surfaceDelayMS = 80
     static let surfaceTimeoutMS = 1200
+    static let mediaSwitchRetries = 2
+    static let mediaSwitchRetryMS = 750
     static let startTimeoutMS = 5_000
     static let stallTimeoutMS = 10_000
     static let startupBufferMS = 500
