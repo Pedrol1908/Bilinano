@@ -45,6 +45,7 @@ final class BulletHitMap:@unchecked Sendable {
         // Freeze at the authored text center, never at the clipped midpoint.
         var textCenter:CGPoint? = nil
         var lane:Int? = nil
+        var frozenAt:Double? = nil
         var center:CGPoint { textCenter ?? CGPoint(x:rect.midX,y:rect.midY) }
     }
     // BasDanmakuOverlay consumes a tap only when both ends hit the
@@ -110,6 +111,10 @@ final class BulletHitMap:@unchecked Sendable {
             guard owner == self.owner,issued >= (hotFrame?.issued ?? 0) else { return }
             hotFrame = HotFrame(hits:items.count <= 6 ? items : [],media:media,
                                 size:size,revision:revision,issued:issued)
+            if let target = selection,self.revision == revision,self.size == size,issued >= lastIssued,
+               hotFrame?.hits.contains(where:{ $0.rect.contains(target.origin) || $0.rect.contains(target.ink) }) == true {
+                selection = nil
+            }
         }
     }
     private func hotLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> HotDanmakuPolicy.Hit? {
@@ -140,6 +145,10 @@ final class BulletHitMap:@unchecked Sendable {
             // Match the canvas visit budget, including the cost of the fill.
             let safe:[Button] = rows.count <= 24 && media.isFinite ? rows : []
             buttons = ButtonFrame(rows:safe,media:media,issued:issued,revision:revision,size:size)
+            if let target = selection,self.revision == revision,self.size == size,issued >= lastIssued,
+               safe.contains(where:{ $0.contains(target.origin,at:media) || $0.contains(target.ink,at:media) }) {
+                selection = nil
+            }
         }
     }
     private func buttonSurfaceLocked(_ point:CGPoint,at media:Double,revision:UUID,size:CGSize) -> Button? {
@@ -182,20 +191,42 @@ final class BulletHitMap:@unchecked Sendable {
             return seconds < duration ? .seek(seconds) : nil
         }
     }
-    func currentButton(_ press:Press,revision:UUID,size:CGSize) -> Bool {
+    func currentButton(_ press:Press,revision:UUID,size:CGSize,media:Double? = nil,
+                       captions:CaptionPlacementPolicy.Hit? = nil) -> Bool {
         lock.withLock {
-            press.owner == owner && press.revision == revision && press.size == size &&
-            buttons?.revision == revision && buttons?.size == size && selection?.confirmed != true
+            guard press.owner == owner,press.revision == revision,press.size == size,
+                  buttons?.revision == revision,buttons?.size == size,selection?.confirmed != true,
+                  press.accepts(press.origin,captions:captions) else { return false }
+            // A released action can outlive the final animation frame while
+            // UIKit waits for a second tap. Never pass it through a new target.
+            guard let media else { return true }
+            if let top = buttonSurfaceLocked(press.origin,at:media,revision:revision,size:size) {
+                return top.scene == press.target.scene && top.node == press.target.node &&
+                    top.start == press.target.start && top.milliseconds == press.target.milliseconds &&
+                    top.link == press.target.link && top.exposed(in:size,under:captions)
+            }
+            return hotLocked(press.origin,at:media,revision:revision,size:size) == nil
         }
     }
     private struct Capture {
         let id = UUID()
         let hit:Hit
+        let origin:CGPoint
+        let ink:CGPoint
         var confirmed = false
+        // A moving row stays frozen until release. Its original lane and
+        // both ends of a near miss must still be visible in the new frame.
+        func visible(lanes:Int?,mask:MaskDrawing.Placement?,captions:CaptionPlacementPolicy.Hit?) -> Bool {
+            if let lane = hit.lane,let lanes,!(0..<max(0,lanes)).contains(lane) { return false }
+            return captions?.covers(origin) != true && captions?.covers(ink) != true &&
+                mask?.allows(origin) != false && (ink == origin || mask?.allows(ink) != false)
+        }
     }
     private let lock = NSLock()
     private var hits:[Hit] = []
     private var visibility:MaskDrawing.Placement?
+    private var captionCover:CaptionPlacementPolicy.Hit?
+    private var laneCount:Int?
     private var revision:UUID?
     private var size:CGSize = .zero
     private var time = 0.0
@@ -212,6 +243,8 @@ final class BulletHitMap:@unchecked Sendable {
         hotFrame = nil
         buttons = nil
         visibility = nil
+        captionCover = nil
+        laneCount = nil
         revision = nil
         lastIssued = 0
         selection = nil
@@ -233,7 +266,8 @@ final class BulletHitMap:@unchecked Sendable {
         }
     }
     func publish(_ drawn:[Hit],at time:Double,revision:UUID,size:CGSize,owner:UUID? = nil,
-                 mask:MaskDrawing.Placement? = nil,issued:UInt64 = 0,area:CGRect? = nil,density:CGFloat = 1) {
+                 mask:MaskDrawing.Placement? = nil,issued:UInt64 = 0,area:CGRect? = nil,density:CGFloat = 1,
+                 lanes:Int? = nil,captions:CaptionPlacementPolicy.Hit? = nil) {
         lock.withLock {
             // Canvas callbacks can complete in reverse order within the same
             // segment. Use draw order, not media time, so rewinds still work.
@@ -242,10 +276,16 @@ final class BulletHitMap:@unchecked Sendable {
             let canvas = CGRect(origin:.zero,size:size)
             let viewport = area.map { $0.intersection(canvas) } ?? canvas
             let allowed = DanmakuInteractionPolicy.shouldPerformHitTest(drawn.count)
-            if self.revision != revision || self.size != size || touchArea != viewport || !allowed { selection = nil }
+            let scale = density.isFinite ? max(1,density) : 1
+            if self.revision != revision || self.size != size || touchArea != viewport || !allowed ||
+                self.density != scale || selection?.visible(lanes:lanes,mask:mask,captions:captions) == false {
+                selection = nil
+            }
             touchArea = viewport
-            self.density = density.isFinite ? max(1,density) : 1
+            self.density = scale
             visibility = mask
+            captionCover = captions
+            laneCount = lanes
             self.hits = allowed ? drawn : []
             self.time = time
             self.revision = revision
@@ -263,33 +303,47 @@ final class BulletHitMap:@unchecked Sendable {
                       hotLocked(point,at:overlayTime,revision:revision,size:size) == nil else { return nil }
             }
             guard self.revision == revision,self.size == size,abs(self.time-time) < 0.4,
-                  touchArea.contains(point),visibility?.allows(point) != false else { return nil }
+                  touchArea.contains(point),visibility?.allows(point) != false,
+                  captionCover?.covers(point) != true else { return nil }
             // Later rows paint above earlier rows. Preserve that order for
             // exact hits and ties, otherwise use the closest visible glyph box.
             var best:Hit?
+            var ink = point
             var nearest = CGFloat.infinity
             for item in hits.reversed() {
+                if let lane = item.lane,let laneCount,!(0..<max(0,laneCount)).contains(lane) { continue }
                 let rect = item.rect.intersection(touchArea)
                 let distance = DanmakuInteractionPolicy.distance(point,to:rect,density:density)
                 guard distance < nearest else { continue }
-                if distance > 0,let visibility {
-                    let edge = CGPoint(x:min(rect.maxX,max(rect.minX,point.x)),y:min(rect.maxY,max(rect.minY,point.y)))
-                    guard visibility.allows(edge) else { continue }
-                }
-                best = Hit(rect:rect,row:item.row,textCenter:item.center,lane:item.lane)
+                let edge = CGPoint(x:min(rect.maxX,max(rect.minX,point.x)),y:min(rect.maxY,max(rect.minY,point.y)))
+                guard edge == point || (visibility?.allows(edge) != false && captionCover?.covers(edge) != true) else { continue }
+                ink = edge
+                best = Hit(rect:rect,row:item.row,textCenter:item.center,lane:item.lane,frozenAt:self.time)
                 nearest = distance
                 if distance == 0 { break }
             }
             guard let hit = best else { return nil }
-            let target = Capture(hit:hit)
+            let target = Capture(hit:hit,origin:point,ink:ink)
             selection = target
             return target.id
         }
     }
-    func confirm(_ id:UUID,revision:UUID,size:CGSize) -> Bullet? {
+    func confirm(_ id:UUID,revision:UUID,size:CGSize,media:Double? = nil,
+                 captions:CaptionPlacementPolicy.Hit? = nil) -> Bullet? {
         lock.withLock {
             guard let target = selection,target.id == id,!target.confirmed else { return nil }
-            guard self.revision == revision,self.size == size else { selection = nil; return nil }
+            guard self.revision == revision,self.size == size,
+                  target.visible(lanes:laneCount,mask:visibility,captions:captions ?? captionCover)
+            else { selection = nil; return nil }
+            if let media {
+                for point in [target.origin,target.ink] {
+                    if buttonSurfaceLocked(point,at:media,revision:revision,size:size) != nil ||
+                        hotLocked(point,at:media,revision:revision,size:size) != nil {
+                        selection = nil
+                        return nil
+                    }
+                }
+            }
             selection?.confirmed = true
             return target.hit.row
         }
@@ -301,9 +355,15 @@ final class BulletHitMap:@unchecked Sendable {
             return selection.hit
         }
     }
-    func frozen(revision:UUID,size:CGSize,owner:UUID? = nil) -> Hit? {
+    func frozen(revision:UUID,size:CGSize,owner:UUID? = nil,area:CGRect? = nil,lanes:Int? = nil,
+                mask:MaskDrawing.Placement? = nil,captions:CaptionPlacementPolicy.Hit? = nil) -> Hit? {
         lock.withLock {
-            self.owner == owner && self.revision == revision && self.size == size ? selection?.hit : nil
+            guard self.owner == owner,self.revision == revision,self.size == size,let selection else { return nil }
+            if let area {
+                guard area.intersection(CGRect(origin:.zero,size:size)) == touchArea,
+                      selection.visible(lanes:lanes,mask:mask,captions:captions) else { return nil }
+            }
+            return selection.hit
         }
     }
     func release(_ id:UUID) {

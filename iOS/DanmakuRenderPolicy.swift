@@ -557,7 +557,7 @@ private final class MaskSVG:NSObject,XMLParserDelegate {
 // The Android renderer animates in wall milliseconds. AVPlayer timestamps
 // already advance at the media rate, so convert each lifetime back to media
 // seconds exactly once. Ordinary speed never retimes the video or mode 7.
-struct DanmakuFlow:Sendable {
+struct DanmakuFlow:Sendable,Equatable {
     static let defaultScroll = 8.0
     static let defaultPinned = 4.0
     var duration = DanmakuFlow.defaultScroll

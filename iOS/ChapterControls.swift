@@ -1352,6 +1352,8 @@ private struct FullScreenChoices:View {
 // and require a matching receiver, media revision and button on lift.
 @MainActor private final class PlayerHotTap:UITapGestureRecognizer {
     var captions:((UIView) -> CaptionPlacementPolicy.Hit?)?
+    private weak var canvasWindow:UIWindow?
+    private var canvasFrame:CGRect = .zero
     private weak var player:Transport?
     private weak var map:BulletHitMap?
     private weak var layer:UIView?
@@ -1363,7 +1365,11 @@ private struct FullScreenChoices:View {
         guard engine.chapterChrome.canvas(layer.bounds.size).contains(touch.location(in:layer)),
               let hit = map.captureHot(touch.location(in:layer),at:engine.bulletMediaTime,
                                        revision:engine.bullets.revision,size:layer.bounds.size) else { return false }
-        guard layer.window != nil,touch.window === layer.window else { return false }
+        guard let window = layer.window,touch.window === window,
+              window.windowScene?.activationState == .foregroundActive,
+              hit.accepts(hit.origin,captions:captions?(layer)) else { return false }
+        canvasWindow = window
+        canvasFrame = layer.convert(layer.bounds,to:window)
         self.player = engine
         self.layer = layer
         self.map = map
@@ -1372,13 +1378,19 @@ private struct FullScreenChoices:View {
         return true
     }
     func cancelCapture() {
+        canvasWindow = nil
         player = nil
         layer = nil
         map = nil
         pressed = nil
     }
+    private func current(_ layer:UIView) -> Bool {
+        guard let canvasWindow,layer.window === canvasWindow,view?.window === canvasWindow,
+              canvasWindow.windowScene?.activationState == .foregroundActive else { return false }
+        return layer.convert(layer.bounds,to:canvasWindow) == canvasFrame
+    }
     private func track(_ touches:Set<UITouch>,event:UIEvent) {
-        guard let layer,let player,let pressed,let map,map === player.bulletHits,
+        guard let layer,current(layer),let player,let pressed,let map,map === player.bulletHits,
               touches.count == 1,let finger = touches.first,layer.window != nil,
               finger.window === layer.window,seek == player.seekRevision,!player.bulletScrubbing,
               !player.captionSeekPending else { cancelCapture(); return }
@@ -1402,6 +1414,8 @@ private struct FullScreenChoices:View {
     }
     func selection(in layer:UIView,engine:Transport) -> BulletSelection? {
         guard self.layer === layer,player === engine,let map,map === engine.bulletHits,let pressed,seek == engine.seekRevision,
+              current(layer),!engine.bulletScrubbing,!engine.captionSeekPending,
+              pressed.accepts(location(in:layer),captions:captions?(layer)),
               engine.chapterChrome.canvas(layer.bounds.size).contains(pressed.origin),
               engine.chapterChrome.canvas(layer.bounds.size).contains(location(in:layer)),
               map.confirmHot(pressed,location(in:layer),at:engine.bulletMediaTime,
@@ -1535,6 +1549,8 @@ private struct FullScreenChoices:View {
 
 @MainActor private final class PlayerBulletTap:UITapGestureRecognizer {
     var captions:((UIView) -> CaptionPlacementPolicy.Hit?)?
+    private weak var canvasWindow:UIWindow?
+    private var canvasFrame:CGRect = .zero
     private weak var hits:BulletHitMap?
     private var pending:UUID?
     private weak var surface:UIView?
@@ -1548,9 +1564,13 @@ private struct FullScreenChoices:View {
     private var releasedAction:BulletHitMap.Action?
     func capture(_ touch:UITouch,layer:UIView,engine:Transport,allowButton:Bool) {
         cancelCapture()
-        guard touch.window === layer.window,!engine.captionSeekPending else { return }
+        guard let window = layer.window,touch.window === window,!engine.captionSeekPending,
+              window.windowScene?.activationState == .foregroundActive else { return }
         let point = touch.location(in:layer)
-        guard engine.chapterChrome.canvas(layer.bounds.size).contains(point) else { return }
+        guard engine.chapterChrome.canvas(layer.bounds.size).contains(point),
+              captions?(layer)?.covers(point) != true else { return }
+        canvasWindow = window
+        canvasFrame = layer.convert(layer.bounds,to:window)
         hits = engine.bulletHits
         surface = layer
         player = engine
@@ -1570,7 +1590,9 @@ private struct FullScreenChoices:View {
         }
     }
     private func current(_ layer:UIView,_ engine:Transport) -> Bool {
-        guard let origin,engine.chapterChrome.canvas(layer.bounds.size).contains(origin) else { return false }
+        guard let canvasWindow,layer.window === canvasWindow,canvasWindow.windowScene?.activationState == .foregroundActive,
+              canvasFrame == layer.convert(layer.bounds,to:canvasWindow),!engine.bulletScrubbing,
+              let origin,engine.chapterChrome.canvas(layer.bounds.size).contains(origin) else { return false }
         return surface === layer && player === engine && sourceKey != nil && sourceKey == engine.source?.key &&
             hits === engine.bulletHits && seek == engine.seekRevision && !engine.captionSeekPending &&
             layer.window != nil && layer.window === view?.window
@@ -1613,17 +1635,20 @@ private struct FullScreenChoices:View {
         guard let pressed,let releasedAction,let hits,current(layer,engine),
               pressed.accepts(pressed.origin,captions:captions?(layer)),
               engine.duration.isFinite,engine.duration > 0,
-              hits.currentButton(pressed,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
+              hits.currentButton(pressed,revision:engine.bullets.revision,size:layer.bounds.size,
+                                 media:engine.bulletMediaTime,captions:captions?(layer)) else { return nil }
         if case .seek(let seconds) = releasedAction,seconds >= engine.duration { return nil }
         return releasedAction
     }
     func confirm(layer:UIView,engine:Transport) -> BulletSelection? {
         guard let id = pending,let hits,current(layer,engine),
-              let row = hits.confirm(id,revision:engine.bullets.revision,size:layer.bounds.size) else { return nil }
+              let row = hits.confirm(id,revision:engine.bullets.revision,size:layer.bounds.size,
+                                     media:engine.bulletMediaTime,captions:captions?(layer)) else { return nil }
         pending = nil
         return BulletSelection(id:id,row:row,hits:hits)
     }
     func cancelCapture() {
+        canvasWindow = nil
         surface = nil
         player = nil
         sourceKey = nil
@@ -1670,6 +1695,8 @@ private struct FullScreenChoices:View {
         discard()
         let point = touch.location(in:layer)
         guard touch.window === layer.window,let window = layer.window,
+              window.windowScene?.activationState == .foregroundActive,!engine.bulletScrubbing,
+              !engine.captionSeekPending,captions?(layer)?.covers(point) != true,
               engine.chapterChrome.canvas(layer.bounds.size).contains(point),
               let origin = FullscreenBulletPool.CanvasPress(visit:engine.nativeToolVisit,page:engine.poolPage,
                     seek:engine.seekRevision,size:layer.bounds.size,point:point) else { return false }
@@ -1749,16 +1776,19 @@ private struct FullScreenChoices:View {
         guard released,let hit,let map,let press,matches(press,layer:layer,engine:engine) else { return nil }
         switch hit {
         case .row(let id):
-            guard rows,let row = map.confirm(id,revision:press.page.revision,size:press.size) else { return nil }
+            guard rows,let row = map.confirm(id,revision:press.page.revision,size:press.size,
+                                             media:engine.bulletMediaTime,captions:captions?(layer)) else { return nil }
             self.hit = nil // the selection now owns the frozen row
             return .bullet(.init(id:id,row:row,hits:map,pool:press.page,native:press.visit))
         case .hot(let item):
-            guard hot,map.confirmHot(item,item.origin,at:engine.bulletMediaTime,
+            guard hot,item.accepts(item.origin,captions:captions?(layer)),
+                  map.confirmHot(item,item.origin,at:engine.bulletMediaTime,
                                      revision:press.page.revision,size:press.size) else { return nil }
             return .bullet(.init(id:UUID(),row:item.item.row,pool:press.page,hot:item.item.action,native:press.visit))
         case .button(let item):
             guard buttons,let action,item.accepts(item.origin,captions:captions?(layer)),
-                  map.currentButton(item,revision:press.page.revision,size:press.size) else { return nil }
+                  map.currentButton(item,revision:press.page.revision,size:press.size,
+                                    media:engine.bulletMediaTime,captions:captions?(layer)) else { return nil }
             if case .seek(let seconds) = action,seconds >= engine.duration { return nil }
             return .button(action,press)
         }

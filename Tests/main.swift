@@ -25467,5 +25467,57 @@ private func checkSponsorReload703() {
 }
 checkSponsorReload703()
 
+private func checkDanmakuRelease703() {
+    let size = CGSize(width:320,height:180),revision = UUID()
+    let map = BulletHitMap(),owner = map.replaceWindow()
+    let bounds = CGRect(origin:.zero,size:size)
+    let row = Bullet(start:1,text:"按下",id:"7")
+    let rect = CGRect(x:30,y:30,width:80,height:18),point = CGPoint(x:38,y:39)
+    let hit = BulletHitMap.Hit(rect:rect,row:row,lane:2)
+    let label = CaptionPlacementPolicy.Owner(mount:UUID(),session:UUID(),size:size,portrait:false,
+        full:true,top:false,locked:true,mode:3,primary:"zh",secondary:"en")
+    let cover = CaptionPlacementPolicy.Hit(owner:label,box:CGRect(x:190,y:130,width:60,height:22),second:rect)
+    func publish(_ stamp:UInt64,lanes:Int = 4,scale:CGFloat = 2,caption:CaptionPlacementPolicy.Hit? = nil) {
+        map.publish([hit],at:1,revision:revision,size:size,owner:owner,issued:stamp,area:bounds,
+                    density:scale,lanes:lanes,captions:caption)
+    }
+    func down() -> UUID? { map.capture(point,at:1,revision:revision,size:size,overlayTime:3) }
+    publish(1)
+    guard let first = down() else { check(false,"初始滚动行应可命中"); return }
+    check(map.frozen(revision:revision,size:size,owner:owner,area:bounds,lanes:4)?.frozenAt == 1,
+          "冻结记录保留原画面时刻")
+    check(map.frozen(revision:revision,size:size,owner:owner,area:bounds,lanes:2) == nil,
+          "轨道数缩减时不再画旧行")
+    publish(2,lanes:2)
+    check(map.confirm(first,revision:revision,size:size) == nil && down() == nil,"已移除轨道不能响应按压")
+    publish(3)
+    guard let second = down() else { check(false,"恢复轨道后可重新点选"); return }
+    publish(4,caption:cover)
+    publish(5)
+    check(map.confirm(second,revision:revision,size:size) == nil,"双语第二行曾遮挡，消失后不恢复旧点按")
+    guard let third = down() else { check(false,"字幕消失允许下一次点选"); return }
+    publish(6,scale:3)
+    check(map.confirm(third,revision:revision,size:size) == nil,"相同尺寸跨屏幕密度不继承选中行")
+    let mask = MaskDrawing.decode(Data(#"<svg viewBox="0 0 320 180"><rect x="140" y="0" width="140" height="180"/></svg>"#.utf8))?.placed(in:bounds)
+    guard let fourth = down(),let mask else { check(false,"蒙版样本及未遮挡触点"); return }
+    map.publish([hit],at:1,revision:revision,size:size,owner:owner,mask:mask,issued:7,area:bounds,density:3,lanes:4)
+    check(map.confirm(fourth,revision:revision,size:size) == nil,"动态遮罩遮住旧按压时释放")
+    publish(8)
+    guard let fifth = down() else { check(false,"上层出现前可点选"); return }
+    let button = BulletHitMap.Button(scene:UUID(),node:3,rect:rect,start:2,end:4,milliseconds:200)
+    map.publishButtons([button],media:3,issued:9,revision:revision,size:size,owner:owner)
+    map.publishButtons([],media:3,issued:10,revision:revision,size:size,owner:owner)
+    check(map.confirm(fifth,revision:revision,size:size,media:3) == nil,"按钮闪过后不能转交给下层弹幕")
+    guard let sixth = down() else { check(false,"按钮消失允许新触点"); return }
+    map.publishHot([.init(rect:rect,row:row,action:.like)],at:3,revision:revision,size:size,owner:owner,issued:11)
+    check(map.confirm(sixth,revision:revision,size:size,media:3) == nil,"上层热词占用原触点")
+    map.publishButtons([button],media:3,issued:12,revision:revision,size:size,owner:owner)
+    guard let bas = map.captureButton(point,at:3,revision:revision,size:size) else { check(false,"上层按钮命中"); return }
+    let replacement = BulletHitMap.Button(scene:UUID(),node:3,rect:rect,start:2,end:4,milliseconds:200)
+    map.publishButtons([replacement],media:3,issued:13,revision:revision,size:size,owner:owner)
+    check(!map.currentButton(bas,revision:revision,size:size,media:3),"等待双击期间换了场景不能执行旧按钮")
+}
+checkDanmakuRelease703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

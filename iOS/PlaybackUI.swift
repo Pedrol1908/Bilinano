@@ -1530,14 +1530,26 @@ struct BulletOverlay: View {
     @AppStorage("dmWeight") private var weight = 0
     @AppStorage("dmTap") private var tap = true
     @State private var prepared:BulletPresentation?
-    @State private var hitWindow:(map:BulletHitMap,owner:UUID)?
-    private struct Key:Equatable {
+    @State private var hitWindow:(map:BulletHitMap,owner:UUID,key:WindowKey)?
+    private struct TimelineKey:Equatable {
         let revision:UUID
         let options:BulletOptions
         let paint:Bool
+    }
+    private struct WindowKey:Equatable {
+        let timeline:TimelineKey
         let hot:Bool
         let acceptsTap:Bool
         let hitMap:ObjectIdentifier?
+        let bounds:CGRect
+        let chrome:BulletChrome
+        let panels:CaptionPlacementPolicy.Space?
+        let portrait:PortraitDanmakuFrame?
+        let portraitArea:Int
+        let area,scale:Double
+        let face:Int
+        let flow:DanmakuFlow
+        let flip:VideoFlip
     }
     private func releaseHits() {
         if let hitWindow { hitWindow.map.clear(owner:hitWindow.owner) }
@@ -1553,8 +1565,16 @@ struct BulletOverlay: View {
         let showHot = hotBar && hotVotes != nil && opacity > 0
         let animateCounts = paint && showHot && !hotReduceMotion && !hotQuiet
         let acceptsTap = tap && opacity > 0
-        let key = Key(revision:snapshot.revision,options:options,paint:paint,hot:showHot,acceptsTap:acceptsTap,
-                      hitMap:(acceptsTap || showHot) ? hits.map { ObjectIdentifier($0) } : nil)
+        let key = TimelineKey(revision:snapshot.revision,options:options,paint:paint)
+        let face = DanmakuTypeface.level(typeWeight)
+        let flow = liveStyle?.flow(displayScale:Double(displayScale)) ??
+            DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
+                fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
+                playbackRate:playbackRate)
+        let windowKey = WindowKey(timeline:key,hot:showHot,acceptsTap:acceptsTap,
+            hitMap:(acceptsTap || showHot) ? hits.map { ObjectIdentifier($0) } : nil,
+            bounds:videoBounds,chrome:chrome,panels:panels,portrait:portraitFrame,portraitArea:portraitArea,
+            area:area,scale:scale,face:face,flow:flow,flip:videoFlip)
         let clock = playback ?? DanmakuPlaybackTime(media:time)
         let matching = paint && time.isFinite && prepared?.options == options
         let current = matching && prepared?.revision == key.revision
@@ -1563,7 +1583,7 @@ struct BulletOverlay: View {
         let rolling = matching && snapshot.canContinue(from:prepared?.revision,time:time,offset:clock.offset)
         // Capture a value in this frame. Reading @State from a late Canvas
         // callback would accidentally publish with the new window's owner.
-        let currentOwner = current && hitWindow?.map === hits ? hitWindow?.owner : nil
+        let currentOwner = current && hitWindow?.map === hits && hitWindow?.key == windowKey ? hitWindow?.owner : nil
         let owner = acceptsTap ? currentOwner : nil
         let buttonOwner = acceptsTap && advanced ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
@@ -1574,13 +1594,8 @@ struct BulletOverlay: View {
         let special = timeline?.advanced.sample(at:media)
         // Read the preferences during body evaluation. A slider change while
         // paused can repaint without downloading or filtering the timeline.
-        let face = DanmakuTypeface.level(typeWeight)
         let contrast = DanmakuContrast(color:configuredColor,adaptive:livePresentation == nil && adaptiveStroke,
                                        width:strokeWidth,light:lightBackground)
-        let flow = liveStyle?.flow(displayScale:Double(displayScale)) ??
-            DanmakuFlow(duration:duration,pinnedDuration:pinnedDuration,speedFactor:speedFactor,
-                fixedVelocity:fixedVelocity,staticToScroll:staticToScroll,displayScale:Double(displayScale),
-                playbackRate:playbackRate)
         // Capture this frame's order here, before Canvas schedules drawing.
         let portraitMode = portraitArea
         let issued = DispatchTime.now().uptimeNanoseconds
@@ -1602,9 +1617,15 @@ struct BulletOverlay: View {
                     showButtons:opacity > 0,scale:scale,typeWeight:face).equatable()
             }
         }
+        .onChange(of:windowKey,initial:true) {
+            // DanmakuManager.updateViewport drops tap state while keeping
+            // the timeline. An older canvas can only publish to its own ID.
+            releaseHits()
+            guard paint,livePresentation == nil,let hits,acceptsTap || showHot else { return }
+            hitWindow = (hits,hits.replaceWindow(),windowKey)
+        }
         .task(id:key) {
             guard !Task.isCancelled,livePresentation == nil else { return }
-            releaseHits()
             guard paint else { releaseTimeline(); return }
             // Seeks, replays, source changes and filter changes replace the
             // window immediately. A roll retires the old cache at handoff.
@@ -1614,9 +1635,6 @@ struct BulletOverlay: View {
                 guard !Task.isCancelled else { return }
                 prepared?.advanced.trimCache()
                 prepared = next
-            }
-            if acceptsTap || showHot,let hits,prepared != nil {
-                hitWindow = (hits,hits.replaceWindow())
             }
         }
         .onDisappear { hotCounts.clear(); releaseHits(); releaseTimeline() }
@@ -1694,7 +1712,8 @@ struct BulletOverlay: View {
                             CGPoint(x:-diagonal,y:diagonal),CGPoint(x:diagonal,y:diagonal)]
             }
         }
-        let held = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner) : nil
+        let held = owner != nil ? hits?.frozen(revision:timeline.revision,size:size,owner:owner,
+            area:drawable,lanes:lanes,mask:placement,captions:captions) : nil
         let frozen = held.flatMap { item -> BulletHitMap.Hit? in
             guard item.rect.intersects(drawable) else { return nil }
             if let lane = item.lane {
@@ -1779,13 +1798,16 @@ struct BulletOverlay: View {
             let center = frozen.center
             let label = standard.resolve(styled(frozen.row))
             paintText(frozen.row,label,at:center,width:label.measure(in:CGSize(width:6000,height:120)).width)
-            // The player may stay paused after dismissal without another frame.
-            drawn.append(.init(rect:frozen.rect.intersection(drawable),row:frozen.row,textCenter:center,lane:frozen.lane))
+            // A paused frame can be tapped again. While running, its held
+            // copy must not become a fresh target after a drag cancels.
+            if frozen.frozenAt == time {
+                drawn.append(.init(rect:frozen.rect.intersection(drawable),row:frozen.row,textCenter:center,lane:frozen.lane))
+            }
             visibleCount += 1
         }
         if let owner {
             hits?.publish(drawn,at:time,revision:timeline.revision,size:size,owner:owner,mask:placement,issued:issued,
-                          area:drawable,density:displayScale)
+                          area:drawable,density:displayScale,lanes:lanes,captions:captions)
         }
         renderProbe?.publish(issued:issued,visible:visibleCount,clock:clock,timeline:timeline,special:special,hotActive:hot != nil)
     }
