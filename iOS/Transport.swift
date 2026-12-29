@@ -7081,6 +7081,65 @@ private final class StereoTap {
         install(video:selected,audio:audioHosts.first,jump:at,autoplay:play)
         return true
     }
+    private struct QualityReturn {
+        let change:TrackSwitchGate<Streams.Track>.Pending
+        let automatic:Bool
+        let reason:QualitySwitchFailure.Reason
+    }
+    private var canReturnToLocalTrack:Bool {
+        guard let library,let scope = historyScope,ownsMute(library),
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !library.privacy.locked,!library.showLogin,!offline,!live,!usingProjection,
+              !dlna.busy,!dlna.active,!player.isExternalPlaybackActive,!storySwitching,
+              storyPrompt == nil,!checkingMP4,!compatible else { return false }
+        return true
+    }
+    private func reportReturn(_ previous:QualityReturn) {
+        guard canReturnToLocalTrack,error == nil,!awaitingSound,quality == previous.change.previous.id else { return }
+        if previous.automatic { notice = "自动调整画质失败，正在恢复原画质。" }
+        else { reportQualityRollback(previous.change,reason:previous.reason) }
+    }
+    private func returnToQuality(_ previous:QualityReturn,streams:Streams) {
+        let track = previous.change.previous
+        guard !stopForRefusal(videoStatus:0,audioStatus:0) else { return }
+        guard canReturnToLocalTrack,let source,self.streams?.response == streams.response else {
+            finishRecovery("播放会话已变化，请重新打开视频",code:0)
+            return
+        }
+        let choice = streams.selection(audioRequest,rate:rate)
+        let picture = missingMedia.remaining(routeOrder(track.urls,preferred:chosenMirrors?.video),audio:false)
+        let audio = missingMedia.remaining(routeOrder(choice.sound?.track.urls ?? [],
+            preferred:chosenMirrors?.audio,audio:true),audio:true)
+        let required = choice.sound != nil || (streams.isDash && currentAudio != nil)
+        var routes = PlaybackReissue.ReturnRoutes.resolve(video:picture,audio:audio,
+            requiresAudio:required,now:Date.now.timeIntervalSince1970)
+        #if DEBUG && targetEnvironment(simulator)
+        if testingMedia,!picture.isEmpty,!required || !audio.isEmpty,
+           (picture+audio).allSatisfy({ $0.absoluteString.hasPrefix(SampleTransfer.origin) }) {
+            routes = .ready(video:picture,audio:audio)
+        }
+        #endif
+        switch routes {
+        case .ready(let video,let sound):
+            recoveryHint = nil
+            error = nil
+            let resume = !expireSleepTimer() && requestedPlay && !interruption.active && !queuedAudioPause
+            discardFailedPlayers()
+            install(track:track,streams:streams,jump:requestedTime,autoplay:resume,
+                    selection:choice,partRoutes:(video:video,audio:sound))
+            reportReturn(previous)
+        case .expired:
+            guard streams.isDash,source.kind == .video,source.episode == 0,
+                  source.episodeRestriction == nil,source.interactive != true,
+                  recovery.renewExpired() else {
+                finishRecovery("原画质的播放地址已过期，请重新获取",code:0)
+                return
+            }
+            refreshSource(source,expired:true,returning:previous)
+        case .unavailable:
+            finishRecovery("原画质暂时没有可用的音画线路，请重试",code:0)
+        }
+    }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
         // Refusals and identity changes must win over all automatic actions,
         // including a pending track rollback and a local timeout retry.
@@ -7162,17 +7221,9 @@ private final class StereoTap {
             previousCodecs = nil
             pendingCodec = nil
             if let rolled = rollback {
-                recoveryHint = nil
-                self.error = nil
-                discardFailedPlayers()
-                install(track:rolled.previous,streams:streams,jump:requestedTime,autoplay:requestedPlay && !interruption.active)
-                // install replaces failurePair. Publish only against the new pair.
-                if automatic {
-                    notice = "自动调整画质失败，正在恢复原画质。"
-                } else {
-                    reportQualityRollback(rolled,reason:.resolve(status:status,error:error,
-                                                                 decoder:Self.decoderFailed(error),network:network))
-                }
+                let reason = QualitySwitchFailure.Reason.resolve(status:status,error:error,
+                    decoder:Self.decoderFailed(error),network:network)
+                returnToQuality(.init(change:rolled,automatic:automatic,reason:reason),streams:streams)
                 return
             }
             // No rollback exists in the refreshed response. Continue with
@@ -7264,7 +7315,7 @@ private final class StereoTap {
         busy = false; ready = false; buffering = false
     }
 
-    private func applyRenewal(_ updated:Streams,quality qn:Int) throws {
+    private func applyRenewal(_ updated:Streams,quality qn:Int,returning:QualityReturn? = nil) throws {
         let mode = effectiveVideoMode
         let rejected = language == updated.language ? automaticVideo?.rejected : nil
         let pending = qualitySwitch.pending
@@ -7272,7 +7323,17 @@ private final class StereoTap {
         let exact = manual ? codecs.exact(updated,qn) : nil
         let normal = mode.replacing(updated,current:qn,saving:automaticSaving,codecs:codecs,
                                     rejected:rejected ?? .init())
-        guard let track = exact ?? normal else { throw Failure("新播放地址无法提供当前画质，请重试。") }
+        let track:Streams.Track
+        if let returning {
+            guard updated.language == language,let restored = PlaybackReissue.matching(
+                returning.change.previous,in:updated,codecs:codecs),restored.id == qn else {
+                throw Failure("平台没有返回原画质或原配音，请重新选择")
+            }
+            track = restored
+        } else {
+            guard let target = exact ?? normal else { throw Failure("新播放地址无法提供当前画质，请重试。") }
+            track = target
+        }
         let choice = updated.selection(audioRequest,rate:rate)
         let now = Date.now.timeIntervalSince1970
         let video = PlaybackReissue.routes(routeOrder(track.urls,preferred:chosenMirrors?.video),now:now)
@@ -7288,7 +7349,7 @@ private final class StereoTap {
             let prior = PlaybackReissue.matching(pending.previous,in:updated,codecs:previousCodecs ?? codecs)
             let restorable = prior.flatMap { candidate -> Streams.Track? in
                 let order = routeOrder(candidate.urls,preferred:chosenMirrors?.video)
-                guard let first = order.first,PlaybackReissue.routes(order,now:now).first == first else { return nil }
+                guard !PlaybackReissue.routes(order,now:now).isEmpty else { return nil }
                 return candidate
             }
             if pending.target.id == track.id,
@@ -7324,17 +7385,20 @@ private final class StereoTap {
         streams = updated
         if !updated.languages.isEmpty { languages = updated.languages }
         busy = false
+        let resume = !expireSleepTimer() && requestedPlay && !interruption.active && !queuedAudioPause
         discardFailedPlayers()
         setVideoMode(mode)
         if let rejected { automaticVideo?.rejected = rejected }
-        install(track:track,streams:updated,jump:requestedTime,autoplay:requestedPlay,selection:choice,
+        install(track:track,streams:updated,jump:requestedTime,autoplay:resume,selection:choice,
                 partRoutes:(video:video,audio:audio))
+        if let returning { reportReturn(returning) }
     }
 
-    private func refreshSource(_ media:Media,expired:Bool = false) {
+    private func refreshSource(_ media:Media,expired:Bool = false,returning:QualityReturn? = nil) {
         let expectedScope = historyScope
         let token = iteration
-        let qn = quality > 0 ? quality : 80
+        let route = outputRevision,manifest = streams?.response
+        let qn = returning?.change.previous.id ?? (quality > 0 ? quality : 80)
         let selected = language
         let expectedUser = owner
         let expected = player.currentItem
@@ -7354,18 +7418,41 @@ private final class StereoTap {
                       self?.library?.privacy.locked == false else { throw Failure("播放会话已变化，请重新打开视频") }
                 let revision = await Service.shared.playbackRevision
                 try Task.checkCancellation()
-                let updated = try await Service.shared.streams(for:media,quality:qn,language:selected,preference:.playback())
+                let updated:Streams
+                if returning != nil {
+                    guard let scope = expectedScope,self?.canReturnToLocalTrack == true,
+                          self?.failurePair == pair,self?.outputRevision == route,
+                          self?.streams?.response == manifest,self?.source?.key == media.key else {
+                        throw Failure("播放会话或输出设备已变化，请重新选择画质")
+                    }
+                    if qn == 129 {
+                        updated = try await Service.shared.fetchVideoTier(media,quality:qn,language:selected,
+                            scope:scope,revision:revision,preference:.playback())
+                    } else {
+                        updated = try await Service.shared.voiceTracks(for:media,quality:qn,language:selected,
+                            scope:scope,revision:revision,preference:.playback())
+                    }
+                } else {
+                    updated = try await Service.shared.streams(for:media,quality:qn,language:selected,preference:.playback())
+                }
                 let latestRevision = await Service.shared.playbackRevision
                 try Task.checkCancellation()
                 guard let self,self.iteration == token,self.failurePair == pair,self.sound.currentItem === secondary,
                       self.player.currentItem === expected,self.source?.key == media.key else { return }
+                guard !self.stopForRefusal(videoStatus:0,audioStatus:0) else { return }
+                if returning != nil {
+                    guard self.canReturnToLocalTrack,self.streams?.response == manifest,
+                          self.outputRevision == route,self.language == selected else {
+                        throw Failure("播放会话或输出设备已变化，请重新选择画质")
+                    }
+                }
                 guard revision == latestRevision else { throw Failure("播放配置已变化，请重新获取播放地址") }
                 guard selected.isEmpty || selected == updated.language else { throw AdaptiveVideoPolicy.MissingVoice() }
                 guard self.library?.account?.id == expectedUser,self.historyScope == expectedScope,
                       self.library?.historyScope == expectedScope,self.library?.privacy.locked == false else {
                     throw Failure("播放会话已变化，请重新打开视频")
                 }
-                try self.applyRenewal(updated,quality:qn)
+                try self.applyRenewal(updated,quality:qn,returning:returning)
             } catch {
                 guard let self,self.iteration == token,!Task.isCancelled,self.failurePair == pair,
                       self.sound.currentItem === secondary,self.player.currentItem === expected,

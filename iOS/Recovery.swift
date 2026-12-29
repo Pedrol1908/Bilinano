@@ -691,6 +691,25 @@ enum PlaybackReissue {
     static func routes(_ ordered:[URL],now:TimeInterval) -> [URL] {
         ordered.filter { PlaybackCDN.allowed($0,now:now) || PlaybackCDN.allowed($0,now:now,trackRetry:true) }
     }
+    // Check both tracks at the time of rollback. A still-valid alternate is
+    // preferable to another playurl request. A malformed address or an absent
+    // track alone must never consume the expiry refresh allowance.
+    enum ReturnRoutes:Equatable {
+        case ready(video:[URL],audio:[URL]),expired,unavailable
+        static func resolve(video:[URL],audio:[URL],requiresAudio:Bool,now:TimeInterval) -> Self {
+            guard now.isFinite,now > 0 else { return .unavailable }
+            let picture = PlaybackReissue.routes(video,now:now)
+            let sound = requiresAudio ? PlaybackReissue.routes(audio,now:now) : []
+            if !picture.isEmpty && (!requiresAudio || !sound.isEmpty) {
+                return .ready(video:picture,audio:sound)
+            }
+            guard !picture.isEmpty || !PlaybackReissue.routes(video,now:0).isEmpty,
+                  !requiresAudio || !sound.isEmpty || !PlaybackReissue.routes(audio,now:0).isEmpty else {
+                return .unavailable
+            }
+            return .expired
+        }
+    }
 }
 
 // VideoPlaybackViewModel.recoverFailedTrack. Compute both sides before

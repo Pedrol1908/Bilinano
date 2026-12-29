@@ -26098,5 +26098,36 @@ private func checkTrackReturn703() {
 }
 checkTrackReturn703()
 
+private func checkReturnRoutes703() {
+    typealias Routes = PlaybackReissue.ReturnRoutes
+    let old = URL(string:"https://a.bilivideo.com/video.m4s?deadline=80")!
+    let picture = URL(string:"https://b.bilivideo.net/video.m4s?deadline=121")!
+    let silent = URL(string:"https://a.bilivideo.com/audio.m4s?deadline=45")!
+    let sound = URL(string:"https://b.bilivideo.com/audio.m4s?deadline=120")!
+    let malformed = URL(string:"https://a.bilivideo.com/bad?deadline=oops")!
+    let invalid = URL(string:"https://bad.example.org/m.m4s?deadline=60")!
+    check(Routes.resolve(video:[old,picture],audio:[silent,sound],requiresAudio:true,now:80)
+        == .ready(video:[picture],audio:[sound]),"原画质首线路刚过期时，分别使用音画剩余有效地址")
+    check(Routes.resolve(video:[picture],audio:[sound],requiresAudio:true,now:120) == .expired &&
+          Routes.resolve(video:[old],audio:[sound],requiresAudio:true,now:80) == .expired,
+          "任意必需轨道只剩有效域名的过期地址时需要重新获取")
+    check(Routes.resolve(video:[picture],audio:[silent],requiresAudio:false,now:90)
+        == .ready(video:[picture],audio:[]),"混合视频不依赖其他过期音轨")
+    check(Routes.resolve(video:[old],audio:[],requiresAudio:true,now:90) == .unavailable &&
+          Routes.resolve(video:[],audio:[silent],requiresAudio:true,now:90) == .unavailable,
+          "缺轨不能当作过期")
+    for route in [malformed,invalid] {
+        check(Routes.resolve(video:[route],audio:[silent],requiresAudio:true,now:90) == .unavailable,
+              "无效域名与非数字到期时间不能触发刷新")
+    }
+    check(Routes.resolve(video:[picture],audio:[],requiresAudio:false,now:.nan) == .unavailable,
+          "没有可信时钟时不能推测地址是否过期")
+    var recovery = SourceRecovery()
+    let first = recovery.renewExpired()
+    check(first && !recovery.renewExpired() && recovery.next(.network,quality:80,choices:[80],audioOnly:false) != .refresh,
+          "回退过期和网络恢复共用一次取流机会")
+}
+checkReturnRoutes703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
