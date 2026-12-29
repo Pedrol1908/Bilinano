@@ -502,6 +502,7 @@ struct PlaybackGestures: View {
     @AppStorage("playerControlsTimeout") private var timeout = 0
     @AppStorage("playerCollapseMode") private var collapseMode = 0
     @AppStorage("landscapeBackShowsComments") private var commentsOnBack = false
+    @AppStorage(VideoNoteEntry.key) private var showVideoNotes = true
     @AppStorage("pauseOnPlayerCollapse") private var pauseOnFold = false
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
@@ -649,6 +650,12 @@ struct PlaybackGestures: View {
                     }
                 }
             } footer: { Text("普通视频会优先播放手动加入的待播视频。关闭推荐续播不会影响待播队列。查看评论或设置播完暂停时会停止。") }
+            Section {
+                Toggle("显示视频笔记",isOn:$showVideoNotes)
+                    .accessibilityIdentifier("playback-show-video-notes")
+            } footer: {
+                Text("在视频简介和全屏菜单显示笔记入口。关闭后保留已有笔记和书签，仍可从截图或总结主动创建草稿。")
+            }
             Section {
                 Toggle("视频详情自由跟手返回",isOn:$freeDragReturn)
             } footer: { Text("默认关闭。手机竖屏时，在播放画面下方左右拖动、从底部 64 点内上滑或在简介顶部下拉。接管后拖过短边 24% 或快速外甩可返回。章节、分 P、标签和评论输入优先。减少动态效果时停用。") }

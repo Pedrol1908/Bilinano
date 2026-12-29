@@ -889,6 +889,7 @@ private struct NearbyOrderMenu:View {
 }
 
 private struct FullPlayerHeader:View {
+    @AppStorage(VideoNoteEntry.key) private var showVideoNotes = true
     let engine:Transport
     let item:Media
     let size:CGSize
@@ -1168,9 +1169,9 @@ private struct FullPlayerHeader:View {
         case .watchLater:
             if visit.regular,!privateMode { laterButton(visit) }
         case .notes:
-            if visit.aid > 0,!privateMode {
+            if !engine.offline,VideoNoteEntry.available(aid:visit.aid,enabled:showVideoNotes,privateMode:privateMode) {
                 Button {
-                    guard menuVisit == visit,!privateMode else { return }
+                    guard menuVisit == visit,!privateMode,showVideoNotes,!engine.offline else { return }
                     reveal()
                     actions.choose(.notes)
                 } label: { Label(entry.title,systemImage:"note.text") }

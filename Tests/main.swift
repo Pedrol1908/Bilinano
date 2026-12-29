@@ -26307,5 +26307,21 @@ private func checkCompanionOutput703() {
 }
 checkCompanionOutput703()
 
+private func checkVideoNoteEntry703() {
+    check(VideoNoteEntry.available(aid:42,enabled:true,privateMode:false) &&
+          !VideoNoteEntry.available(aid:0,enabled:true,privateMode:false) &&
+          !VideoNoteEntry.available(aid:42,enabled:false,privateMode:false) &&
+          !VideoNoteEntry.available(aid:42,enabled:true,privateMode:true),
+          "笔记入口遵守显示设置、有效视频编号及无痕模式")
+    check(VideoNoteEntry.official(aid:42,loggedIn:true,privateMode:false)?.absoluteString ==
+          "https://www.bilibili.com/h5/note-app?oid=42&pagefrom=ugcvideo",
+          "官方笔记网页只传视频编号和上游来源标记")
+    check(VideoNoteEntry.official(aid:42,loggedIn:false,privateMode:false) == nil &&
+          VideoNoteEntry.official(aid:-1,loggedIn:true,privateMode:false) == nil &&
+          VideoNoteEntry.official(aid:42,loggedIn:true,privateMode:true) == nil,
+          "游客、无效视频或无痕模式不能打开官方编辑器")
+}
+checkVideoNoteEntry703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

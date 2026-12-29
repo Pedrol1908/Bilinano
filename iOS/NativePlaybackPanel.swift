@@ -26,6 +26,7 @@ struct NativePlaybackPanel:View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(VideoNoteEntry.key) private var showVideoNotes = true
     @State private var login = false
     @State private var editorPause = DanmakuComposerPolicy.NativePause()
     @State private var editorFinished = false
@@ -93,7 +94,8 @@ struct NativePlaybackPanel:View {
         case .playerExtension(let panel):return !privateMode && panel.current(engine,library)
         case .menu(let tool):
             switch tool.action {
-            case .notes:return !privateMode && !engine.offline && visit.aid > 0
+            case .notes:return !engine.offline &&
+                VideoNoteEntry.available(aid:visit.aid,enabled:showVideoNotes,privateMode:privateMode)
             case .timer,.danmakuSettings:return true
             case .clip:return !privateMode && tool.current(engine,library)
             default:return tool.current(engine,library)

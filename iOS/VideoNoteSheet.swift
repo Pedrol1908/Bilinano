@@ -80,6 +80,10 @@ struct VideoNoteSheet: View {
 
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
+    @Environment(\.openURL) private var openURL
+    @AppStorage("privateMode") private var privateMode = false
+    @State private var openingOfficial = false
+    @State private var officialFailed = false
     @State private var loading = true
     @State private var forbid = false
     @State private var saved: VideoNoteDocument?
@@ -110,7 +114,7 @@ struct VideoNoteSheet: View {
                     }
                 }
             }
-            .disabled(saving || removing || refreshing || transfer != nil)
+            .disabled(saving || removing || refreshing || transfer != nil || openingOfficial)
             .safeAreaInset(edge:.bottom) { transferBar }
             .navigationTitle(frameDraft == nil ? "视频笔记" : "私有笔记草稿").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -121,7 +125,7 @@ struct VideoNoteSheet: View {
                     Button(saving ? "保存中" : (noteID == nil ? "保存到 B 站" : "更新到 B 站")) {
                         Task { await save() }
                     }
-                        .disabled(!current || loading || forbid || saving || removing || refreshing || transfer != nil || conflict || unverified ||
+                        .disabled(!current || loading || forbid || saving || removing || refreshing || openingOfficial || transfer != nil || conflict || unverified ||
                                   !dirty || !VideoNoteEditor.hasBody(editor))
                 }
             }
@@ -374,8 +378,42 @@ struct VideoNoteSheet: View {
                         }
                     }
                 }
-                if canReadPublic { publicSection }
+                if canReadPublic {
+                    publicSection
+                    if frameDraft == nil,draftInput == nil,aiSummary == nil,!privateMode { officialSection }
+                }
             }
+    }
+
+    private var officialSection:some View {
+        Section {
+            Button {
+                let scope = library.historyScope
+                guard phase == .active,!openingOfficial,!loading,!saving,!removing,!refreshing,
+                      transfer == nil,canReadPublic,!library.showLogin,
+                      scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                      let url = VideoNoteEntry.official(aid:item.aid,loggedIn:loggedIn,privateMode:privateMode)
+                else { return }
+                let key = item.key
+                officialFailed = false
+                openingOfficial = true
+                openURL(url) { accepted in
+                    openingOfficial = false
+                    guard scope == library.historyScope,item.key == key,frameValid() else { return }
+                    // Keep an unsaved editor in the session. Opening it
+                    // again loads the cloud baseline before any save.
+                    if accepted { stopEditing() }
+                    else { officialFailed = true }
+                }
+            } label: {
+                Label(loggedIn ? "打开官方网页编辑器" : "登录后可用官方编辑器",systemImage:"safari")
+            }
+            .disabled(!loggedIn || loading || library.showLogin || phase != .active)
+            .accessibilityIdentifier("note-official-editor")
+            if officialFailed { Text("无法打开官方编辑器，请稍后重试。").font(.footnote) }
+        } footer: {
+            Text("上方为内置编辑器。官方网页可能需要重新登录，未保存的草稿仅保留在本次应用会话中，不会带到网页。")
+        }
     }
 
     @ViewBuilder private var sharing:some View {

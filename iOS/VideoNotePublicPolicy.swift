@@ -1,6 +1,19 @@
 // GPL-3.0 · VideoNoteRepository public list, VideoNoteModels and VideoNoteSection paging
 import Foundation
 
+// VideoNoteVisibilityPolicy and VideoNoteSheetFooter. Explicit imports
+// from the summary / frame tools own their own drafts.
+enum VideoNoteEntry {
+    static let key = "video_note_enabled"
+    static func available(aid:Int,enabled:Bool,privateMode:Bool) -> Bool {
+        enabled && aid > 0 && !privateMode
+    }
+    static func official(aid:Int,loggedIn:Bool,privateMode:Bool) -> URL? {
+        guard loggedIn,!privateMode,aid > 0 else { return nil }
+        return URL(string:"https://www.bilibili.com/h5/note-app?oid=\(aid)&pagefrom=ugcvideo")
+    }
+}
+
 struct PublicVideoNoteAuthor: Equatable, Sendable {
     var mid: Int
     var name: String

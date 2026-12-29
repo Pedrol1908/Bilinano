@@ -584,6 +584,7 @@ ports["DanmakuInteractionPolicy.swift AdvancedDanmakuView.swift PlaybackUI.swift
 ports["AdaptiveVideoPolicy.swift VideoPartSwitchPolicy.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies VideoPlaybackUseCase VideoDetailSessionPolicy PlaybackQualityMode NetworkUtils"
 ports["VideoNoteSheet.swift VideoNoteEditor.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels PiliVideoContentActions"
 ports["VideoNoteEditor.swift FrameNotePolicy.swift VideoNoteSheet.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteEditorStatePolicy"
+ports["VideoNotePublicPolicy.swift VideoNoteSheet.swift ChapterControls.swift PlaybackUI.swift PlayerSurface.swift NativePlaybackPanel.swift"] = "VideoNoteVisibilityPolicy VideoSupplementSection VideoContentSection TabletVideoLayout PiliVideoContentActions SettingsManager PlaybackSettingDirectory"
 ports["VideoNoteSheet.swift VideoNoteEditor.swift Transport.swift VideoPartSwitchPolicy.swift"] = "VideoNoteSection VideoPlaybackViewModel VideoDetailSessionPolicy PiliVideoContentActions"
 ports["Recovery.swift Transport.swift PlayerSurface.swift TrackControls.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies CdnRegionPolicy PiliPlayerMenuSession"
 ports["Transport.swift Recovery.swift SurfaceOutputPolicy.swift"] = "VideoPlaybackPolicies VideoPlaybackViewModel PlaybackFirstFrameTracker PlayerErrorRecoveryPolicy"

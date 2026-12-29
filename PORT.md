@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 按 SettingsManager、VideoNoteVisibilityPolicy 加入默认开启的显示视频笔记开关，应用于视频简介、详情菜单与全屏入口。按 VideoSupplementSection、VideoContentSection、TabletVideoLayout 接入官方网页编辑器，登录后主动打开，保留会话内未保存草稿，网页不传草稿与账号数据。截图和总结中的手动创建独立保留。新增 checkVideoNoteEntry703，未运行。
+
 - 双轨卡顿区分缓冲与校时。SoundSync 与分 P 确认共用 350 毫秒界限，播放中反复校时或持续错位的声音不能靠时钟前进重置超时。读取错误日志期间如果已同步、暂停、换网或更换输出则放弃旧动作。单纯错位不计为 CDN 故障。沿用 VideoPlaybackViewModel.schedulePlaybackStallRecovery、VideoPlaybackPolicies 的等待与播放意图。新增 checkCompanionOutput703，未运行。
 
 - 播放页 BPX 字幕摘要对照 BpxRuntimeLogStore、BpxDiagnosticsSheet 增加会话内的执行与用量记录。按安装区分，最多 80 条用量、30 条执行记录，支持筛选与清空。仅记录时间、字符数量和结果分类，不把字幕、回答或接口信息写入记录。取消或失败的调用只记输入，费用看服务商账单。新增 checkBpxSummaryLog703，未运行。

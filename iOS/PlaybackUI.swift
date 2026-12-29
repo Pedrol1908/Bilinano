@@ -3403,6 +3403,11 @@ struct DetailPlayer: View {
         summaryVisit = visit
     }
     @State private var videoNotes = false
+    @AppStorage(VideoNoteEntry.key) private var showVideoNotes = true
+    private var offersVideoNotes:Bool {
+        !engine.offline && !engine.live && !library.privacy.locked &&
+            VideoNoteEntry.available(aid:entry.aid,enabled:showVideoNotes,privateMode:privateOwnerMode)
+    }
     @State private var sponsorCompose = false
     @AppStorage("paiSurface") private var useSurface = true
     @AppStorage("playerHeat") private var playerHeat = false
@@ -4353,7 +4358,7 @@ struct DetailPlayer: View {
                       expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
                       phase == .active,engine.seat.detail == token else { return }
                 if action == .notes {
-                    guard engine.ready,!engine.live,!engine.offline,entry.aid > 0,
+                    guard engine.ready,offersVideoNotes,
                           !library.privacy.locked,!library.showLogin,library.activeVideo === engine else { return }
                     videoNotes = true
                     return
@@ -5594,7 +5599,11 @@ struct DetailPlayer: View {
                 if let capture = frameAction {
                     Button("截取当前画面",systemImage:"camera.viewfinder",action:capture)
                 }
-                if !engine.live,entry.aid > 0 { Button { videoNotes = true } label: { Label("视频笔记",systemImage:"note.text") } }
+                if offersVideoNotes {
+                    Button { if offersVideoNotes { videoNotes = true } } label: {
+                        Label("视频笔记",systemImage:"note.text")
+                    }
+                }
                 if engine.canLeaveCache { Button("改用在线播放") { engine.leaveCache() } }
                 Button { projectionPanel = true } label: { Label("投屏与 AirPlay",systemImage:"airplayvideo") }
                     .disabled(!engine.ready)
@@ -5738,8 +5747,8 @@ struct DetailPlayer: View {
                         Label("AI 视频总结",systemImage:"sparkles")
                             .labelStyle(.iconOnly).frame(width:44,height:44).contentShape(Rectangle())
                     }.buttonStyle(.borderless).accessibilityIdentifier("detail-ai-summary")
-                    if entry.aid > 0 {
-                        Button { videoNotes = true } label: {
+                    if offersVideoNotes {
+                        Button { if offersVideoNotes { videoNotes = true } } label: {
                             Label("视频笔记",systemImage:"note.text")
                                 .labelStyle(.iconOnly).frame(width:44,height:44).contentShape(Rectangle())
                         }.buttonStyle(.borderless).accessibilityIdentifier("detail-video-notes")
