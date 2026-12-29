@@ -204,7 +204,7 @@ struct VideoCommentSearch:View {
                     highlighted(row.text).font(.body).multilineTextAlignment(.leading).lineLimit(5)
                     if hit.child != nil { Text("回复于 " + hit.root.name + " 的评论").lineLimit(1).font(.caption) }
                     HStack {
-                        Text(row.date)
+                        CommentMetadataLine(item:row)
                         Spacer()
                         Label(Format.count(row.likes),systemImage:"hand.thumbsup")
                     }.font(.caption).foregroundStyle(.secondary)

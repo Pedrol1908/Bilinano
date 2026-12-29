@@ -69,6 +69,8 @@ struct CommentBlockSettings: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage("commentPreviewVisible") private var previewVisible = true
+    @AppStorage("commentIpLocationEnabled") private var showIP = true
+    @AppStorage("commentSexEnabled") private var showSex = false
     @AppStorage("subReplyPreviewLikesEnabled") private var previewLikes = true
     @AppStorage("subReplyThreadedEnabled") private var replyTree = false
     @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
@@ -167,6 +169,8 @@ struct CommentBlockSettings: View {
         Form {
             Section("视频详情") {
                 Toggle("显示评论数量",isOn:$showCommentTotal)
+                Toggle("显示评论 IP 归属地",isOn:$showIP)
+                Toggle("显示评论者公开性别",isOn:$showSex)
                 Toggle("显示回到顶部按钮",isOn:$backEnabled)
             }
             Section("楼中楼") {

@@ -2161,6 +2161,7 @@ struct Discussion: View {
                                     .accessibilityIdentifier("subreply-root-"+root.id)
                             } else {
                                 Text(root.name).font(.subheadline.bold())
+                                if videoActions { CommentMetadataLine(item:root) }
                                 message(root,allowReply:false)
                                 PictureStrip(images:root.pictures,replyAspect:root.singleAspect)
                             }
@@ -2877,27 +2878,18 @@ struct Discussion: View {
                         Image(systemName:"ellipsis").frame(width:30,height:24)
                     }.accessibilityLabel("评论操作")
                 }
+                if videoActions { CommentMetadataLine(item:item) }
                 if let replyTo {
                     Text(verbatim:"回复 @"+replyTo).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }
                 message(item,allowReply:true)
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
-                HStack(spacing: 15) {
-                    Text(item.date).lineLimit(1).foregroundStyle(.secondary)
-                    Spacer()
-                    Button { Task { await change(item, action: .likeReply) } } label: {
-                        Label(Format.count(reacted.likes), systemImage: reacted.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    }.disabled(busy)
-                    Button { Task { await change(item, action: .hateReply) } } label: {
-                        Image(systemName: reacted.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    }.accessibilityLabel("踩").disabled(busy)
-                    Button("回复") { beginReply(item) }.accessibilityIdentifier("reply-button-\(item.id)")
-                        .disabled(inputDisabled)
-                    if item.mid == library.account?.id {
-                        Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("删除")
-                            .disabled(busy)
-                    }
-                }.font(.caption).disabled(working || (dialogVisit != nil && page.busy))
+                if !videoActions { Text(item.date).font(.caption).foregroundStyle(.secondary) }
+                CommentReactionBar(id:item.id,reaction:reacted,busy:busy,replyDisabled:inputDisabled,
+                    owned:item.mid == library.account?.id,like:{ Task { await change(item,action:.likeReply) } },
+                    dislike:{ Task { await change(item,action:.hateReply) } },reply:{ beginReply(item) },
+                    remove:{ removing = item })
+                    .disabled(working || (dialogVisit != nil && page.busy))
                 if canStyleReplies,item.id != root?.id,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
                     Button("查看对话",systemImage:"bubble.left.and.bubble.right") {
                         openConversation(item,key:key)

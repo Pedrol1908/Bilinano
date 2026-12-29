@@ -84,6 +84,7 @@ enum ReplyPrimaryTap:Equatable {
 
 struct Remark: Identifiable {
     let id, name, face, text, date: String
+    let locationBadge,sexBadge:String?
     var threadParent,threadRoot,threadDialog:String
     let shareExtras:ReplySharePolicy.Extras
     let translationAvailable:Bool
@@ -121,6 +122,8 @@ struct Remark: Identifiable {
         translationAvailable = CommentTranslationPolicy.offer(hint:raw["reply_control"]["translation_switch"].int,
                                                                message:text)
         date = [Format.age(raw["ctime"].int),raw["reply_control"]["location"].text].filter { !$0.isEmpty }.joined(separator: " · ")
+        locationBadge = CommentLocationPolicy.badge(raw["reply_control"]["location"].text)
+        sexBadge = CommentLocationPolicy.sex(user["sex"].text)
         replies = max(raw["rcount"].int,raw["count"].int)
         let photos = raw["content"]["pictures"].list.compactMap { picture -> (String,Double)? in
             guard let url = ReplyMedia.original(picture["img_src"].text) else { return nil }

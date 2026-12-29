@@ -71,6 +71,83 @@ struct CommentTranslateButton:View {
     }
 }
 
+struct CommentMetadataLine:View {
+    let item:Remark
+    @AppStorage("commentIpLocationEnabled") private var showIP = true
+    @AppStorage("commentSexEnabled") private var showSex = false
+    private func badge(_ text:String) -> some View {
+        Text(verbatim:text).font(.caption2).padding(.horizontal,5).padding(.vertical,2)
+            .background(.secondary.opacity(0.1),in:.rect(cornerRadius:4))
+    }
+    @ViewBuilder private var labels:some View {
+        if showIP,let region = item.locationBadge {
+            badge(region).accessibilityLabel("IP 归属地，"+region)
+        }
+        if showSex,let sex = item.sexBadge { badge(sex) }
+    }
+    var body:some View {
+        let time = Format.age(item.createdAt)
+        if !time.isEmpty || (showIP && item.locationBadge != nil) || (showSex && item.sexBadge != nil) {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:6) {
+                    if !time.isEmpty { Text(time) }
+                    labels
+                }.fixedSize(horizontal:true,vertical:false)
+                VStack(alignment:.leading,spacing:4) {
+                    if !time.isEmpty { Text(time) }
+                    HStack(spacing:6) { labels }
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// Keep the two independent controls together even when the rest of the
+// action row wraps. Reserve both sides of 9999 -> 1万 before a reaction.
+struct CommentReactionBar:View {
+    let id:String
+    let reaction:CommentWritePolicy.Reaction
+    let busy,replyDisabled,owned:Bool
+    let like,dislike,reply,remove:()->Void
+    private var reactions:some View {
+        HStack(spacing:0) {
+            Button(action:like) {
+                HStack(spacing:4) {
+                    Image(systemName:reaction.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    ZStack {
+                        ForEach(CommentLocationPolicy.reservedLikes(reaction.likes,liked:reaction.liked),id:\.self) { value in
+                            Text(value).hidden().accessibilityHidden(true)
+                        }
+                        Text(Format.count(reaction.likes))
+                    }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }.frame(minWidth:44,minHeight:44).contentShape(.rect)
+            }.accessibilityLabel(reaction.liked ? "取消点赞" : "点赞")
+                .accessibilityValue(String(reaction.likes)).accessibilityIdentifier("comment-like-"+id)
+            Button(action:dislike) {
+                Image(systemName:reaction.disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    .frame(width:44,height:44).contentShape(.rect)
+            }.accessibilityLabel(reaction.disliked ? "取消踩" : "踩").accessibilityIdentifier("comment-dislike-"+id)
+        }.disabled(busy)
+    }
+    private var actions:some View {
+        HStack(spacing:4) {
+            Button(action:reply) { Text("回复").frame(minWidth:44,minHeight:44).contentShape(.rect) }
+                .accessibilityIdentifier("reply-button-"+id).disabled(replyDisabled)
+            if owned {
+                Button(role:.destructive,action:remove) {
+                    Image(systemName:"trash").frame(width:44,height:44).contentShape(.rect)
+                }.accessibilityLabel("删除").disabled(busy)
+            }
+        }
+    }
+    var body:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:8) { reactions; actions }.fixedSize(horizontal:true,vertical:false)
+            VStack(alignment:.leading,spacing:0) { reactions; actions }
+        }.font(.caption).buttonStyle(.borderless)
+    }
+}
+
 struct CommentVisibilitySheet:View {
     let key:CommentVisibilityPolicy.Target
     let current:()->Bool

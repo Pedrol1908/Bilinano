@@ -4,6 +4,27 @@
 import Foundation
 
 struct CommentLocationPolicy:Sendable {
+    // ReplyComponents.resolveReplyLocationBadgeLabel and UserSexText.kt.
+    static func badge(_ raw:String) -> String? {
+        var text = raw.trimmed
+        for prefix in ["IP归属地：","IP归属地:","IP归属地","IP属地：","IP属地:","IP属地",
+                       "IP屬地：","IP屬地:","IP屬地","IP Location:","IP:"] where text.hasPrefix(prefix) {
+            text.removeFirst(prefix.count)
+        }
+        let clean = text.trimmed
+        return clean.isEmpty ? nil : clean
+    }
+    static func sex(_ raw:String) -> String? {
+        let text = raw.trimmed
+        return ["男","女","保密"].contains(text) ? text : nil
+    }
+    static func reservedLikes(_ count:Int,liked:Bool) -> [String] {
+        let base = max(0,count)
+        let off = liked ? max(0,base-1) : base
+        let on = liked ? base : min(Int.max-1,base)+1
+        let first = Format.count(off),second = Format.count(on)
+        return first == second ? [first] : [first,second]
+    }
     static let timeout:TimeInterval = 4.5
     private(set) var data:Wire
     private(set) var page:Int?

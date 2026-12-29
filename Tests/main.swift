@@ -25303,5 +25303,21 @@ private func checkVisibility703() {
 }
 checkVisibility703()
 
+private func checkCommentMetadata703() {
+    typealias C = CommentLocationPolicy
+    check(C.badge(" IP属地：上海 ") == "上海" && C.badge("IP归属地:内蒙古") == "内蒙古" &&
+          C.badge("IP屬地：臺北") == "臺北" && C.badge("IP Location: Guangdong") == "Guangdong" &&
+          C.badge("IP属地：") == nil && C.badge("  ") == nil,"归属地去掉重复前缀，空值不留标签")
+    check(C.sex("保密") == "保密" && C.sex(" 女 ") == "女" && C.sex("未知") == nil &&
+          C.sex("") == nil,"性别只展示平台已知值")
+    check(C.reservedLikes(9999,liked:false) == C.reservedLikes(10000,liked:true) &&
+          C.reservedLikes(9999,liked:false) == ["9999","1万"] &&
+          C.reservedLikes(0,liked:true) == ["0"] && C.reservedLikes(Int.max,liked:false).count == 1,
+          "点赞前后预留相同宽度，计数饱和不越界")
+    let entry = Remark(Wire(["rpid":5,"member":["sex":"男"],"reply_control":["location":"IP属地：北京"]]))
+    check(entry?.locationBadge == "北京" && entry?.sexBadge == "男","行模型按上游来源提供独立标签")
+}
+checkCommentMetadata703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

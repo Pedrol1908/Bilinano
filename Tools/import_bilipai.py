@@ -622,6 +622,7 @@ ports["ShortVideo.swift PortraitSwitchPolicy.swift NextWatchPolicy.swift"] = "Ne
 ports["UPPreviewPolicy.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift"] = "TopControlBar TopControlBarLayoutPolicy LandscapeUpVideosDrawerContent LandscapeEndDrawerLayoutPolicy VideoPlayerOverlay ApiClient"
 ports["CommentActionPolicy.swift CommentActionView.swift PlaybackUI.swift Discussion.swift PortraitComments.swift Network.swift"] = "CommentMention CommentMentionInsertPolicy VideoComposerDraftState VideoCommentViewModel CommentRepository ApiClient CommentInputDialog"
 ports["CommentActionPolicy.swift CommentActionView.swift Discussion.swift Management.swift Network.swift Library.swift"] = "CommentFraudDetectionPolicy CommentFraudStatus CommentFraudDialog CommentRepository CommentFraudRepository VideoCommentViewModel CommentFraudHistoryScreen"
+ports["CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Social.swift VideoCommentSearch.swift CommentBlockSettings.swift Preferences.swift"] = "ReplyComponents CommentSearchSheet UserSexText CompositionLocals SettingsManager"
 mapping = {}
 for targets, refs in ports.items():
     for name in refs.split():
@@ -629,6 +630,7 @@ for targets, refs in ports.items():
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentLocationPolicy.swift CommentActionView.swift Discussion.swift Social.swift VideoCommentSearch.swift CommentBlockSettings.swift Preferences.swift": ["ReplyComponentsPolicyTest"],
     "CommentActionPolicy.swift CommentActionView.swift Discussion.swift Management.swift Network.swift Library.swift": ["CommentFraudDetectionPolicyTest", "PostedCommentVisibilityTest"],
     "CommentActionPolicy.swift CommentActionView.swift PlaybackUI.swift Discussion.swift PortraitComments.swift Network.swift": ["CommentMentionTest", "CommentPostRequestTest", "PostedCommentVisibilityTest", "VideoComposerDraftStateTest"],
     "UPPreviewPolicy.swift PlayerDrawer.swift PlayerSurface.swift PlaybackUI.swift": ["TopControlBarLayoutPolicyTest", "LandscapeEndDrawerLayoutPolicyTest", "UpPreviewSheetPolicyTest"],
