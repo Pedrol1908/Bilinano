@@ -2164,6 +2164,21 @@ private final class StereoTap {
             }
         }
     }
+    var transferPair:UUID? {
+        guard !live,!inPictureInPicture,!player.isExternalPlaybackActive,
+              !UserDefaults.standard.bool(forKey:"privateMode"),
+              (player.currentItem?.asset as? AVURLAsset)?.url.scheme == PlaybackMediaTransfer.scheme
+        else { return nil }
+        return logPair
+    }
+    func transferSample(_ pair:UUID) async -> PlaybackNetworkSpeedPolicy.Telemetry? {
+        guard pair == transferPair,let main = player.currentItem,
+              let asset = main.asset as? AVURLAsset else { return nil }
+        let audio = sound.currentItem
+        let sample = await PlaybackMediaTransfer.shared.telemetry(main:asset,audio:audio?.asset as? AVURLAsset)
+        guard !Task.isCancelled,pair == transferPair,main === player.currentItem,audio === sound.currentItem else { return nil }
+        return sample
+    }
     func networkLog(_ pair:UUID) async -> PlaybackInformation {
         guard logPair == pair,let main = player.currentItem else { return .init() }
         let audio = sound.currentItem

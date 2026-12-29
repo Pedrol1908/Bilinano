@@ -27461,5 +27461,19 @@ private func checkBandwidth704() {
 }
 checkBandwidth704()
 
+private func checkTransferReadout704() {
+    typealias Reading = PlaybackNetworkSpeedPolicy.Telemetry
+    let active = Reading(speed:5120,limit:1048576,network:3,cached:1)
+    check(active.badge(ahead:3.48) == "限速 1.0 MB/s · 缓冲 3.5s · 5.0 KB/s" &&
+          active.hitRate == 25 && active.measured?.estimated == false,"704 双轨实测速率与缓冲徽标")
+    let idle = Reading(speed:0,limit:0,network:0,cached:0)
+    check(idle.hitRate == nil && idle.measured == nil && idle.badge(ahead:.nan) == "缓冲 0.0s · 0 KB/s",
+          "空闲时不将码率或未知缓存当成测速结果")
+    let hit = Reading(speed:0,limit:204800,network:0,cached:1048576)
+    check(hit.hitRate == 100 && hit.badge(ahead:-1) == "限速 200 KB/s · 缓冲 0.0s · 0 KB/s",
+          "只命中缓存不计算网络下载速率")
+}
+checkTransferReadout704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

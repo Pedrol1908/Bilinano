@@ -1822,6 +1822,21 @@ struct PlayerSurface: View {
         .overlay(alignment:.topLeading) {
             if metrics.landscape { landscapeAuthor(size,card:card != nil) }
         }
+        .overlay(alignment:.topTrailing) {
+            if showing,phase == .active,!remote,!watchCovered,!drawerOpen,!nearbyPresented,
+               !engine.controlsLocked,!controlType.isAccessibilitySize,!engine.requestingPicture,
+               !engine.storySwitching,engine.storyPrompt == nil,engine.recoveryMessage == nil,
+               engine.qualityFailure == nil,engine.playbackIssues.signal == nil,engine.weakOffer == nil,
+               engine.feedback == nil,engine.error == nil,!PlayerZoom.zoomed(engine.zoomScale),
+               card == nil,preview == nil,!expanded || metrics.landscape,size.height >= 182,
+               size.width >= (expanded ? 590 : 305),engine.source?.key == item.key {
+                PlaybackTransferReadout(engine:engine,compact:true)
+                    .frame(maxWidth:expanded ? min(305,size.width-295) : size.width-24,alignment:expanded ? .trailing : .center)
+                    .padding(.trailing,12)
+                    .padding(.top,max(position == 2 ? 70 : 44,CGFloat(engine.bulletChrome.top)+4))
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment:prompt == 1 ? .topTrailing : .bottomTrailing) {
             if let card,let left = sample.seconds {
                 nextCard(card,left:left,size:size).transition(.opacity)

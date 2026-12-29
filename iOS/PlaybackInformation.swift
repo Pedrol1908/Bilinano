@@ -116,6 +116,58 @@ struct PlaybackLogEvent:Sendable {
     }
 }
 
+// 704 VideoPlayerOverlay. Refresh only the mounted control, and discard
+// an old pair immediately, even if its final sample is still on the media queue.
+struct PlaybackTransferReadout:View {
+    let engine:Transport
+    let compact:Bool
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var hidden = false
+    @AppStorage(PlaybackBandwidthPolicy.presetKey) private var preset = 0
+    @State private var value:PlaybackNetworkSpeedPolicy.Telemetry?
+    @State private var owner:UUID?
+    @State private var ahead = 0.0
+    private var pair:UUID? {
+        guard phase == .active,!hidden,!compact || preset != 0 else { return nil }
+        return engine.transferPair
+    }
+    @ViewBuilder private func metrics(_ sample:PlaybackNetworkSpeedPolicy.Telemetry) -> some View {
+        if compact {
+            if sample.limit > 0 {
+                Text(sample.badge(ahead:ahead)).font(.caption2.monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.78).foregroundStyle(.white)
+                    .padding(.horizontal,9).padding(.vertical,4)
+                    .background(.black.opacity(0.56),in:.capsule)
+                    .accessibilityIdentifier("playback-bandwidth-badge")
+            }
+        } else {
+            LabeledContent("双轨下载速率",value:sample.speedText)
+            LabeledContent("当前限速",value:sample.limitText ?? "未限速")
+            LabeledContent("已缓冲",value:String(format:"%.1f 秒",ahead))
+            if let hit = sample.hitRate { LabeledContent("当前音视频缓存命中率",value:"\(hit)%") }
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            if let pair,pair == owner,let value { metrics(value) }
+        }
+        .monospacedDigit()
+        .task(id:pair) {
+            owner = nil
+            guard let token = pair else { return }
+            while !Task.isCancelled,pair == token {
+                let sample = await engine.transferSample(token)
+                guard !Task.isCancelled,pair == token else { return }
+                let seconds = engine.bufferedTo - engine.clock
+                ahead = seconds.isFinite ? max(0,seconds) : 0
+                value = sample
+                owner = token
+                do { try await Task.sleep(for:.seconds(1)) } catch { return }
+            }
+        }
+    }
+}
+
 struct PlaybackInformationPanel:View {
     let engine:Transport
     @Environment(\.dismiss) private var close
@@ -205,6 +257,12 @@ struct PlaybackInformationPanel:View {
                     }
                 } header: { Text("播放信息") } footer: {
                     Text("时间差来自两个播放时钟，未包含耳机和扬声器的实际输出延迟。复制的信息不含播放地址、视频名称、设备名称和账号。")
+                }
+                if !privateLogs,engine.transferPair != nil {
+                    Section("当前播放网络") {
+                        PlaybackTransferReadout(engine:engine,compact:false)
+                        NavigationLink("播放网络与缓存") { PlaybackNetworkSettings() }
+                    }
                 }
                 if !logRows.isEmpty {
                     Section {

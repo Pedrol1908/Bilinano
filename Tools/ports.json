@@ -2214,7 +2214,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoCoverLayer.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BiliTvBufferingIndicator.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionSuccessOverlay.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackNetworkSpeedFormatPolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackNetworkSpeedFormatPolicyTest.kt",
+    "app/src/main/res/raw/bili_tv_buffering.webp",
+    "app/src/main/res/drawable-nodpi/bili_tv_buffering_static.png"
+  ],
+  "PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift PlaybackInformation.swift PlayerSurface.swift Transport.swift PlaybackMediaTransfer.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BiliTvBufferingIndicator.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackBandwidthLimiter.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt"
   ],
   "MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
@@ -3167,8 +3175,8 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
-    "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackHttpDataSourceFactory.kt",
     "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/PlaybackHttpDataSourceFactory.kt",
     "core-player/src/test/java/com/android/purebilibili/core/player/PlaybackHttpDataSourcePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/player/PlaybackMediaCacheRepairTest.kt"
   ],
@@ -5100,8 +5108,8 @@
     "app/src/main/java/com/android/purebilibili/feature/download/DownloadQueuePolicy.kt",
     "app/src/main/java/com/android/purebilibili/core/store/PlaybackPreferencesSettings.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
-    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
     "app/src/main/java/com/android/purebilibili/core/player/PlaybackBandwidthLimiter.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSource.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/cache/PlaybackMediaCachePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/player/PlaybackMediaCacheRepairTest.kt",

@@ -2,6 +2,24 @@
 import Foundation
 
 enum PlaybackNetworkSpeedPolicy {
+    struct Telemetry:Sendable,Equatable {
+        let speed,limit:Int
+        let network,cached:Int
+        var hitRate:Int? {
+            guard network >= 0,cached >= 0,network > 0 || cached > 0 else { return nil }
+            return Int(100 * Double(cached) / (Double(cached) + Double(network)))
+        }
+        var measured:Reading? {
+            speed > 0 ? Reading(bytesPerSecond:Int64(speed),estimated:false) : nil
+        }
+        var speedText:String { format(Int64(speed)) ?? "0 KB/s" }
+        var limitText:String? { format(Int64(limit)) }
+        func badge(ahead:Double) -> String {
+            let value = ahead.isFinite ? max(0,ahead) : 0
+            let duration = String(format:"%.1fs",locale:Locale(identifier:"en_US_POSIX"),value)
+            return (limitText.map { "限速 " + $0 + " · " } ?? "") + "缓冲 " + duration + " · " + speedText
+        }
+    }
     struct Reading:Equatable,Sendable {
         let bytesPerSecond:Int64
         let estimated:Bool

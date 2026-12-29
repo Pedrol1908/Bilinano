@@ -348,6 +348,7 @@ ports["PlayerDLNAMonitorPolicy.swift PlayerDLNAController.swift PlayerCastRelayP
 ports["ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift Social.swift CommentBlockSettings.swift Preferences.swift"] = "SubReplyThreadRows SubReplyThreadRowContent SubReplyDetailComponents SubReplySheet VideoDetailScreenStateHolder SettingsManager SubReplySortPolicy AppMotionEasing"
 ports["PortraitPagerLockPolicy.swift ShortVideo.swift"] = "PortraitPagerSwitchPolicy PortraitVideoPager PortraitVideoCoverLayer"
 ports["PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift"] = "BiliTvBufferingIndicator PortraitVideoCoverLayer VideoPlayerOverlay VideoPlayerSection VideoPlayerSectionSuccessOverlay"
+ports["PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift PlaybackInformation.swift PlayerSurface.swift Transport.swift PlaybackMediaTransfer.swift"] = "BiliTvBufferingIndicator VideoPlayerOverlay PlaybackBandwidthLimiter PlaybackMediaCache"
 ports["MiniFullscreenRotationPolicy.swift MiniPlayer.swift ChapterControls.swift Transport.swift"] = "FullscreenPlayerOverlay MiniPlayerManager VideoPlayerOverlay"
 ports["VideoSummaryPolicy.swift PlayerTools.swift Network.swift VideoNoteSheet.swift PlaybackUI.swift"] = "AiSummaryFetchPolicy AiSummaryRetryPolicy AiSummaryUiPolicy AiSummarySection VideoSupplementSection AiSummaryNoteDraftPolicy VideoPlaybackViewModel VideoRepository AiSummaryResponse"
 ports["CommentActionPolicy.swift CommentActionView.swift Network.swift Social.swift Discussion.swift PlaybackUI.swift"] = "CommentTranslationPolicy ReplyTranslationViewModel ReplyComponents CommentGrpcRepository BiliGrpcClient ProtoWire HtmlEntityUtils ResponseModels CommentMentionInsertPolicy CommentInputDialog VideoPlaybackViewModel CommentRepository"
@@ -1043,6 +1044,10 @@ for target, cases in {
 render_constants = "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/utils/Constants.kt"
 original(render_constants)
 mapping["DanmakuRenderPolicy.swift DanmakuRenderView.swift"].append(render_constants)
+for image in ["raw/bili_tv_buffering.webp", "drawable-nodpi/bili_tv_buffering_static.png"]:
+    path = "app/src/main/res/" + image
+    out("iOS/" + Path(image).name, original(path))
+    mapping["PlaybackNetworkSpeedPolicy.swift PlayerLoadingIndicator.swift ShortVideo.swift PlaybackUI.swift ChapterControls.swift"].append(path)
 push_sample = "tools/push-test/send_push.py"
 original(push_sample)
 mapping["Push.swift PushSettings.swift"].append(push_sample)

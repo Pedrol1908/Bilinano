@@ -33,6 +33,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         let wifiOnly:Bool
         let privateMode:Bool
         var prohibitCache = false
+        var direct = false
+        var meter = Policy.Meter()
+        var network = 0
+        var cached = 0
         var total:Int64?
         var validator:String?
         var type:String
@@ -157,6 +161,28 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             wifi:connection.wifi,saving:connection.saving(PlaybackQualityMode.saver(prefs)),bitrate:bitrate)
     }
     private var now:Double { ProcessInfo.processInfo.systemUptime }
+    // Only the installed pair contributes to the on-screen speed. Other
+    // players, standby quality changes and part preheats appear in Settings.
+    func telemetry(main:AVURLAsset,audio:AVURLAsset?) async -> PlaybackNetworkSpeedPolicy.Telemetry? {
+        guard main.url.scheme == Self.scheme else { return nil }
+        return await withCheckedContinuation { reply in
+            queue.async { [self] in
+                guard !hidden,let picture = sources.object(forKey:main.resourceLoader),
+                      !picture.direct,!picture.privateMode,account == nil || picture.account == account else {
+                    reply.resume(returning:nil)
+                    return
+                }
+                var active = [picture]
+                if let audio,audio.url.scheme == Self.scheme,
+                   let track = sources.object(forKey:audio.resourceLoader),track !== picture,
+                   track.account == picture.account,!track.privateMode,!track.direct { active.append(track) }
+                let stamp = now
+                let speed = active.reduce(0) { $0 + min(Int.max/2,$1.meter.speed(now:stamp)) }
+                reply.resume(returning:.init(speed:speed,limit:limit,network:active.reduce(0){ $0+$1.network },
+                    cached:active.reduce(0){ $0+$1.cached }))
+            }
+        }
+    }
     func snapshot() async -> Snapshot {
         await withCheckedContinuation { reply in
             queue.async { [self] in
@@ -184,6 +210,11 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         disk.clear()
         cached = 0; network = 0; ignored = 0
         meter = .init()
+        for case let source as Source in sources.objectEnumerator()?.allObjects ?? [] {
+            source.network = 0
+            source.cached = 0
+            source.meter = .init()
+        }
     }
     func bind(_ session:UUID) {
         queue.async { [self] in
@@ -288,7 +319,9 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             let end = min(total,job.upper ?? total)
             if job.infoOnly || job.position >= end { finish(job); return }
             if !hidden,let key = job.source.key,let data = disk.read(key:key,offset:job.position),!data.isEmpty {
-                cached += min(data.count,Int(end-job.position))
+                let count = min(data.count,Int(end-job.position))
+                cached += count
+                job.source.cached += count
                 deliver(data,to:job)
                 return
             }
@@ -359,6 +392,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                           statusCode:302,httpVersion:"HTTP/1.1",headerFields:["Location":source.address.absoluteString])
                 else { finish(job,error:URLError(.badServerResponse)); return }
                 target.setValue(nil,forHTTPHeaderField:"Range")
+                source.direct = true
                 job.resource.redirect = target
                 job.resource.response = redirect
                 finish(job)
@@ -402,6 +436,8 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         if job.generation == generation,!hidden,!job.source.privateMode {
             meter.add(data.count,now:stamp)
             network += data.count
+            job.source.meter.add(data.count,now:stamp)
+            job.source.network += data.count
         }
         var remaining = data.count
         refreshLimit()
