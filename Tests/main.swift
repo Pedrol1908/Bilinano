@@ -27114,5 +27114,86 @@ private func checkVideoNoteRecovery703() {
 }
 checkVideoNoteRecovery703()
 
+private func checkSponsorLoop703() {
+    typealias Policy = AbLoopPolicy
+    let active = AbLoop(aMs:1250,bMs:8000)
+    check(Policy.point(actual:1.001,displayed:0,seeking:false) == 1001 &&
+          Policy.point(actual:2.8,displayed:0,seeking:true) == 0 &&
+          Policy.point(actual:.nan,displayed:1.2509,seeking:false) == 1250 &&
+          Policy.point(actual:.infinity,displayed:.nan,seeking:false) == nil,
+          "AB 取实际播放毫秒，定位未结束时采用用户目标")
+    check(!AbLoop(aMs:Int.min,bMs:Int.max).isActive &&
+          Policy.setA(AbLoop(bMs:Int.min),positionMs:10,durationMs:80).bMs == nil,
+          "损坏的 AB 点不能产生负时间或溢出")
+    func boundary(_ position:Double,ended:Bool = false,playing:Bool = true,drag:Bool = false,
+                  pending:Double? = nil) -> Policy.Boundary {
+        Policy.boundary(active,position:position,duration:12,ended:ended,playing:playing,
+                        scrubbing:drag,pending:pending)
+    }
+    check(boundary(7.999) == .none && boundary(8) == .rewind(1.25) &&
+          boundary(8,playing:false) == .none && boundary(8,drag:true) == .none &&
+          boundary(9,pending:4) == .none,"到 B 才回 A，暂停、拖动、定位时不争夺时间轴")
+    check(boundary(12,ended:true) == .rewind(1.25) &&
+          boundary(12,ended:true,playing:false) == .ignoreEnd &&
+          boundary(12,ended:true,pending:0) == .ignoreEnd &&
+          boundary(1.25,ended:true) == .ignoreEnd &&
+          boundary(12,ended:true,drag:true) == .waitForFinger,
+          "片尾通知可兜底回 A，晚到的旧通知不能覆盖重播、暂停或回拖")
+    let pair = UUID()
+    let deferred = Policy.DeferredEnd(pair:pair,seek:7,loop:active)
+    check(deferred.accepts(pair:pair,seek:7,loop:active) &&
+          !deferred.accepts(pair:pair,seek:8,loop:active) &&
+          !deferred.accepts(pair:UUID(),seek:7,loop:active) &&
+          !deferred.accepts(pair:pair,seek:7,loop:AbLoop(aMs:0,bMs:8000)),
+          "取消拖动后仅原播放组合、原循环和原定位轮次可采用旧结束通知")
+    check(Policy.holdingEnd(active,position:12,duration:12,deferred:false) &&
+          Policy.holdingEnd(active,position:11.96,duration:12,deferred:true) &&
+          !Policy.holdingEnd(active,position:11.96,duration:12,deferred:false) &&
+          !Policy.holdingEnd(AbLoop(),position:12,duration:12,deferred:false),
+          "仅在循环片尾或拖动待决时保留结束前播放意图")
+    var finish = SponsorSkipTransition.Completion()
+    finish.arm(7)
+    check(!finish.permitsLaterEnd(8,actual:12,duration:12,seeking:true) &&
+          !finish.permitsLaterEnd(8,actual:1.25,duration:12,seeking:false) &&
+          finish.permitsLaterEnd(8,actual:12,duration:12,seeking:false),
+          "撤销片尾空降即使早于首个结束通知，也不能导致切集，后续真正片尾仍可生效")
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.minimumSeconds = 0
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    config.behaviors["intro"] = SponsorBehavior.skipOnce.rawValue
+    let once = SponsorSegment(start:2,end:3,category:"intro",action:"skip",uuid:"once")
+    let normal = SponsorSegment(start:4,end:5,category:"sponsor",action:"skip",uuid:"normal")
+    let around = SponsorSegment(start:1,end:10,category:"sponsor",action:"skip",uuid:"around")
+    let spans = [around,once,normal]
+    var cursor = SponsorCursor()
+    cursor.consume(around,behavior:.automatic)
+    cursor.consume(once,behavior:.skipOnce)
+    cursor.consume(normal,behavior:.automatic)
+    cursor.loop(to:1.25,rows:spans,config:config)
+    check(cursor.update(1.25,rows:spans,config:config).skip == nil &&
+          cursor.update(2.5,rows:spans,config:config).skip == nil &&
+          cursor.update(4.25,rows:spans,config:config).skip == normal,
+          "回 A 不重复已跨过 A 的空降或仅一次片段，后续普通片段可再次触发")
+    cursor.seek(1.25,rows:spans)
+    check(cursor.update(1.25,rows:spans,config:config).skip == around,
+          "用户主动拖回同一位置可重新触发普通片段")
+    let watch = SponsorSegment(start:5,end:9,category:"sponsor",action:"skip",uuid:"watch")
+    let overlap = SponsorSegment(start:6,end:12,category:"sponsor",action:"skip",uuid:"overlap")
+    let rows = [normal,watch,overlap]
+    cursor.jumpBack(watch,rows:rows,config:config)
+    cursor.loop(to:1.25,rows:rows,config:config)
+    check(cursor.update(4.5,rows:rows,config:config).skip == normal,"回 A 后，撤销区间前的片段仍可独立跳过")
+    cursor.relocate(5,afterAutomaticSkipAt:110)
+    check(cursor.update(6.5,rows:rows,config:config).skip == nil &&
+          cursor.update(9,rows:rows,config:config).skip == overlap,"前置片段跳到保护区间首帧，不能冲掉已撤销区间")
+    let muted = SponsorSegment(start:1,end:2,category:"sponsor",action:"mute",uuid:"mute")
+    cursor.loop(to:1.25,rows:[muted],config:config)
+    check(cursor.shouldMute,"回 A 时立即按当前片段处理静音")
+    cursor.loop(to:0,rows:[muted],config:config)
+    check(!cursor.shouldMute,"循环起点在静音区间外时恢复音量")
+}
+checkSponsorLoop703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -320,6 +320,13 @@ struct SponsorSkipTransition {
         private(set) var revision:UInt?
         private(set) var handled = false
         mutating func arm(_ value:UInt) { revision = value; handled = false }
+        // The user may undo a jump to the end before either completion
+        // arrives. Treat it just like a delayed notification after replay.
+        func permitsLaterEnd(_ current:UInt,actual:Double,duration:Double,seeking:Bool) -> Bool {
+            guard let revision,revision != current else { return true }
+            return !seeking && duration.isFinite && duration > 0 && actual.isFinite &&
+                actual >= duration-min(0.05,duration/2)
+        }
         mutating func take(_ value:UInt,actual:Double,duration:Double,notification:Bool) -> Bool {
             guard revision == value,!handled else { return false }
             guard notification || (duration.isFinite && duration > 0 && actual.isFinite &&
@@ -336,7 +343,7 @@ struct SponsorCursor {
     private var pendingMutes = Set<String>()
     // Undo is a request to watch a time interval, not just one UUID. Another
     // overlapping skip, including one fetched later, must not jump over it.
-    private var watchUntil:Double?
+    private var watching:Range<Double>?
     // AVKit can seek independently of Transport's explicit seek ticket.
     private(set) var rewindRevision:UInt = 0
     // A replaceCurrentItem or a reload of this same logical part is not
@@ -348,7 +355,7 @@ struct SponsorCursor {
         result.target = next
         result.consumed = consumed
         result.once = once
-        result.watchUntil = watchUntil
+        result.watching = watching
         result.pendingMutes = pendingMutes.union(muted)
         return result
     }
@@ -357,7 +364,7 @@ struct SponsorCursor {
         playback.relocate(position,afterAutomaticSkipAt:position > 0 ? now : nil)
         // A short-lived zero from a replacement decoder cannot re-arm a
         // segment. Explicit scrubs still call seek() and bypass that guard.
-        if let end = watchUntil,position >= end { watchUntil = nil }
+        if let watching,position >= watching.upperBound { self.watching = nil }
         retainMutes(at:position,rows:rows)
         _ = update(position,rows:rows,config:config,advancing:false)
     }
@@ -380,7 +387,9 @@ struct SponsorCursor {
             $0.end - $0.start >= config.minimum } }
     }
     mutating func relocate(_ position:Double,afterAutomaticSkipAt now:Double? = nil) {
-        watchUntil = nil
+        // A loop can start before the protected span. A different skip
+        // wholly before it must not remove the user's request to watch it.
+        if let watching,position > watching.lowerBound { self.watching = nil }
         playback.relocate(position,afterAutomaticSkipAt:now)
     }
     mutating func online(_ time:Double,now:Double,rows:[SponsorSegment],config:SponsorBlockConfig,
@@ -410,7 +419,7 @@ struct SponsorCursor {
     var shouldMute:Bool { !muted.isEmpty }
     private mutating func rearm(_ time:Double,rows:[SponsorSegment]) {
         rewindRevision &+= 1
-        watchUntil = nil
+        watching = nil
         pendingMutes.removeAll()
         for row in rows where time <= row.end { consumed.remove(row.identity) }
     }
@@ -419,13 +428,27 @@ struct SponsorCursor {
         rearm(time,rows:rows)
         retainMutes(at:time,rows:rows)
     }
+    // VideoPlayerSection seeks the player and danmaku directly at A.
+    // Unlike notifyPluginsOfExplicitSeek this must not discard an Undo or
+    // rearm a consumed skip spanning A (which could jump straight past B
+    // on every pass). Later ordinary segments can run on the next lap.
+    mutating func loop(to time:Double,rows:[SponsorSegment],config:SponsorBlockConfig) {
+        guard time.isFinite,time >= 0 else { return }
+        rewindRevision &+= 1
+        playback.relocate(time)
+        if let watching,time >= watching.upperBound { self.watching = nil }
+        pendingMutes.removeAll()
+        for row in rows where row.start > time { consumed.remove(row.identity) }
+        retainMutes(at:time,rows:rows)
+        _ = update(time,rows:rows,config:config,advancing:false)
+    }
     // Keep skip-once history. Defer any overlapping automatic jumps until
     // the returned interval ends without marking another row as consumed.
     mutating func jumpBack(_ row:SponsorSegment,rows:[SponsorSegment],config:SponsorBlockConfig) {
         seek(row.start,rows:rows)
         consume(row,behavior:config.behavior(row))
         if row.coversRange,row.start.isFinite,row.end.isFinite,row.end > row.start {
-            watchUntil = row.end
+            watching = row.start..<row.end
         }
     }
     mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
@@ -441,10 +464,10 @@ struct SponsorCursor {
     mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
         var skip:SponsorSegment?, marker:SponsorSegment?
-        if let end = watchUntil,time >= end { watchUntil = nil }
+        if let watching,time >= watching.upperBound { self.watching = nil }
         // Keep the release boundary even if the original row is removed
         // during a local or community refresh.
-        var boundary = watchUntil ?? Double.infinity
+        var boundary = watching?.upperBound ?? Double.infinity
         for row in rows where row.coversRange && time < row.end {
             if row.start > time {
                 boundary = min(boundary,row.start)
@@ -469,7 +492,7 @@ struct SponsorCursor {
                 // Pre-mute both tracks before resume without spending a one-time action.
                 active.insert(id)
                 if advancing && behavior == .skipOnce { once.insert(id) }
-            } else if advancing && skip == nil && watchUntil == nil {
+            } else if advancing && skip == nil && row.end <= (watching?.lowerBound ?? .infinity) {
                 skip = row
                 consume(row,behavior:behavior)
             }

@@ -2397,6 +2397,7 @@ private final class StereoTap {
     private(set) var ready = false
     private(set) var offline = false
     private(set) var abLoop = AbLoop()
+    @ObservationIgnored private var deferredLoopEnd:AbLoopPolicy.DeferredEnd?
     // Retry, fullscreen Reload and leaving a cached copy are distinct from
     // a replay, a new queue item, or a part chosen by the user.
     private struct PartReload {
@@ -2513,6 +2514,7 @@ private final class StereoTap {
     }
     func sponsorPrompt(_ kind:SponsorPlaybackPrompt.Kind) -> SponsorPlaybackPrompt? {
         guard let target = draftTarget,sponsorConfig.enabled,ready,!busy,!live,!audioOnly,
+              !scrubbingTimeline,partSelection == nil,
               previewOwner == nil,!storySwitching,storyPrompt == nil,error == nil,!controlsLocked,
               !usingProjection,!dlna.active,!dlna.busy,!inPictureInPicture,!requestingPicture,
               let library,!library.privacy.locked,!library.showLogin,library.activeVideo === self,
@@ -7132,6 +7134,7 @@ private final class StereoTap {
 
     private func clearFailureObservers(retainingSound:Bool = false) {
         refreshControl = nil
+        deferredLoopEnd = nil
         outgoingFailure = nil
         pendingRateAudio = false
         partOpening = nil
@@ -9544,12 +9547,11 @@ private final class StereoTap {
                     guard self.sponsorCompletion.take(self.seekRevision,actual:main.currentTime().seconds,
                                                       duration:self.duration,notification:true) else { return }
                     self.pendingSeek = nil
-                } else if self.sponsorCompletion.handled {
-                    // A follow-up end notification may arrive after repeat
-                    // already sought to zero. Ignore that stale delivery only.
-                    let actual = main.currentTime().seconds
-                    guard self.pendingSeek == nil,actual.isFinite,
-                          actual >= self.duration-min(0.05,self.duration/2) else { return }
+                } else {
+                    let total = main.duration.seconds
+                    guard self.sponsorCompletion.permitsLaterEnd(self.seekRevision,actual:main.currentTime().seconds,
+                            duration:total.isFinite && total > 0 ? total : self.duration,
+                            seeking:self.pendingSeek != nil) else { return }
                 }
                 self.ended()
             }
@@ -9557,7 +9559,8 @@ private final class StereoTap {
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 guard self?.tick() == true else { return }
-                let interval = self?.bulletDurationGate.waiting == true ? BulletDurationGate.pollMilliseconds : 160
+                let normal = self?.abLoop.isActive == true ? 150 : 160
+                let interval = self?.bulletDurationGate.waiting == true ? BulletDurationGate.pollMilliseconds : normal
                 try? await Task.sleep(for:.milliseconds(interval))
             }
         }
@@ -9645,11 +9648,19 @@ private final class StereoTap {
         } else {
             samplePosition()
         }
-        if previewOwner == nil,!afterCurrent,abLoop.isActive,player.rate > 0,let start = abLoop.aMs,abLoop.shouldLoopBack(Int(clock * 1000)) {
-            seek(Double(start) / 1000)
+        if let pending = deferredLoopEnd,!scrubbingTimeline {
+            deferredLoopEnd = nil
+            if pending.accepts(pair:failurePair,seek:seekRevision,loop:abLoop),tapPlaybackIntent {
+                ended()
+                return true
+            }
         }
+        if handleLoopBoundary(ended:false) { return true }
         if previewOwner == nil && !live && !sponsorSegments.isEmpty && pendingSeek == nil && !storySwitching {
-            let advancing = player.timeControlStatus == .playing && player.rate > 0
+            // Keep mute boundaries synchronized with the actual picture,
+            // but an automatic skip cannot claim the user's scrub or part.
+            let advancing = player.timeControlStatus == .playing && player.rate > 0 &&
+                !scrubbingTimeline && partSelection == nil
             let step:(skip:SponsorSegment?,marker:SponsorSegment?)?
             if offline {
                 step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
@@ -9680,7 +9691,8 @@ private final class StereoTap {
         if !live && total.isFinite && total > 0 { duration = total }
         playing = player.rate > 0
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-        if main.status == .readyToPlay,player.timeControlStatus == .paused {
+        if main.status == .readyToPlay,player.timeControlStatus == .paused,
+           !AbLoopPolicy.holdingEnd(abLoop,position:clock,duration:duration,deferred:deferredLoopEnd != nil) {
             requestedPlay = false
         }
         if main.status == .readyToPlay,pendingSeek == nil,
@@ -11231,6 +11243,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        deferredLoopEnd = nil
         retryPoint?.play = false
         manualAudio = nil
         portraitPause = nil
@@ -11566,18 +11579,60 @@ private final class StereoTap {
         applySponsorMute()
     }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
+    private var scrubbingTimeline:Bool { bulletScrubbing || dragPreview != nil }
+    private var loopSample:(position:Int,duration:Int)? {
+        guard ready,!busy,!live,error == nil,previewOwner == nil,!scrubbingTimeline,partSelection == nil,
+              !storySwitching,storyPrompt == nil,!usingProjection,!dlna.active,!dlna.busy,
+              let position = AbLoopPolicy.point(actual:player.currentTime().seconds,displayed:clock,
+                                                seeking:pendingSeek != nil) else { return nil }
+        let total = player.currentItem?.duration.seconds ?? .nan
+        let length = AbLoopPolicy.point(actual:total > 0 ? total : .nan,displayed:duration,seeking:false) ?? 0
+        return (position,length)
+    }
+    private func handleLoopBoundary(ended:Bool) -> Bool {
+        guard abLoop.isActive,!afterCurrent,partSelection == nil,previewOwner == nil,!live,
+              !usingProjection,!dlna.active,!dlna.busy,!storySwitching,storyPrompt == nil else { return false }
+        guard ready,error == nil,!interruption.active,displacedIntent == nil,!queuedAudioPause,
+              !sleepDeadlinePassed,audioHandoff == nil,let library,!library.privacy.locked,
+              historyScope == library.historyScope,owner == library.account?.id,
+              (audioOnly ? library.listener === self : library.activeVideo === self) else { return ended }
+        let total = player.currentItem?.duration.seconds ?? .nan
+        let length = total.isFinite && total > 0 ? total : duration
+        let position = ended ? player.currentTime().seconds : clock
+        let moving = ended ? tapPlaybackIntent : player.timeControlStatus == .playing && player.rate > 0
+        switch AbLoopPolicy.boundary(abLoop,position:position,duration:length,ended:ended,
+                                     playing:moving,scrubbing:scrubbingTimeline,
+                                     pending:pendingSeek == nil ? nil : clock) {
+        case .none:return false
+        case .ignoreEnd:return true
+        case .waitForFinger:
+            // A committed drag advances seekRevision. Only a cancelled drag
+            // may let this end event return to A on the following tick.
+            deferredLoopEnd = .init(pair:failurePair,seek:seekRevision,loop:abLoop)
+            return true
+        case .rewind(let start):
+            movePlayhead(start,automatic:false,looping:true)
+            if ended,tapPlaybackIntent { startPlaying(restartAtEnd:false) }
+            return true
+        }
+    }
     func setLoopA() {
-        abLoop = AbLoopPolicy.setA(abLoop, positionMs: Int(clock * 1000), durationMs: Int(duration * 1000))
+        guard let sample = loopSample else { return }
+        deferredLoopEnd = nil
+        abLoop = AbLoopPolicy.setA(abLoop,positionMs:sample.position,durationMs:sample.duration)
         notice = "已设 A " + AbLoopPolicy.time(abLoop.aMs ?? 0)
     }
     func setLoopB() {
-        let next = AbLoopPolicy.setB(abLoop, positionMs: Int(clock * 1000), durationMs: Int(duration * 1000))
+        guard let sample = loopSample else { return }
+        let next = AbLoopPolicy.setB(abLoop,positionMs:sample.position,durationMs:sample.duration)
         guard next != abLoop else { notice = "AB 两点至少间隔 0.5 秒"; return }
         abLoop = next
-        if let start = next.aMs { seek(Double(start) / 1000) }
+        dismissSponsorSkip()
+        if let start = next.aMs { movePlayhead(Double(start)/1000,automatic:false,looping:true) }
         notice = "AB 循环 " + AbLoopPolicy.summary(next)
     }
     func clearLoop() {
+        deferredLoopEnd = nil
         abLoop = AbLoop()
         notice = "已关闭 AB 循环"
     }
@@ -11851,6 +11906,7 @@ private final class StereoTap {
     // The manual/marker banner action.
     func skipSponsorNow() {
         guard let marker = sponsorMarker,sponsorSegments.contains(marker),ready,!busy,!live,
+              !scrubbingTimeline,partSelection == nil,
               previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
               let library,!library.privacy.locked,historyScope == library.historyScope,
               owner == library.account?.id else { return }
@@ -11859,6 +11915,7 @@ private final class StereoTap {
     }
     func jumpToSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?) -> Bool {
         guard let expected,expected == draftTarget,sponsorSegments.contains(row),ready,!busy,!live,
+              !scrubbingTimeline,partSelection == nil,
               previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
               let jump = SponsorSegmentInfo(row:row,behavior:sponsorConfig.behavior(row)).jump else { return false }
         switch jump {
@@ -11914,7 +11971,7 @@ private final class StereoTap {
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false,replay:Bool = false,
-                              retainingSound:Bool = false,renewal:PlaybackReissue.Control? = nil) {
+                              retainingSound:Bool = false,renewal:PlaybackReissue.Control? = nil,looping:Bool = false) {
         if let renewal {
             guard renewal == renewalControl else { return }
         } else if stage == "refresh",!ready {
@@ -11939,7 +11996,12 @@ private final class StereoTap {
         if !resumingSource { failedPart = nil }
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
-        if resumingSource {
+        deferredLoopEnd = nil
+        if looping {
+            // An automatic skip can land beyond B or right at the end.
+            // Keep its existing undo timer while invalidating old presses.
+            sponsorCursor.loop(to:value,rows:sponsorSegments,config:sponsorConfig)
+        } else if resumingSource {
             resumeSponsorSource(at:duration > 0 ? min(duration,max(0,value)) : max(0,value))
         } else if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
         else { sponsorCursor.endMute() }
@@ -12096,6 +12158,10 @@ private final class StereoTap {
             pause()
             return
         }
+        // A terminal SponsorBlock jump and an AVPlayer end notification
+        // share this path. Check the intended destination before dropping
+        // its seek ticket or starting the next episode.
+        if handleLoopBoundary(ended:true) { return }
         if onlineSeek != nil { pendingSeek = nil }
         vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
