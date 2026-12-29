@@ -5103,5 +5103,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackSessionStoreTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/PremiumAudioPlaybackFailurePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt"
+  ],
+  "FullscreenTools.swift PlayerSurfacePolicy.swift EpisodePanel.swift TrackControls.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BottomControlBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerEpisodeMenu.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/AudioQualitySelectionMenu.kt"
+  ],
+  "AdaptiveVideoPolicy.swift Transport.swift Recovery.swift PlayerSurfacePolicy.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt"
   ]
 }

@@ -567,6 +567,17 @@ struct FullscreenMenu:Equatable,Sendable {
         }
     }
     // AVKit supplies its own fixed controls. The additional action menu
+    // may remain open while a same-track request gets replaced. Capture
+    // individual request IDs too, including selection retry and confirmation.
+    struct Selection:Equatable,Sendable {
+        let visit:Visit?
+        let tracks:AdaptiveVideoPolicy.TrackMenu?
+        let voice:AdaptiveVideoPolicy.VoiceMenu?
+        let output:UUID
+        let tier,part,retry:UUID?
+        let confirming:Bool
+    }
+    // The native additional action menu
     // uses the same order, hidden entries, media rights and local-only rules.
     func nativeItems(_ media:Media,visit:Visit,offline:Bool,privateMode:Bool,
                      pool:Bool,clip:Bool,canReload:Bool) -> [Item] {

@@ -26703,5 +26703,34 @@ private func checkPausedAudio703() {
 }
 checkPausedAudio703()
 
+private func checkNativeMenus703(_ item:Media) {
+    typealias Selection = FullscreenMenu.Selection
+    let playback = UUID(),seat = UUID(),pair = UUID(),response = UUID(),output = UUID()
+    let scope = HistoryScope(primary:39)
+    let tier = UUID(),part = UUID(),retry = UUID(),voice = UUID()
+    func snapshot(_ media:Media,route:UUID? = nil,quality:UUID? = nil,dub:UUID? = nil,
+                  pending:UUID? = nil,failed:UUID? = nil,confirming:Bool = false) -> Selection {
+        let current = route ?? output
+        let tracks = AdaptiveVideoPolicy.TrackMenu(visit:playback,response:response,pair:pair,output:current,
+            media:media.key,listening:false,request:Pai.autoAudio,speed:1,awaitingSound:false,
+            route:PlayerRouteAudioPolicy(.speaker))
+        let languages = AdaptiveVideoPolicy.VoiceMenu(visit:playback,response:response,pair:pair,
+            output:current,pending:dub ?? voice)
+        return Selection(visit:.init(media,scope:scope,seat:seat,pair:pair),tracks:tracks,
+            voice:languages,output:current,tier:quality ?? tier,part:pending ?? part,retry:failed ?? retry,
+            confirming:confirming)
+    }
+    var next = item
+    next.cid += 1
+    let current = snapshot(item)
+    check(current == snapshot(item) && current != snapshot(next) && current != snapshot(item,route:UUID()),
+          "全屏快捷菜单属于展示的分 P 和音频输出")
+    check(current != snapshot(item,quality:UUID()) && current != snapshot(item,dub:UUID()) &&
+          current != snapshot(item,confirming:true),"同一播放器重发相同画质或配音请求后，原菜单的取消入口过期")
+    check(current != snapshot(item,pending:UUID()) && current != snapshot(item,failed:UUID()),
+          "选集切换和重试只绑定原请求")
+}
+checkNativeMenus703(guideCurrent)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -122,6 +122,159 @@ import SwiftUI
     }
 }
 
+// BottomControlBar.TRANSLATION, AudioQualitySelectionMenu and PlayerEpisodeMenu.
+// The native menu contains snapshots. An action must still own the exact
+// request that was displayed, even when the AVPlayerItem has not changed.
+private typealias NativeSelection = FullscreenMenu.Selection
+private extension FullscreenMenu.Selection {
+    @MainActor init(_ engine:Transport) {
+        self.init(visit:engine.nativeToolVisit,tracks:engine.trackMenu,voice:engine.voiceMenu,
+                  output:engine.outputRevision,tier:engine.pendingTier?.id,part:engine.pendingPartToken,
+                  retry:engine.partRetry?.id,confirming:engine.confirmingLanguage)
+    }
+    @MainActor func accepts(_ engine:Transport) -> Bool {
+        self == Self(engine) && engine.ready && !engine.busy && !engine.storySwitching &&
+            engine.error == nil && !engine.inPictureInPicture && !engine.requestingPicture
+    }
+}
+
+// SwiftUI observes the actual request stages while AVKit owns the player.
+// A successful audio/voice change may install a new pair in the same visit.
+// Keep the panel, but bind every new row to the replacement pair.
+@MainActor private struct NativeSelectionPanel:View {
+    let engine:Transport
+    let origin:FullscreenMenu.Visit
+    let playback:UUID?
+    let output:UUID
+    let episodes:Bool
+    let active:() -> Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    private var valid:Bool {
+        guard let current = engine.nativeToolVisit,engine.nativeToolOwner === library,
+              current.scope == origin.scope,current.seat == origin.seat,
+              current.key == origin.key,current.aid == origin.aid,
+              engine.outputRevision == output else { return false }
+        if episodes { return current == origin && engine.episodeGuide.available }
+        return playback != nil && playback == engine.trackMenu?.visit && !engine.checkingMP4
+    }
+    private func accepts(_ selection:NativeSelection) -> Bool {
+        phase == .active && valid && active() && selection.accepts(engine)
+    }
+    var body:some View {
+        Group {
+            if valid {
+                if episodes { EpisodePanel(engine:engine) }
+                else { tracks }
+            } else { Color.clear }
+        }
+        .disabled(phase != .active)
+        .onChange(of:valid,initial:true) { _,value in if !value { dismiss() } }
+    }
+    private var tracks:some View {
+        let selection = NativeSelection(engine)
+        let changing = engine.changingLanguage || engine.confirmingLanguage
+        let switching = engine.pendingPartToken != nil
+        return NavigationStack {
+            List {
+                if let progress = engine.pendingPartProgress {
+                    Section {
+                        HStack {
+                            ProgressView()
+                            Text(progress.title)
+                            Spacer()
+                            Button("取消") {
+                                if accepts(selection) { engine.cancelPartRequest(progress.id) }
+                            }.buttonStyle(.bordered)
+                        }
+                    }
+                }
+                if let voice = engine.voiceOptions { voices(voice,selection:selection,blocked:switching) }
+                if let menu = selection.tracks,!engine.audioOptions.isEmpty {
+                    Section(engine.audioName.map { "音质 · " + $0 } ?? "选择声音") {
+                        if let message = engine.audioHint {
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        PlaybackAudioChoices(engine:engine,menu:menu,prepare:{ accepts(selection) })
+                            .disabled(changing || switching)
+                    }
+                }
+                qualities(selection,blocked:changing || switching)
+            }
+            .navigationTitle("画质与声音").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("关闭") { dismiss() }.accessibilityIdentifier("native-tracks-close")
+                }
+            }
+        }
+    }
+    private func voices(_ voice:AdaptiveVideoPolicy.VoiceOptions,selection:NativeSelection,blocked:Bool) -> some View {
+        Section("配音") {
+            HStack {
+                if voice.requested != nil || selection.confirming { ProgressView() }
+                Text(voice.title).font(.subheadline)
+            }.accessibilityElement(children:.combine).accessibilityIdentifier("native-voice-status")
+            if let title = voice.cancelTitle {
+                Button(title,systemImage:"xmark.circle") {
+                    guard accepts(selection),engine.voiceOptions?.menu == voice.menu else { return }
+                    engine.changeLanguage(voice.current,menu:voice.menu)
+                }.accessibilityIdentifier("native-voice-cancel")
+            }
+            ForEach(voice.choices) { option in
+                let checked = voice.current == option.id
+                let loading = voice.requested == option.id
+                Button {
+                    guard accepts(selection),engine.voiceOptions?.menu == voice.menu else { return }
+                    engine.changeLanguage(option.id,menu:voice.menu)
+                } label: {
+                    HStack {
+                        Text(verbatim:option.name)
+                        Spacer()
+                        if checked { Image(systemName:"checkmark") }
+                        if loading { Text("切换中").font(.caption) }
+                    }
+                }
+                .disabled(blocked || checked || loading || selection.confirming)
+                .accessibilityAddTraits(checked ? .isSelected : [])
+            }
+        }
+    }
+    @ViewBuilder private func qualities(_ selection:NativeSelection,blocked:Bool) -> some View {
+        let rows = engine.qualityMenu
+        if !rows.isEmpty {
+            Section("清晰度 · " + engine.qualityControlTitle) {
+                if let pending = engine.pendingTier {
+                    HStack {
+                        ProgressView()
+                        Text(pending.stage.rawValue)
+                        Spacer()
+                        Button("取消获取") {
+                            if accepts(selection) { engine.stopFetchingTier(pending.id) }
+                        }.buttonStyle(.bordered).accessibilityIdentifier("native-quality-cancel")
+                    }
+                }
+                ForEach(rows) { row in
+                    let checked = engine.qualitySelected(row)
+                    Button {
+                        guard accepts(selection) else { return }
+                        engine.selectQuality(row,pair:selection.visit?.pair)
+                    } label: {
+                        HStack {
+                            Text(engine.qualityActionTitle(row))
+                            Spacer()
+                            if checked { Image(systemName:"checkmark") }
+                        }
+                    }
+                    .disabled(blocked || !row.selectable || engine.pendingTier?.quality == row.id)
+                    .accessibilityAddTraits(checked ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
 // Own only the recognizers and controls that we install on the presentation
 // controller. Leave AVKit's transport, dismissal and accessibility views intact.
 @MainActor final class FullscreenTools:NSObject,UIGestureRecognizerDelegate {
@@ -341,6 +494,16 @@ import SwiftUI
                 self.showTools()
             }
         }
+        let selection = NativeSelection(engine)
+        func selectable(_ title:String,checked:Bool = false,run:@escaping @MainActor (Transport)->Void) -> UIAction {
+            action(title,checked:checked) { owner in
+                guard selection.accepts(owner) else {
+                    owner.showFeedback(.message("播放状态已变化，请重新打开菜单","arrow.clockwise"))
+                    return
+                }
+                run(owner)
+            }
+        }
         var result:[UIMenuElement] = []
         if engine.canRetryPlayback { result.append(action(engine.retryLabel) { $0.retry() }) }
         if let prompt = engine.audioContinueAction {
@@ -384,16 +547,30 @@ import SwiftUI
         }))
         if !engine.compatible && !engine.usingProjection && !engine.checkingMP4 {
             let qualities = engine.qualityMenu
+            if let visit = selection.visit,selection.tracks != nil,
+               !qualities.isEmpty || !engine.audioOptions.isEmpty || engine.voiceOptions != nil {
+                // A panel always reads the current request. Opening it after
+                // a stage update is safe even if the menu's labels are old.
+                let panel = action("画质与声音") { [weak self] _ in
+                    self?.presentSelection(visit,episodes:false)
+                }
+                panel.image = UIImage(systemName:"slider.horizontal.3")
+                let summary:[String?] = [engine.qualityControlTitle,engine.audioName]
+                panel.subtitle = engine.pendingPartProgress?.title ?? engine.voiceOptions?.title ??
+                    summary.compactMap { $0 }.joined(separator:" · ")
+                result.append(panel)
+            }
             if !qualities.isEmpty,!engine.dlna.active,!engine.dlna.busy {
                 let pair = engine.logPair
                 var entries:[UIMenuElement] = qualities.map { row in
                     let selected = engine.qualitySelected(row)
-                    let entry = action(engine.qualityActionTitle(row),checked:selected) { $0.selectQuality(row,pair:pair) }
-                    if !row.selectable { entry.attributes.insert(.disabled) }
+                    let entry = selectable(engine.qualityActionTitle(row),checked:selected) { $0.selectQuality(row,pair:pair) }
+                    if !row.selectable || engine.changingLanguage || engine.confirmingLanguage ||
+                        engine.pendingTier?.quality == row.id { entry.attributes.insert(.disabled) }
                     return entry
                 }
                 if let pending = engine.pendingTier {
-                    entries.insert(action("取消获取画质") { $0.stopFetchingTier(pending.id) },at:0)
+                    entries.insert(selectable("取消获取画质 · " + pending.stage.rawValue) { $0.stopFetchingTier(pending.id) },at:0)
                 }
                 result.append(UIMenu(title:"清晰度",children:entries))
             }
@@ -415,13 +592,14 @@ import SwiftUI
             if !routes.isEmpty { result.append(UIMenu(title:"播放线路 · CDN",children:routes)) }
             if let menu = engine.trackMenu,engine.codecOptions.count > 1 {
                 result.append(UIMenu(title:"首选视频编码",children:engine.codecOptions.map { option in
-                    action(option.title,checked:option == engine.currentCodec) { $0.changeCodec(option,menu:menu) }
+                    selectable(option.title,checked:option == engine.currentCodec) { $0.changeCodec(option,menu:menu) }
                 }))
             }
             if let menu = engine.trackMenu,!engine.audioOptions.isEmpty {
                 let choices:[UIMenuElement] = engine.audioMenuRows(menu).map { row in
-                    let choice = action(row.title,checked:row.selected) { owner in
-                        guard row.enabled,!owner.changingLanguage,!owner.confirmingLanguage else { return }
+                    let choice = selectable(row.title,checked:row.selected) { owner in
+                        guard row.enabled,!owner.changingLanguage,!owner.confirmingLanguage,
+                              owner.audioMenuRows(menu).contains(row) else { return }
                         owner.selectSound(row.id,menu:menu)
                     }
                     if !row.summary.isEmpty { choice.subtitle = row.summary }
@@ -436,16 +614,16 @@ import SwiftUI
             if let voice = engine.voiceOptions {
                 var choices:[UIMenuElement] = []
                 if let title = voice.cancelTitle {
-                    choices.append(action(title) { owner in
-                        guard !owner.confirmingLanguage,owner.voiceMenu == voice.menu else { return }
+                    choices.append(selectable(title) { owner in
+                        guard !owner.confirmingLanguage,owner.voiceOptions?.menu == voice.menu else { return }
                         owner.changeLanguage(voice.current,menu:voice.menu)
                     })
                 }
                 for option in voice.choices {
                     let selected = option.id == voice.current
                     let pending = option.id == voice.requested
-                    let choice = action(option.name,checked:selected) { owner in
-                        guard !selected,!pending,!owner.confirmingLanguage,owner.voiceMenu == voice.menu else { return }
+                    let choice = selectable(option.name,checked:selected) { owner in
+                        guard !selected,!pending,!owner.confirmingLanguage,owner.voiceOptions?.menu == voice.menu else { return }
                         owner.changeLanguage(option.id,menu:voice.menu)
                     }
                     if pending { choice.subtitle = "切换中" }
@@ -496,30 +674,48 @@ import SwiftUI
             let current = engine.episodeGuide.location(source,collection:true)
             let request = engine.pendingPartToken
             if let progress = engine.pendingPartProgress {
-                result.append(action(progress.title + " · 取消") { $0.cancelPartRequest(progress.id) })
+                result.append(selectable(progress.title + " · 取消") { $0.cancelPartRequest(progress.id) })
             } else if let ticket = engine.partRetry {
-                result.append(action("重试 " + ticket.title) { $0.retryPart(ticket) })
+                result.append(selectable("重试 " + ticket.title) { $0.retryPart(ticket) })
             }
             if engine.canReverseParts {
-                result.append(action("分 P 倒序播放",checked:engine.reversedParts) { $0.flipParts() })
+                let reversed = engine.reversedParts
+                result.append(selectable("分 P 倒序播放",checked:reversed) {
+                    if $0.canReverseParts,$0.reversedParts == reversed { $0.flipParts() }
+                })
             }
+            let status = EpisodeGuide.PartStatus(source:source,pending:engine.pendingPartCID,failed:engine.partRetry?.target)
             let sections = engine.episodeGuide.menuGroups(reverseSeason:engine.reversedSeason,
                 recent:engine.recentSeason,current:current,reverseParts:engine.reversedParts)
-            let groups:[UIMenuElement] = sections.map { section in
+            var groups:[UIMenuElement] = sections.map { section in
                 let active = engine.episodeGuide.current(source,collection:section.id >= 0)?.id
                 let rows:[UIMenuElement] = section.cards(nested:engine.regularEpisodes).map { card in
                     let entries:[UIMenuElement] = card.rows.map { row in
                         let label = card.rows.count > 1 ? row.partTitle : row.number + "  " + row.title
-                        let pending = row.item.bv == source.bv && row.item.cid == engine.pendingPartCID
-                        return action(pending ? label + " · 载入中" : label,checked:row.id == active) {
-                            if active != row.id { $0.selectEpisode(row) }
-                            else { $0.cancelPartRequest(request) }
+                        let mark = status?.marker(for:row.item)
+                        let entry = selectable(label,checked:row.id == active) { owner in
+                            if active == row.id { owner.cancelPartRequest(request) }
+                            else if mark == .failed,let retry = owner.partRetry { owner.retryPart(retry) }
+                            else if mark != .loading { owner.selectEpisode(row) }
                         }
+                        if mark == .loading {
+                            entry.subtitle = engine.pendingPartProgress?.title ?? "载入中"
+                            entry.attributes.insert(.disabled)
+                        } else if mark == .failed { entry.subtitle = "加载失败 · 点按重试" }
+                        return entry
                     }
                     if entries.count > 1 { return pagedMenu(card.first.item.title,entries) }
                     return entries[0]
                 }
                 return pagedMenu(section.name,rows)
+            }
+            if let visit = selection.visit {
+                let browse = action("搜索与定位选集") { [weak self] _ in
+                    self?.presentSelection(visit,episodes:true)
+                }
+                browse.image = UIImage(systemName:"list.bullet.rectangle")
+                browse.subtitle = engine.pendingPartProgress?.title ?? engine.partRetry.map { "重试 " + $0.title }
+                groups.insert(browse,at:0)
             }
             result.append(UIMenu(title:"选集与合集",children:groups))
         }
@@ -708,6 +904,31 @@ import SwiftUI
         let panel = UIHostingController(rootView:NearbyPanel().environment(library))
         panel.modalPresentationStyle = .pageSheet
         panel.sheetPresentationController?.prefersGrabberVisible = true
+        chapterSheet = panel
+        host.present(panel,animated:true)
+    }
+    private func presentSelection(_ visit:FullscreenMenu.Visit,episodes:Bool) {
+        guard let host = chapterHost,let scene = host.viewIfLoaded?.window?.windowScene,
+              scene.activationState == .foregroundActive,!host.isBeingDismissed,
+              host.presentedViewController == nil,chapterSheet == nil,
+              engine.fullscreenTools === self,engine.nativeToolVisit == visit,
+              let library = engine.nativeToolOwner,
+              (episodes ? engine.episodeGuide.available : (engine.trackMenu != nil && !engine.checkingMP4)) else { return }
+        let token = UUID()
+        nativePanelID = token
+        let screen = NativeSelectionPanel(engine:engine,origin:visit,playback:engine.trackMenu?.visit,
+            output:engine.outputRevision,episodes:episodes,active:{ [weak self,weak scene] in
+                guard let self,let scene,scene.activationState == .foregroundActive else { return false }
+                return self.nativePanelID == token && self.engine.fullscreenTools === self &&
+                    self.chapterHost?.viewIfLoaded?.window?.windowScene === scene &&
+                    self.chapterSheet?.isBeingDismissed == false
+            })
+        let panel = UIHostingController(rootView:screen.environment(library))
+        panel.modalPresentationStyle = .pageSheet
+        if let sheet = panel.sheetPresentationController {
+            sheet.detents = [.medium(),.large()]
+            sheet.prefersGrabberVisible = true
+        }
         chapterSheet = panel
         host.present(panel,animated:true)
     }

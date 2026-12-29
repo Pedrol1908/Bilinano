@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- P01 系统全屏对照 BottomControlBar、AudioQualitySelectionMenu、PlayerEpisodeMenu。原生快捷菜单保留，新增实时“画质与声音”面板，观察并可取消画质和配音请求，展示音质偏好与实际输出。选集菜单可进入搜索定位，按 BV / CID 标记准备、失败和重试。快捷项文字仍是打开时快照，晚到操作受会话、音画组合、输出和请求 ID 约束。checkNativeMenus703 已写，未编译或验收。来源表同步登记 P01/P02 的 Kotlin 入口。
+
 - P02 对照 VideoPlaybackUseCase.seekTo 和 VideoPlaybackViewModel.refreshPlaybackAudio。暂停时独立音轨稍后就绪，也在换轨和分 P 确认前按实际画面位置与校准值定位。相同暂停目标避免连续定位。旧回调须匹配播放组合、输出、跳转和偏移，定位同一轮不再直接唤起声音。播放中校时较慢时以主时钟安排恢复。checkPausedAudio703 已写，未运行，双轨实听和蓝牙延迟待集中验收。
 
 - P01 对照 703 的 VideoPlaybackViewModel.requestQuality、refreshPlaybackAudio。手选档位在暂停和拖动时保留，等视频和独立音轨都已定位后，按最新播放位置和意图接入。预热时遇到跳转、暂停或换网丢弃旧预热项，保留明确选择，等待时显示阶段并可取消。自动升档仍按原规则撤回。账号、分 P、输出、清单或播放实例变化时禁止旧操作接管。checkTierHandoff703 已写，未执行。
