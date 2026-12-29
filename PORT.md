@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 换分 P 前只保留原播放队列中属于已选画质与配音、且未失效的音画线路。回退前与安装前分别按当下有效期选择，原线路到期可用其同轨备用。回退仍绑定会话、播放配置、上一个已显示分 P 和原进度，不恢复被用户暂停的播放。参考 VideoPlaybackViewModel.switchPage、recoverFailedTrack 和 VideoPlaybackPolicies。新增 checkPartRoutes703，未运行。
+
 - 按 SettingsManager、VideoNoteVisibilityPolicy 加入默认开启的显示视频笔记开关，应用于视频简介、详情菜单与全屏入口。按 VideoSupplementSection、VideoContentSection、TabletVideoLayout 接入官方网页编辑器，登录后主动打开，保留会话内未保存草稿，网页不传草稿与账号数据。截图和总结中的手动创建独立保留。新增 checkVideoNoteEntry703，未运行。
 
 - 双轨卡顿区分缓冲与校时。SoundSync 与分 P 确认共用 350 毫秒界限，播放中反复校时或持续错位的声音不能靠时钟前进重置超时。读取错误日志期间如果已同步、暂停、换网或更换输出则放弃旧动作。单纯错位不计为 CDN 故障。沿用 VideoPlaybackViewModel.schedulePlaybackStallRecovery、VideoPlaybackPolicies 的等待与播放意图。新增 checkCompanionOutput703，未运行。

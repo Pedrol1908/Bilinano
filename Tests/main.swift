@@ -26323,5 +26323,35 @@ private func checkVideoNoteEntry703() {
 }
 checkVideoNoteEntry703()
 
+private func checkPartRoutes703() {
+    typealias Snapshot = PlaybackReissue.PartRoutes
+    let video = "https://a.bilivideo.com/part-one?deadline=10"
+    let audio = "https://a.bilivideo.com/part-one-audio?deadline=20"
+    let pictureBackup = "https://b.bilivideo.com/part-one?deadline=40"
+    let soundBackup = "https://c.bilivideo.com/part-one-audio?deadline=30"
+    guard let picture = Streams.Track(Wire(["id":80,"baseUrl":video,"backupUrl":[pictureBackup]] as [String:Any])),
+          let sound = Streams.Sound(Wire(["id":30232,"baseUrl":audio,"backupUrl":[soundBackup]] as [String:Any])),
+          let snapshot = Snapshot(picture:picture,sound:sound,activeVideo:picture.urls,
+            activeAudio:sound.track.urls,missing:.init()) else { check(false,"构造旧分 P 的音画线路"); return }
+    check(snapshot.active(at:9)?.video.first?.absoluteString == video &&
+          snapshot.active(at:10)?.video.first?.absoluteString == pictureBackup &&
+          snapshot.active(at:10)?.audio.first?.absoluteString == audio,
+          "回退优先原地址，只有画面过期时仍保留原声音")
+    check(snapshot.active(at:20)?.audio.first?.absoluteString == soundBackup &&
+          snapshot.active(at:30) == nil,"必需声音的最后一条线路过期后不安装无声分 P")
+    var retired = MissingMediaFiles()
+    retired.stalled(URL(string:pictureBackup),audio:false)
+    let filtered = Snapshot(picture:picture,sound:sound,activeVideo:picture.urls,
+        activeAudio:sound.track.urls,missing:retired)
+    let pruned = Snapshot(picture:picture,sound:sound,activeVideo:[picture.url,sound.track.url],
+        activeAudio:sound.track.urls,missing:.init())
+    check(filtered?.active(at:10) == nil && pruned?.active(at:10) == nil,
+          "旧分 P 已淘汰、已移除或不属于该画质的地址不参与回退")
+    check(Snapshot(picture:picture,sound:sound,activeVideo:picture.urls,activeAudio:[],missing:.init()) == nil &&
+          Snapshot(picture:picture,sound:nil,activeVideo:picture.urls,activeAudio:[sound.track.url],missing:.init()) == nil,
+          "缺失的独立声音和来源不明的声音都不能成为分 P 恢复点")
+}
+checkPartRoutes703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

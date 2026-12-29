@@ -722,6 +722,31 @@ enum PlaybackReissue {
             return .expired
         }
     }
+    // A part switch changes the active missing-file list. Capture only
+    // still-eligible URLs that were in the outgoing player's own queues.
+    // Do not repopulate that queue from the full manifest on return.
+    struct PartRoutes {
+        private let video,audio:[URL]
+        private let separate:Bool
+        init?(picture:Streams.Track,sound:Streams.Sound?,activeVideo:[URL],activeAudio:[URL],
+              missing:MissingMediaFiles) {
+            guard let first = activeVideo.first,picture.urls.contains(first) else { return nil }
+            let audioURLs = sound?.track.urls ?? []
+            if let current = activeAudio.first {
+                guard audioURLs.contains(current) else { return nil }
+            } else if sound != nil { return nil }
+            separate = sound != nil
+            let allowed = Set(picture.urls)
+            let voices = Set(audioURLs)
+            video = missing.remaining(activeVideo.filter { allowed.contains($0) },audio:false)
+            audio = missing.remaining(activeAudio.filter { voices.contains($0) },audio:true)
+        }
+        func active(at now:TimeInterval) -> (video:[URL],audio:[URL])? {
+            guard case .ready(let pictures,let sounds) = ReturnRoutes.resolve(video:video,audio:audio,
+                requiresAudio:separate,now:now) else { return nil }
+            return (pictures,sounds)
+        }
+    }
 }
 
 // VideoPlaybackViewModel.recoverFailedTrack. Compute both sides before

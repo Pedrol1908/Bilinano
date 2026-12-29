@@ -5313,17 +5313,12 @@ private final class StereoTap {
         let track:Streams.Track
         let sound:Streams.Sound?
         let request:Int
-        let videoURL:URL
-        let audioURL:URL?
+        let routes:PlaybackReissue.PartRoutes
         let position:Double
         let revision:Int
 
         func playable(at now:TimeInterval) -> Bool {
-            guard track.urls.contains(videoURL),PlaybackCDN.allowed(videoURL,now:now) else { return false }
-            if let audioURL {
-                return sound?.track.urls.contains(audioURL) == true && PlaybackCDN.allowed(audioURL,now:now)
-            }
-            return sound == nil
+            routes.active(at:now) != nil
         }
     }
     private struct PartOpening {
@@ -5370,9 +5365,11 @@ private final class StereoTap {
               currentAudio == streams.selection(audioRequest,rate:rate).sound else { return nil }
         samplePosition()
         guard clock.isFinite,clock >= 0,clock < Double(Int.max),
-              duration <= 0 || clock < duration - 0.2 else { return nil }
+              duration <= 0 || clock < duration - 0.2,
+              let routes = PlaybackReissue.PartRoutes(picture:track,sound:currentAudio,
+                  activeVideo:videoHosts,activeAudio:audioHosts,missing:missingMedia) else { return nil }
         let snapshot = PartCheckpoint(item:source,streams:streams,mode:effectiveVideoMode,codecs:codecs,
-            track:track,sound:currentAudio,request:audioRequest,videoURL:videoURL,audioURL:audioHosts.first,
+            track:track,sound:currentAudio,request:audioRequest,routes:routes,
             position:clock,revision:revision)
         return snapshot.playable(at:Date.now.timeIntervalSince1970) ? snapshot : nil
     }
@@ -5446,7 +5443,7 @@ private final class StereoTap {
               prior.playable(at:Date.now.timeIntervalSince1970),
               prior.streams.selection(prior.request,rate:rate).sound == prior.sound,
               opening.detail.parts.contains(where:{ $0.id == prior.item.cid }) else { return false }
-        let resume = requestedPlay
+        let resume = requestedPlay && !queuedAudioPause
         partOpening = nil
         let failed = opening.detail.parts.first { $0.id == source?.cid }
         let replacement = PreparedPart(items:nil,detail:opening.detail,item:prior.item,streams:prior.streams,
@@ -6600,7 +6597,9 @@ private final class StereoTap {
             guard await Service.shared.playbackRevision == returning.revision,!Task.isCancelled,
                   scope.accepts(library.historyScope,loggedIn:library.account?.id),library.activeVideo === self,
                   !library.privacy.locked,!library.showLogin,source?.key == returning.item.key,
-                  returning.streams.response == result.response,returning.playable(at:Date.now.timeIntervalSince1970),
+                  returning.streams.response == result.response,
+                  let routes = returning.routes.active(at:Date.now.timeIntervalSince1970),
+                  let picture = routes.video.first,
                   choice.sound == returning.sound,result.selection(returning.request,rate:rate).sound == returning.sound else {
                 throw Failure("原分 P 的播放条件已经变化，请重新选集")
             }
@@ -6608,12 +6607,13 @@ private final class StereoTap {
             quality = returning.track.id
             currentVideo = returning.track
             currentAudio = returning.sound
-            videoHosts = [returning.videoURL]
-            audioHosts = returning.audioURL.map { [$0] } ?? []
-            chosenMirrors = (returning.videoURL,returning.audioURL)
+            videoHosts = routes.video
+            audioHosts = routes.audio
+            chosenMirrors = (picture,routes.audio.first)
             backupVariants = codecs.alternatives(result,after:returning.track)
             audioHint = audioMessage(choice)
-            install(video:returning.videoURL,audio:returning.audioURL,jump:returning.position,autoplay:requestedPlay)
+            install(video:picture,audio:routes.audio.first,jump:returning.position,
+                    autoplay:requestedPlay && !queuedAudioPause && !sleepDeadlinePassed)
             return
         }
         beginAutomaticVideo(finalMode,track:selected,streams:result,item:item,
