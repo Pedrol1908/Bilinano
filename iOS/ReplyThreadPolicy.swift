@@ -25,6 +25,66 @@ enum ReplyThreadPolicy {
         let photos:[UUID]
         func completed(by current:Self,loading:Bool) -> Bool { !loading && current == self }
     }
+    // VideoCommentViewModel.sendComment. A portrait sheet and a newly
+    // presented detail may have different draft objects for the same target.
+    // Carry just the request state across them, never text or attachments.
+    struct Posts {
+        struct Key:Hashable {
+            let subject:Subject
+            let scope:HistoryScope
+            let root,target:String?
+            init?(subject:Subject,scope:HistoryScope,root:String?,recipient:String?,viewer:Int?,privateMode:Bool) {
+                guard !privateMode,scope.primary > 0,scope.primary == viewer,subject.type == 1,
+                      let aid = Int(subject.id),aid > 0,String(aid) == subject.id else { return nil }
+                if let floor = root ?? recipient {
+                    guard DraftKey(subject:subject,scope:scope,root:floor,target:recipient ?? floor,
+                                   viewer:viewer,privateMode:false) != nil else { return nil }
+                }
+                self.subject = subject
+                self.scope = scope
+                self.root = root ?? recipient
+                target = recipient ?? root
+            }
+        }
+        enum Phase:Equatable {
+            case preparing,posting,unknown,confirmed(String)
+            var finished:Bool {
+                switch self {
+                case .preparing,.posting:return false
+                case .unknown,.confirmed:return true
+                }
+            }
+        }
+        struct Entry:Equatable {
+            let token:UUID
+            let sync:Bool
+            var phase:Phase
+        }
+        private var requests:[Key:Entry] = [:]
+        func entry(_ key:Key?) -> Entry? { key.flatMap { requests[$0] } }
+        mutating func begin(_ key:Key,token:UUID,sync:Bool) -> Bool {
+            guard requests[key] == nil else { return false }
+            requests[key] = Entry(token:token,sync:sync && key.root == nil,phase:.preparing)
+            return true
+        }
+        mutating func dispatch(_ key:Key,token:UUID) -> Bool {
+            guard let value = requests[key],value.token == token,value.phase == .preparing else { return false }
+            requests[key]?.phase = .posting
+            return true
+        }
+        // A known failure or cancellation before dispatch releases this
+        // target. Only the user's explicit acknowledgement clears uncertainty.
+        mutating func finish(_ key:Key,token:UUID,result:Phase? = nil) {
+            guard let value = requests[key],value.token == token,!value.phase.finished else { return }
+            if let result {
+                guard value.phase == .posting,result.finished else { return }
+                requests[key]?.phase = result
+            } else { requests[key] = nil }
+        }
+        mutating func acknowledge(_ key:Key,entry:Entry) {
+            if entry.phase.finished,requests[key] == entry { requests[key] = nil }
+        }
+    }
     // A single open floor may move between a sheet and the tablet column.
     // The text and photos stay in the UI. Only read state is carried here.
     struct Visit {

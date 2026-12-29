@@ -25752,5 +25752,44 @@ private func checkNoteTransfers703() {
 }
 checkNoteTransfers703()
 
+private func checkVideoPostVisits703() {
+    typealias P = ReplyThreadPolicy.Posts
+    let account = HistoryScope(primary:71)
+    let video = Subject(id:"12",type:1)
+    func target(_ floor:String?,_ child:String?,scope:HistoryScope? = nil,privacy:Bool = false) -> P.Key? {
+        P.Key(subject:video,scope:scope ?? account,root:floor,recipient:child,viewer:71,privateMode:privacy)
+    }
+    guard let main = target(nil,nil),let reply = target(nil,"21"),let child = target("21","32") else {
+        check(false,"703 评论发送归属"); return
+    }
+    check(reply == target("21",nil) && main != reply && child != reply && target("21","0") == nil &&
+          target("21","32",privacy:true) == nil && target(nil,nil,scope:HistoryScope(primary:72)) == nil,
+          "703 楼层入口与主列表回复同一人时共享状态，子回复独立且无痕不共享")
+    let id = UUID(),later = UUID()
+    var ledger = P()
+    check(ledger.begin(reply,token:id,sync:true) && !ledger.begin(reply,token:later,sync:false) &&
+          ledger.entry(reply)?.sync == false && ledger.begin(main,token:later,sync:true),
+          "703 另一页不能重复提交同一回复，主评独立")
+    ledger.finish(main,token:later)
+    check(ledger.entry(main) == nil && !ledger.dispatch(main,token:later) &&
+          ledger.dispatch(reply,token:id) && !ledger.dispatch(reply,token:id),
+          "703 取消选图不发布，重复派发被拒绝")
+    ledger.finish(reply,token:id,result:.unknown)
+    ledger.finish(reply,token:id)
+    guard let prior = ledger.entry(reply),prior.phase == .unknown else {
+        check(false,"703 未知回执须由用户确认"); return
+    }
+    check(!ledger.begin(reply,token:later,sync:false) && ledger.entry(target("21",nil,scope:HistoryScope(primary:71))) == nil,
+          "703 未知结果跨页阻止重发，重新登录不继承")
+    ledger.acknowledge(reply,entry:prior)
+    _ = ledger.begin(reply,token:later,sync:false)
+    _ = ledger.dispatch(reply,token:later)
+    ledger.finish(reply,token:id,result:.unknown)
+    ledger.finish(reply,token:later,result:.confirmed("42"))
+    ledger.acknowledge(reply,entry:prior)
+    check(ledger.entry(reply)?.phase == .confirmed("42"),"703 上一轮回执和迟到的确认都不能清除新请求")
+}
+checkVideoPostVisits703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

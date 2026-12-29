@@ -224,6 +224,7 @@ private struct Shelf: Codable {
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
+    var videoPosts = ReplyThreadPolicy.Posts()
     private(set) var sponsorInsightRevision:UInt = 0
     func didClearSponsorInsights(_ context:HistoryScope) {
         if context == historyScope { sponsorInsightRevision &+= 1 }
@@ -442,6 +443,7 @@ private struct Shelf: Codable {
         playbackRelease.flush()
         if scope != historyScope {
             FrameNoteSession.shared.edits.invalidate(historyScope)
+            videoPosts = .init()
             clearAudioBar()
             if let active = activeVideo,active.inPictureInPicture || active.requestingPicture { active.stop() }
             if let mini { closeMini(mini) }

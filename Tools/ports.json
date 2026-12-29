@@ -4900,7 +4900,7 @@
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRegionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicyTest.kt"
   ],
-  "Discussion.swift ReplyThreadPolicy.swift": [
+  "Discussion.swift ReplyThreadPolicy.swift Library.swift App.swift": [
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
