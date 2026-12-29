@@ -20,6 +20,7 @@ import Foundation
         let owner = library.historyScope
         let blocked = !canDeliver(owner,library)
         let account = owner != lastOwner
+        if account || blocked { BpxSummarySession.shared.log = BpxSummaryLog() }
         guard account || paused != blocked else { return }
         lastOwner = owner
         paused = blocked

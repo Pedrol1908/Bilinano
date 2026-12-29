@@ -426,6 +426,7 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/VideoTagFilter.kt": "cdb97a8bcd69f3b8c9e79eff8cce86561556fd3e7ed8392cede1929220c6970d",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxActionMenus.kt": "d4476b71e8b105bc510e178e98dd71390e6943d214e08f88fb3691d5dbc70435",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxComposerPanelContent.kt": "541b92475ede7301fedf16c003d9e80271fe7c063b59f46117e9e522995f5b96",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxDiagnosticsSheet.kt": "899fe4e550fe39dd29f2d5727572f70f01f14c41ac8757f0271f39eb842c4464",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt": "a9896b962b3f1ea9ab4ad2115d1279a8aa9c5ada83d695bc8dba10a7321b6303",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxManagedAiBlock.kt": "91f80847f39b4e47e3f8c8eb19eb2c666a6cb970080f37cbfa997570794d535c",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxPlayerControlHost.kt": "ee199780558a009b4f5edf35cecd9228b02290b31c5c034a19bd473bf5c5fcb1",

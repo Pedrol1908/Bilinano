@@ -26236,5 +26236,52 @@ private func checkPublicNotes703() {
 }
 checkPublicNotes703()
 
+private func checkBpxSummaryLog703() {
+    let owner = HistoryScope(primary:42),again = HistoryScope(primary:42)
+    let a = UUID(),b = UUID()
+    var log = BpxSummaryLog()
+    let first = log.start(a,scope:owner,input:-1,now:7)
+    check(log.running(first,scope:owner) && !log.running(first,scope:again) &&
+          log.rows(a,scope:owner).isEmpty,"703 托管摘要授权只对当前会话生效，进行中不计为完成")
+    log.finish(first,scope:owner,result:.cancelled,output:500,now:5)
+    log.finish(first,scope:owner,result:.success,output:20,now:8)
+    let cancelled = log.rows(a,scope:owner)
+    check(!log.running(first,scope:owner) && cancelled.count == 1 && cancelled.first?.result == .cancelled &&
+          cancelled.first?.input == 0 && cancelled.first?.output == 0 && cancelled.first?.elapsedMS == 0,
+          "703 取消后迟到的成功回调不改写结果，负数和未完成输出归零")
+    let other = log.start(b,scope:owner,input:10,now:4)
+    log.finish(other,scope:owner,result:.failed(.rate),now:4.5)
+    for number in 1...82 {
+        let id = log.start(a,scope:owner,input:number,now:4)
+        log.finish(id,scope:owner,result:.success,output:9000,now:4.25)
+    }
+    let rows = log.rows(a,scope:owner),traces = log.rows(a,scope:owner,traces:true)
+    check(rows.count == 80 && rows.first?.input == 82 && rows.last?.input == 3 &&
+          rows.first?.output == BpxSummaryWindow.outputLimit && rows.last?.elapsedMS == 250 &&
+          traces.count == 30 && traces.last?.input == 53,"703 每个安装保留最近 80 次摘要和 30 条执行记录")
+    check(log.rows(a,scope:owner,status:.failed).isEmpty && log.rows(b,scope:owner,status:.failed).first?.id == other &&
+          log.rows(b,scope:owner,status:.success).isEmpty && log.rows(b,scope:again).isEmpty,
+          "703 用量按扩展和状态过滤，同账号另一会话不可见")
+    check(BpxSummaryLog.Category.classify(Failure("伴读请求超时，请稍后再试")) == .timeout &&
+          BpxSummaryLog.Category.classify(Failure("任意原始错误信息")) == .generic,
+          "703 仅保留固定错误分类，未知服务信息不透传")
+    log.clear(a,scope:again)
+    check(log.rows(a,scope:owner).count == 80,"703 过期清空确认不能操作当前记录")
+    log.clear(a,scope:owner)
+    check(log.rows(a,scope:owner).isEmpty && log.rows(b,scope:owner).count == 1,"703 清空仅限所选扩展")
+    let removed = log.start(a,scope:owner,input:1)
+    let old = log.start(b,scope:owner,input:2)
+    log.remove(a)
+    log.finish(removed,scope:owner,result:.success)
+    check(!log.running(removed,scope:owner) && log.running(old,scope:owner) && log.rows(a,scope:owner).isEmpty,
+          "703 更新或卸载使旧安装的待处理摘要失效")
+    let fresh = log.start(a,scope:again,input:3)
+    log.finish(old,scope:owner,result:.success)
+    log.finish(fresh,scope:again,result:.failed(.generic),now:.nan)
+    check(log.rows(b,scope:owner).isEmpty && log.rows(b,scope:again).isEmpty &&
+          log.rows(a,scope:again).first?.elapsedMS == 0,"703 会话切换清空旧记录和请求，异常计时归零")
+}
+checkBpxSummaryLog703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

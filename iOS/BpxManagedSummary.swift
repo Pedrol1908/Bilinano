@@ -34,7 +34,9 @@ struct BpxManagedSummary:View {
     @State private var worker:Task<Void,Never>?
     @State private var answer = ""
     @State private var issue:String?
-    @State private var audit:BpxSummaryAudit?
+    @State private var auditID:UUID?
+    private struct Diagnostics:Identifiable { let id:UUID }
+    @State private var diagnostics:Diagnostics?
     @State private var settings = false
     @State private var closed = false
     private struct Selection:Equatable {
@@ -45,11 +47,23 @@ struct BpxManagedSummary:View {
     private var valid:Bool {
         !closed && !privateMode && owner() && !library.privacy.locked && !library.showLogin &&
             library.activeVideo === engine && visit.script.managedSummary && visit.menu == nil &&
-            visit.scope == request.video.scope && revision == visit.revision && visit.authorized &&
+            visit.scope == request.video.scope && visit.scope == library.historyScope &&
+            revision == visit.revision && visit.authorized &&
             engine.videoNoteSession(for:request.video.item) == request.session &&
             engine.subtitles.identity == request.captions && !engine.storySwitching && !engine.inPictureInPicture
     }
     private var allowed:Bool { modelEnabled && enabled && valid && phase == .active && !settings }
+    private var installation:UUID? {
+        guard visit.authorized,let rows = try? BpxLocalTrackStore.installed() else { return nil }
+        return rows.first {
+            $0.enabled && $0.id == visit.script.id && $0.script.digest == visit.script.digest
+        }?.installation
+    }
+    private var audit:BpxSummaryLog.Entry? {
+        guard let auditID,let installation else { return nil }
+        return BpxSummarySession.shared.log.rows(installation,scope:request.video.scope)
+            .first { $0.id == auditID }
+    }
     private var tracks:[CaptionTrack] {
         engine.subtitles.tracks.filter { track in
             guard track.file == nil,let url = track.url else { return false }
@@ -63,16 +77,21 @@ struct BpxManagedSummary:View {
                 candidates.first(where:{ $0 == engine.subtitles.primary }) ?? candidates.first else { return nil }
         return Selection(track:track,model:destination.revision,attempt:attempt)
     }
-    private func cancel() {
-        if let sending,audit?.id == sending { audit?.finish(.cancelled) }
+    private func finish(_ id:UUID,_ result:BpxSummaryLog.Outcome,output:Int = 0) {
+        guard sending == id else { return }
+        BpxSummarySession.shared.log.finish(id,scope:library.historyScope,result:result,output:output)
         sending = nil
-        worker?.cancel()
         worker = nil
+    }
+    private func cancel() {
+        let pending = worker
+        if let sending { finish(sending,.cancelled) }
+        pending?.cancel()
         answer = ""
     }
     private func reset() {
         cancel()
-        audit = nil
+        auditID = nil
         issue = nil
         loaded = nil
         input = nil
@@ -112,27 +131,23 @@ struct BpxManagedSummary:View {
         }
     }
     private func accepts(_ id:UUID,_ target:Selection) -> Bool {
-        sending == id && target == loaded && target == selection && !Task.isCancelled
+        sending == id && target == loaded && target == selection && !Task.isCancelled &&
+            BpxSummarySession.shared.log.running(id,scope:library.historyScope)
     }
     private func send(_ target:Selection) {
-        guard target == selection,target == loaded,sending == nil,let input,let destination else { return }
+        guard target == selection,target == loaded,sending == nil,diagnostics == nil,
+              let input,let destination,let installation else { return }
         let scope = request.video.scope
         guard CompanionModel.active(scope:scope) == destination else { modelChanged(); return }
-        let id = UUID()
+        let id = BpxSummarySession.shared.log.start(installation,scope:scope,input:input.size)
         sending = id
-        audit = BpxSummaryAudit(id:id,input:input.size)
+        auditID = id
         answer = ""
         issue = nil
         let messages = [CompanionModelMessage(role:"system",content:input.system),
                         CompanionModelMessage(role:"user",content:input.user)]
         worker = Task { @MainActor in
-            defer {
-                if sending == id {
-                    if audit?.result == nil { audit?.finish(.cancelled) }
-                    sending = nil
-                    worker = nil
-                }
-            }
+            defer { if sending == id { finish(id,.cancelled) } }
             guard accepts(id,target) else { return }
             do {
                 let result = try await CompanionModel.answer(scope:scope,messages:messages,expected:target.model,
@@ -141,11 +156,11 @@ struct BpxManagedSummary:View {
                     }
                 guard accepts(id,target) else { return }
                 answer = result
-                audit?.finish(.success,output:min(result.utf16.count,BpxSummaryWindow.outputLimit))
+                finish(id,.success,output:result.utf16.count)
             } catch {
                 guard accepts(id,target) else { return }
                 answer = ""
-                audit?.finish(error is CancellationError ? .cancelled : .failed)
+                finish(id,error is CancellationError ? .cancelled : .failed(.classify(error)))
                 issue = (error as? Failure)?.message ?? "本次摘要已中止，未自动重试。"
             }
         }
@@ -156,6 +171,10 @@ struct BpxManagedSummary:View {
             Text(verbatim:"申请总结 " + request.window.label).monospacedDigit()
             Toggle("BiliPai AI",isOn:$modelEnabled)
             Toggle("允许 BPX 提出字幕摘要请求",isOn:$enabled).disabled(!modelEnabled)
+            Button("本次会话的摘要记录",systemImage:"clock.arrow.circlepath") {
+                guard sending == nil,valid,phase == .active,let installation else { return }
+                diagnostics = Diagnostics(id:installation)
+            }.disabled(sending != nil)
             if modelEnabled,enabled {
                 Button { settings = true } label: {
                     Label(destination == nil ? "设置伴读模型" : "更改伴读模型",systemImage:"slider.horizontal.3")
@@ -214,9 +233,9 @@ struct BpxManagedSummary:View {
                 }
             }
         }
-        if let audit,let result = audit.result {
+        if let audit {
             Section("本次请求记录") {
-                LabeledContent("状态",value:result.rawValue)
+                LabeledContent("状态",value:audit.result.status.rawValue)
                 LabeledContent("扩展",value:visit.script.id)
                 LabeledContent("用时",value:"\(audit.elapsedMS) ms")
                 LabeledContent("输入 / 输出",value:"\(audit.input) / \(audit.output)")
@@ -262,6 +281,16 @@ struct BpxManagedSummary:View {
         .sheet(isPresented:$settings,onDismiss:modelChanged) {
             NavigationStack { CompanionModelSettings(scope:request.video.scope) }
         }
+        .sheet(item:$diagnostics) { review in
+            NavigationStack {
+                BpxSummaryHistory(installation:review.id,scope:request.video.scope)
+                    .toolbar {
+                        ToolbarItem(placement:.confirmationAction) {
+                            Button("完成") { diagnostics = nil }
+                        }
+                    }
+            }
+        }
         .task(id:selection) { [selection] in await read(selection) }
         .onChange(of:valid,initial:true) { if !valid { close() } }
         .onChange(of:modelEnabled && enabled,initial:true) { modelChanged() }
@@ -276,24 +305,101 @@ struct BpxManagedSummary:View {
     }
 }
 
-// BpxRuntimeLogStore.recordManagedAiAudit. Keep metadata only, scoped to
-// the active review. Never persist prompts, model endpoints or responses.
-private struct BpxSummaryAudit {
-    enum Outcome:String { case success = "完成",cancelled = "取消",failed = "未完成" }
-    let id:UUID
-    let input:Int
-    private let began = ProcessInfo.processInfo.systemUptime
-    private(set) var output = 0
-    private(set) var elapsedMS = 0
-    private(set) var result:Outcome?
-    init(id:UUID,input:Int) {
-        self.id = id
-        self.input = input
+// BpxRuntimeLogStore is in memory only. Nothing is exposed to BPX callbacks.
+@MainActor @Observable final class BpxSummarySession {
+    static let shared = BpxSummarySession()
+    var log = BpxSummaryLog()
+}
+
+// BpxDiagnosticsSheet, limited to the host-managed summary task.
+struct BpxSummaryHistory:View {
+    @State private var installation:UUID
+    @State private var scope:HistoryScope
+    // A pending clear confirmation cannot move to a replacement installation
+    // or to another account when SwiftUI updates the parent settings list.
+    init(installation:UUID,scope:HistoryScope) {
+        _installation = State(initialValue:installation)
+        _scope = State(initialValue:scope)
     }
-    mutating func finish(_ result:Outcome,output:Int = 0) {
-        guard self.result == nil else { return }
-        self.result = result
-        self.output = output
-        elapsedMS = max(0,Int((ProcessInfo.processInfo.systemUptime-began)*1000))
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
+    @State private var traces = true
+    @State private var filter:BpxSummaryLog.Status?
+    @State private var clearing = false
+    private var current:Bool {
+        guard !privateMode,!library.privacy.locked,!library.showLogin,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              revision == BpxLocalTrackStore.revision,
+              let rows = try? BpxLocalTrackStore.installed() else { return false }
+        return rows.contains { $0.installation == installation && $0.script.managedSummary }
+    }
+    private func row(_ entry:BpxSummaryLog.Entry) -> some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack {
+                Text(entry.finished,format:.dateTime.hour().minute().second()).monospacedDigit()
+                Text(entry.result.status.rawValue).fontWeight(.medium)
+                Spacer()
+                Text(verbatim:"\(entry.elapsedMS) ms").monospacedDigit()
+            }
+            if case let .failed(category) = entry.result {
+                Text(category.rawValue).foregroundStyle(.secondary)
+            }
+            if traces {
+                Text("播放页 · 字幕区间摘要 · 已脱敏").foregroundStyle(.secondary)
+            } else {
+                Text("输入 \(entry.input) · 输出 \(entry.output)").monospacedDigit()
+            }
+        }.font(.callout).accessibilityElement(children:.combine)
+    }
+    var body:some View {
+        List {
+            if current {
+                let log = BpxSummarySession.shared.log
+                let all = log.rows(installation,scope:scope)
+                let entries = log.rows(installation,scope:scope,traces:traces,status:filter)
+                Section {
+                    Picker("记录类型",selection:$traces) {
+                        Text("执行记录（\(min(30,all.count))）").tag(true)
+                        Text("用量（\(all.count)）").tag(false)
+                    }.pickerStyle(.segmented)
+                    if !traces {
+                        Picker("状态",selection:$filter) {
+                            Text("全部").tag(nil as BpxSummaryLog.Status?)
+                            ForEach(BpxSummaryLog.Status.allCases,id:\.self) { value in
+                                Text(value.rawValue).tag(Optional(value))
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("此扩展仅在内存中保留最近 30 条执行记录和 80 条用量记录。切换账号、进入无痕模式或锁定应用时清空。")
+                }
+                Section {
+                    if entries.isEmpty {
+                        Text(all.isEmpty ? "本次会话暂无摘要记录。" : "没有匹配的记录。").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(entries) { entry in row(entry) }
+                    }
+                } footer: {
+                    if !traces {
+                        Text("按 UTF-16 单元统计预览输入和完成的输出。取消或失败时输出记为 0，服务商仍可能收费。实际用量和费用以服务商账单为准。")
+                    }
+                }
+                if !all.isEmpty {
+                    Button("清空此扩展的摘要记录",role:.destructive) { clearing = true }
+                        .confirmationDialog("清空此扩展的执行和用量记录？",isPresented:$clearing) {
+                            Button("清空",role:.destructive) {
+                                guard current else { return }
+                                BpxSummarySession.shared.log.clear(installation,scope:scope)
+                            }
+                        }
+                }
+            }
+        }
+        .privacySensitive()
+        .navigationTitle("字幕摘要记录")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of:current,initial:true) { if !current { dismiss() } }
     }
 }

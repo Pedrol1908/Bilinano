@@ -112,6 +112,7 @@ import UniformTypeIdentifiers
             }
         } else { rows.remove(at:index) }
         try save(rows)
+        if enabled == nil { BpxSummarySession.shared.log.remove(row.installation) }
         if enabled != true { try BpxStorage.revoke(installation:row.installation,erase:enabled == nil) }
         return events
     }
@@ -129,6 +130,7 @@ import UniformTypeIdentifiers
         // Only after this succeeds may the old installation lose its storage.
         rows[index] = Installed(script:script,enabled:false,values:update.values,pending:.updated)
         try save(rows)
+        BpxSummarySession.shared.log.remove(old.installation)
         do { try BpxStorage.revoke(installation:old.installation,erase:true) }
         catch { throw Failure("新版已安装并关闭。旧版数据清理未完成，新版无法访问该存储。") }
     }
@@ -564,6 +566,11 @@ struct BpxLocalTrackSettings:View {
                         }
                     }
                     notesStatus(row)
+                    if row.script.managedSummary,!privateMode,!library.privacy.locked {
+                        NavigationLink("字幕摘要记录") {
+                            BpxSummaryHistory(installation:row.installation,scope:library.historyScope)
+                        }
+                    }
                     if row.script.form.fields.contains(where:\.editable) {
                         NavigationLink("扩展设置") { BpxPlayerOptions(row:row) }
                     }

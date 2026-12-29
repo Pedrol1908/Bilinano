@@ -83,6 +83,90 @@ struct BpxSummaryWindow:Equatable,Sendable {
     }
 }
 
+// BpxRuntimeLogStore.recordManagedAiAudit. Keep only numeric metadata and
+// closed status codes. A trace is the redacted view of the same completion.
+// No API here accepts subtitle text, a prompt, an endpoint or a response.
+struct BpxSummaryLog {
+    enum Category:String {
+        case authorization = "授权被拒绝",rate = "请求受限",timeout = "超时",service = "服务不可用"
+        case redirect = "地址重定向",missing = "地址不存在",budget = "超过长度限制",generic = "其他错误"
+        // Match only known host errors. Never pass through provider text.
+        static func classify(_ error:Error) -> Self {
+            guard let failure = error as? Failure else { return .generic }
+            switch failure.message {
+            case "服务商拒绝访问，请检查 API 密钥与模型权限":return .authorization
+            case "服务商限制了请求频率或额度，请稍后再试":return .rate
+            case "伴读请求超时，请稍后再试":return .timeout
+            case "伴读服务暂不可用，请稍后再试":return .service
+            case "服务地址要求跳转，请直接填写最终 HTTPS 地址":return .redirect
+            case "没有找到对应的服务地址或模型":return .missing
+            case "模型响应过大，请缩短提问后再试","本次内容过长，请缩短提问或减少上下文":return .budget
+            default:return .generic
+            }
+        }
+    }
+    enum Status:String,CaseIterable { case success = "完成",cancelled = "取消",failed = "未完成" }
+    enum Outcome:Equatable {
+        case success,cancelled,failed(Category)
+        var status:Status {
+            switch self {
+            case .success:return .success
+            case .cancelled:return .cancelled
+            case .failed:return .failed
+            }
+        }
+    }
+    struct Entry:Identifiable {
+        let id:UUID
+        let finished:Date
+        let elapsedMS,input,output:Int
+        let result:Outcome
+    }
+    private struct Pending {
+        let installation:UUID
+        let began:TimeInterval
+        let input:Int
+    }
+    private var owner:HistoryScope?
+    private var pending:[UUID:Pending] = [:]
+    private var history:[UUID:[Entry]] = [:]
+    mutating func start(_ installation:UUID,scope:HistoryScope,input:Int,
+                        now:TimeInterval = ProcessInfo.processInfo.systemUptime) -> UUID {
+        if scope != owner { self = Self(); owner = scope }
+        let id = UUID()
+        pending[id] = Pending(installation:installation,began:now,input:max(0,input))
+        return id
+    }
+    func running(_ id:UUID,scope:HistoryScope) -> Bool {
+        owner == scope && pending[id] != nil
+    }
+    // Stop, cancellation callbacks and a late model completion can arrive for
+    // one attempt. Only the first event may consume the pending request.
+    mutating func finish(_ id:UUID,scope:HistoryScope,result:Outcome,output:Int = 0,
+                         now:TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard scope == owner,let running = pending.removeValue(forKey:id) else { return }
+        let elapsed = max(0,Int(exactly:((now-running.began)*1000).rounded(.down)) ?? 0)
+        let count = result == .success ? min(max(0,output),BpxSummaryWindow.outputLimit) : 0
+        let entry = Entry(id:id,finished:.now,elapsedMS:elapsed,input:running.input,output:count,result:result)
+        var rows = history[running.installation] ?? []
+        rows.insert(entry,at:0)
+        history[running.installation] = Array(rows.prefix(80))
+    }
+    func rows(_ installation:UUID,scope:HistoryScope,traces:Bool = false,status:Status? = nil) -> [Entry] {
+        guard scope == owner,let rows = history[installation] else { return [] }
+        if traces { return Array(rows.prefix(30)) }
+        guard let status else { return rows }
+        return rows.filter { $0.result.status == status }
+    }
+    mutating func clear(_ installation:UUID,scope:HistoryScope) {
+        if owner == scope { history.removeValue(forKey:installation) }
+    }
+    mutating func remove(_ installation:UUID) {
+        history.removeValue(forKey:installation)
+        pending = pending.filter { $0.value.installation != installation }
+    }
+}
+
 enum BpxDocumentPolicy {
     struct Document:Equatable,Sendable {
         let title:String

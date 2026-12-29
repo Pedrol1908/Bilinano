@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 播放页 BPX 字幕摘要对照 BpxRuntimeLogStore、BpxDiagnosticsSheet 增加会话内的执行与用量记录。按安装区分，最多 80 条用量、30 条执行记录，支持筛选与清空。仅记录时间、字符数量和结果分类，不把字幕、回答或接口信息写入记录。取消或失败的调用只记输入，费用看服务商账单。新增 checkBpxSummaryLog703，未运行。
+
 - 普通播放页公开笔记单独取列表，识别接口已解包的响应。访客与私有笔记读取失败时保留浏览入口，按 CVID 合并分页，支持失败重试、作者空间、详情归属校对与原文跳转。系统分享分清当前草稿和已保存版。参考 VideoNoteRepository、VideoNoteResponse、VideoNoteSection、PiliVideoContentActions、VideoNoteSharePolicy。公开笔记的时间点目前只读，作者等级为文字。新增 checkPublicNotes703，未运行。
 
 - 互动弹幕按 CommandDanmakuOverlay 的 VoteCommandCard 补读缺失选项与投后占比，按选项编号对齐。发送中、回执不明与手动查询期间不自动读，逾期和离开显示窗口的结果不能覆盖当前卡片。三连、关注、投票与评分补充 VoiceOver 状态。新增 checkCommandVoteRead703，未运行。
