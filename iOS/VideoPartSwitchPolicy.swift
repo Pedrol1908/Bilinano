@@ -331,7 +331,7 @@ enum VideoPartSwitchPolicy {
             guard requiresSound else { return true }
             // A paused DASH companion needn't start, but it must be at
             // the requested offset before the switch can drop its fallback.
-            guard soundReady,soundDelta.isFinite,abs(soundDelta) < 0.35 else { return false }
+            guard soundReady,SoundSync.aligned(soundDelta) else { return false }
             return !playing || soundPlaying
         }
         static func permitsReturn(videoStatus:Int,audioStatus:Int) -> Bool {

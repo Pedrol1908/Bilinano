@@ -26283,5 +26283,29 @@ private func checkBpxSummaryLog703() {
 }
 checkBpxSummaryLog703()
 
+private func checkCompanionOutput703() {
+    func output(_ actual:Double,_ target:Double = 2,seeking:Bool = false,running:Bool = true) -> SoundSync.Output {
+        SoundSync.output(target:target,actual:actual,waiting:false,seeking:seeking,running:running)
+    }
+    check(output(2.125) == .rendering && output(2,seeking:true) == .aligning &&
+          output(2,running:false) == .aligning,"校准后的独立音轨必须在播放且没有待完成的定位")
+    check(output(0.35,0) == .aligning && output(.nan) == .aligning && output(0,-1) == .aligning,
+          "无效时钟和超过确认范围的偏移不可记作声音恢复")
+    check(SoundSync.output(target:1,actual:1,waiting:true,seeking:true,running:false) == .buffering,
+          "正在等数据时优先显示缓冲状态")
+    var deadline = PlaybackDeadline()
+    let limit = Double(Pai.startTimeoutMS) * 2 / 1000
+    let began = deadline.expired(now:0,time:0,wantsPlay:true,rendering:output(0) == .rendering)
+    let middle = deadline.expired(now:limit/2,time:5,wantsPlay:true,rendering:output(5,7) == .rendering)
+    let expired = deadline.expired(now:limit,time:10,wantsPlay:true,rendering:output(10,12) == .rendering)
+    check(!began && !middle && expired,"错位的音频时钟持续前进也应在原上限后恢复")
+    var path = PlaybackStallPath()
+    _ = path.notice(now:10,mainWaiting:false,companionWaiting:false,aligning:true)
+    let hint = path.notice(now:11,mainWaiting:false,companionWaiting:false,aligning:true)
+    let cleared = path.notice(now:12,mainWaiting:false,companionWaiting:false)
+    check(hint == "正在同步独立音轨" && cleared == nil,"单独校时时显示同步提示，时钟恢复立即收起")
+}
+checkCompanionOutput703()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

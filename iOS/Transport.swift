@@ -4957,21 +4957,28 @@ private final class StereoTap {
         stallPath.clearNotice()
         if stallNotice != nil { stallNotice = nil }
     }
+    private func companionOutput(_ item:AVPlayerItem) -> SoundSync.Output {
+        let video = player.currentTime().seconds
+        let waiting = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
+            item.status == .unknown || item.isPlaybackBufferEmpty
+        return SoundSync.output(target:video.isFinite ? audioTarget(video) : .nan,
+            actual:sound.currentTime().seconds,waiting:waiting,seeking:audioSeek != nil,
+            running:sound.timeControlStatus == .playing && sound.rate > 0)
+    }
     private func updateStallNotice(_ main:AVPlayerItem) {
-        guard stallProbe != nil,ready,requestedPlay,!changingLanguage,!storySwitching,
+        guard stallProbe != nil,ready,requestedPlay,!queuedAudioPause,!changingLanguage,!storySwitching,
               !checkingMP4,pendingSeek == nil,storyPrompt == nil,let playerItem = player.currentItem,
               main === playerItem else { resetStallNotice(); return }
         let primary = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || main.status == .unknown
-        var companion = false
-        if let track = sound.currentItem,audioSeek == nil,
+        var companion:SoundSync.Output?
+        if let track = sound.currentItem,
            PlaybackStallPath.companionExpected(mainRunning:player.timeControlStatus == .playing,
                pictureSeeking:false,pictureEmpty:main.isPlaybackBufferEmpty,
                position:player.currentTime().seconds,offset:syncOffset) {
-            companion = track.status == .unknown || sound.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
-                (track.isPlaybackBufferEmpty && sound.timeControlStatus != .playing)
+            companion = companionOutput(track)
         }
         let message = stallPath.notice(now:ProcessInfo.processInfo.systemUptime,
-                                       mainWaiting:primary,companionWaiting:companion)
+            mainWaiting:primary,companionWaiting:companion == .buffering,aligning:companion == .aligning)
         if message != stallNotice { stallNotice = message }
     }
     @ObservationIgnored private var commands: [(MPRemoteCommand,Any)] = []
@@ -8147,7 +8154,8 @@ private final class StereoTap {
         let now = ProcessInfo.processInfo.systemUptime
         let mainSound = audioOnly && !audioHosts.isEmpty
         let mainCandidates = mainSound ? audioHosts.count : videoHosts.count
-        let active = requestedPlay && (player.timeControlStatus != .paused || main.status == .unknown)
+        let active = requestedPlay && !queuedAudioPause && !sleepDeadlinePassed &&
+            (player.timeControlStatus != .paused || main.status == .unknown)
         if mainDeadline.expired(now:now,time:player.currentTime().seconds,wantsPlay:active) {
             return scheduleSwitch(main,video:true,deadline:true)
         }
@@ -8173,16 +8181,18 @@ private final class StereoTap {
                 soundDeadline.interrupt()
                 return false
             }
-            let stalled = sound.timeControlStatus == .waitingToPlayAtSpecifiedRate || audio.status == .unknown || audio.isPlaybackBufferEmpty
+            let progress = companionOutput(audio)
+            let stalled = progress == .buffering
             let playingMain = !waiting
             let audioRetry = audioWatch.check(now:now,waiting:stalled,wantsPlay:playingMain,
-                                              advanced:!stalled && sound.timeControlStatus == .playing,
+                                              advanced:progress == .rendering,
                                               forward:stalled && playingMain ? Self.forward(audio) : 0,
                                               hasAlternative:audioHosts.count > 1 && stallPath.connected != false)
-            let rendering = sound.timeControlStatus == .playing && !stalled && audioSeek == nil
             let expired = soundDeadline.expired(now:now,time:sound.currentTime().seconds,
-                                                wantsPlay:playingMain,rendering:rendering)
-            if audioRetry || expired { return scheduleSwitch(main,video:false,deadline:expired) }
+                                                wantsPlay:playingMain,rendering:progress == .rendering)
+            if audioRetry || expired {
+                return scheduleSwitch(main,video:false,deadline:expired,alignment:progress == .aligning)
+            }
         }
         return false
     }
@@ -8220,10 +8230,11 @@ private final class StereoTap {
 
     // Finish the polling turn before replacing a player with a pending seek.
     // The new item must not inherit the stalled asset's loading queue or clock.
-    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool,outputMissing:Bool = false,deadline:Bool = false) -> Bool {
+    private func scheduleSwitch(_ main:AVPlayerItem,video:Bool,outputMissing:Bool = false,
+                                deadline:Bool = false,alignment:Bool = false) -> Bool {
         // Do not replace the playing pair beneath a pending route or tier.
         // Hard deadlines and AVPlayer failures must still be able to recover.
-        guard !bulletScrubbing,dragPreview == nil,choosingCDN == nil,
+        guard !bulletScrubbing,dragPreview == nil,choosingCDN == nil,!queuedAudioPause,!sleepDeadlinePassed,
               deadline || (!preparingSelection && pendingSeek == nil) else { return false }
         let observed = recoverySelection.revision
         let scrub = bulletScrubRevision
@@ -8254,7 +8265,7 @@ private final class StereoTap {
             let affected = video ? self.player : self.sound
             let playerError = (item.error ?? affected.error) as NSError?
             let failed = affected.status == .failed || item.status == .failed || playerError != nil
-            let recovered = PlaybackCDN.recoveredWhileReadingLog(before:before,after:affected.currentTime().seconds,
+            let recovered = !alignment && PlaybackCDN.recoveredWhileReadingLog(before:before,after:affected.currentTime().seconds,
                 playing:affected.timeControlStatus == .playing,bufferEmpty:item.isPlaybackBufferEmpty,
                 seeking:self.pendingSeek != nil || (!video && self.audioSeek != nil),outputMissing:outputMissing,
                 failed:failed)
@@ -8268,6 +8279,11 @@ private final class StereoTap {
             if failed { noLongerStalled = false }
             else if outputMissing { noLongerStalled = !self.stillNeedsOutput(item,video:video,host:host) }
             else if companionHeld { noLongerStalled = true }
+            else if alignment {
+                // A late seek completion or preroll can resolve the skew
+                // while AVFoundation is retrieving its error log.
+                noLongerStalled = self.companionOutput(item) != .aligning || self.player.isExternalPlaybackActive
+            }
             else if deadline { noLongerStalled = false }
             else { noLongerStalled = !self.stillBuffering(item,main:main,video:video) }
             if self.owner != self.library?.account?.id || SourceRecovery.classify(status:status,error:playerError) == .denied {
@@ -8277,7 +8293,8 @@ private final class StereoTap {
                       self.choosingCDN != nil || self.bulletScrubbing || self.dragPreview != nil ||
                       self.bulletScrubRevision != scrub || noLongerStalled ||
                       (!failed && !self.stallPath.accepts(networkRevision,samePath:samePath,outputMissing:outputMissing)) ||
-                      paused || recovered || self.seekRevision != seek || self.interruption.active ||
+                      paused || self.queuedAudioPause || self.sleepDeadlinePassed || recovered ||
+                      self.seekRevision != seek || self.interruption.active ||
                       self.outputRevision != output || self.castReturnIntent != command || self.displacedIntent != nil ||
                       self.audioHandoff != nil || self.usingProjection || self.dlna.active || self.dlna.busy ||
                       self.changingLanguage || self.partSelection != nil || self.library?.privacy.locked != false {
@@ -8287,14 +8304,15 @@ private final class StereoTap {
                 self.samplePosition()
                 self.retainSwitchPosition()
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
-                if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!outputMissing) { return }
+                let localOutput = outputMissing || alignment
+                if status != 403,self.reopenWarmPair(video:video,sound:!video,status:status,network:!localOutput) { return }
                 // A missing layer or disabled audio track is not a failed
                 // network transfer. Do not cool a healthy host on that basis.
-                if (!outputMissing || status != 0 || failed),
+                if (!localOutput || status != 0 || failed),
                    self.rememberMissing(main:video ? picture : nil,separate:video ? nil : secondary) { return }
                 if self.restoreVoiceIfNeeded(video:video,soundFailed:!video,revision:revision,
                     videoStatus:videoStatus,audioStatus:audioStatus) { return }
-                if !outputMissing,status != 403,let key = self.source?.key,let scope = self.historyScope,
+                if !localOutput,status != 403,let key = self.source?.key,let scope = self.historyScope,
                    scope == self.library?.historyScope {
                     let audio = !video || (self.audioOnly && !self.audioHosts.isEmpty)
                     let url = audio ? self.audioHosts.first : self.videoHosts.first
@@ -8305,8 +8323,10 @@ private final class StereoTap {
                 }
                 guard !self.retryMedia(video:video,sound:!video) else { return }
                 // Losing output on a running timeline is not a URL timeout.
-                let fallback:NSError = outputMissing
-                    ? Failure(video ? "视频没有显示画面，请重试" : "未能输出声音，请重试") as NSError
+                let message = alignment ? "独立音轨无法与画面同步，请重试" :
+                    (video ? "视频没有显示画面，请重试" : "未能输出声音，请重试")
+                let fallback:NSError = localOutput
+                    ? Failure(message) as NSError
                     : URLError(.timedOut) as NSError
                 self.handleFailure(video:video,sound:!video,error:playerError ?? fallback,status:status)
             }

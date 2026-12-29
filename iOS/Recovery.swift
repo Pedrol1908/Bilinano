@@ -19,11 +19,12 @@ struct PlaybackStallPath {
         // A detached layer or missing output track is a local issue.
         outputMissing || (samePath && observed == revision)
     }
-    mutating func notice(now:TimeInterval,mainWaiting:Bool,companionWaiting:Bool) -> String? {
-        guard now.isFinite,mainWaiting || companionWaiting else { clearNotice(); return nil }
+    mutating func notice(now:TimeInterval,mainWaiting:Bool,companionWaiting:Bool,aligning:Bool = false) -> String? {
+        guard now.isFinite,mainWaiting || companionWaiting || aligning else { clearNotice(); return nil }
         guard let since = waitingSince,now >= since else { waitingSince = now; return nil }
         guard now-since >= 0.8 else { return nil }
         if connected == false { return "网络已断开，正在等待连接" }
+        if aligning && !mainWaiting && !companionWaiting { return "正在同步独立音轨" }
         return companionWaiting && !mainWaiting ? "正在缓冲独立音轨" : nil
     }
     static func companionExpected(mainRunning:Bool,pictureSeeking:Bool,pictureEmpty:Bool,
@@ -781,6 +782,15 @@ struct PlaybackTrackRetry {
 }
 
 enum SoundSync {
+    enum Output:Equatable { case buffering,aligning,rendering }
+    // Count only audio that can confirm the new playback pair. Corrections
+    // and a running AVPlayer clock can both move time without usable output.
+    static func aligned(_ delta:Double) -> Bool { delta.isFinite && abs(delta) < 0.35 }
+    static func output(target:Double,actual:Double,waiting:Bool,seeking:Bool,running:Bool) -> Output {
+        if waiting { return .buffering }
+        guard running,!seeking,target >= 0,actual >= 0,aligned(actual-target) else { return .aligning }
+        return .rendering
+    }
     // An immediate seek to a moving clock is already late by the time audio
     // renders. Project the calibrated media time to the next host-clock anchor.
     static let lead = 0.12
