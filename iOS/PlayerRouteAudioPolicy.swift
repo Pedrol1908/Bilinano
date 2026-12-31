@@ -84,6 +84,21 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
             fileprivate let route:PlayerRouteAudioPolicy
         }
         private(set) var visit = UUID()
+        // Volume protection and gain previews have their own revision. An
+        // already selected track still belongs to this uninterrupted output.
+        // With no reliable device identity keep the stricter revision check.
+        func trackOutput(revision:UUID) -> UUID {
+            switch route.output {
+            case .speaker:return visit
+            case .wired,.usb,.bluetooth:
+                guard let profile = route.profile,!profile.hasSuffix("_generic") else { return revision }
+                return visit
+            case .unknown,.call,.other:return revision
+            }
+        }
+        func acceptsTrack(_ output:UUID,revision:UUID,observed:PlayerRouteAudioPolicy) -> Bool {
+            trackOutput(revision:revision) == output && route == observed && route.output != .call
+        }
         func choice(_ id:UUID) -> Choice { .init(id:id,visit:visit,route:route) }
         mutating func interrupted() { visit = UUID() }
         mutating func confirm(_ choice:Choice,id:UUID,value:Int,observed:PlayerRouteAudioPolicy,
@@ -107,6 +122,15 @@ struct PlayerRouteAudioPolicy:Equatable,Sendable {
         func canApply(now:TimeInterval) -> Bool {
             pending && route.output != .unknown && route.output != .call &&
                 now.isFinite && now >= stableAfter
+        }
+        // A newly issued manifest can gain or lose a representation. Keep a
+        // deliberate selection on this device, including Auto. Otherwise run
+        // the current route policy again against only the new response.
+        func replacement(_ current:Int,enabled:Bool,available:Set<Int>,ordinary:Bool) -> Int {
+            guard manual != route,let preferred,route.output != .call,route.output != .unknown else {
+                return current
+            }
+            return route.choose(preferred,enabled:enabled,available:available,ordinary:ordinary)
         }
         mutating func start(_ value:Int) {
             visit = UUID()

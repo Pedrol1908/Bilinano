@@ -33432,5 +33432,45 @@ private func checkMode7Layer711n() {
 }
 checkMode7Layer711n()
 
+private func checkTrackOutput711n() {
+    typealias Policy = PlayerRouteAudioPolicy
+    var session = Policy.Session()
+    let a = Policy(.bluetooth,uid:"first"),b = Policy(.bluetooth,uid:"second"),speaker = Policy(.speaker)
+    session.start(Pai.autoAudio)
+    session.moved(to:a,now:1)
+    let gain = UUID(),nextGain = UUID()
+    let selected = session.trackOutput(revision:gain)
+    session.moved(to:a,now:2)
+    check(session.acceptsTrack(selected,revision:nextGain,observed:a) &&
+          !session.acceptsTrack(selected,revision:gain,observed:b),
+          "同设备音量预览不撤销音轨，实际设备先于通知变化时拒绝提交")
+    check(session.replacement(Pai.autoAudio,enabled:true,available:[30251,30280],ordinary:true) == 30251 &&
+          session.replacement(Pai.autoAudio,enabled:true,available:[30250,30280],ordinary:true) == Pai.autoAudio,
+          "播放地址更新后仅选择新清单真实提供的耳机无损，不擅自换成杜比")
+    session.chose(Pai.autoAudio,at:a)
+    check(session.replacement(Pai.autoAudio,enabled:true,available:[30251],ordinary:true) == Pai.autoAudio,
+          "在当前耳机手选自动后刷新清单不强制无损")
+    session.moved(to:b,now:3)
+    session.moved(to:a,now:4)
+    check(!session.acceptsTrack(selected,revision:gain,observed:a),
+          "切换到其他耳机再返回也不能提交先前预热的结果")
+    let before = session.trackOutput(revision:nextGain)
+    session.interrupted()
+    check(!session.acceptsTrack(before,revision:nextGain,observed:a),"通话前的音轨不能在通话后写回")
+    session.start(30251)
+    session.moved(to:speaker,now:5)
+    check(session.replacement(30251,enabled:true,available:[30280,30251],ordinary:true) == Pai.autoAudio &&
+          session.replacement(30251,enabled:true,available:[30251],ordinary:false) == 30251,
+          "扬声器回到普通音质的前提是存在普通音轨")
+    session.moved(to:Policy(.wired),now:6)
+    let unidentified = session.trackOutput(revision:gain)
+    check(!session.acceptsTrack(unidentified,revision:nextGain,observed:Policy(.wired)),
+          "缺少设备标识时不放宽输出变化限制")
+    session.moved(to:Policy(.call),now:7)
+    check(!session.acceptsTrack(session.trackOutput(revision:gain),revision:gain,observed:Policy(.call)),
+          "蓝牙通话输出不接收播放换轨结果")
+}
+checkTrackOutput711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
