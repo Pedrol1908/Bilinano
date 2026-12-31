@@ -60,6 +60,23 @@ struct DetailTabDrag {
 // LargeScreenInWindowFullscreenMotion. The destination view is laid out
 // once. Only its presentation scale, translation and corner radius change.
 struct TabletFullscreenMotion:Equatable,Sendable,Identifiable {
+    // The video key alone survives a seek to another pair, reopening the
+    // same video in a second scene and returning from PiP. None of those
+    // may replay an old transform on a new surface.
+    struct Surface:Equatable,Sendable {
+        let session,detail,pair:UUID
+        let scene:String
+        let host:ObjectIdentifier
+    }
+    struct Transition:Equatable,Sendable {
+        let motion:TabletFullscreenMotion
+        let surface:Surface
+        var id:UUID { motion.id }
+        func active(on current:Surface?,key:String,size:CGSize,inline:CGRect?,expanded:Bool) -> Bool {
+            surface == current && motion.key == key && motion.window == size &&
+                motion.entering == expanded && motion.inline == inline
+        }
+    }
     struct Frame:Equatable,Sendable {
         var x:CGFloat = 0
         var y:CGFloat = 0
@@ -134,6 +151,12 @@ struct LargeScreenDetailPolicy:Equatable,Sendable {
     }
     let mode:Mode
     let playerWidth,playerHeight,sideWidth,infoWidth:CGFloat
+    func fullscreenOrigin(in size:CGSize,rightToLeft:Bool) -> CGRect? {
+        guard mode.side,mode != .legacy else { return nil }
+        let leading:CGFloat = mode == .three ? infoWidth : 0
+        let x = rightToLeft ? max(0,size.width-leading-playerWidth) : leading
+        return CGRect(x:x,y:0,width:playerWidth,height:playerHeight)
+    }
     static func scaled(_ standard:CGFloat,room:CGFloat,minimum:CGFloat,preset:Width) -> CGFloat {
         let floor = min(standard,280 * Width.compact.scale)
         return min(max(floor,room-minimum),max(floor,standard*preset.scale))

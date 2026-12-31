@@ -33583,5 +33583,36 @@ private func checkCommentSendHandoff711n() {
 }
 checkCommentSendHandoff711n()
 
+private func checkTabletMotion711n() {
+    typealias P = TabletFullscreenMotion
+    let size = CGSize(width:1300,height:760)
+    let layout = LargeScreenDetailPolicy.resolve(size,enabled:true,vertical:true,preset:.wide)
+    let display = NSObject(),other = NSObject()
+    let user = UUID(),seat = UUID(),pair = UUID()
+    func owner(_ session:UUID,_ detail:UUID,_ pair:UUID,_ scene:String,_ controller:NSObject) -> P.Surface {
+        P.Surface(session:session,detail:detail,pair:pair,scene:scene,host:ObjectIdentifier(controller))
+    }
+    let source = owner(user,seat,pair,"first",display)
+    guard let rect = layout.fullscreenOrigin(in:size,rightToLeft:false),
+          let reverse = layout.fullscreenOrigin(in:size,rightToLeft:true),
+          let motion = P(key:"item",inline:rect,window:size,entering:true,shared:true,reduced:false) else {
+        check(false,"缺少可用的三栏视频转场");return
+    }
+    check(layout.mode == .three && rect.minX == layout.infoWidth && abs(reverse.minX-layout.sideWidth)<0.001 &&
+          reverse.size == rect.size && reverse != rect,"三栏布局按实际侧栏宽度镜像播放器位置")
+    let ticket = P.Transition(motion:motion,surface:source)
+    func active(_ surface:P.Surface?,_ size:CGSize,_ bounds:CGRect?,_ expanded:Bool) -> Bool {
+        ticket.active(on:surface,key:"item",size:size,inline:bounds,expanded:expanded)
+    }
+    check(active(source,size,rect,true) && !active(nil,size,rect,true) && !active(source,size,nil,true) &&
+          !active(source,size,rect,false) && !active(source,size,reverse,true) &&
+          !active(source,CGSize(width:1299,height:760),rect,true),"转场必须仍属当前窗口尺寸、方向和内联播放器位置")
+    let changed = [owner(UUID(),seat,pair,"first",display),owner(user,UUID(),pair,"first",display),
+                   owner(user,seat,UUID(),"first",display),owner(user,seat,pair,"second",display),
+                   owner(user,seat,pair,"first",other)]
+    check(changed.allSatisfy { !active($0,size,rect,true) },"重登、重开、切轨、跨窗口及更换显示控制器时撤销旧转场")
+}
+checkTabletMotion711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

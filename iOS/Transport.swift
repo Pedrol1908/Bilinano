@@ -4592,6 +4592,13 @@ private final class StereoTap {
         if let aspect = videoPresentationAspect { return aspect < 1 }
         return source?.portrait == true
     }
+    func tabletSurface(for key:String,detail:UUID) -> TabletFullscreenMotion.Surface? {
+        guard seat.detail == detail,let historyScope,let pair = logPair,canMovePortraitOutput(for:key),
+              !dlna.busy,let display,let window = display.viewIfLoaded?.window,
+              let scene = window.windowScene,scene.activationState == .foregroundActive else { return nil }
+        return .init(session:historyScope.session,detail:detail,pair:pair,scene:scene.session.persistentIdentifier,
+                     host:ObjectIdentifier(display))
+    }
     func canMovePortraitOutput(for key:String) -> Bool {
         guard source?.key == key,let display,display.player === player,
               let viewport = display.parent as? PlayerViewport,viewport.owner === self,

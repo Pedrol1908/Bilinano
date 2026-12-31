@@ -2964,25 +2964,38 @@ struct DetailPlayer: View {
     private var expansionBinding:Binding<Bool> {
         Binding(get:{ expanded },set:{ requestExpansion($0) })
     }
-    @State private var tabletMotion:TabletFullscreenMotion?
+    @State private var tabletMotion:TabletFullscreenMotion.Transition?
     @State private var tabletProgress:CGFloat = 1
-    private func tabletTransition(_ next:Bool) -> TabletFullscreenMotion? {
+    private var tabletSurface:TabletFullscreenMotion.Surface? {
         guard UIDevice.current.userInterfaceIdiom == .pad,custom,!portraitAction,!engine.portraitPager,
               !returningVideo,!leavingDetail,!selectingEpisode,!engine.dlna.active,phase == .active,
+              !reduceReturnMotion,!steadyPlayer,!library.privacy.locked,!library.showLogin,
               ownsEntry,engine.ready,entry.episode == 0,!engine.usingProjection else { return nil }
+        return engine.tabletSurface(for:entry.key,detail:token)
+    }
+    private func tabletTransition(_ next:Bool) -> TabletFullscreenMotion.Transition? {
+        guard let surface = tabletSurface else { return nil }
         let size = playerHostSize
         let target = detailLayout(size,forInline:true)
-        guard target.mode.side,target.mode != .legacy else { return nil }
+        guard let rect = target.fullscreenOrigin(in:size,rightToLeft:returnLayout == .rightToLeft) else { return nil }
         let pane = inlinePane(size,expandedHeight:target.playerHeight,singleColumn:target.mode == .square,
                               stacked:target.mode == .square)
         guard !pane.folded,pane.progress == 0 else { return nil }
-        let rect = CGRect(x:target.mode == .three ? target.infoWidth : 0,y:0,
-                          width:target.playerWidth,height:target.playerHeight)
-        return TabletFullscreenMotion(key:entry.key,inline:rect,window:size,entering:next,
-            shared:engine.canMovePortraitOutput(for:entry.key),reduced:reduceReturnMotion || steadyPlayer)
+        guard let motion = TabletFullscreenMotion(key:entry.key,inline:rect,window:size,entering:next,
+                                                   shared:true,reduced:false) else { return nil }
+        return .init(motion:motion,surface:surface)
+    }
+    private func endTabletTransition() {
+        guard tabletMotion != nil else { return }
+        var transaction = Transaction(animation:nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            tabletMotion = nil
+            tabletProgress = 1
+        }
     }
     private func applyTabletTransition(_ next:Bool) {
-        guard let motion = tabletTransition(next) else { tabletMotion = nil; expanded = next; return }
+        guard let motion = tabletTransition(next) else { endTabletTransition(); expanded = next; return }
         var transaction = Transaction(animation:nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -2992,22 +3005,24 @@ struct DetailPlayer: View {
         }
     }
     private func activeTabletMotion(_ size:CGSize) -> TabletFullscreenMotion? {
-        guard let motion = tabletMotion,motion.window == size,motion.entering == expanded,
-              motion.key == entry.key,phase == .active,!reduceReturnMotion,!steadyPlayer,
-              !selectingEpisode,custom,!engine.dlna.active,engine.canMovePortraitOutput(for:entry.key) else { return nil }
-        return motion
+        guard let transition = tabletMotion else { return nil }
+        let target = detailLayout(size,forInline:true)
+        let rect = target.fullscreenOrigin(in:size,rightToLeft:returnLayout == .rightToLeft)
+        guard transition.active(on:tabletSurface,key:entry.key,size:size,inline:rect,expanded:expanded) else { return nil }
+        return transition.motion
     }
     private func animateTablet(_ id:UUID?) async {
         guard let id else { return }
         await Task.yield()
-        guard !Task.isCancelled,let motion = tabletMotion,motion.id == id else { return }
+        guard !Task.isCancelled,tabletMotion?.id == id else { return }
+        guard let motion = activeTabletMotion(playerHostSize) else { endTabletTransition(); return }
         let stiffness:Double = motion.entering ? 420 : 460
         let spring = Animation.interpolatingSpring(mass:1,stiffness:stiffness,
             damping:2*stiffness.squareRoot(),initialVelocity:0)
         withAnimation(spring,completionCriteria:.removed) {
             tabletProgress = 1
         } completion: {
-            if tabletMotion?.id == id { tabletMotion = nil }
+            if tabletMotion?.id == id { endTabletTransition() }
         }
     }
     @AppStorage(PlayerRotation.enabledKey) private var autoTurn = false
@@ -3935,6 +3950,9 @@ struct DetailPlayer: View {
         }
         .task(id:inlineReturn.revision) { await waitForInline(inlineReturn.revision) }
         .task(id:tabletMotion?.id) { await animateTablet(tabletMotion?.id) }
+        .onChange(of:tabletMotion != nil && activeTabletMotion(playerHostSize) == nil) {
+            if tabletMotion != nil,activeTabletMotion(playerHostSize) == nil { endTabletTransition() }
+        }
         .accessibilityHidden(drawerOpen || commentsOpen || inlineDM != nil)
         .allowsHitTesting(inlineDM == nil)
         .overlay {
@@ -3990,6 +4008,7 @@ struct DetailPlayer: View {
         }
         .onChange(of:phase,initial:true) {
             if phase != .active {
+                endTabletTransition()
                 landscapeDM.pause.discard()
                 inlinePlayer.holdForNavigation()
                 pinnedMotion.holdForNavigation()
@@ -4009,7 +4028,7 @@ struct DetailPlayer: View {
             if playerHostSize != bounds.size {
                 inlinePlayer.holdForNavigation()
                 pinnedMotion.holdForNavigation()
-                if let motion = tabletMotion,motion.window != bounds.size { tabletMotion = nil }
+                if let transition = tabletMotion,transition.motion.window != bounds.size { endTabletTransition() }
                 cancelReturn(reset:true)
             }
             playerHostBounds = bounds
