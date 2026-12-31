@@ -5888,5 +5888,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/article/ArticleRichTextRendererTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/article/ArticleMediaCardPolicyTest.kt"
+  ],
+  "Discussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/DynamicRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentLoadPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/comment/SubReplyPagingSource.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModelTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentLoadPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/comment/SubReplyPagingSourceTest.kt"
   ]
 }

@@ -112,7 +112,21 @@ enum VideoCommentPolicy {
         // Keep pagination bounded even when moderation hides an entire page
         // or the server repeats pinned rows with a new continuation.
         static let pageBudget = 3
-        private var visited:[[String:String]] = []
+        // Retain the continuation chain for this list, including loops longer
+        // than the old 16-page window. Only the opaque cursor and route matter.
+        private var visited = Set<[String:String]>()
+        // An echoed pin, locally removed row or newly injected local send is
+        // not a fresh result from this page. Keep service counts independent
+        // of filtering, and keep the raw page for changes to local settings.
+        static func grew(remote:[Remark],merged:[Remark],received:Set<String>,
+                         displayed:Set<String>,blockGoods:Bool) -> Bool {
+            guard !remote.isEmpty,!merged.isEmpty else { return false }
+            let ids = Set(remote.map(\.id))
+            return merged.contains { row in
+                ids.contains(row.id) && !received.contains(row.id) && !displayed.contains(row.id) &&
+                    !row.content.invisible && !(blockGoods && row.content.goods)
+            }
+        }
         private func identity(_ input:[String:String]) -> [String:String] {
             for key in ["offset","next","pn"] {
                 if let token = input[key],!token.isEmpty {
@@ -124,8 +138,7 @@ enum VideoCommentPolicy {
         mutating func advance(from cursor:[String:String],to next:[String:String]?,
                               grew:Bool,requests:Int) -> Step {
             guard let next,!next.isEmpty else { return .end }
-            visited.append(identity(cursor))
-            if visited.count > 16 { visited.removeFirst() }
+            visited.insert(identity(cursor))
             guard !visited.contains(identity(next)) else { return .stalled }
             return grew || requests >= Self.pageBudget ? .more : .probe
         }

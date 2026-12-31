@@ -79,7 +79,15 @@ enum ReplyThreadPolicy {
         struct Entry:Equatable {
             let token:UUID
             let sync:Bool
+            let pictures:Int
             var phase:Phase
+            init(token:UUID,sync:Bool,phase:Phase) {
+                self.token = token
+                self.sync = sync
+                self.phase = phase
+                if case let .uploading(_,total) = phase,(1...9).contains(total) { pictures = total }
+                else { pictures = 0 }
+            }
             mutating func uploaded(_ completed:Int,token:UUID) -> Bool {
                 guard token == self.token,case let .uploading(before,total) = phase,
                       completed == before+1,completed <= total else { return false }
@@ -101,6 +109,7 @@ enum ReplyThreadPolicy {
             let root,parent,reply:String?
             let token:UUID
             let privacy,sync:Bool
+            let pictures:Int
             init?(subject:Subject,scope:HistoryScope,root:String?,recipient:String?,
                   viewer:Int?,privacy:Bool,entry:Entry) {
                 func valid(_ id:String) -> Bool {
@@ -123,6 +132,40 @@ enum ReplyThreadPolicy {
                 token = entry.token
                 self.privacy = privacy
                 sync = entry.sync && root == nil && recipient == nil
+                pictures = entry.pictures
+            }
+            // VideoCommentViewModel.sendComment / syncToDynamic. An rpid
+            // confirms a comment only. A separate user-requested timeline
+            // read must never complete the post or unlock the retained draft.
+            func dynamicFields(offset:String,scope current:HistoryScope,viewer:Int?,hidden:Bool) -> [String:String]? {
+                guard sync,root == nil,parent == nil,privacy == hidden,
+                      scope.accepts(current,loggedIn:viewer),offset.utf8.count <= 4096,
+                      offset.rangeOfCharacter(from:.controlCharacters) == nil else { return nil }
+                return ["host_mid":String(scope.primary),"offset":offset,"features":Pai.features,
+                        "timezone_offset":"-480","platform":"web","web_location":"333.999"]
+            }
+            struct Dynamic:Identifiable {
+                let id,text:String
+                let date:Int
+                let images:[String]
+                let sameVideo:Bool
+            }
+            func dynamics(_ page:Wire) -> [Dynamic] {
+                guard sync,root == nil,parent == nil else { return [] }
+                var seen = Set<String>()
+                return page["items"].list.prefix(100).compactMap { value in
+                    let raw = value["dynamic_card_item"].exists ? value["dynamic_card_item"] : value
+                    guard let item = Update(raw),item.mid == scope.primary,item.id.utf8.count <= 32,
+                          item.id.utf8.first != 48,item.id.utf8.allSatisfy({ (48...57).contains($0) }),
+                          seen.insert(item.id).inserted else { return nil }
+                    func archive(_ entry:Wire) -> Wire { entry["modules"]["module_dynamic"]["major"]["archive"] }
+                    let direct = archive(raw),original = archive(raw["orig"])
+                    let title = direct["title"].text.or(original["title"].text)
+                    let message = String(item.text.or(title).prefix(4096))
+                    let images = item.images.prefix(9).compactMap { CreatorAppearance.image($0)?.absoluteString }
+                    return Dynamic(id:item.id,text:message,date:item.date,images:images,
+                        sameVideo:direct["aid"].text == subject.id || original["aid"].text == subject.id)
+                }
             }
             var anchor:CommentAnchor? {
                 guard let reply,let target = Int(reply),let oid = Int(subject.id) else { return nil }

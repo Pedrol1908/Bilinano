@@ -31961,5 +31961,71 @@ private func checkExternalSwitches711h() {
 }
 checkExternalSwitches711h()
 
+private func checkComment711h() {
+    typealias Trail = VideoCommentPolicy.PageTrail
+    typealias Posts = ReplyThreadPolicy.Posts
+    let scope = HistoryScope(primary:77),subject = Subject(id:"18",type:1)
+    func row(_ id:Int,_ body:String = "评论") -> Remark {
+        let fields:[String:Any] = ["rpid":id,"oid":18,"type":1,"mid":77,"content":["message":body]]
+        return Remark(Wire(fields))!
+    }
+    let pin = row(1),removed = row(2),local = row(3),fresh = row(4)
+    let goods = row(5,"https://gaoneng.bilibili.com/tetris")
+    func grew(_ remote:[Remark],_ merged:[Remark],_ block:Bool = true) -> Bool {
+        Trail.grew(remote:remote,merged:merged,received:["1"],displayed:["1","3"],blockGoods:block)
+    }
+    check(!grew([pin,removed],[pin,local]) && !grew([removed],[]) && !grew([local],[local]) &&
+          !grew([goods],[goods]) && grew([goods],[goods],false) && grew([pin,removed,fresh],[pin,fresh]),
+          "711h 已删除行、置顶回显、本机发送和被隐藏的商品不算新增，真实新行停止自动翻页")
+    var trail = Trail()
+    func page(_ n:Int) -> [String:String] { ["route":"grpc","offset":"token-\(n)","pn":String(n)] }
+    var chain = true
+    for index in 1...23 {
+        if trail.advance(from:page(index),to:page(index+1),grew:true,requests:1) != .more { chain = false }
+    }
+    var repeatOffset = page(1)
+    repeatOffset["pn"] = "25"
+    check(chain && trail.advance(from:page(24),to:repeatOffset,grew:false,requests:1) == .stalled,
+          "711h 长列表回到 16 页之外的旧偏移也停止，不受本地页码影响")
+    var nextSort = Trail()
+    check(nextSort.advance(from:[:],to:page(1),grew:false,requests:1) == .probe &&
+          nextSort.advance(from:page(1),to:page(2),grew:false,requests:2) == .probe &&
+          nextSort.advance(from:page(2),to:page(3),grew:false,requests:3) == .more,
+          "711h 切换排序后起点独立，连续空页共用三页预算")
+    var ledger = Posts()
+    let token = UUID()
+    guard let key = Posts.Key(subject:subject,scope:scope,root:nil,recipient:nil,viewer:77,privateMode:false),
+          ledger.begin(key,token:token,sync:true,pictures:2),
+          ledger.uploaded(key,token:token,completed:1),ledger.uploaded(key,token:token,completed:2),
+          ledger.dispatch(key,token:token) else { check(false,"711h 两图同步提交样本"); return }
+    ledger.finish(key,token:token,result:.unknown)
+    guard let receipt = ledger.entry(key),let lookup = Posts.Lookup(subject:subject,scope:scope,
+          root:nil,recipient:nil,viewer:77,privacy:false,entry:receipt),
+          let child = Posts.Lookup(subject:subject,scope:scope,root:"26",recipient:"27",viewer:77,
+                                   privacy:false,entry:receipt) else { check(false,"711h 未确认回执"); return }
+    let fields = lookup.dynamicFields(offset:"page-two",scope:scope,viewer:77,hidden:false)
+    check(lookup.pictures == 2 && fields?["host_mid"] == "77" && fields?["offset"] == "page-two" &&
+          fields?["message"] == nil && fields?["pictures"] == nil && fields?["rpid"] == nil,
+          "711h 只保留原图数量，查询本人动态不携带评论、图片或编号")
+    check(child.dynamicFields(offset:"",scope:scope,viewer:77,hidden:false) == nil &&
+          lookup.dynamicFields(offset:"",scope:scope,viewer:78,hidden:false) == nil &&
+          lookup.dynamicFields(offset:"",scope:scope,viewer:77,hidden:true) == nil &&
+          lookup.dynamicFields(offset:"",scope:HistoryScope(primary:77),viewer:77,hidden:false) == nil &&
+          lookup.dynamicFields(offset:"a\nb",scope:scope,viewer:77,hidden:false) == nil,
+          "711h 子回复、换号、隐私切换、同账号重登或非法偏移都不能继续旧查询")
+    func post(_ id:String,_ mid:Int) -> [String:Any] {
+        let pictures = [["src":"https://i0.hdslb.com/bfs/a.png"],["src":"https://example.invalid/no"]]
+        let dynamic:[String:Any] = ["desc":["text":"分享"],"major":["draw":["items":pictures]]]
+        let modules:[String:Any] = ["module_author":["mid":mid,"pub_ts":55],"module_dynamic":dynamic]
+        return ["id_str":id,"modules":modules,"orig":["modules":["module_dynamic":["major":["archive":["aid":18]]]]]]
+    }
+    let pageData = Wire(["items":[post("901",77),post("902",78),post("901",77),post("bad",77)]])
+    let found = lookup.dynamics(pageData)
+    check(found.map(\.id) == ["901"] && found.first?.sameVideo == true && found.first?.images.count == 1 &&
+          child.dynamics(pageData).isEmpty && ledger.entry(key) == receipt && !ledger.begin(key,token:UUID(),sync:false),
+          "711h 只显示本人的合法动态，按编号去重并筛选图片来源，关联同一视频不能自动解除发送限制")
+}
+checkComment711h()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

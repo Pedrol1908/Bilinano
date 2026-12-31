@@ -63,6 +63,7 @@ struct PictureStrip: View {
                scope:HistoryScope,expectedCount:Int,knownChildren:Int,current:() -> Bool,
                threadStart:MobileCommentPolicy.ThreadStart? = nil,
                directed:Bool = false,probes:Int = 0,
+               onScreen:() -> [Remark],
                merge:([Remark],Bool) -> [Remark],
                accept:(VideoCommentBatch,Bool,Bool) -> Void) async -> Bool? {
         guard !Task.isCancelled,current(),!page.busy else { return nil }
@@ -88,70 +89,66 @@ struct PictureStrip: View {
         let thread = subject.type == 1 && root != nil
         var consumed:[String:String] = [:]
         var probe = false
-        await page.fetch(restart) { first in
-            var cursor = first
-            // Local sends and removals must not advance or shrink the
-            // service's loaded-child count or change its empty-page probes.
+        await page.fetch(restart) { cursor in
+            guard valid() else { throw CancellationError() }
+            // Service totals use raw IDs. Probe decisions use the rows left
+            // after the latest confirmed sends and deletions are applied.
             let existing = restart ? Set<String>() : received
-            var firstHeader:VideoCommentHeaderPolicy?
-            var total:Int?
-            var requests = 0
-            while valid() {
-                let data:VideoCommentBatch
-                do {
-                    if let threadStart,restart,requests == 0,cursor.isEmpty,
-                       threadStart.matches(subject:subject,root:root,scope:scope,sort:sort,
-                                           privacy:UserDefaults.standard.bool(forKey:"privateMode")) {
-                        try await Service.shared.requireCommentRead(threadStart.read)
-                        data = threadStart.batch
-                    } else {
-                        data = try await Service.shared.commentPage(subject,root:root,sort:sort,cursor:cursor,
-                            knownChildren:root == nil ? 0 : max(knownChildren,total ?? 0),loaded:existing.count,
-                            expectedCount:root == nil ? expectedCount : 0,scope:subject.type == 1 ? scope : nil)
-                    }
-                } catch {
-                    guard valid() else { throw CancellationError() }
-                    if let error = error as? Failure,let reason = VideoCommentPolicy.readBlock(error.code) {
-                        blocked = Block(subject:subject,root:root,scope:scope,message:reason)
-                        retryFromStart = true
-                        throw Failure(reason,error.code)
-                    }
-                    throw error
+            let data:VideoCommentBatch
+            do {
+                if let threadStart,restart,cursor.isEmpty,
+                   threadStart.matches(subject:subject,root:root,scope:scope,sort:sort,
+                                       privacy:UserDefaults.standard.bool(forKey:"privateMode")) {
+                    try await Service.shared.requireCommentRead(threadStart.read)
+                    data = threadStart.batch
+                } else {
+                    // One logical page here. Otherwise nested goods probes can
+                    // exceed the common budget or discard a successful cursor
+                    // when the next page fails.
+                    data = try await Service.shared.commentPage(subject,root:root,sort:sort,cursor:cursor,
+                        knownChildren:root == nil ? 0 : knownChildren,loaded:existing.count,
+                        expectedCount:root == nil ? expectedCount : 0,scope:subject.type == 1 ? scope : nil,
+                        followGoods:false)
                 }
+            } catch {
                 guard valid() else { throw CancellationError() }
-                requests += data.fetchedPages
-                if let count = data.total { total = max(total ?? 0,count) }
-                if firstHeader == nil { firstHeader = data.header }
-                var result = data
-                result.header = firstHeader
-                result.total = total
+                if let error = error as? Failure,let reason = VideoCommentPolicy.readBlock(error.code) {
+                    blocked = Block(subject:subject,root:root,scope:scope,message:reason)
+                    retryFromStart = true
+                    throw Failure(reason,error.code)
+                }
+                throw error
+            }
+            guard valid() else { throw CancellationError() }
+            let merged = merge(data.items,restart)
+            let requests = probes + max(1,data.fetchedPages)
+            var result = data
+            if subject.type == 1 {
+                let rules = UserDefaults.standard.data(forKey:LocalCommentRules.storage) ?? Data()
+                let blockGoods = LocalCommentRules.read(rules).blockGoods
+                let shown = restart ? Set<String>() : Set(onScreen().map(\.id))
+                let grew = VideoCommentPolicy.PageTrail.grew(remote:data.items,merged:merged,
+                    received:existing,displayed:shown,blockGoods:blockGoods)
                 if thread {
-                    // Commit each sparse page before probing the next one.
-                    // An append failure can then retry its exact offset.
                     try offsets.validate(from:cursor,to:result.next)
                     consumed = cursor
-                    probe = VideoCommentPolicy.ThreadOffsets.probe(
-                        grew:data.items.contains { !existing.contains($0.id) },hasNext:result.next != nil,
-                        directed:directed,pages:probes+requests)
-                } else if subject.type == 1 {
-                    let grew = data.items.contains { !existing.contains($0.id) }
+                    probe = VideoCommentPolicy.ThreadOffsets.probe(grew:grew,hasNext:result.next != nil,
+                        directed:directed,pages:requests)
+                } else {
                     switch pending.advance(from:cursor,to:data.next,grew:grew,requests:requests) {
                     case .end:result.next = nil
                     case .stalled:result.next = nil; stalled = true
                     case .more:break
-                    case .probe:
-                        guard let next = data.next else { throw CancellationError() }
-                        cursor = next
-                        continue
+                    case .probe:probe = !directed
                     }
                 }
-                // A probe after an empty first page is continuation data.
-                // Its rows can populate the live list, never the preview.
-                firstPage = restart && first.isEmpty && requests == 1
-                accepted = result
-                return Batch(items:merge(result.items,restart),next:result.next)
             }
-            throw CancellationError()
+            // Commit each sparse page before probing the next one. A later
+            // failure can retry the exact offset and cannot replace the first
+            // page cache with a continuation.
+            firstPage = restart && cursor.isEmpty && requests == 1 && !probe && !stalled
+            accepted = result
+            return Batch(items:merged,next:result.next)
         }
         guard valid() else { return nil }
         if page.error != nil { return false }
@@ -165,7 +162,8 @@ struct PictureStrip: View {
         if probe,valid() {
             return await fetch(page,reset:false,subject:subject,root:root,sort:sort,scope:scope,
                                expectedCount:expectedCount,knownChildren:max(knownChildren,accepted.total ?? 0),
-                               current:current,probes:probes+accepted.fetchedPages,merge:merge,accept:accept)
+                               current:current,probes:probes+max(1,accepted.fetchedPages),
+                               onScreen:onScreen,merge:merge,accept:accept)
         }
         if stalled {
             retryFromStart = true
@@ -393,6 +391,12 @@ struct PictureStrip: View {
         let outcome = await paging.fetch(cursor,reset:reset,subject:subject,root:threadID,sort:origin.sort,
             scope:session,expectedCount:authoritativeCount ?? expectedCount,knownChildren:max(knownChildren,children),
             current:{ current === origin && selected === cursor && entry == portraitFloor && stillCurrent() },
+            onScreen:{
+                if let threadID {
+                    return (threadOwner?.confirmed ?? confirmed).replies(cursor.items,root:threadID,includeSends:true)
+                }
+                return cursor.items
+            },
             merge:{ rows,restart in
                 if let threadID { return (threadOwner?.confirmed ?? confirmed).replies(rows,root:threadID,includeSends:false) }
                 return confirmed.main(rows,includeSends:restart,started:started)
@@ -400,7 +404,7 @@ struct PictureStrip: View {
             accept:{ response,restart,firstPage in
                 accept(response,reset:restart,started:started)
                 if let entry { portraitCount.report(response.total,in:entry,reset:restart,started:balance) }
-                replaced = restart
+                replaced = replaced || restart
                 if firstPage,!confirmed.hasWrites { fresh = response }
             })
         if let ticket {
@@ -1261,6 +1265,135 @@ private struct CommentReceiptControl:View {
         } message: {
             Text(sync ? "评论或动态可能已经发布。解除限制后仍需手动点击发布，请勿重复发送。" :
                 "这条评论可能已经发布。解除限制后仍需手动点击发布，请勿重复发送。")
+        }
+    }
+}
+
+// This sheet is a read-only view of the author's feed, never a repost,
+// a delivery receipt, or a reason to clear a draft on their behalf.
+private struct CommentDynamicLookupButton:View {
+    let lookup:ReplyThreadPolicy.Posts.Lookup
+    let current:() -> Bool
+    @State private var presented = false
+    var body:some View {
+        if lookup.sync {
+            Button("查看我的动态",systemImage:"rectangle.stack") {
+                if current() { presented = true }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("comment-post-dynamic-lookup")
+            .sheet(isPresented:$presented) {
+                CommentDynamicLookup(lookup:lookup,current:{ presented && current() }).id(lookup.token)
+            }
+        }
+    }
+}
+
+private struct CommentDynamicLookup:View {
+    typealias Lookup = ReplyThreadPolicy.Posts.Lookup
+    let lookup:Lookup
+    let current:() -> Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacy = false
+    @State private var rows = [Lookup.Dynamic]()
+    @State private var expanded = Set<String>()
+    @State private var trail = VideoCommentPolicy.PageTrail()
+    @State private var offset:String? = ""
+    @State private var request:UUID? = UUID()
+    @State private var issue:String?
+    private var valid:Bool {
+        current() && !library.privacy.locked && !library.showLogin && phase != .background &&
+            lookup.dynamicFields(offset:"",scope:library.historyScope,viewer:library.account?.id,hidden:privacy) != nil
+    }
+    private func start(first:Bool) {
+        guard valid,phase == .active,request == nil else { return }
+        if first {
+            rows.removeAll()
+            expanded.removeAll()
+            offset = ""
+            trail = .init()
+        }
+        guard offset != nil else { return }
+        issue = nil
+        request = UUID()
+    }
+    private func read(_ id:UUID) async {
+        defer { if request == id { request = nil } }
+        func active() -> Bool {
+            !Task.isCancelled && id == request && valid &&
+                UserDefaults.standard.bool(forKey:"privateMode") == lookup.privacy
+        }
+        guard active(),let cursor = offset,
+              let fields = lookup.dynamicFields(offset:cursor,scope:library.historyScope,
+                                               viewer:library.account?.id,hidden:privacy) else { return }
+        do {
+            let response = try await Service.shared.scopedRequest(.getUserDynamicFeed,fields,scope:lookup.scope)
+            guard active(),cursor == offset else { return }
+            guard response["items"].isList,response["items"].list.count <= 100 else { throw Failure("动态列表格式异常") }
+            var known = Set(rows.map(\.id))
+            let additions = lookup.dynamics(response).filter { known.insert($0.id).inserted }
+            rows.append(contentsOf:additions)
+            let next = response["offset"].text
+            let more = response["has_more"].exists ? response["has_more"].yes : !next.isEmpty
+            guard more else { offset = nil; return }
+            guard !next.trimmed.isEmpty,lookup.dynamicFields(offset:next,scope:library.historyScope,
+                    viewer:library.account?.id,hidden:privacy) != nil,
+                  trail.advance(from:["offset":cursor],to:["offset":next],grew:!additions.isEmpty,requests:1) != .stalled else {
+                offset = nil
+                issue = "没有收到可用的下一页位置，请重新查询。"
+                return
+            }
+            offset = next
+        } catch {
+            if active() { issue = "暂时无法读取本页动态。当前草稿和发布状态已保留。" }
+        }
+    }
+    private func row(_ item:Lookup.Dynamic) -> some View {
+        VStack(alignment:.leading,spacing:7) {
+            if item.date > 0 {
+                Text(Date(timeIntervalSince1970:Double(item.date)),format:.dateTime.year().month().day().hour().minute().second())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if item.sameVideo { Label("关联本视频",systemImage:"play.rectangle").font(.caption) }
+            if !item.text.isEmpty { Text(verbatim:item.text).textSelection(.enabled) }
+            Text("动态编号 " + item.id).font(.caption.monospacedDigit()).textSelection(.enabled)
+            if !item.images.isEmpty {
+                Button(expanded.contains(item.id) ? "收起图片" : "查看 \(item.images.count) 张图片") {
+                    guard valid else { return }
+                    if !expanded.insert(item.id).inserted { expanded.remove(item.id) }
+                }.buttonStyle(.borderless)
+                if expanded.contains(item.id) { PictureStrip(images:item.images) }
+            }
+        }
+    }
+    var body:some View {
+        let job = request
+        return NavigationStack {
+            List {
+                if valid {
+                    Section {
+                        if lookup.pictures > 0 { LabeledContent("本次提交图片",value:"\(lookup.pictures) 张") }
+                        Text("这里只列出当前账号的动态。内容相同或关联同一视频，都不能确认本次同步成功。查询不会重发或解除发送限制。")
+                    }
+                    ForEach(rows) { row($0) }
+                    if job != nil { ProgressView("正在查询我的动态") }
+                    else {
+                        if let issue { Text(issue).foregroundStyle(.secondary) }
+                        else if rows.isEmpty { Text("已读取的页面没有当前账号的动态。").foregroundStyle(.secondary) }
+                        if offset != nil { Button(issue == nil ? "继续查下一页" : "重试当前页") { start(first:false) } }
+                        Button("从头查询") { start(first:true) }
+                    }
+                }
+            }
+            .privacySensitive()
+            .navigationTitle("查看同步动态").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("返回草稿") { dismiss() } } }
+        }
+        .task(id:job) { if let job { await read(job) } }
+        .onChange(of:valid,initial:true) {
+            if !valid { request = nil; rows.removeAll(); expanded.removeAll(); dismiss() }
         }
     }
 }
@@ -3014,6 +3147,9 @@ struct Discussion: View {
                 ProgressView(value:Double(count),total:Double(total))
                     .accessibilityLabel("图片上传进度").accessibilityValue("\(count) / \(total)")
             }
+            if entry.phase.finished,entry.pictures > 0 {
+                Text("本次提交了 \(entry.pictures) 张图片，请以实际发布内容为准。").foregroundStyle(.secondary)
+            }
         }.font(.footnote).accessibilityIdentifier("comment-post-progress")
     }
     @ViewBuilder private func pendingNotice(_ value:VideoReplyDraft,reply:Bool) -> some View {
@@ -3027,6 +3163,12 @@ struct Discussion: View {
                             key == postKey(reply ? target : nil) && library.videoPosts.entry(key) == entry &&
                                 canAct && !working && !picture && (reply ? replySession?.value === value : composerDraft === value)
                         }).id(entry.token).buttonStyle(.bordered)
+                        if lookup.sync {
+                            CommentDynamicLookupButton(lookup:lookup,current:{
+                                key == postKey(nil) && library.videoPosts.entry(key) == entry &&
+                                    canAct && !working && !picture && composerDraft === value
+                            }).id(lookup.token.uuidString + "-dynamic")
+                        }
                     }
                     HStack {
                         Button("刷新评论") {
@@ -3057,6 +3199,12 @@ struct Discussion: View {
                         value.localReceipt == entry && canAct && !working && !picture && privateComments &&
                             (reply ? replySession?.value === value : composerDraft === value)
                     }).id(entry.token).buttonStyle(.bordered)
+                    if lookup.sync {
+                        CommentDynamicLookupButton(lookup:lookup,current:{
+                            value.localReceipt == entry && canAct && !working && !picture &&
+                                privateComments && composerDraft === value
+                        }).id(lookup.token.uuidString + "-dynamic")
+                    }
                 }
                 HStack {
                     Button("刷新评论") {
@@ -3475,6 +3623,7 @@ struct Discussion: View {
             await localPaging.fetch(cursor,reset:reset,subject:key.subject,root:key.root,sort:key.sort,
                 scope:key.scope,expectedCount:0,knownChildren:children,current:active,
                 threadStart:first,directed:directed != nil || highlighted != nil && reset,
+                onScreen:{ displayedRows },
                 merge:{ rows,restart in
                     if let root = key.root { return confirmed.replies(rows,root:root,includeSends:false) }
                     return confirmed.main(rows,includeSends:restart,started:started)
