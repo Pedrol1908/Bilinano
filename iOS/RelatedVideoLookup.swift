@@ -87,8 +87,9 @@ import SwiftUI
         }
     }
 
-    func project(_ rows:[Media],scope:HistoryScope,words:[String],prefetch:Bool) -> RelatedTagPolicy.Projection {
-        tags.project(rows,scope:scope,words:words,now:now,prefetch:prefetch)
+    func project(_ rows:[Media],scope:HistoryScope,words:[String],prefetch:Bool,
+                 unified:ContentFilterPolicy = .disabled) -> RelatedTagPolicy.Projection {
+        tags.project(rows,scope:scope,words:words,now:now,prefetch:prefetch,unified:unified)
     }
 
     private func lookup(_ key:RelatedLookupKey) async throws {
@@ -117,9 +118,10 @@ import SwiftUI
         guard tags.mayRequest(key,now:now) else { throw CancellationError() }
         nextStart = now + RelatedTagPolicy.interval
         do {
-            let data = try await Service.shared.scopedRequest(.getVideoTags,["bvid":key.bv],scope:key.scope)
+            let data = try await Service.shared.scopedRequest(key.zone ? .getVideoInfo : .getVideoTags,
+                                                              ["bvid":key.bv],scope:key.scope)
             try Task.checkCancellation()
-            let names = try RelatedTagPolicy.tags(data)
+            let names = try key.zone ? RelatedTagPolicy.zones(data,bv:key.bv) : RelatedTagPolicy.tags(data)
             tags.loaded(names,for:key,now:now)
         } catch {
             if !Task.isCancelled,!(error is CancellationError),(error as? URLError)?.code != .cancelled {
@@ -174,8 +176,9 @@ struct RelatedTagButton:View {
                     } header: {
                         Text("屏蔽包含这些关键词的视频标签")
                     } footer: {
-                        Text("每行一个关键词，不区分大小写。仅用于普通视频的相关推荐。保存后会向哔哩哔哩查询候选视频的标签，查不到标签时保留视频。清空并保存即可关闭。")
+                        Text("每行一个关键词，不区分大小写。仅用于普通视频的相关推荐。保存后会向哔哩哔哩查询标签，查询失败时保留视频。清空只关闭本页的独立规则。插件中的统一内容过滤可单独设置。")
                     }
+                    NavigationLink("内容过滤与规则备份") { ContentFilterSettings() }
                 }
                 .navigationTitle("推荐标签过滤")
                 .navigationBarTitleDisplayMode(.inline)

@@ -1490,6 +1490,7 @@ struct Discussion: View {
         }
     }
     @AppStorage(LocalCommentRules.storage) private var commentRules = Data()
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     @State private var undo: LocalCommentRules.Edit?
     @State private var showRules = false
     @State private var keyword: String?
@@ -2042,13 +2043,14 @@ struct Discussion: View {
     private struct ProjectionInput:Equatable {
         let key:ListKey
         let rules:LocalCommentRules
+        let unified:String
         var options:Projection.Options { rules.detection }
         let creator,viewer:Int
         let rows:[CommentContent]
         let visits:[CommentHitPolicy.Visit]
         let privacy:Bool
         func sharesRules(with other:Self) -> Bool {
-            key == other.key && rules == other.rules && privacy == other.privacy &&
+            key == other.key && rules == other.rules && unified == other.unified && privacy == other.privacy &&
                 creator == other.creator && viewer == other.viewer
         }
     }
@@ -2076,7 +2078,7 @@ struct Discussion: View {
     private func detectionInput(_ items:[Remark],rules:LocalCommentRules) -> ProjectionInput? {
         let hasLocalRules = rules.enabled && (!rules.entries.isEmpty || rules.pureEmotes || rules.mentions != .off)
         guard videoActions,canAct,!library.privacy.locked,
-              rules.detection.active || hasLocalRules || rules.blockGoods || privateComments else { return nil }
+              rules.detection.active || hasLocalRules || rules.blockGoods || privateComments || !contentFilter.isEmpty else { return nil }
         var rows = [CommentContent]()
         var visits = [CommentHitPolicy.Visit]()
         // Thread headers, conversation seeds and cached previews can predate
@@ -2113,7 +2115,7 @@ struct Discussion: View {
             }
         }
         if let retainedTarget { append(retainedTarget,under:root?.id) }
-        return ProjectionInput(key:listKey,rules:rules,creator:commentCreator,
+        return ProjectionInput(key:listKey,rules:rules,unified:contentFilter,creator:commentCreator,
                                viewer:library.account?.id ?? 0,rows:rows,visits:visits,privacy:privateComments)
     }
     private func mayRecord(_ input:ProjectionInput) -> Bool {
@@ -2798,6 +2800,13 @@ struct Discussion: View {
             videoPage?.clearSamples()
             if location.run != nil { stopLocating(keepExcerpt:true) }
             revealedComments.removeAll()
+            if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { replySession = nil }
+        }
+        .onChange(of:contentFilter) {
+            videoPage?.clearSamples()
+            if location.run != nil { stopLocating(keepExcerpt:false) }
+            revealedComments.removeAll()
+            replyExport = nil
             if let target,LocalCommentFilter(LocalCommentRules.read(commentRules)).blocks(target.content) { replySession = nil }
         }
         .onChange(of:confirmed.revision) {

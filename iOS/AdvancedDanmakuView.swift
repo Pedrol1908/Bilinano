@@ -233,7 +233,7 @@ struct AdvancedBulletCanvas:View,Equatable {
                 else { continue }
                 for root in scene.roots {
                     scene.draw(root,ms:ms,in:context,container:bounds.size,stage:bounds,
-                               fontScale:scale.isFinite ? min(2,max(0.3,scale)) : 1,
+                               fontScale:(scale.isFinite ? min(2,max(0.3,scale)) : 1) * row.pluginScale,
                                typeWeight:typeWeight,tint:row.basOverride,budget:&remaining,visits:&visits,
                                start:row.start,buttons:&buttons)
                 }
@@ -245,9 +245,11 @@ struct AdvancedBulletCanvas:View,Equatable {
         }
     }
     private func paintAdvanced(in context:GraphicsContext,bounds:CGRect,media:Double) {
-        let font = DanmakuTypeface.font(size:AdvancedDanmaku.fontSize(scale:scale),level:typeWeight)
+        let base = AdvancedDanmaku.fontSize(scale:scale)
         for row in rows {
             guard let spec = row.advanced else { continue }
+            let size = row.pluginScale == 1 ? base : min(120,max(8,base * CGFloat(row.pluginScale)))
+            let font = DanmakuTypeface.font(size:size,level:typeWeight)
             let text = context.resolve(Text(spec.content).font(font).foregroundColor(Color(pai:row.color)))
             let metrics = text.measure(in:bounds.size)
             guard let pose = spec.placement(media:media,bounds:bounds,text:metrics) else { continue }

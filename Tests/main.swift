@@ -30220,5 +30220,304 @@ private func checkPreviousPartRenewal711() {
 }
 checkPreviousPartRenewal711()
 
+// 711 · ContentFilterBackupTest / BiliPaiFeedFilterPluginTest / RelatedVideoFilter.
+func checkContentFilterBackup711() throws {
+    func parse(_ text:String) throws -> ContentFilterBackup {
+        try ContentFilterBackup.decode(Data(text.utf8))
+    }
+    for bad in [
+        "{}", "[]", "{broken", #"{"schema":"unrelated","blockedUsers":[]}"#,
+        #"{"version":99,"sharedRules":{}}"#, #"{"blockedUsers":[{"mid":"1"}]}"#,
+        #"{"feedFilterConfig":{"minPlayForRcmd":null}}"#,
+        #"{"feedFilterConfig":{"banWordForZone":"[open"}}"#,
+        #"{"sharedRules":{"videoTitlePattern":"[open"}}"#,
+        #"{"sharedRules":{"keywords":["regex:(a+)+"]}}"#
+    ] {
+        check((try? parse(bad)) == nil,"711 reject malformed or unsafe filter backup")
+    }
+    check((try? ContentFilterBackup.decode(Data(repeating:32,count:1_048_577))) == nil,"711 size applies before trimming")
+    let input = #"""
+    {
+      "feedFilterConfig": {
+        "banWordForRecommend":"discard", "recommendBlockedMids":{"42":"abandoned"},
+        "minDurationForRcmd":-60,"minPlayForRcmd":500,"minLikeRatioForRecommend":3,
+        "whitelistMids":{"0":"discard","9007199254740993":"A"},"filterSponsored":true,
+        "banWordForZone":"舞蹈\n音乐","banWordForTag":"开箱","enableZoneFilter":true,
+        "danmakuBlockedUserIds":"d1,d2","danmakuHighlightKeywords":"【,】"
+      },
+      "sharedRules":{
+        "keywords":["Spam"," spam ","广告","水军"],"scopes":["comment","video","video","OTHER"],
+        "videoTitlePattern":"旧词\n旧词","legacyDanmakuKeywords":["剧透"],"recommendationTitleBlocks":["t"],
+        "recommendationUpNameBlocks":["a"],"liveTitleBlocks":["l"],"liveUpNameBlocks":["x"],
+        "liveAreaBlocks":["Chat"],"filterRepeatedReplies":true
+      },
+      "blockedUsers":[{"mid":-1},{"mid":20},{"mid":20,"name":" 甲 "},{"mid":30},{"mid":40}],
+      "unknownFutureField":1
+    }
+    """#
+    let clean = try parse("\u{feff}" + input)
+    check(clean.feedFilterConfig.minDurationForRcmd == 0 && clean.feedFilterConfig.banWordForRecommend.isEmpty &&
+          clean.feedFilterConfig.recommendBlockedMids.isEmpty,"711 discard obsolete recommendation fields")
+    check(clean.feedFilterConfig.whitelistMids == [9007199254740993:"A"] &&
+          clean.blockedUsers.map(\.mid) == [20,30,40] && clean.blockedUsers[0].name == "甲","711 positive exact UIDs and names")
+    check(clean.sharedRules.keywords == ["Spam","广告","水军"] && clean.sharedRules.scopes == ["VIDEO","COMMENT"] &&
+          clean.sharedRules.videoTitlePattern == "旧词","711 canonical scopes and case-folded list deduplication")
+    check(clean.summary == .init(keywords:3,zones:2,tags:1,lists:5,danmaku:5,whitelist:1,users:3,switches:6),
+          "711 summarize all content filter buckets")
+    let exported = try clean.exported(at:Date(timeIntervalSince1970:1767168000))
+    var expected = clean
+    expected.exportedAtEpochMs = 1767168000000
+    let restored = try ContentFilterBackup.decode(exported)
+    check(restored == expected,"711 portable backup includes exact UIDs, typed defaults and timestamp")
+    let partial = try parse(#"{"sharedRules":{"keywords":["词"],"scopes":["unknown"]}}"#)
+    check(partial.sharedRules.scopes == ["COMMENT"],"711 unknown scopes fall back to comments only")
+    var incoming = ContentFilterBackup()
+    incoming.feedFilterConfig.minPlayForRcmd = 990
+    incoming.feedFilterConfig.whitelistMids = [9007199254740993:"B",4:"C"]
+    incoming.feedFilterConfig.danmakuBlockedUserIds = "d2，d3"
+    incoming.feedFilterConfig.banWordForZone = "音乐\n科技"
+    incoming.sharedRules.keywords = ["SPAM","新词"]
+    incoming.sharedRules.scopes = ["DANMAKU"]
+    incoming.sharedRules.liveAreaBlocks = ["chat","颜值"]
+    incoming.sharedRules.liveAreaBlocksRecommendOnly = false
+    let merged = try clean.merging(incoming)
+    check(merged.feedFilterConfig.minPlayForRcmd == 500 && merged.feedFilterConfig.whitelistMids[9007199254740993] == "A" &&
+          merged.feedFilterConfig.whitelistMids[4] == "C" && merged.feedFilterConfig.filterSponsored,
+          "711 merge preserves current thresholds, switches and labels")
+    check(merged.feedFilterConfig.danmakuBlockedUserIds == "d1,d2,d3" &&
+          merged.feedFilterConfig.banWordForZone == "舞蹈\n音乐\n科技","711 merge token and line fields")
+    check(merged.sharedRules.liveAreaBlocks == ["Chat","颜值"] && merged.sharedRules.liveAreaBlocksRecommendOnly &&
+          merged.sharedRules.filterRepeatedReplies && merged.sharedRules.scopes == ["VIDEO","COMMENT","DANMAKU"] &&
+          merged.sharedRules.keywords == ["Spam","广告","水军","新词"],"711 merge shared rules without changing switches")
+}
+try checkContentFilterBackup711()
+
+func checkContentFilterProjection711() throws {
+    var config = ContentFilterBackup()
+    config.feedFilterConfig.filterClickbait = true
+    config.feedFilterConfig.whitelistMids = [17:"一个 UP"]
+    config.feedFilterConfig.minLikeRatioForRecommend = 3
+    config.feedFilterConfig.enableZoneFilter = true
+    config.feedFilterConfig.banWordForZone = "科技|舞蹈"
+    config.feedFilterConfig.banWordForTag = "广告"
+    config.feedFilterConfig.blockChargingVideos = true
+    config.feedFilterConfig.blockCourseVideos = true
+    config.sharedRules.keywords = ["=水军","测试+demo","regex:^预告","剧透"]
+    config.sharedRules.scopes = ["VIDEO","COMMENT","DANMAKU","DYNAMIC"]
+    config.sharedRules.liveAreaBlocks = ["科技"]
+    config.blockedUsers = [.init(mid:7)]
+    let policy = try ContentFilterPolicy.decoded(ContentFilterPolicy.encode(config,enabled:true))
+    check(policy.hidesComment(text:"【水军】",mid:0) && !policy.hidesComment(text:"潜水军团",mid:0),
+          "711 exact boundary matching")
+    check(policy.hidesDynamic(text:"DEMO 用来测试",mid:0) && !policy.hidesDynamic(text:"测试",mid:0) &&
+          policy.hidesDanmaku(text:"无剧透",userID:"") && policy.hidesComment(text:"ordinary",mid:7),
+          "711 all-of and plain terms across scopes plus local blocked UID")
+    func row(_ fields:[String:Any]) -> Media {
+        var raw = fields
+        raw["bvid"] = "BV0000000001"
+        return Media(Wire(raw))!
+    }
+    let followed = row(["is_followed":true,"title":"震惊"])
+    let exempt = row(["mid":17,"title":"震惊"])
+    check(policy.allows(followed,surface:.recommend) && !policy.allows(followed,surface:.related) &&
+          policy.allows(exempt,surface:.related) && policy.allows(followed,surface:.popular),
+          "711 followed exemption applies to home, whitelist applies to related and popular is opt-in")
+    check(!policy.allows(row(["title":"预告片"]),surface:.search) && policy.allows(row(["title":"新预告片"]),surface:.search),
+          "711 shared keyword scope is independent of additional video thresholds")
+    check(!policy.allows(row(["tid":231]),surface:.related) && !policy.allows(row(["is_lesson_video":1]),surface:.related) &&
+          !policy.allows(row(["charging_pay":["level":0]]),surface:.related),"711 zone TID and paid metadata")
+    check(policy.allows(row(["stat":["view":100]]),surface:.related) &&
+          policy.allows(row(["stat":["view":100,"like":3]]),surface:.related) &&
+          !policy.allows(row(["stat":["view":100,"like":2]]),surface:.related),"711 like ratio boundary and missing counts")
+    let live = Media(Wire(["roomid":10,"parent_area_name":"科技"]),kind:.live)!
+    check(!policy.allows(live,surface:.liveRecommend) && policy.allows(live,surface:.live),"711 live recommend-only area")
+    let scope = HistoryScope(primary:4)
+    var lookup = RelatedTagPolicy()
+    let first = row(["title":"普通视频"])
+    let tag = RelatedLookupKey(scope:scope,bv:first.bv)
+    let zone = RelatedLookupKey(scope:scope,bv:first.bv,zone:true)
+    let initial = lookup.project([exempt,followed,first],scope:scope,words:[],now:0,prefetch:true,unified:policy)
+    check(initial.missing == [tag,zone] && initial.visible == [exempt,followed,first],"711 separate lookups keep unresolved rows")
+    lookup.loaded(["计算机技术","科技"],for:zone,now:1)
+    let afterZone = lookup.project([exempt,followed,first],scope:scope,words:[],now:2,prefetch:false,unified:policy)
+    check(afterZone.visible == [exempt,followed],"711 zone lookup respects tag exemptions")
+    lookup.loaded(["广告"],for:tag,now:3)
+    let local = lookup.project([exempt,followed],scope:scope,words:["广告"],now:4,prefetch:false,unified:policy)
+    check(local.visible.isEmpty,"711 inline local rules remain independent")
+    let disabled = try ContentFilterPolicy.decoded(ContentFilterPolicy.encode(config,enabled:false))
+    check(!disabled.hidesComment(text:"剧透",mid:1) && disabled.hidesComment(text:"普通",mid:7) &&
+          disabled.tagWords.isEmpty && disabled.zoneWords.isEmpty,"711 switch disables unified filters while retaining UID blocks")
+}
+try checkContentFilterProjection711()
+
+private func checkDanmakuPlugin711a() throws {
+    typealias Policy = DanmakuPluginPolicy
+    typealias Style = DanmakuFilterStyle
+    let words = ContentFilterBackup.tokens("abc, def，ghi\njkl\r\nabc")
+    check(words == ["abc","def","ghi","jkl"],"711 splitDanmakuTokens keeps the first of each case-sensitive token")
+    var backup = ContentFilterBackup()
+    backup.feedFilterConfig.danmakuBlockedUserIds = "u1"
+    let legacy = Policy.Legacy(enableFilter:true,enableHighlight:true,blockedKeywords:"剧透, 前方高能",
+                               blockedUserIds:"u1, u2",highlightKeywords:"【,】,同传,翻译,字幕")
+    legacy.merge(into:&backup,enabled:true)
+    check(backup.feedFilterConfig.enableDanmakuHighlight && backup.feedFilterConfig.enableDanmakuFilter &&
+          backup.feedFilterConfig.danmakuBlockedUserIds == "u1,u2" &&
+          backup.feedFilterConfig.danmakuHighlightKeywords == "【,】,同传,翻译,字幕" &&
+          backup.sharedRules.legacyDanmakuKeywords == ["剧透","前方高能"],"711 enabled legacy enhancement merge")
+    var disabled = ContentFilterBackup()
+    disabled.feedFilterConfig.enableDanmakuFilter = false
+    disabled.sharedRules.legacyDanmakuKeywords = ["已保存"]
+    legacy.merge(into:&disabled,enabled:false)
+    check(!disabled.feedFilterConfig.enableDanmakuFilter && !disabled.feedFilterConfig.enableDanmakuHighlight &&
+          disabled.feedFilterConfig.danmakuBlockedUserIds == "u1,u2" &&
+          disabled.sharedRules.legacyDanmakuKeywords == ["已保存"],"711 legacy merge preserves disabled toggles and existing terms")
+    backup.feedFilterConfig.danmakuBlockedUserIds = "spam_hash,123456"
+    backup.sharedRules.scopes = ["DANMAKU"]
+    backup.sharedRules.keywords = ["共同词"]
+    let raw = try ContentFilterPolicy.encode(backup,enabled:true)
+    let policy = Policy(contentFilter:raw,activeRules:"")
+    let plain = Bullet(text:"普通内容",userID:"abcSPAM_HASH_01")
+    let standard = Bullet(text:"【翻译】",userID:"normal_user")
+    var advanced = Bullet(mode:7,userID:"spam_hash")
+    var script = Bullet(mode:9)
+    check(advanced.decodeContent(#"[0,0,"1-1",3,"【翻译】",0,0,1,1,1,0,"false","","0"]"#) &&
+          script.decodeContent(#"def text item {content="【翻译】" duration=1s}"#),"711 special danmaku fixtures")
+    let inputs = [plain,standard,advanced,script,Bullet(text:"剧透"),Bullet(text:"共同词")]
+    let options = BulletOptions(merge:false,plugins:policy)
+    let first = options.visible(inputs)
+    let second = options.visible(inputs)
+    check(first == second && first.count == 3 && first.allSatisfy { $0.pluginScale == 1.05 },
+          "711 user substring and shared terms hide before repeatable display-only projection")
+    check(first.contains { $0.mode == 1 && $0.bold && $0.color == 0xFFD700 && $0.pluginFontSize == 26.25 } &&
+          first.contains { $0.mode == 7 && $0.color == 0xFFD700 } &&
+          first.contains { $0.mode == 9 && $0.basOverride == 0xFFD700 } &&
+          standard.color == 0xFFFFFF && !standard.bold && standard.pluginScale == 1 &&
+          advanced.color == 0xFFFFFF && script.basOverride == nil,"711 mode 7 uses empty plugin UID and mode 9 tints a copy")
+    let bypass = try ContentFilterPolicy.encode(backup,enabled:false)
+    let restored = BulletOptions(merge:false,plugins:Policy(contentFilter:bypass,activeRules:"")).visible(inputs)
+    check(restored == inputs,"711 disabling merged plugin restores the exact unfiltered segment")
+    backup.feedFilterConfig.enableDanmakuFilter = false
+    let separate = try ContentFilterPolicy.encode(backup,enabled:true)
+    let independent = BulletOptions(merge:false,plugins:Policy(contentFilter:separate,activeRules:""))
+    let mixed = independent.visible([plain,standard,Bullet(text:"剧透"),Bullet(text:"共同词")])
+    check(mixed.count == 3 && mixed.contains(plain) && mixed.contains { $0.bold } && mixed.contains { $0.text == "剧透" },
+          "711 user and legacy toggle is independent of shared DANMAKU scope and translation highlight")
+    let native = Style.translator
+    check(native.textColor == 0xFFFFD700 && native.backgroundColor == 0x80000000 &&
+          native.bold && native.scale == 1.05,"711 native translator style keeps ARGB")
+    for (code,expected) in [("#00000000",0),("#80000000",0x80000000),("#112233",0xFF112233),
+                            ("#abc",0xFFFFD700),("invalid",0xFFFFD700),("",0xFFFFD700)] {
+        let combined = native.merging(Style(json:Wire(["color":code])))
+        check(combined.textColor == expected && combined.backgroundColor == 0x80000000 &&
+              combined.bold && combined.scale == 1.05,"711 JSON alpha or invalid color never resets other native style fields")
+    }
+    let rule = try PaiRules(##"{"id":"pipeline","type":"danmaku","name":"规则","rules":[{"field":"content","op":"startsWith","value":"【","action":"highlight","style":{"color":"#80000000","scale":1.25}},{"field":"content","op":"contains","value":"def text","action":"hide"}]}"##)
+    let pipeline = Policy.Pipeline(.init(contentFilter:raw,activeRules:"pipeline"),available:[rule])
+    var hint:String?
+    let merged = pipeline.project(standard,hint:&hint)
+    check(merged?.color == 0 && merged?.pluginOpacity == Double(128)/255 && merged?.pluginScale == 1.25 &&
+          merged?.bold == true && hint == nil,"711 JSON style takes precedence and retains native bold")
+    check(pipeline.project(script,hint:&hint) == nil && hint == "规则","711 BAS plugins inspect source rather than rendered text")
+    hint = nil
+    check(pipeline.project(plain,hint:&hint) == nil && hint == "内容过滤","711 user filter stops later styles and labels its hint")
+    hint = nil
+    check(pipeline.project(Bullet(text:"共同词"),hint:&hint) == nil && hint == nil,"711 shared keyword hides without plugin match hint")
+    check(Policy.canHint(previous:nil,now:1) && !Policy.canHint(previous:1,now:600.9) &&
+          Policy.canHint(previous:1,now:601),"711 danmaku group coalesces match hints for 10 minutes")
+}
+try checkDanmakuPlugin711a()
+
+// BiliPai 711 · ListenVideoBlacklistTest, PlaylistManager and VideoPlaybackPolicies
+private func checkListenBlacklist711a() {
+    typealias Policy = ListenBlacklistPolicy
+    typealias Entry = ListenBlacklistPolicy.Entry
+    let upper = "BV1aA1111111"
+    let lower = "BV1aa1111111"
+    let old = Entry(bvid: " \(upper) ", title: " 旧标题 ", coverUrl: " cover ", addedAtMs: 10)
+    let other = Entry(bvid: lower, title: "大小写不同", addedAtMs: 15)
+    let latest = Entry(bvid: upper, owner: " UP1 ", addedAtMs: 20)
+    let records = Policy.normalized([Entry(bvid: " "), old, latest, other])
+    check(records.map(\.bvid) == [upper, lower], "trim, exact case, deduplication and newest-first order")
+    check(records.first?.title == "旧标题" && records.first?.owner == "UP1" && records.first?.coverUrl == "cover", "new entry inherits missing metadata")
+    check(Policy.adding(old, to: records) == records, "older duplicate cannot replace current metadata")
+    let one = Policy.removing(" \(lower) ", from: records)
+    check(one.map(\.bvid) == [upper] && Policy.removing(lower, from: one) == one, "removing one BV does not remove its case neighbour")
+    check(Policy.adding(other, to: one) == records, "adding a second BV restores sorted order")
+    let encoded = try? JSONEncoder().encode(Policy.Store(records))
+    let decoded = encoded.flatMap { try? JSONDecoder().decode(Policy.Store.self, from: $0) }
+    check(decoded?.entries == records, "blocklist round-trips with the account shelf")
+    let invalid = try? JSONDecoder().decode(Policy.Store.self, from: Data("[{}]".utf8))
+    check(invalid?.entries.isEmpty == true, "bad metadata cannot break account shelf loading")
+    func row(_ bv: String, _ cid: Int, _ mid: Int) -> Media {
+        var item = longClip
+        item.bv = bv
+        item.cid = cid
+        item.mid = mid
+        item.name = "UP\(mid)"
+        return item
+    }
+    let a = row(upper, 1, 10), second = row(upper, 2, 10), b = row(lower, 3, 20)
+    let tail = row("BV1111111111", 4, 21), after = row("BV2222222222", 5, 22)
+    let tracks = [a, second, b]
+    check(Policy.filtered(tracks, ids: [upper]) == [b], "hide every blocked part")
+    check(Policy.filtered(tracks, ids: [upper], preserving: " \(upper) ") == tracks, "manual current BV preserved")
+    check(Policy.filtered(tracks, ids: [upper, lower]).isEmpty, "all hidden has no implicit fallback")
+    check(Policy.artists(tracks, ids: [upper]) == [[b]], "hide empty artists")
+    check(Policy.artists(tracks, ids: []) == [[a], [b]], "deduplicate BV within artist selection")
+    let merged = Policy.collection([a, b, second], current: upper, uploads: [b, a, tail, after, second, after],
+                                   continueUploads: true, ids: [upper, lower, tail.bv])
+    check(merged == [a, second, after], "preserve explicit current pages, skip blocked and repeated space tail items")
+    check(Policy.collection([a, b], current: upper, uploads: [a, after], ids: [lower]) == [a], "do not add space uploads when disabled")
+    check(Policy.collection([b], current: upper, uploads: [a, after], continueUploads: true, ids: [lower]).isEmpty, "no empty collection replacement")
+    let queued = Policy.remove(upper, rows: tracks, current: a.key, pending: second.key, includingCurrent: false)
+    check(queued?.rows == [a, b] && queued?.pending == nil && queued?.next == nil, "noncurrent sibling removal preserves exact current and clears stale next")
+    let retained = Policy.remove(upper, rows: tracks, current: a.key, pending: b.key, includingCurrent: false)
+    check(retained?.pending == b.key, "unaffected pending track stays next")
+    let moved = Policy.remove(upper, rows: [tail, a, second, b], current: a.key, pending: tail.key, includingCurrent: true)
+    check(moved?.rows == [tail, b] && moved?.next == b && moved?.pending == nil, "remove all variants and advance past cursor")
+    let wrapped = Policy.remove(upper, rows: [b, tail, a], current: a.key, pending: nil, includingCurrent: true)
+    check(wrapped?.next == b, "removing last current wraps to the first survivor")
+    let empty = Policy.remove(upper, rows: [a, second], current: a.key, pending: nil, includingCurrent: true)
+    check(empty?.rows.isEmpty == true && empty?.next == nil, "no survivors requests pause")
+    check(Policy.remove(lower, rows: tracks, current: a.key, pending: nil, includingCurrent: true) == nil, "stale current action fails closed")
+}
+checkListenBlacklist711a()
+
+// BiliPai 711 · AudioNowPlayingSession / AppNavigationPlaybackPolicyTest
+private func checkListenReturn711a() {
+    typealias Bar = AudioBarPolicy
+    let scope = HistoryScope(primary: 9)
+    let ordinary = Bar.Session(id: UUID(), scope: scope, bookmark: nil)
+    check(Bar.destination(setting: false, origin: ordinary.origin, bvid: "BV1234567890") == .audio, "Listen tab returns to the listener even with video preference")
+    check(Bar.destination(setting: false, origin: .videoExit, bvid: "BV1234567890") == .video, "ordinary video exit respects video preference")
+    check(Bar.destination(setting: true, origin: .videoExit, bvid: "BV1234567890") == .audio, "setting may open a video bookmark in the listener")
+    check(Bar.destination(setting: false, origin: .videoExit, bvid: "local_audio_42") == .audio, "local identifiers cannot navigate to online detail")
+    let origin = Bar.listenerOrigin(previous: nil, scope: scope, entry: .videoToListener)
+    let handoff = Bar.Session(id: UUID(), scope: scope, bookmark: nil, origin: origin)
+    check(handoff.origin == .videoToListener && handoff.origin.preferAudioModeReturn, "explicit audio-mode handoff takes precedence")
+    let next = Bar.listenerOrigin(previous: handoff, scope: scope)
+    check(next == .videoToListener && Bar.destination(setting: false, origin: next, bvid: "BV2222222222") == .audio, "minimized track advance keeps mode even when the BV changes")
+    let newScope = HistoryScope(primary: 9)
+    check(Bar.listenerOrigin(previous: handoff, scope: newScope) == .listener, "new session cannot inherit the prior account's entry origin")
+    check(Bar.listenerOrigin(previous: nil, scope: scope) == .listener, "dismissal clears the previous audio origin")
+    var current = longClip
+    current.cid = 23
+    guard let point = Bar.Moment(current, clock: 7.5, duration: 100, online: true, playing: false) else {
+        check(false, "current-part bookmark fixture")
+        return
+    }
+    let idle = Bar.Session(id: UUID(), scope: scope, bookmark: point)
+    check(idle.origin == .videoExit && !idle.origin.preferAudioModeReturn, "stopped video does not inherit a minimized player's preference")
+    check(Bar.listenerOrigin(previous: idle, scope: scope) == .listener, "activating a bookmark starts a fresh listener")
+    let visit = Bar.ListenerVisit(id: handoff.id, scope: scope, key: current.key)
+    current.cid = 24
+    check(visit != Bar.ListenerVisit(id: handoff.id, scope: scope, key: current.key), "stale same-BV part action cannot switch a newly selected CID")
+    check(visit != Bar.ListenerVisit(id: UUID(), scope: scope, key: visit.key), "restarting an identical item invalidates its old minimize button")
+    check(Bar.returnTab(1, activity: true, history: false) == 1 && Bar.returnTab(2, activity: false, history: true) == 2, "minimize restores the previous enabled tab")
+    check(Bar.returnTab(1, activity: false, history: true) == 0 && Bar.returnTab(2, activity: true, history: false) == 0 && Bar.returnTab(3, activity: true, history: true) == 0, "disabled and recursive listener tabs fall back to home")
+    check(Bar.returnTab(4, activity: false, history: false) == 4 && Bar.returnTab(5, activity: false, history: false) == 5, "profile and search can host the minimized bar")
+}
+checkListenReturn711a()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

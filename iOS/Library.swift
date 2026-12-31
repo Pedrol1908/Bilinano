@@ -48,6 +48,7 @@ private struct Shelf: Codable {
     var listenNext:String?
     var listenRepeat:String?
     var listenShuffle:Bool?
+    var listenVideoBlacklistV1:ListenBlacklistPolicy.Store?
     var recentSeasons:[Int]?
     var descendingSeasons:[Int]?
     var terms: [String] = []
@@ -126,6 +127,8 @@ private struct Shelf: Codable {
         else { listener.refreshSleepTimerAfterWake() }
     }
     private(set) var audioBarSession:AudioBarPolicy.Session?
+    private var audioEntryOrigin:AudioBarPolicy.Origin?
+    private var priorListenTab = 0
     private var audioBarAllowed:Bool {
         ready && !privacy.locked && !temporaryListening &&
             !UserDefaults.standard.bool(forKey:"privateMode") &&
@@ -133,15 +136,50 @@ private struct Shelf: Codable {
     }
     func clearAudioBar() { audioBarSession = nil }
     func startAudioBar(listenerID:UUID?) {
-        clearAudioBar()
-        guard let listenerID,audioBarAllowed else { return }
-        audioBarSession = .init(id:listenerID,scope:historyScope,bookmark:nil)
+        guard let listenerID,audioBarAllowed else { clearAudioBar(); return }
+        let origin = AudioBarPolicy.listenerOrigin(previous:audioBarSession,scope:historyScope,entry:audioEntryOrigin)
+        audioBarSession = .init(id:listenerID,scope:historyScope,bookmark:nil,origin:origin)
     }
     func retainAudioBar(_ entry:AudioBarPolicy.Session) {
         guard audioBarAllowed,let bookmark = entry.bookmark,!bookmark.playing,
               entry.scope.accepts(historyScope,loggedIn:account?.id),activeVideo == nil,
-              mini == nil,pictureOwner == nil else { return }
+              mini == nil,pictureOwner == nil,!listener.playing,
+              audioBarSession == nil || audioBarSession?.bookmark != nil else { return }
         audioBarSession = entry
+    }
+    var listenReturnVisit:AudioBarPolicy.ListenerVisit? {
+        guard ready,tab == 3,!temporaryListening,!privacy.locked,!privacy.busy,!showLogin,
+              !queueIsPrivate,historyScope.primary == (account?.id ?? 0),activeVideo == nil,
+              mini == nil,resumedVideo == nil,pictureOwner == nil,sleepFinished == nil,
+              let id = listener.audioBarID,let current = listener.audioBarMedia else { return nil }
+        return .init(id:id,scope:historyScope,key:current.key)
+    }
+    private func leaveListenTab() {
+        let prefs = UserDefaults.standard
+        tab = AudioBarPolicy.returnTab(priorListenTab,
+            activity:prefs.object(forKey:"tabActivity") as? Bool != false,
+            history:prefs.object(forKey:"tabHistory") as? Bool != false)
+    }
+    func minimizeListener(_ visit:AudioBarPolicy.ListenerVisit) {
+        guard visit == listenReturnVisit else { return }
+        // Only the explicit minimize action can turn a disabled bar back on.
+        let prefs = UserDefaults.standard
+        if prefs.object(forKey:AudioBarPolicy.enabledKey) as? Bool == false {
+            prefs.set(true,forKey:AudioBarPolicy.enabledKey)
+        }
+        startAudioBar(listenerID:visit.id)
+        guard audioBarSession?.id == visit.id else { return }
+        leaveListenTab()
+    }
+    func takeListenVideo(_ visit:AudioBarPolicy.ListenerVisit) -> AudioBarPolicy.Moment? {
+        guard visit == listenReturnVisit,let point = listener.audioBarPoint,point.item.key == visit.key,
+              !point.item.bv.hasPrefix("local_audio_") else { return nil }
+        // Freeze the current part and play intent before pausing. Never use
+        // the original handoff BV after the queue or selected page changed.
+        listener.pause()
+        clearAudioBar()
+        leaveListenTab()
+        return point
     }
     func canShowAudioBar(_ entry:AudioBarPolicy.Session) -> Bool {
         guard audioBarAllowed,!showLogin,activeVideo == nil,mini == nil,pictureOwner == nil,
@@ -164,7 +202,7 @@ private struct Shelf: Codable {
         if let point = entry.bookmark {
             // Adopt on explicit activation. Leaving a video must not write
             // every watched BV into the persistent listening queue.
-            if !shelf.queue.contains(where:{ $0.key == point.item.key }) {
+            if !listenBlocked(point.item),!shelf.queue.contains(where:{ $0.key == point.item.key }) {
                 shelf.queue.append(point.item)
                 save()
             }
@@ -207,7 +245,8 @@ private struct Shelf: Codable {
             offlineQueue = [item]
         } else {
             if temporaryListening { endWatchQueue() }
-            if !UserDefaults.standard.bool(forKey:"privateMode"),!shelf.queue.contains(where:{ $0.key == item.key }) {
+            if !UserDefaults.standard.bool(forKey:"privateMode"),!listenBlocked(item),
+               !shelf.queue.contains(where:{ $0.key == item.key }) {
                 shelf.queue.append(item)
                 save()
                 listener.listenOrderChanged()
@@ -215,6 +254,8 @@ private struct Shelf: Codable {
         }
         listener.watchLater = false
         openListenTab()
+        audioEntryOrigin = .videoToListener
+        defer { audioEntryOrigin = nil }
         listener.start(item,library:self,audioOnly:true,jump:jump,part:item.cid,forcedPlay:timer.play,
                        online:!cached && online,cacheOnly:cached,selectedEpisode:true)
         listener.acceptListeningTimer(timer)
@@ -502,9 +543,27 @@ private struct Shelf: Codable {
     var nearbyListenExternal:String? { nearbyQueue?.external }
     var nearbyListenTitle:String { nearbyQueue?.title ?? "设备接力" }
     var temporaryListening:Bool { listeningOffline || listeningLater || listeningNearby }
-    var queue: [Media] { nearbyQueue?.rows ?? offlineQueue ?? watchQueue ?? shelf.queue }
+    private(set) var listenBlacklistRevision = UUID()
+    private(set) var blockedListenBvids = Set<String>()
+    private var explicitListenKey:String?
+    var listenBlacklist:[ListenBlacklistPolicy.Entry] { shelf.listenVideoBlacklistV1?.entries ?? [] }
+    var queue:[Media] {
+        if let temporary = nearbyQueue?.rows ?? offlineQueue ?? watchQueue { return temporary }
+        var rows = listenFiltered(shelf.queue)
+        // A deliberate handoff from video remains playable once. Never put
+        // a blocked BV in the persisted queue or the startup bookmark.
+        if let current = listener.original,current.key == explicitListenKey,
+           !rows.contains(where:{ $0.key == current.key }) {
+            rows.insert(current,at:0)
+        }
+        return rows
+    }
     var terms: [String] { shelf.terms }
-    var tab = 0
+    var tab = 0 {
+        didSet {
+            if tab == 3 && oldValue != 3 { priorListenTab = oldValue }
+        }
+    }
     private(set) var homeReturn = UUID()
     func returnToHome() {
         homeReturn = UUID()
@@ -702,6 +761,8 @@ private struct Shelf: Codable {
     }
     func select(_ user: Account?) {
         clearAudioBar()
+        priorListenTab = 0
+        audioEntryOrigin = nil
         if let mini { closeMini(mini) }
         if account?.id != user?.id {
             pictureOwner?.delegate.engine.stop()
@@ -716,6 +777,8 @@ private struct Shelf: Codable {
         ready = true
         cacheJobs.removeAll { job in stored.contains { $0.id == job.id } }
         shelf = LibraryFiles.read(Shelf.self, name: shelfName) ?? Shelf()
+        syncListenBlacklist()
+        explicitListenKey = nil
         resetListenOrder()
         if let user,let (scope,profile) = Service.historyBinding(for:user) { bindHistory(scope,user:profile) }
         else { bindHistory(HistoryScope(primary:user?.id ?? 0),user:user) }
@@ -752,7 +815,8 @@ private struct Shelf: Codable {
         entries.removeAll { $0.key == row.key }
         entries.insert(row, at:0)
         history = Array(entries.prefix(400))
-        if let listenID,!temporaryListening,let queued = shelf.queue.first(where:{ $0.key == listenID }),
+        if let listenID,!temporaryListening,!listenBlocked(item),
+           let queued = shelf.queue.first(where:{ $0.key == listenID }),
            queued.bv == item.bv,queued.episode == item.episode {
             shelf.lastListen = ListenBookmark(scope:scope,queueID:listenID,itemID:item.key)
             if alternateShelf != nil { save() }
@@ -825,11 +889,21 @@ private struct Shelf: Codable {
                 rows.append(row)
             }
         } else { rows = [item] }
-        guard let session = NearbyListenPolicy(rows:rows,index:video.queue?.currentIndex ?? 0,
+        guard let original = NearbyListenPolicy(rows:rows,index:video.queue?.currentIndex ?? 0,
             active:item,mode:video.queue?.playMode ?? "",external:external,
             scope:historyScope,order:listenOrder,tab:tab) else {
             message = "接力队列重复或分 P 与当前视频不符，本机听视频队列已保留"
             return nil
+        }
+        let visible = rows.filter { $0.key == item.key || !listenBlocked($0) }
+        let session:NearbyListenPolicy
+        if visible.count == rows.count { session = original }
+        else {
+            guard let index = visible.firstIndex(where:{ $0.key == item.key }),
+                  let filtered = NearbyListenPolicy(rows:visible,index:index,active:item,
+                      mode:video.queue?.playMode ?? "",external:external,scope:historyScope,order:listenOrder,tab:tab)
+            else { return nil }
+            session = filtered
         }
         nearbyQueue = session
         listenOrder = session.initialOrder
@@ -879,8 +953,12 @@ private struct Shelf: Codable {
     }
     func listenLater(_ displayed:[Media]) {
         guard account != nil,!privacy.locked else { return }
-        let items = displayed.filter { $0.kind == .video }.distinct()
-        guard let first = items.first else { return }
+        let videos = displayed.filter { $0.kind == .video }.distinct()
+        let items = listenFiltered(videos)
+        guard let first = items.first else {
+            if !videos.isEmpty { message = "该列表中的视频均已加入听视频黑名单" }
+            return
+        }
         if listeningOffline || listeningNearby { endWatchQueue() }
         resetListenOrder()
         watchNext = nil
@@ -913,7 +991,9 @@ private struct Shelf: Codable {
     }
     func enqueue(_ item: Media, play: Bool = false, jump:Int? = nil, online:Bool = false) {
         guard item.kind == .video else { return }
-        if !shelf.queue.contains(where: { $0.key == item.key }) {
+        let blocked = listenBlocked(item)
+        if blocked && !play { message = "已在听视频黑名单中"; return }
+        if !blocked && !shelf.queue.contains(where: { $0.key == item.key }) {
             shelf.queue.append(item)
             save()
             if !temporaryListening { listener.listenOrderChanged() }
@@ -930,15 +1010,139 @@ private struct Shelf: Codable {
     }
     private var nextListenKey:String? {
         if let session = nearbyQueue { return session.pending }
-        return listeningOffline ? nil : (listeningLater ? watchNext : shelf.listenNext)
+        if listeningOffline { return nil }
+        if listeningLater { return watchNext }
+        guard let key = shelf.listenNext,!blockedListenBvids.isEmpty else { return shelf.listenNext }
+        return shelf.queue.contains { $0.key == key && !listenBlocked($0) } ? key : nil
     }
     var listenVisit:ListenQueuePolicy.Visit {
         .init(scope:historyScope,source:listenSource,keys:queue.map(\.key),
-              current:listener.original?.key,pending:nextListenKey)
+              current:listener.original?.key,pending:nextListenKey,blacklistRevision:listenBlacklistRevision)
     }
     private func acceptsListen(_ visit:ListenQueuePolicy.Visit) -> Bool {
         ready && visit.scope.accepts(historyScope,loggedIn:account?.id) &&
             (!temporaryListening || !privacy.locked) && (!listeningNearby || nearbyListenConfirmed) && visit == listenVisit
+    }
+    private func syncListenBlacklist() {
+        blockedListenBvids = Set(listenBlacklist.map(\.bvid))
+        listenBlacklistRevision = UUID()
+    }
+    func listenBlocked(_ item:Media) -> Bool {
+        ListenBlacklistPolicy.blocked(item,ids:blockedListenBvids)
+    }
+    func listenFiltered(_ rows:[Media],preserving current:String? = nil) -> [Media] {
+        ListenBlacklistPolicy.filtered(rows,ids:blockedListenBvids,preserving:current)
+    }
+    // Display-only projection for the audio episode sheet. Keep the original
+    // guide intact for video, subscriptions and restoring an unblocked row.
+    func listenGuide(_ guide:EpisodeGuide,preserving current:String?) -> EpisodeGuide {
+        guard !blockedListenBvids.isEmpty else { return guide }
+        var visible = guide
+        visible.groups = guide.groups.compactMap { group in
+            guard group.id >= 0 else { return group }
+            var projected = group
+            projected.rows = group.rows.filter {
+                !ListenBlacklistPolicy.blocked($0.item,ids:blockedListenBvids,preserving:current)
+            }
+            return projected.rows.isEmpty ? nil : projected
+        }
+        return visible
+    }
+    func canManageListenBlacklist(_ scope:HistoryScope) -> Bool {
+        ready && scope.accepts(historyScope,loggedIn:account?.id) && !privacy.locked &&
+            !privacy.busy && !showLogin && !queueIsPrivate
+    }
+    // Keep the per-account preference and its persistent queue edit atomic.
+    // A failed disk write must not advance playback or alter a temporary queue.
+    private func persistListenBlacklist(_ entries:[ListenBlacklistPolicy.Entry],shelf copy:Shelf) -> Bool {
+        var updated = copy
+        updated.listenVideoBlacklistV1 = ListenBlacklistPolicy.Store(entries)
+        do { try LibraryFiles.write(updated,name:shelfName) }
+        catch { message = "未能保存听视频黑名单，已保留原队列"; return false }
+        shelf = updated
+        syncListenBlacklist()
+        return true
+    }
+    func restoreListenBlacklist(_ entry:ListenBlacklistPolicy.Entry?,scope:HistoryScope,revision:UUID) {
+        guard canManageListenBlacklist(scope),listenBlacklistRevision == revision,!listenBlacklist.isEmpty else { return }
+        let entries:[ListenBlacklistPolicy.Entry]
+        if let entry {
+            guard listenBlacklist.contains(entry) else { return }
+            entries = ListenBlacklistPolicy.removing(entry.bvid,from:listenBlacklist)
+        } else { entries = [] }
+        guard persistListenBlacklist(entries,shelf:shelf) else { return }
+        listenOrder.edited(queue.map(\.key),current:listener.original?.key)
+        listener.listenOrderChanged()
+        message = entry == nil ? "已清空听视频黑名单" : "已从听视频黑名单移出"
+    }
+    private func listenEntry(_ item:Media) -> ListenBlacklistPolicy.Entry {
+        let cover = CreatorAppearance.image(item.cover)?.absoluteString.components(separatedBy:"?").first ?? ""
+        return .init(bvid:item.bv.trimmed,title:item.title,coverUrl:cover,owner:item.name,
+                     addedAtMs:Int64(Date.now.timeIntervalSince1970 * 1000))
+    }
+    func blacklistListenEpisode(_ key:String,source:String,visit:ListenQueuePolicy.Visit) {
+        guard acceptsListen(visit),canManageListenBlacklist(visit.scope),!temporaryListening,
+              listener.audioOnly,listener.ready,listener.source?.key == source,
+              let item = listener.episodeGuide.groups.lazy.filter({ $0.id >= 0 }).flatMap(\.rows)
+                .first(where:{ $0.item.key == key })?.item,
+              item.kind == .video,CacheJob.validBV(item.bv.trimmed),
+              item.bv.trimmed != listener.source?.bv.trimmed,!listenBlocked(item) else { return }
+        if let queued = queue.first(where:{ $0.bv.trimmed == item.bv.trimmed }) {
+            blacklistListenRow(queued.key,visit:visit)
+            return
+        }
+        let entries = ListenBlacklistPolicy.adding(listenEntry(item),to:listenBlacklist)
+        guard persistListenBlacklist(entries,shelf:shelf) else { return }
+        listener.listenOrderChanged()
+        message = "已加入听视频黑名单"
+    }
+    func blacklistListenRow(_ key:String,visit:ListenQueuePolicy.Visit) {
+        guard acceptsListen(visit),canManageListenBlacklist(visit.scope),visit.editable,
+              let target = queue.first(where:{ $0.key == key }),target.kind == .video,
+              CacheJob.validBV(target.bv.trimmed) else { return }
+        let isCurrent = key == visit.current
+        // A received handoff must keep its validated entry while active.
+        if isCurrent && (listeningNearby || activeVideo != nil || !listener.audioOnly) { return }
+        guard let removal = ListenBlacklistPolicy.remove(target.bv,rows:queue,current:visit.current,
+            pending:visit.pending,includingCurrent:isCurrent) else { return }
+        let bv = target.bv.trimmed
+        let duplicate = blockedListenBvids.contains(bv)
+        let item = isCurrent && listener.source?.bv == target.bv ? (listener.source ?? target) : target
+        let entries = duplicate ? listenBlacklist : ListenBlacklistPolicy.adding(listenEntry(item),to:listenBlacklist)
+        var copy = shelf
+        var nearby = nearbyQueue
+        switch visit.source {
+        case .offline:return
+        case .nearby:
+            let result = ListenQueuePolicy.Result(rows:removal.rows,pending:removal.pending)
+            guard nearby?.apply(result,visit:visit) == true else { return }
+        case .watchLater:break
+        case .library:
+            copy.queue.removeAll { $0.bv.trimmed == bv }
+            copy.listenNext = removal.pending
+            if let bookmark = copy.lastListen,!copy.queue.contains(where:{ $0.key == bookmark.queueID }) {
+                copy.lastListen = nil
+            }
+        }
+        guard persistListenBlacklist(entries,shelf:copy) else { return }
+        switch visit.source {
+        case .library:
+            if isCurrent { explicitListenKey = nil }
+            else if listener.original?.bv.trimmed == bv { explicitListenKey = visit.current }
+        case .watchLater:
+            watchQueue = removal.rows
+            watchNext = removal.pending
+        case .nearby:nearbyQueue = nearby
+        case .offline:return
+        }
+        let current = isCurrent ? removal.next?.key : visit.current
+        listenOrder.edited(removal.rows.map(\.key),current:current)
+        if isCurrent {
+            if let next = removal.next { listen(next) }
+            else { listener.pause() }
+        }
+        listener.listenOrderChanged()
+        message = duplicate ? "已在听视频黑名单中" : "已加入听视频黑名单"
     }
     func selectListenRow(_ key:String,visit:ListenQueuePolicy.Visit) {
         guard acceptsListen(visit),let item = queue.first(where:{ $0.key == key }) else { return }
@@ -951,6 +1155,7 @@ private struct Shelf: Codable {
         listen(item)
     }
     func editListenQueue(_ edit:ListenQueuePolicy.Edit,visit:ListenQueuePolicy.Visit) {
+        if case .insertNext(let item) = edit,listenBlocked(item) { return }
         guard acceptsListen(visit),
               let result = ListenQueuePolicy.edit(edit,rows:queue,visit:visit) else { return }
         switch visit.source {
@@ -965,7 +1170,13 @@ private struct Shelf: Codable {
             watchNext = result.pending
         case .library:
             var copy = shelf
-            copy.queue = result.rows
+            copy.queue = listenFiltered(result.rows)
+            // Entries suppressed while editing a *temporary* queue belong
+            // to the original library and can return after unblocking.
+            switch edit {
+            case .keepCurrent:break
+            default:copy.queue += shelf.queue.filter { listenBlocked($0) }
+            }
             copy.listenNext = result.pending
             if let id = copy.lastListen?.queueID,!result.rows.contains(where:{ $0.key == id }) {
                 copy.lastListen = nil
@@ -1003,6 +1214,16 @@ private struct Shelf: Codable {
         listener.listenOrderChanged()
     }
     func consumeListenNext(_ key:String) {
+        let prior = explicitListenKey
+        if !temporaryListening,let current = listener.original,current.key == key,listenBlocked(current) {
+            explicitListenKey = key
+        } else { explicitListenKey = nil }
+        if !temporaryListening,listenOrder.shuffled,prior != nil || !blockedListenBvids.isEmpty {
+            let keys = queue.map(\.key)
+            if prior != explicitListenKey || !listenOrder.played.isSubset(of:Set(keys)) {
+                listenOrder.edited(keys,current:key)
+            }
+        }
         if !listeningOffline { listenOrder.selected(key) }
         guard nextListenKey == key else { return }
         if listeningNearby { nearbyQueue?.consume(key) }
@@ -1034,7 +1255,7 @@ private struct Shelf: Codable {
     }
     func resumeListenerOnEntry() {
         guard ready,tab == 3 else { return }
-        if let pending = audioBarSession,pending.bookmark != nil,canUseAudioBar(pending) {
+        if let pending = audioBarSession,let mark = pending.bookmark,!listenBlocked(mark.item),canUseAudioBar(pending) {
             enterAudioBar(pending,play:false)
             return
         }
@@ -1044,8 +1265,8 @@ private struct Shelf: Codable {
             active:temporaryListening || listener.original != nil || listener.busy || privacy.locked,
             privateMode:prefs.bool(forKey:"privateMode"),
             remember:prefs.object(forKey:"remember") as? Bool != false,
-            bookmark:shelf.lastListen,scope:historyScope,queue:shelf.queue,history:history),
-            let entry = shelf.queue.first(where:{ $0.key == shelf.lastListen?.queueID }) else { return }
+            bookmark:shelf.lastListen,scope:historyScope,queue:listenFiltered(shelf.queue),history:history),
+            let entry = shelf.queue.first(where:{ $0.key == shelf.lastListen?.queueID }),!listenBlocked(entry) else { return }
         listener.watchLater = false
         listener.start(entry,library:self,audioOnly:true,jump:position,part:saved.cid,forcedPlay:true)
     }

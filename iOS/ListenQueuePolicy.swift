@@ -8,6 +8,7 @@ enum ListenQueuePolicy {
         let source:Source
         let keys:[String]
         let current,pending:String?
+        var blacklistRevision:UUID? = nil
         var selected:Int? { current.flatMap { keys.firstIndex(of:$0) } }
         var editable:Bool { source != .offline }
         var canClear:Bool { editable && keys.count > 1 && selected != nil }

@@ -21,10 +21,17 @@ extension View {
 private struct AudioBarClearance:EnvironmentKey {
     static let defaultValue:CGFloat = 0
 }
+private struct ListenVideoActionKey:EnvironmentKey {
+    static let defaultValue:(@MainActor (AudioBarPolicy.ListenerVisit) -> Void)? = nil
+}
 extension EnvironmentValues {
     var audioBarClearance:CGFloat {
         get { self[AudioBarClearance.self] }
         set { self[AudioBarClearance.self] = newValue }
+    }
+    fileprivate var listenVideoAction:(@MainActor (AudioBarPolicy.ListenerVisit) -> Void)? {
+        get { self[ListenVideoActionKey.self] }
+        set { self[ListenVideoActionKey.self] = newValue }
     }
 }
 
@@ -36,13 +43,54 @@ struct AudioBarSettings:View {
         Toggle("底部听视频条",isOn:$enabled)
             .accessibilityIdentifier("audio-bar-enabled")
         if enabled {
-            Picker("轻点标题打开",selection:$opensAudio) {
+            Picker("退出视频后轻点标题打开",selection:$opensAudio) {
                 Text("视频详情").tag(false)
                 Text("听视频").tag(true)
             }
+            Text("从听视频页最小化后，轻点播放条会回到听视频，切歌后也一样。")
+                .font(.footnote).foregroundStyle(.secondary)
             Toggle("显示播放条关闭按钮",isOn:$closeButton)
             Text("在展开的播放条上向上或向下滑动可收起。拖动封面球调整高度或换边，轻点还原。收听队列时左右滑动可切换曲目。")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// Route through the hosting scene. A second window must not independently
+// present a copy of the same video or pause another scene's new listener.
+struct ListenModeActions:View {
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.listenVideoAction) private var openVideo
+    @AppStorage(AudioBarPolicy.enabledKey) private var enabled = true
+    @AppStorage("privateMode") private var privateMode = false
+    var body:some View {
+        if !privateMode,let visit = library.listenReturnVisit {
+            Section {
+                HStack(spacing:18) {
+                    Button {
+                        guard phase == .active else { return }
+                        library.minimizeListener(visit)
+                    } label: {
+                        Label(enabled ? "最小化到播放条" : "开启播放条并最小化",systemImage:"chevron.down")
+                    }
+                    .accessibilityIdentifier("listen-minimize")
+                    Spacer(minLength:0)
+                    if let openVideo {
+                        Button {
+                            guard phase == .active else { return }
+                            openVideo(visit)
+                        } label: {
+                            Label("切回视频",systemImage:"play.rectangle")
+                        }
+                        .accessibilityHint("从当前曲目和播放位置打开视频")
+                        .accessibilityIdentifier("listen-return-video")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.subheadline)
+                .frame(minHeight:44)
+            }
         }
     }
 }
@@ -75,16 +123,22 @@ struct AudioBarHost:ViewModifier {
         return value
     }
     private func expand(_ value:AudioBarPolicy.Session) {
-        guard session?.id == value.id,let point = value.bookmark ?? library.listener.audioBarPoint else { return }
-        if opensAudio {
-            library.enterAudioBar(value,play:false)
+        guard let current = session,current.id == value.id,library.canUseAudioBar(current),
+              let point = current.bookmark ?? library.listener.audioBarPoint else { return }
+        if AudioBarPolicy.destination(setting:opensAudio,origin:current.origin,bvid:point.item.bv) == .audio {
+            library.enterAudioBar(current,play:false)
         } else {
             // Returning to video is independent of the autoplay preference.
             // An idle bookmark stays paused; a live listener hands off its
             // current intent to the exact part before the old player stops.
-            if value.bookmark == nil { library.listener.pause() }
-            destination = Destination(scope:value.scope,point:point)
+            if current.bookmark == nil { library.listener.pause() }
+            destination = Destination(scope:current.scope,point:point)
         }
+    }
+    private func openCurrentVideo(_ visit:AudioBarPolicy.ListenerVisit) {
+        guard phase == .active,!privacy,destination == nil,
+              let point = library.takeListenVideo(visit) else { return }
+        destination = Destination(scope:visit.scope,point:point)
     }
     func body(content:Content) -> some View {
         let current = session
@@ -93,6 +147,7 @@ struct AudioBarHost:ViewModifier {
         let reserve = AudioBarPolicy.clearance(independent:bubble,nativeBar:bar,base:0,existing:0)
         return content
             .environment(\.audioBarClearance,reserve)
+            .environment(\.listenVideoAction,openCurrentVideo)
             .onPreferenceChange(AudioBarConflict.self) { conflict = $0 }
             .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)) { _ in
                 keyboard = true
@@ -116,12 +171,13 @@ struct AudioBarHost:ViewModifier {
             .onChange(of:library.audioBarSession?.id) {
                 if library.audioBarSession == nil { dock = AudioBarPolicy.Dock() }
             }
+            .onChange(of:library.tab) { if library.tab == 3 { dock.restore() } }
             .fullScreenCover(item:$destination) { target in
                 NavigationStack {
                     if target.scope.accepts(library.historyScope,loggedIn:library.account?.id),
                        !library.privacy.locked,!privacy {
                         DetailPlayer(item:target.point.item,jump:target.point.position,exactEntry:true,
-                                     firstPlay:target.point.playing,finishRestore:{
+                                     firstPlay:target.point.playing,onlineEntry:target.point.online,finishRestore:{
                             if destination?.id == target.id { destination = nil }
                         })
                     }

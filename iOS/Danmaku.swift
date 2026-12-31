@@ -9,6 +9,11 @@ struct Bullet: Sendable, Equatable {
     var color = 0xFFFFFF
     var text = ""
     var bold = false
+    // Display-only values. Preserve protocol size, RGB and sender identity
+    // on the cached source for exports, local echo matching and re-filtering.
+    var pluginOpacity = 1.0
+    var pluginScale = 1.0
+    var pluginFontSize:Double { pluginScale == 1 ? Double(size) : min(192,max(12,Double(size)*pluginScale)) }
     // DanmakuProto field 6 and XML p[6] are opaque sender hashes, even
     // when every character is a digit. Never put our MID into this field.
     var userID = ""
@@ -367,10 +372,6 @@ enum Danmaku {
         let whole:Bool
         let weighted:Bool
         var styles:[Int:DanmakuColorPolicy.GradientStyle] = [:]
-        mutating func applyRules() {
-            let rules = PaiRules.active(scope:"danmaku")
-            rows = rows.compactMap { rules.transform($0) }
-        }
     }
     static func load(cid:Int,segment:Int,scope:HistoryScope,requireWeights:Bool) async throws -> BatchResult {
         let payload = try await Service.shared.segmentPayload(cid:cid,number:segment,scope:scope,
@@ -378,9 +379,7 @@ enum Danmaku {
         try Task.checkCancellation()
         let trusted = requireWeights && payload.weighted && payload.cacheable
         try checkServiceReply(payload.bytes)
-        var result = try parseSegment(payload.bytes,rejectClosed:true,weighted:trusted)
-        result.applyRules()
-        return result
+        return try parseSegment(payload.bytes,rejectClosed:true,weighted:trusted)
     }
 }
 
@@ -940,6 +939,7 @@ struct BulletOptions:Equatable,Sendable {
     var suppress = 0
     var advanced = true
     var weight = 0
+    var plugins:DanmakuPluginPolicy = .disabled
 
     // DanmakuManager filters the original layer before static-to-scroll
     // projection. Only ordinary comments have the self type/color exemption.
@@ -962,25 +962,32 @@ struct BulletOptions:Equatable,Sendable {
         }
         return true
     }
-    private func projected(_ rows:[Bullet]) -> [Bullet] {
+    private func projected(_ rows:[Bullet],hint:inout String?) -> [Bullet] {
         let filter = BulletFilter(words,top:top,bottom:bottom,scroll:scroll,color:color)
+        let pipeline = DanmakuPluginPolicy.Pipeline(plugins)
         let minimum = min(11,max(0,weight))
         var source:[Bullet] = []
         source.reserveCapacity(rows.count)
-        for row in rows {
+        for original in rows {
             if Task.isCancelled { return [] }
+            guard let row = pipeline.project(original,hint:&hint) else { continue }
             if allows(row,filter:filter,minimum:minimum) { source.append(row) }
         }
         return source
     }
     func visible(_ rows:[Bullet]) -> [Bullet] {
-        merged(projected(rows))
+        var hint:String?
+        return merged(projected(rows,hint:&hint))
     }
     // DanmakuManager.buildDanmakuCacheFromSource builds its hot index from
     // the filtered timeline before duplicate grouping. In particular a reply
     // in the next segment must not add its votes to an earlier hot candidate.
     func presentation(_ rows:[Bullet]) -> (visible:[Bullet],hot:HotDanmakuPolicy.Index) {
-        let source = projected(rows)
+        var hint:String?
+        return presentation(rows,hint:&hint)
+    }
+    fileprivate func presentation(_ rows:[Bullet],hint:inout String?) -> (visible:[Bullet],hot:HotDanmakuPolicy.Index) {
+        let source = projected(rows,hint:&hint)
         let hot = HotDanmakuPolicy.Index(source)
         return (merged(source),hot)
     }
@@ -1021,15 +1028,17 @@ struct BulletPresentation:Sendable {
     let standard:[Bullet]
     let hot:HotDanmakuPolicy.Index
     let advanced:TimedDanmakuWindow<Bullet>
+    var pluginHint:String? = nil
     static func make(_ snapshot:BulletSnapshot,_ options:BulletOptions) async -> Self {
-        let (rows,hot) = options.presentation(snapshot.rows)
+        var hint:String?
+        let (rows,hot) = options.presentation(snapshot.rows,hint:&hint)
         let special = TimedDanmakuWindow(rows.filter { $0.special }) { row in
             if let scene = row.bas { return scene.window(row.start) }
             return row.advanced?.displayWindow ?? (.nan,.nan)
         }
         let standard = rows.filter { !$0.special }
         return Self(revision:snapshot.revision,options:options,
-                    standard:standard,hot:hot,advanced:special)
+                    standard:standard,hot:hot,advanced:special,pluginHint:hint)
     }
     func active(at time:Double,duration:Double) -> ArraySlice<Bullet> {
         var low = 0,high = standard.count
@@ -1120,8 +1129,7 @@ extension Danmaku {
             let data = try await Service.shared.fallbackBullets(cid:cid)
             try Task.checkCancellation()
             try checkServiceReply(data)
-            let rules = PaiRules.active(scope:"danmaku")
-            return .init(rows:try parseXML(data).compactMap { rules.transform($0) },whole:true,weighted:false)
+            return .init(rows:try parseXML(data),whole:true,weighted:false)
         }
     }
 }

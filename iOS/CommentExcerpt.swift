@@ -271,6 +271,7 @@ struct CommentExcerpt<Content:View>:View {
 }
 
 struct TabletCommentPreview<Heading:View>:View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     let page:VideoCommentPage
     let creator:Int
     let rules:Data
@@ -285,6 +286,7 @@ struct TabletCommentPreview<Heading:View>:View {
 
     private struct Input:Equatable {
         let page,cursor:ObjectIdentifier
+        let unified:String
         let revision:UInt
         let scope:HistoryScope
         let viewer,creator:Int
@@ -317,7 +319,8 @@ struct TabletCommentPreview<Heading:View>:View {
             }
         }
         guard !rows.isEmpty else { return nil }
-        return Input(page:ObjectIdentifier(page),cursor:ObjectIdentifier(page.previewCursor),revision:page.confirmed.revision,
+        return Input(page:ObjectIdentifier(page),cursor:ObjectIdentifier(page.previewCursor),unified:contentFilter,
+                     revision:page.confirmed.revision,
                      scope:page.session,viewer:library.account?.id ?? 0,
                      creator:creator,rules:rules,rows:rows,privacy:privateMode)
     }

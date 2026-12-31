@@ -30,6 +30,7 @@ struct PluginSettings: View {
     @AppStorage(CompanionChatPolicy.enabledKey) private var aiEnabled = false
     @AppStorage(BpxSummaryWindow.enabledKey) private var managedSummary = false
     @AppStorage("activeRules") private var enabled = ""
+    @AppStorage(DanmakuPluginPolicy.hintKey) private var pluginHits = false
     @AppStorage("sakura") private var skin = false
     @AppStorage("hiddenGems") private var gems = false
     @AppStorage("gemsLimit") private var cap = 200000
@@ -64,9 +65,14 @@ struct PluginSettings: View {
     }
     var body: some View {
         Form {
+            Section("内容过滤") {
+                NavigationLink("内容过滤与规则备份") { ContentFilterSettings() }
+                    .disabled(aiLibrary.privacy.locked)
+                Toggle("显示弹幕过滤命中提示",isOn:$pluginHits)
+            }
             Section {
                 ForEach(PaiRules.builtins,id:\.id) { rule($0) }
-            } header: { Text("上游规则") } footer: { Text("推荐流变化会立即生效。弹幕规则在加载下一段或重新播放后生效。") }
+            } header: { Text("上游规则") } footer: { Text("推荐流变化会立即生效。当前视频的弹幕会按新规则重新显示。") }
             Section {
                 Toggle("BiliPai AI",isOn:$aiEnabled)
                 Toggle("允许 BPX 提出字幕摘要请求",isOn:$managedSummary).disabled(!aiEnabled)
@@ -112,6 +118,7 @@ struct PluginSettings: View {
             }
             installed
         }.navigationTitle("插件与规则")
+            .onAppear { DanmakuPluginPolicy.migrateLegacy() }
             .fileImporter(isPresented:$importing,allowedContentTypes:[.json,.javaScript,.plainText]) { result in
                 do {
                     let url = try result.get(), access = url.startAccessingSecurityScopedResource()

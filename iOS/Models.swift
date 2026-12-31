@@ -328,6 +328,9 @@ struct Media: Identifiable, Codable, Hashable, Sendable {
             pluginFields = ["tid":row["tid"].text, "tname":row["tname"].text,"zoneName":row["tname"].text,
                             "stat.like":row["stat"]["like"].text,"stat.reply":row["stat"]["reply"].text,
                             "stat.coin":row["stat"]["coin"].text,"stat.favorite":row["stat"]["favorite"].text]
+            pluginFields?.merge(ContentFilterPolicy.videoFields(row)) { _,new in new }
+        } else if kind == .live {
+            pluginFields = ContentFilterPolicy.liveFields(row)
         }
         switch kind {
         case .video:

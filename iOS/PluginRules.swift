@@ -105,20 +105,23 @@ struct PaiRules {
         }
         return row
     }
-    func bullet(_ source:Bullet) -> Bullet? {
-        guard scope == "danmaku" else { return source }
-        let fields = ["content":source.text,"userId":source.userID,"type":String(source.mode)]
-        var row = source
+    func danmaku(_ fields:[String:String]) -> (hidden:Bool,style:DanmakuFilterStyle?) {
+        guard scope == "danmaku" else { return (false,nil) }
+        var first:DanmakuFilterStyle?
         for rule in rules {
             guard match(rule["condition"].exists ? rule["condition"] : rule,fields:fields) else { continue }
-            if rule["action"].text == "hide" { return nil }
-            let style = rule["style"]
-            if let color = Int(style["color"].text.trimmingCharacters(in:CharacterSet(charactersIn:"#")),radix:16) {
-                row.color = color & 0xffffff
-                if row.bas != nil { row.basOverride = row.color }
+            if rule["action"].text == "hide" { return (true,nil) }
+            if first == nil,rule["action"].text == "highlight",rule["style"].valueMap != nil {
+                first = DanmakuFilterStyle(json:rule["style"])
             }
-            row.bold = style["bold"].yes
         }
+        return (false,first)
+    }
+    func bullet(_ source:Bullet) -> Bullet? {
+        let result = danmaku(["content":source.text,"userId":source.userID,"type":String(source.mode)])
+        guard !result.hidden else { return nil }
+        var row = source
+        result.style?.apply(to:&row)
         return row
     }
     static func skin(dark: Bool,key:String) -> Int? {

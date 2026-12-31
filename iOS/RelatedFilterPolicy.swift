@@ -5,6 +5,8 @@ import Foundation
 struct RelatedLookupKey:Hashable,Sendable {
     let scope:HistoryScope
     let bv:String
+    // getVideoInfo and getVideoTags must not share the same value or flight.
+    var zone:Bool = false
 }
 
 struct RelatedTagBatch:Equatable,Sendable {
@@ -15,9 +17,10 @@ struct RelatedTagBatch:Equatable,Sendable {
     let videos:[String]
 
     init?(detail:String,published:String,scope:HistoryScope,keywords:String,
-          rules:[String],source:[Media],active:Bool) {
+          rules:[String],source:[Media],active:Bool,unified:ContentFilterPolicy = .disabled) {
         let words = RelatedTagPolicy.keywords(keywords)
-        guard active,!detail.isEmpty,detail == published,!words.isEmpty,!source.isEmpty else { return nil }
+        guard active,!detail.isEmpty,detail == published,!source.isEmpty,
+              !words.isEmpty || !unified.tagWords.isEmpty || !unified.zoneWords.isEmpty else { return nil }
         self.detail = detail
         self.scope = scope
         self.words = words
@@ -97,6 +100,12 @@ struct RelatedTagPolicy {
         guard data.isList else { throw Failure("标签响应格式错误") }
         return data.list.map { $0["tag_name"].text.trimmed }.filter { !$0.isEmpty }
     }
+    static func zones(_ data:Wire,bv:String) throws -> [String] {
+        guard data.valueMap != nil,data["bvid"].text.isEmpty || data["bvid"].text == bv else {
+            throw Failure("视频分区与请求不符")
+        }
+        return ContentFilterPolicy.zoneNames(tid:data["tid"].int,name:data["tname"].text)
+    }
 
     struct Projection {
         var visible:[Media] = []
@@ -138,19 +147,36 @@ struct RelatedTagPolicy {
 
     // Cache-only reads never enqueue work. Unresolved and failed lookups stay visible.
     mutating func project(_ rows:[Media],scope:HistoryScope,words:[String],
-                          now:TimeInterval,prefetch:Bool) -> Projection {
-        guard !words.isEmpty else { return Projection(visible:rows) }
+                          now:TimeInterval,prefetch:Bool,unified:ContentFilterPolicy = .disabled) -> Projection {
+        guard !words.isEmpty || !unified.tagWords.isEmpty || !unified.zoneWords.isEmpty else {
+            return Projection(visible:rows)
+        }
+        let combined = words + unified.tagWords
         var result = Projection()
         var seen = Set<RelatedLookupKey>()
         for row in rows {
-            let key = RelatedLookupKey(scope:scope,bv:row.bv)
-            if let tags = cache.get(key,now:now) {
-                if words.contains(where:{ word in tags.contains { $0.localizedCaseInsensitiveContains(word) } }) {
-                    continue
+            // The inline related-tag editor has always been independent of
+            // the plugin, including user choices for already-followed authors.
+            let exempt = unified.exemptFromTags(row)
+            let applicable = exempt ? words : combined
+            let tagKey = RelatedLookupKey(scope:scope,bv:row.bv)
+            let zoneKey = RelatedLookupKey(scope:scope,bv:row.bv,zone:true)
+            let requireZone = !exempt && !unified.zoneWords.isEmpty && ContentFilterPolicy.zoneNames(row).isEmpty
+            let tags = applicable.isEmpty ? nil : cache.get(tagKey,now:now)
+            if let tags,applicable.contains(where:{ word in tags.contains { $0.localizedCaseInsensitiveContains(word) } }) {
+                continue
+            }
+            let zones = requireZone ? cache.get(zoneKey,now:now) : nil
+            if let zones,unified.blocksZone(zones) { continue }
+            if prefetch {
+                if !applicable.isEmpty,tags == nil,result.missing.count < Self.pendingLimit,
+                   seen.insert(tagKey).inserted,mayRequest(tagKey,now:now) {
+                    result.missing.append(tagKey)
                 }
-            } else if prefetch && result.missing.count < Self.pendingLimit &&
-                        seen.insert(key).inserted && mayRequest(key,now:now) {
-                result.missing.append(key)
+                if requireZone,zones == nil,result.missing.count < Self.pendingLimit,
+                   seen.insert(zoneKey).inserted,mayRequest(zoneKey,now:now) {
+                    result.missing.append(zoneKey)
+                }
             }
             result.visible.append(row)
         }

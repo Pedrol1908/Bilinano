@@ -408,7 +408,7 @@ struct EpisodePanel:View {
         _collection = State(initialValue:collection || !engine.episodeGuide.hasParts)
     }
     var body:some View {
-        let guide = engine.episodeGuide
+        let guide = engine.audioOnly ? library.listenGuide(engine.episodeGuide,preserving:engine.source?.bv) : engine.episodeGuide
         let focus = engine.source.map { guide.focus($0,collection:collection) }
         let active = focus?.current
         let location = focus?.location
@@ -603,6 +603,7 @@ struct EpisodePanel:View {
         withAnimation(reducedMotion || steady ? nil : .easeInOut(duration:0.24)) { scroll.scrollTo(id,anchor:anchor) }
     }
     @ViewBuilder private func queueActions(_ row:EpisodeGuide.Row) -> some View {
+        if engine.audioOnly { ListenBlacklistMenuAction(item:row.item) }
         if engine.canShowDrawer,let source = engine.source,VideoUpNext.valid(row.item,current:source) {
             let revision = engine.upcoming.revision
             Button("下一条播放",systemImage:"text.line.first.and.arrowtriangle.forward") {
@@ -693,7 +694,7 @@ struct EpisodePanel:View {
     private func play(_ row:EpisodeGuide.Row) {
         guard engine.source != nil,engine.ready,engine.storyPrompt == nil,!engine.storySwitching else { return }
         if engine.audioOnly {
-            guard !library.temporaryListening else { return }
+            guard !library.temporaryListening,!library.listenBlocked(row.item) || row.item.bv == engine.source?.bv else { return }
             library.enqueue(row.item,play:true)
         } else {
             engine.selectEpisode(row)

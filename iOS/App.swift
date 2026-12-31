@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct BiliPaiApp: App {
+    init() { DanmakuPluginPolicy.migrateLegacy() }
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     @State private var library = Library()
     @Environment(\.scenePhase) private var phase
@@ -215,6 +216,7 @@ struct Home: View {
     @AppStorage("wideColumns") private var wide = 0
     @AppStorage("hiddenGems") private var gems = false
     @AppStorage("activeRules") private var activeRules = ""
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
     @AppStorage("homeHiddenMids") private var hiddenMids = ""
     @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
@@ -224,7 +226,15 @@ struct Home: View {
     @State private var page = Pages()
     @State private var fallback: String?
     private var visibleItems: [Media] {
-        var items = page.items
+        let policy = ContentFilterPolicy.read(contentFilter)
+        let surface:ContentFilterPolicy.Surface
+        switch selection {
+        case .recommend: surface = .recommend
+        case .popular: surface = .popular
+        case .live: surface = .liveRecommend
+        default: surface = .other
+        }
+        var items = page.items.filter { policy.allows($0,surface:surface) }
         if !activeRules.isEmpty, selection == .recommend {
             let filters = PaiRules.active(scope:"feed")
             items = items.compactMap { filters.transform($0) }

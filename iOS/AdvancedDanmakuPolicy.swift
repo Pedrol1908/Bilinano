@@ -728,7 +728,8 @@ struct BasScene:Sendable,Equatable {
     }
     // Distinguish equal targets in different parsed rows without retaining scripts in a hit map.
     let hitIdentity = UUID()
-    private let source:String
+    // The plugin pipeline tests the BAS program before evaluating its text.
+    let source:String
     let elements:[Element]
     let roots:[Int]
     let duration:Int

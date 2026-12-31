@@ -14,6 +14,7 @@ struct ActivityFeed: View {
     }
 }
 struct Timeline: View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     let source: TimelineKind
     @Environment(Library.self) private var library
     @State private var directory = AuthorDirectory()
@@ -64,7 +65,8 @@ struct Timeline: View {
                         ForEach(topicSorts) { option in Text(option.sortName.isEmpty ? String(option.sortBy) : option.sortName).tag(option.sortBy) }
                     }.pickerStyle(.segmented)
                 }
-                ForEach(page.items) { item in
+                let unified = ContentFilterPolicy.read(contentFilter)
+                ForEach(page.items.filter { !unified.hidesDynamic(text:$0.text,mid:$0.mid) }) { item in
                     UpdateCard(item: item, detail: false) { page.items.removeAll { $0.id == item.id } }
                 }
                 CursorFooter(page: page, empty: "暂无动态", load: load)

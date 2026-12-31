@@ -69,6 +69,7 @@ struct Discovery: View {
 }
 
 struct BrowsePage: View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     let source: Listing
     @Environment(Library.self) private var library
     @State private var page = Pages()
@@ -78,7 +79,19 @@ struct BrowsePage: View {
     @State private var selected = Set<Int>()
     @State private var message: String?
     private var rows: [Media] {
-        page.items.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.name.localizedCaseInsensitiveContains(filter) }
+        let unified = ContentFilterPolicy.read(contentFilter)
+        let surface:ContentFilterPolicy.Surface?
+        switch source {
+        case .rank: surface = .rank
+        case .popularVideos,.weekly,.precious: surface = .popular
+        case .live,.liveFollowing: surface = .live
+        case .area: surface = .other
+        default: surface = nil
+        }
+        return page.items.filter { item in
+            if let surface,!unified.allows(item,surface:surface) { return false }
+            return filter.isEmpty || item.title.localizedCaseInsensitiveContains(filter) || item.name.localizedCaseInsensitiveContains(filter)
+        }
     }
     private var seasonSeasons: [Int] { BangumiBatchSelection.seasons(rows) }
     var body: some View {
@@ -238,13 +251,15 @@ private struct LiveAreas: View {
     }
 }
 private struct LiveSearch: View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     @State private var page = Pages()
     @State private var input = ""
     @State private var query = ""
     var body: some View {
         ScrollView {
             LazyVStack {
-                ForEach(page.items) { VideoCard(item: $0,compact: true) }
+                let unified = ContentFilterPolicy.read(contentFilter)
+                ForEach(page.items.filter { unified.allows($0,surface:.live) }) { VideoCard(item: $0,compact: true) }
                 if query.isEmpty { Empty("输入关键词查找直播间","magnifyingglass") }
                 else { PagerFooter(page: page) { await load(false) } }
             }.padding()

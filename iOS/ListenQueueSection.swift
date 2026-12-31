@@ -6,7 +6,7 @@ struct ListenInsertNextButton:View {
     @Environment(Library.self) private var library
     var body:some View {
         if !library.temporaryListening,library.listener.original != nil,
-           item.kind == .video,!item.bv.isEmpty,!library.privacy.locked {
+           item.kind == .video,!item.bv.isEmpty,!library.privacy.locked,!library.listenBlocked(item) {
             let visit = library.listenVisit
             if visit.selected != nil,visit.current != item.key {
                 Button {
@@ -22,6 +22,8 @@ struct ListenInsertNextButton:View {
 
 struct ListenQueueSection:View {
     @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
     @State private var clearing:ListenQueuePolicy.Visit?
     @Environment(\.editMode) private var editMode
     private var editing:Bool { editMode?.wrappedValue.isEditing == true }
@@ -36,7 +38,8 @@ struct ListenQueueSection:View {
         }
         return "\(name) · \(visit.keys.count) 项"
     }
-    @ViewBuilder private func actions(_ key:String,index:Int,visit:ListenQueuePolicy.Visit) -> some View {
+    @ViewBuilder private func actions(_ item:Media,index:Int,visit:ListenQueuePolicy.Visit) -> some View {
+        let key = item.key
         if visit.selected != nil,key != visit.current {
             Button("下一首播放",systemImage:"text.insert") {
                 library.editListenQueue(.next(key),visit:visit)
@@ -49,6 +52,12 @@ struct ListenQueueSection:View {
             Button("下移",systemImage:"arrow.down") { library.editListenQueue(.move(key,index+1),visit:visit) }
         }
         if key != visit.current {
+            if !privateMode,library.canManageListenBlacklist(visit.scope),CacheJob.validBV(item.bv.trimmed) {
+                Button("加入听视频黑名单",systemImage:"speaker.slash") {
+                    guard phase == .active else { return }
+                    library.blacklistListenRow(key,visit:visit)
+                }
+            }
             Button("从队列移除",systemImage:"minus.circle",role:.destructive) {
                 library.editListenQueue(.remove(key),visit:visit)
             }
@@ -73,7 +82,7 @@ struct ListenQueueSection:View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             if visit.editable && !editing && (visit.keys.count > 1 || item.key != visit.current) {
-                Menu { actions(item.key,index:index,visit:visit) } label: {
+                Menu { actions(item,index:index,visit:visit) } label: {
                     Image(systemName:"ellipsis").frame(width:44,height:44).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
@@ -94,6 +103,10 @@ struct ListenQueueSection:View {
         let visit = library.listenVisit
         let entries = Array(library.queue.enumerated())
         let accepting = library.listeningNearby && !library.nearbyListenConfirmed
+        if !editing && !accepting {
+            ListenModeActions()
+            ListenBlacklistControls(visit:visit)
+        }
         if case .nearby(let id) = visit.source {
             Section {
                 if accepting {

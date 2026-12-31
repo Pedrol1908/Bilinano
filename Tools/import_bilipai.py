@@ -699,12 +699,24 @@ ports["OfflinePlaylist.swift OfflinePlaylistPolicy.swift EpisodePanel.swift Play
 ports["OfflinePlaylistGesture.swift OfflinePlaylistGesturePolicy.swift ChapterControls.swift PlayerSurface.swift Preferences.swift VideoCommentPolicy.swift"] = "OfflineVideoPlayerScreen VideoPlayerSectionPolicy SettingsManager CommentSortFilterBar VideoDetailScreenStateHolder"
 ports["ExternalMediaPolicy.swift ExternalMediaEngine.swift ExternalMediaScene.swift BpxMediaRoutePolicy.swift"] = "ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxMediaNavigation ExternalMediaLaunchStore BpxModels"
 ports["Recovery.swift VideoPartSwitchPolicy.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase PlayUrlCachePolicy PlayerErrorRecoveryPolicy PlaybackFirstFrameTracker"
+ports["ListenBlacklistPolicy.swift ListenBlacklist.swift ListenQueuePolicy.swift ListenQueueSection.swift Library.swift EpisodePanel.swift"] = "ListenVideoBlacklistStore ListenVideoLibraryPolicy ListenVideoBlacklistSheet ListenVideoSectionsDialog ListenVideoScreen MusicPlayerContent AudioModeMusicPlayer PlaylistManager VideoPlaybackPolicies VideoPlaybackViewModel"
+ports["AudioBarPolicy.swift AudioBar.swift Library.swift ListenQueueSection.swift PlaybackUI.swift"] = "AudioNowPlayingSession MiniPlayerManager AudioModeMusicPlayer AppNavigation AppNavigationPlaybackPolicy LocalAudioModels"
+ports["ContentFilterBackupPolicy.swift ContentFilterPolicy.swift ContentFilterSettings.swift PluginSettings.swift PluginRules.swift"] = "BiliPaiFeedFilterPlugin ContentFilterRules ContentFilterBackup ContentFilterPreferences LiveBlockRules RecommendationBlockRules RelatedVideoFilter"
+ports["RelatedFilterPolicy.swift RelatedVideoLookup.swift PlaybackUI.swift ContentFilterPolicy.swift Models.swift"] = "RelatedVideoFilter RelatedVideoPublicationGate BiliPaiFeedFilterPlugin VideoTagFilter ContentFilterRules"
+ports["App.swift Explore.swift Discovery.swift Activity.swift CommentBlockPolicy.swift CommentExcerpt.swift Discussion.swift ContentFilterPolicy.swift"] = "BiliPaiFeedFilterPlugin ContentFilterRules ContentFilterPreferences LiveBlockRules RecommendationBlockRules"
+ports["DanmakuPluginPolicy.swift DanmakuFilterHint.swift Danmaku.swift AdvancedDanmakuView.swift AdvancedDanmakuPolicy.swift PlaybackUI.swift CacheTransfer.swift PluginRules.swift App.swift"] = "BiliPaiFeedFilterPlugin PluginManager PluginStore PluginEffectHintPolicy PluginEffectHintBus DanmakuManager RuleEngine JsonPluginManager ContentFilterRules"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ListenBlacklistPolicy.swift ListenBlacklist.swift ListenQueuePolicy.swift ListenQueueSection.swift Library.swift EpisodePanel.swift": ["ListenVideoBlacklistTest","ListenVideoCollectionViewModelTest"],
+    "AudioBarPolicy.swift AudioBar.swift Library.swift ListenQueueSection.swift PlaybackUI.swift": ["AppNavigationPlaybackPolicyTest","AudioModeViewModelOwnerPolicyTest"],
+    "ContentFilterBackupPolicy.swift ContentFilterPolicy.swift ContentFilterSettings.swift PluginSettings.swift PluginRules.swift": ["BiliPaiFeedFilterPluginTest","ContentFilterBackupTest"],
+    "RelatedFilterPolicy.swift RelatedVideoLookup.swift PlaybackUI.swift ContentFilterPolicy.swift Models.swift": ["BiliPaiFeedFilterPluginTest"],
+    "App.swift Explore.swift Discovery.swift Activity.swift CommentBlockPolicy.swift CommentExcerpt.swift Discussion.swift ContentFilterPolicy.swift": ["BiliPaiFeedFilterPluginTest"],
+    "DanmakuPluginPolicy.swift DanmakuFilterHint.swift Danmaku.swift AdvancedDanmakuView.swift AdvancedDanmakuPolicy.swift PlaybackUI.swift CacheTransfer.swift PluginRules.swift App.swift": ["DanmakuPluginPipelineTest","BiliPaiFeedFilterPluginTest","PluginEffectHintPolicyTest"],
     "Recovery.swift VideoPartSwitchPolicy.swift Transport.swift": ["PlayUrlCachePolicyTest","PlayerErrorRecoveryPolicyTest","VideoLoadRequestPolicyTest"],
     "ExternalMediaPolicy.swift ExternalMediaEngine.swift ExternalMediaScene.swift BpxMediaRoutePolicy.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "OfflinePlaylist.swift OfflinePlaylistPolicy.swift EpisodePanel.swift PlaybackUI.swift Transport.swift FullscreenTools.swift PlayerSurface.swift": ["OfflineEpisodeQueuePolicyTest","DownloadListQueryPolicyTest"],

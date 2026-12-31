@@ -1211,6 +1211,8 @@ struct FullscreenPoolView:View {
     @State private var refresh = 0
     let requestLogin:() -> Void
     @AppStorage("danmaku") private var poolEnabled = true
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
+    @AppStorage("activeRules") private var activeRules = ""
     @AppStorage("privateMode") private var privateMode = false
     @State private var selection:BulletSelection?
     @State private var rows:[Bullet] = []
@@ -1221,22 +1223,24 @@ struct FullscreenPoolView:View {
         let hot:Bool
         let refresh:Int
         let page:FullscreenBulletPool.Page?
+        let plugins:DanmakuPluginPolicy
     }
     private var search:Search {
-        Search(query:query,words:words,hot:hot,refresh:refresh,page:engine.poolPage)
+        Search(query:query,words:words,hot:hot,refresh:refresh,page:engine.poolPage,
+               plugins:.init(contentFilter:contentFilter,activeRules:activeRules))
     }
     private func current(_ result:Search) -> Bool {
         phase == .active && poolEnabled && selection == nil && result == completed &&
             result == search && result.page != nil && tool.current(engine,library)
     }
-    private func filters(_ words:String) -> BulletOptions {
+    private func filters(_ words:String,plugins:DanmakuPluginPolicy) -> BulletOptions {
         let defaults = UserDefaults.standard
         return BulletOptions(words:words,top:defaults.bool(forKey:"dmTop"),bottom:defaults.bool(forKey:"dmBottom"),
             scroll:defaults.bool(forKey:"dmScroll"),color:defaults.bool(forKey:"dmColor"),
             merge:defaults.object(forKey:"dmMerge") as? Bool ?? true,
             seconds:defaults.object(forKey:"dmWindow") as? Int ?? 15,count:defaults.object(forKey:"dmCount") as? Int ?? 2,
             suppress:defaults.integer(forKey:"dmSuppress"),advanced:defaults.object(forKey:"dmAdvanced") as? Bool ?? true,
-            weight:defaults.integer(forKey:"dmWeight"))
+            weight:defaults.integer(forKey:"dmWeight"),plugins:plugins)
     }
     private func open(_ bullet:Bullet,_ result:Search) {
         guard current(result),let page = result.page else { return }
@@ -1344,7 +1348,7 @@ struct FullscreenPoolView:View {
             let known = engine.poolVotes(for:page)
             if !result.query.isEmpty { try? await Task.sleep(for:.milliseconds(160)) }
             guard !Task.isCancelled,page == engine.poolPage else { return }
-            let options = filters(result.words)
+            let options = filters(result.words,plugins:result.plugins)
             let worker = Task.detached(priority:.userInitiated) {
                 FullscreenBulletPool.rows(snapshot,options:options,query:result.query,hot:result.hot,page:page,votes:known)
             }
@@ -1478,6 +1482,8 @@ struct BulletMenu:View {
 }
 
 struct BulletOverlay: View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
+    @AppStorage("activeRules") private var activeRules = ""
     let snapshot:BulletSnapshot
     let time:Double
     var videoBounds:CGRect = .zero
@@ -1561,7 +1567,8 @@ struct BulletOverlay: View {
     }
     var body: some View {
         let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
-            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight)
+            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight,
+            plugins:livePresentation == nil ? .init(contentFilter:contentFilter,activeRules:activeRules) : .disabled)
         let showHot = hotBar && hotVotes != nil && opacity > 0
         let animateCounts = paint && showHot && !hotReduceMotion && !hotQuiet
         let acceptsTap = tap && opacity > 0
@@ -1610,6 +1617,12 @@ struct BulletOverlay: View {
             }
         }
         .onChange(of:animateCounts) { if !animateCounts { hotCounts.clear() } }
+        .overlay(alignment:.top) {
+            if current,livePresentation == nil,let timeline,let plugin = timeline.pluginHint {
+                DanmakuFilterHint(name:plugin,revision:timeline.revision)
+                    .padding(.top,50).allowsHitTesting(false)
+            }
+        }
         .overlay {
             if let timeline,let special,!special.items.isEmpty || (buttonOwner != nil && timeline.advanced.count > 0) {
                 AdvancedBulletCanvas(rows:special.items,revision:timeline.revision,options:options,
@@ -1725,10 +1738,13 @@ struct BulletOverlay: View {
         let normal = DanmakuTypeface.weight(face)
         let emphasized = DanmakuTypeface.weight(max(8,face)) // preserve plugin emphasis
         func styled(_ row:Bullet) -> Text {
-            let size = liveStyle?.font ?? (Double(row.size) * 0.63 * fontScale)
+            let size = liveStyle?.font ?? (row.pluginFontSize * 0.63 * fontScale)
             return Text(verbatim:row.text).font(.system(size:CGFloat(size),weight:row.bold ? emphasized : normal))
         }
         func paintText(_ row:Bullet,_ text:GraphicsContext.ResolvedText,at center:CGPoint,width:CGFloat) {
+            let previousOpacity = standard.opacity
+            standard.opacity *= row.pluginOpacity
+            defer { standard.opacity = previousOpacity }
             let ink = palette.ink(row.color,explicit:row.gradientStyle?.stroke)
             if !offsets.isEmpty {
                 var edge = text
@@ -2809,14 +2825,16 @@ struct DetailPlayer: View {
         }
     }
     private let exactEntry:Bool
+    private let onlineEntry:Bool
     private let portraitCursor:PortraitMainPlayerSyncPolicy.Cursor?
     private let finishRestore:(() -> Void)?
     var portraitReturn:((Media,Double,Bool) -> Void)?
     init(item:Media,jump:Int? = nil,playlist:[Media] = [],watchLater:Bool = false,
-         exactEntry:Bool = false,firstPlay:Bool? = nil,resume:MiniResume? = nil,
+         exactEntry:Bool = false,firstPlay:Bool? = nil,onlineEntry:Bool = false,resume:MiniResume? = nil,
          portraitCursor:PortraitMainPlayerSyncPolicy.Cursor? = nil,portraitReturn:((Media,Double,Bool) -> Void)? = nil,
          finishRestore:(() -> Void)? = nil) {
         self.exactEntry = exactEntry
+        self.onlineEntry = onlineEntry
         self.portraitCursor = portraitCursor
         self.portraitReturn = portraitReturn
         self.item = item
@@ -3106,6 +3124,7 @@ struct DetailPlayer: View {
     @AppStorage(ChapterBar.persistentKey) private var persistentChapters = false
     @AppStorage("activeRules") private var activeRules = ""
     @AppStorage("homeHiddenBvids") private var hiddenBvids = ""
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     @AppStorage("homeHiddenMids") private var hiddenMids = ""
     @AppStorage("homeHiddenKeywords") private var hiddenKeywords = ""
     @Environment(\.displayScale) private var relatedScale
@@ -3136,10 +3155,10 @@ struct DetailPlayer: View {
     }
     private var relatedBatch:RelatedTagBatch? {
         RelatedTagBatch(detail:detailKey,published:relatedKey,scope:library.historyScope,
-            keywords:relatedTagKeywords,rules:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords],
+            keywords:relatedTagKeywords,rules:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords,contentFilter],
             source:relatedSource,active:canPublishRelated && entry.episode == 0 && !engine.offline && !engine.live &&
                 phase == .active && relatedRoute == nil && descriptionRoute == nil &&
-                !leavingDetail && !library.privacy.locked)
+                !leavingDetail && !library.privacy.locked,unified:ContentFilterPolicy.read(contentFilter))
     }
     @State private var memoText = ""
     @State private var noteMoment: Int?
@@ -4284,7 +4303,7 @@ struct DetailPlayer: View {
         .onChange(of:entryCanPrepare) { if entryCanPrepare { enterPlayback() } }
         .onChange(of:entryActive) { if !entryActive { entryWork.suspend() } }
         .onChange(of:canPublishRelated) { if canPublishRelated { projectRelated() } }
-        .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords,relatedTagKeywords]) { projectRelated() }
+        .onChange(of:[activeRules,hiddenBvids,hiddenMids,hiddenKeywords,relatedTagKeywords,contentFilter]) { projectRelated() }
         .task(id:relatedBatch) { await completeRelatedTags(relatedBatch) }
         .onChange(of:engine.inPictureInPicture) {
             if engine.inPictureInPicture {
@@ -5560,8 +5579,9 @@ struct DetailPlayer: View {
         let candidates = RelatedVideoPolicy.visible(relatedSource,current:entry.bv,hiddenVideos:hiddenBvids,
                           hiddenAuthors:hiddenMids,keywords:hiddenKeywords,project:{ $0 })
         if entry.episode == 0 {
+            let unified = ContentFilterPolicy.read(contentFilter)
             relatedCandidates = RelatedTagPolicy.originals(candidates) { rows in
-                rows.compactMap { filters.transform($0) }
+                rows.filter { unified.allows($0,surface:.related) }.compactMap { filters.transform($0) }
             }
         } else {
             relatedCandidates = candidates.compactMap { filters.transform($0) }
@@ -5572,7 +5592,7 @@ struct DetailPlayer: View {
         guard canPublishRelated,!relatedKey.isEmpty,relatedKey == detailKey,!engine.offline else { return [] }
         let words = entry.episode == 0 ? RelatedTagPolicy.keywords(relatedTagKeywords) : []
         let result = RelatedVideoLookup.shared.project(relatedCandidates,scope:library.historyScope,
-                                                      words:words,prefetch:prefetch)
+            words:words,prefetch:prefetch,unified:entry.episode == 0 ? ContentFilterPolicy.read(contentFilter) : .disabled)
         let visible = result.visible
         if engine.recommendations != visible { engine.recommendations = visible }
         relatedError = visible.isEmpty ? (relatedSource.isEmpty ? "暂时没有相关推荐" : "推荐内容已被过滤") : nil
@@ -5586,10 +5606,18 @@ struct DetailPlayer: View {
         guard let batch,batch == relatedBatch,!Task.isCancelled else { return }
         // A rule change and a new source may arrive in the same SwiftUI update.
         projectRelated()
-        let missing = projectRelatedTags(prefetch:true)
-        await RelatedVideoLookup.shared.prefetch(missing) {
+        // A video with no category can now require two lookups. Keep the
+        // existing global rate and queue limits and never retry a failed key
+        // just because another row in this projection changed.
+        var requested = Set<RelatedLookupKey>()
+        for _ in 0..<2 {
             guard !Task.isCancelled,batch == relatedBatch else { return }
-            _ = projectRelatedTags(prefetch:false)
+            let missing = projectRelatedTags(prefetch:true).filter { requested.insert($0).inserted }
+            guard !missing.isEmpty else { break }
+            await RelatedVideoLookup.shared.prefetch(missing) {
+                guard !Task.isCancelled,batch == relatedBatch else { return }
+                _ = projectRelatedTags(prefetch:false)
+            }
         }
     }
     @ViewBuilder private func relatedRow(_ video:Media,stacked:Bool) -> some View {
@@ -5714,7 +5742,7 @@ struct DetailPlayer: View {
             // BAS confirmed an exact CID. A later metadata refresh must never
             // repair a deleted part by silently playing the main one.
             let part = exactEntry && item.episode == 0 && item.cid > 0 ? item.cid : nil
-            engine.start(item,library:library,jump:jump,part:part,forcedPlay:firstPlay,
+            engine.start(item,library:library,jump:jump,part:part,forcedPlay:firstPlay,online:onlineEntry,
                          selectedEpisode:part != nil,portraitCursor:portraitCursor)
         }
     }

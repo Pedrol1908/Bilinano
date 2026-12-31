@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct Search: View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     @Environment(Library.self) private var library
     @State private var input = ""
     @State private var query = ""
@@ -116,7 +117,8 @@ struct Search: View {
                     }
                     ScrollView {
                         LazyVStack(spacing: 8) {
-                            ForEach(page.items) { entry in
+                            let unified = ContentFilterPolicy.read(contentFilter)
+                            ForEach(page.items.filter { unified.allows($0,surface:.search) }) { entry in
                                 if entry.kind == .user {
                                     NavigationLink(value: entry) {
                                         HStack(spacing: 12) {
@@ -450,13 +452,15 @@ extension SeasonPage {
 #endif
 
 struct TagVideos: View {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     let tag:String
     var people = false
     @State private var page = Pages()
     var body: some View {
         ScrollView {
             LazyVStack {
-                ForEach(page.items) { item in VideoCard(item:item,compact:true) }
+                let unified = ContentFilterPolicy.read(contentFilter)
+                ForEach(page.items.filter { unified.allows($0,surface:.search) }) { item in VideoCard(item:item,compact:true) }
                 PagerFooter(page:page) { await load(false) }
             }.padding(12)
         }.navigationTitle((people ? "@" : "#") + tag)

@@ -198,6 +198,7 @@ struct LocalCommentRules: Equatable, Codable, Sendable {
 }
 
 struct LocalCommentFilter {
+    private let unified = ContentFilterPolicy.current
     private static let reply = try! NSRegularExpression(pattern:#"^\s*回复\s*[@＠][^@＠:：\r\n]+[:：]"#)
     private static let mention = try! NSRegularExpression(pattern:#"[@＠][^@＠\s\[\],，。．、:：!?！？;；]+"#)
     private static let email = try! NSRegularExpression(pattern:#"@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+"#)
@@ -274,6 +275,7 @@ struct LocalCommentFilter {
     // ReplyContentFilter records a local rule before a goods or detector hit.
     // Keep one matcher for both the displayed row and the history reason.
     func blocksLocally(_ row:CommentContent) -> Bool {
+        if unified.hidesComment(text:row.body,mid:row.mid) { return true }
         guard rules.enabled else { return false }
         if authors.contains(row.mid) { return true }
         if !exact.isEmpty || !names.isEmpty {

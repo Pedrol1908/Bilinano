@@ -430,9 +430,7 @@ enum CacheTransfer {
         let weighted = copy.resources?.cloudSegments?.contains(segment) == true
         let file = copy.folder.appendingPathComponent(CacheInventory.file(segment,weighted:weighted))
         guard size(file) <= ChunkRange.size else { throw Failure("离线弹幕异常") }
-        var result = try Danmaku.parseSegment(Data(contentsOf:file),weighted:weighted)
-        result.applyRules()
-        return result
+        return try Danmaku.parseSegment(Data(contentsOf:file),weighted:weighted)
     }
     private static func truncated(_ file:URL,bytes:Int64) -> Bool {
         guard let reader = try? FileHandle(forReadingFrom:file) else { return false }

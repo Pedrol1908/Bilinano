@@ -5667,5 +5667,70 @@
     "app/src/test/java/com/android/purebilibili/core/cache/PlayUrlCachePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt"
+  ],
+  "ListenBlacklistPolicy.swift ListenBlacklist.swift ListenQueuePolicy.swift ListenQueueSection.swift Library.swift EpisodePanel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/AudioModeMusicPlayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/MusicPlayerContent.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/ListenVideoBlacklistStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/library/ListenVideoLibraryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoBlacklistSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/screen/ListenVideoSectionsDialog.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/ListenVideoBlacklistTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/audio/viewmodel/ListenVideoCollectionViewModelTest.kt"
+  ],
+  "AudioBarPolicy.swift AudioBar.swift Library.swift ListenQueueSection.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/player/MiniPlayerManager.kt",
+    "app/src/main/java/com/android/purebilibili/navigation/AppNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/AudioModeMusicPlayer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/audio/player/AudioNowPlayingSession.kt",
+    "app/src/main/java/com/android/purebilibili/navigation/AppNavigationPlaybackPolicy.kt",
+    "core-database/src/main/java/com/android/purebilibili/core/store/LocalAudioModels.kt",
+    "app/src/test/java/com/android/purebilibili/navigation/AppNavigationPlaybackPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/navigation/AudioModeViewModelOwnerPolicyTest.kt"
+  ],
+  "ContentFilterBackupPolicy.swift ContentFilterPolicy.swift ContentFilterSettings.swift PluginSettings.swift PluginRules.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoFilter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/ContentFilterPreferences.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/ContentFilterBackup.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/LiveBlockRules.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/RecommendationBlockRules.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/ContentFilterBackupTest.kt"
+  ],
+  "RelatedFilterPolicy.swift RelatedVideoLookup.swift PlaybackUI.swift ContentFilterPolicy.swift Models.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoFilter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/RelatedVideoPublicationGate.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/VideoTagFilter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPlugin.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt"
+  ],
+  "App.swift Explore.swift Discovery.swift Activity.swift CommentBlockPolicy.swift CommentExcerpt.swift Discussion.swift ContentFilterPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/ContentFilterPreferences.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/LiveBlockRules.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/RecommendationBlockRules.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt"
+  ],
+  "DanmakuPluginPolicy.swift DanmakuFilterHint.swift Danmaku.swift AdvancedDanmakuView.swift AdvancedDanmakuPolicy.swift PlaybackUI.swift CacheTransfer.swift PluginRules.swift App.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/json/RuleEngine.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/json/JsonPluginManager.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/PluginManager.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/PluginStore.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/PluginEffectHintPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/PluginEffectHintBus.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPluginPipelineTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/PluginEffectHintPolicyTest.kt"
   ]
 }

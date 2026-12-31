@@ -125,12 +125,48 @@ enum AudioBarPolicy {
             self.playing = playing
         }
     }
+    // AudioNowPlayingSession.preferAudioModeReturn belongs to the active
+    // listening session, never to a BV, account preference or saved queue.
+    enum Origin:Equatable {
+        case videoExit,listener,videoToListener
+        var preferAudioModeReturn:Bool { self != .videoExit }
+    }
+    enum Destination:Equatable { case audio,video }
+    static func destination(setting:Bool,origin:Origin,bvid:String) -> Destination {
+        setting || origin.preferAudioModeReturn || bvid.hasPrefix("local_audio_") ? .audio : .video
+    }
+    static func listenerOrigin(previous:Session?,scope:HistoryScope,entry:Origin? = nil) -> Origin {
+        if let entry,entry.preferAudioModeReturn { return entry }
+        if let previous,previous.scope == scope,previous.bookmark == nil,
+           previous.origin.preferAudioModeReturn { return previous.origin }
+        return .listener
+    }
+    static func returnTab(_ previous:Int,activity:Bool,history:Bool) -> Int {
+        switch previous {
+        case 1 where activity:return 1
+        case 2 where history:return 2
+        case 4,5:return previous
+        default:return 0
+        }
+    }
+    struct ListenerVisit:Equatable {
+        let id:UUID
+        let scope:HistoryScope
+        let key:String
+    }
     struct Session:Identifiable {
         let id:UUID
         let scope:HistoryScope
         // A nil bookmark follows the current listener's clock, even after
         // resolution changes an entry's CID. A stopped video freezes its CID.
         let bookmark:Moment?
+        let origin:Origin
+        init(id:UUID,scope:HistoryScope,bookmark:Moment?,origin:Origin? = nil) {
+            self.id = id
+            self.scope = scope
+            self.bookmark = bookmark
+            self.origin = origin ?? (bookmark == nil ? .listener : .videoExit)
+        }
         func accepts(id expected:UUID,scope current:HistoryScope,user:Int?,locked:Bool) -> Bool {
             !locked && id == expected && scope.accepts(current,loggedIn:user)
         }
