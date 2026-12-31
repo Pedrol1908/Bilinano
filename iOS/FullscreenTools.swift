@@ -313,6 +313,28 @@ private extension FullscreenMenu.Selection {
         engine.endBulletScrub(token)
     }
     private var pressing = false
+    private var pressVisit:PlayerGestureVisit?
+    private var pressToken:UUID?
+    var acceptsHold:(() -> Bool)?
+    private var canHold:Bool {
+        engine.ready && !engine.busy && !engine.live && !engine.audioOnly && !engine.usingProjection &&
+            !engine.player.isExternalPlaybackActive && !engine.dlna.active && !engine.dlna.busy &&
+            !engine.controlsLocked && !engine.inPictureInPicture && !engine.requestingPicture &&
+            !engine.storySwitching && engine.storyPrompt == nil && engine.error == nil &&
+            engine.selectedBullet == nil && engine.dragPreview == nil && !engine.bulletScrubbing &&
+            !UIAccessibility.isVoiceOverRunning && acceptsHold?() != false &&
+            UserDefaults.standard.object(forKey:"holdToSpeed") as? Bool != false
+    }
+    func updateHeldPress() {
+        if pressing && (!canHold || pressVisit?.current(hold.view,engine:engine) != true ||
+                        !engine.heldRate.owns(pressToken)) {
+            cancelHeldPress()
+        }
+    }
+    func cancelHeldPress() {
+        finishPress(cancelled:true)
+        pressVisit = nil
+    }
     private var startedLocked = false
     private var origin = CGPoint.zero
     private var beganAt:TimeInterval = 0
@@ -417,9 +439,10 @@ private extension FullscreenMenu.Selection {
             cancelEpisode()
             mode = nil
             endTimelineScrub()
-            if pressing { engine.cancelSpeedGuide(); finishPress() }
+            cancelHeldPress()
             engine.showFeedback(nil)
         }
+        track.isEnabled = !active
         hold.isEnabled = !active
         reveal.isEnabled = !active
     }
@@ -437,7 +460,8 @@ private extension FullscreenMenu.Selection {
         cancelEpisode()
         endTimelineScrub()
         mode = nil
-        finishPress(force:true)
+        cancelHeldPress()
+        acceptsHold = nil
         hide?.cancel()
         engine.showFeedback(nil)
         for gesture in [track,hold,reveal] as [UIGestureRecognizer] { gesture.view?.removeGestureRecognizer(gesture) }
@@ -451,6 +475,12 @@ private extension FullscreenMenu.Selection {
         guard gesture.state == .ended,button.isHidden,press.released(gesture,engine:engine),
               visit.canPresent(engine) else { return }
         presentChapters(visit)
+    }
+    func hideForViewportGesture() {
+        guard !UIAccessibility.isVoiceOverRunning,!button.isHidden else { return }
+        hide?.cancel()
+        button.isHidden = true
+        visibilityChanged?(false)
     }
     @objc func showTools() {
         hide?.cancel()
@@ -959,6 +989,10 @@ private extension FullscreenMenu.Selection {
     }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
         if gestureRecognizer === reveal { chapterPress = nil }
+        if gestureRecognizer === hold {
+            guard hold.numberOfTouches == 0 else { cancelHeldPress(); return false }
+            pressVisit = nil
+        }
         if isSpeedGuideTouch(touch) { return false }
         if gestureRecognizer === track || gestureRecognizer === hold {
             if captionHit?(touch) == true { return false }
@@ -976,6 +1010,11 @@ private extension FullscreenMenu.Selection {
                   let visit = NativeChapterVisit(engine),visit.canPresent(engine) else { return false }
             chapterPress = (press,visit)
         }
+        if gestureRecognizer === hold {
+            guard canHold,!engine.heldRate.pressing,mode == nil,
+                  let visit = PlayerGestureVisit(hold.view,engine:engine) else { return false }
+            pressVisit = visit
+        }
         return true
     }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer) -> Bool {
@@ -992,7 +1031,8 @@ private extension FullscreenMenu.Selection {
         guard ScreenDrag.accepts(x:x,y:y,width:size.width,height:size.height) else { return false }
         let prefs = UserDefaults.standard
         if gesture === hold {
-            return !engine.dlna.active && engine.playing && !engine.buffering && prefs.object(forKey:"holdToSpeed") as? Bool != false
+            return canHold && mode == nil && engine.playing && !engine.buffering &&
+                !engine.heldRate.pressing && pressVisit?.current(view,engine:engine) == true
         }
         guard !pressing,prefs.object(forKey:"screenDrags") as? Bool != false else { return false }
         mode = ScreenDrag.mode(x:x,width:size.width,dx:delta.x,dy:delta.y,switchEpisodes:engine.episodeSwipeID != nil)
@@ -1157,23 +1197,20 @@ private extension FullscreenMenu.Selection {
         movePress(gesture,inline:false)
     }
     func stopInlinePress(cancelled:Bool) {
-        guard pressing else { return }
-        pendingSpeed?.cancel()
-        pendingSpeed = nil
-        pressing = false
-        guard key == engine.source?.key,engine.heldRate.previous != nil else { return }
-        engine.releaseSpeed(force:cancelled && !startedLocked)
-        if engine.feedback?.compactSpeed == true,!engine.heldRate.locked { engine.showFeedback(nil) }
+        finishPress(cancelled:cancelled)
     }
     func movePress(_ gesture:UILongPressGestureRecognizer,inline:Bool) {
-        guard !engine.dlna.active,let view = gesture.view else { finishPress(force:true); return }
+        guard let view = gesture.view,canHold else { cancelHeldPress(); return }
         let now = ProcessInfo.processInfo.systemUptime
         let point = gesture.location(in:view)
         let prefs = UserDefaults.standard
         if gesture.state == .began {
-            key = engine.source?.key
+            if inline { pressVisit = PlayerGestureVisit(view,engine:engine) }
+            guard !pressing,!engine.heldRate.pressing,gesture.numberOfTouches == 1,
+                  pressVisit?.current(view,engine:engine) == true else { cancelHeldPress(); return }
             pressing = true
             startedLocked = engine.heldRate.locked
+            pressToken = engine.heldRate.token
             origin = point
             beganAt = now
             lastApply = 0
@@ -1188,10 +1225,10 @@ private extension FullscreenMenu.Selection {
             stepFeedback()
         }
         guard pressing else { return }
-        guard gesture.state == .began || gesture.state == .changed,engine.ready,
-              engine.source?.key == key,engine.storyPrompt == nil else {
-            if gesture.state != .ended || engine.source?.key != key { engine.cancelSpeedGuide() }
-            finishPress()
+        guard pressVisit?.current(view,engine:engine) == true,
+              gesture.state == .began || engine.heldRate.owns(pressToken) else { cancelHeldPress(); return }
+        guard gesture.state == .began || gesture.state == .changed,gesture.numberOfTouches == 1 else {
+            finishPress(cancelled:gesture.state != .ended)
             return
         }
         let dx = point.x-origin.x,dy = point.y-origin.y
@@ -1207,6 +1244,8 @@ private extension FullscreenMenu.Selection {
         if gesture.state == .began {
             engine.beginSpeedGuide()
             engine.pressSpeed(initial)
+            pressToken = engine.heldRate.token
+            guard engine.heldRate.owns(pressToken) else { cancelHeldPress(); return }
             lastApply = now
             lastFeedback = now
             engine.showFeedback(.speed(initial,temporary:true,lockable:canLock),seconds:nil)
@@ -1233,12 +1272,16 @@ private extension FullscreenMenu.Selection {
                 pendingSpeed = nil
                 let delay = LongPressSlide.applicationDelay - (now-lastApply)
                 if slideMode == 2 && !anchor && delay > 0 && !locking {
-                    pendingSpeed = Task { [weak self] in
+                    let owner = pressToken
+                    pendingSpeed = Task { [weak self,weak view] in
                         do { try await Task.sleep(for:.seconds(delay)) } catch { return }
                         guard !Task.isCancelled,let self,self.pressing,self.previewRate == target,
-                              self.key == self.engine.source?.key,self.engine.storyPrompt == nil,
-                              self.engine.heldRate.pressing,!self.engine.heldRate.locked,
-                              self.engine.ready,!self.engine.controlsLocked,!self.engine.dlna.active else { return }
+                              self.pressToken == owner,self.engine.heldRate.owns(owner),
+                              self.engine.heldRate.pressing,!self.engine.heldRate.locked else { return }
+                        guard self.canHold,self.pressVisit?.current(view,engine:self.engine) == true else {
+                            self.cancelHeldPress()
+                            return
+                        }
                         self.applyPreviewRate()
                     }
                 } else { applyPreviewRate() }
@@ -1264,18 +1307,25 @@ private extension FullscreenMenu.Selection {
         engine.pressSpeed(previewRate)
         lastApply = ProcessInfo.processInfo.systemUptime
     }
-    private func finishPress(force:Bool = false) {
+    private func finishPress(force:Bool = false,cancelled:Bool = false) {
+        guard pressing else { return }
         pendingSpeed?.cancel()
         pendingSpeed = nil
         pressing = false
+        pressVisit = nil
+        let owner = pressToken
+        pressToken = nil
+        guard engine.heldRate.owns(owner) else { return }
         let wasLocked = engine.heldRate.locked
-        guard engine.heldRate.previous != nil else { return }
+        // The Android end and cancel callbacks both restore a temporary
+        // rate. An already committed edge lock survives either callback.
+        if cancelled && !wasLocked { engine.cancelSpeedGuide() }
         engine.releaseSpeed(force:force)
         button.accessibilityValue = String(format:"%g×",engine.rate)
         guard !engine.heldRate.locked else { return }
         if wasLocked && UserDefaults.standard.object(forKey:"holdFeedback") as? Bool != false {
             hint(String(format:"解除锁速 · %g×",engine.rate),symbol:"lock.open.fill")
-        } else {
+        } else if engine.feedback?.compactSpeed == true {
             engine.showFeedback(nil)
         }
     }

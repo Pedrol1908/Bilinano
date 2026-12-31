@@ -153,9 +153,12 @@ extension View {
     #endif
     private var fingers = Set<UITouch>()
     private var trackingPair = false
+    private var pairOpen = false
     private var interrupted = false
     private var lastTime:TimeInterval = 0
     private(set) var multiple = false
+    var hasContacts:Bool { !fingers.isEmpty }
+    var singleAction:Bool { !multiple && (state == .began || state == .changed) }
 
     private var swipe:ViewportSwipe?
     var singleKey:(() -> String?)?
@@ -226,7 +229,13 @@ extension View {
         cancelSingle()
         if multiple || fingers.count > 2 {
             interrupted = true
-            if !multiple { state = state == .possible ? .failed : .cancelled }
+            if !multiple {
+                multiple = true
+                suppressSingle?(true)
+            }
+            // Stop the HUD and any active transform immediately, but never
+            // restart a drag with the last remaining finger of this gesture.
+            closePair(cancelled:true)
             return
         }
         guard let pair = sample() else { state = state == .possible ? .failed : .cancelled; return }
@@ -234,6 +243,7 @@ extension View {
         guard state == .began || state == .changed else { return }
         multiple = true
         trackingPair = true
+        pairOpen = true
         suppressSingle?(true)
         onBegin?(pair,lastTime)
     }
@@ -260,21 +270,27 @@ extension View {
         trackingPair = false
         if fingers.isEmpty {
             finish(cancelled:interrupted)
-            state = interrupted ? .cancelled : .ended
+            state = state == .possible ? .failed : (interrupted ? .cancelled : .ended)
         }
     }
     override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent) {
         let active = multiple || state == .began || state == .changed
         cancelSingle()
         finish(cancelled:true)
-        state = active ? .cancelled : .failed
+        state = active && state != .possible ? .cancelled : .failed
+    }
+    private func closePair(cancelled:Bool) {
+        guard pairOpen else { return }
+        pairOpen = false
+        trackingPair = false
+        onFinish?(lastTime,cancelled)
     }
     private func finish(cancelled:Bool) {
         guard multiple else { return }
         #if DEBUG && targetEnvironment(simulator)
         Self.record(cancelled ? "pair cancelled" : "pair released")
         #endif
-        onFinish?(lastTime,cancelled)
+        closePair(cancelled:cancelled)
         multiple = false
         suppressSingle?(false)
     }

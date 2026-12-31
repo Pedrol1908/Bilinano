@@ -5475,5 +5475,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt"
+  ],
+  "ChapterPolicy.swift ChapterControls.swift PlayerViewport.swift PlayerSurface.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerZoomGestureModifier.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/TwoFingerSpeedGesturePolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/TwoFingerSpeedGesturePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ]
 }

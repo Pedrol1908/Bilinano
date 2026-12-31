@@ -412,6 +412,7 @@ struct ViewportGesture {
     }
     let first:Sample
     private let canZoom:Bool
+    private let nativePinch:Bool
     private let startedZoomed:Bool
     private let speedAxis:Int
     private let slop = 8.0
@@ -424,10 +425,11 @@ struct ViewportGesture {
     static func allowsTransform(full:Bool,verticalVideo:Bool,locked:Bool) -> Bool {
         !locked && (full || verticalVideo)
     }
-    init(start:Sample,scale:Double,canZoom:Bool,axis:Int) {
+    init(start:Sample,scale:Double,canZoom:Bool,axis:Int,nativePinch:Bool = false) {
         first = start
         applied = start
         self.canZoom = canZoom
+        self.nativePinch = nativePinch
         startedZoomed = PlayerZoom.zoomed(scale)
         speedAxis = !startedZoomed && (axis == 1 || axis == 2) ? axis : 0
     }
@@ -438,7 +440,7 @@ struct ViewportGesture {
         guard distance.isFinite,radiusChange.isFinite else { return .waiting }
         maxTravel = max(maxTravel,distance,radiusChange)
         let wasPinching = pinching
-        if canZoom && !pinching && !speedLocked {
+        if (canZoom || nativePinch) && !pinching && !speedLocked {
             pinching = speedAxis == 0 ? radiusChange >= slop :
                 radiusChange >= slop*1.25 && radiusChange > distance*0.75
         }
@@ -456,16 +458,33 @@ struct ViewportGesture {
         return .transform(anchor:applied,dx:sample.x-applied.x,dy:sample.y-applied.y,factor:factor)
     }
     func chapterFraction(elapsed:Double,width:Double) -> Double? {
-        guard !moving,!speedLocked,maxTravel < slop*1.5,(0...0.260).contains(elapsed),
+        guard !moving,!pinching,!speedLocked,maxTravel < slop*1.5,(0...0.260).contains(elapsed),
               width.isFinite,width > 0,Chapter.tapSide(first.x/width) != nil else { return nil }
         return first.x/width
     }
 }
 
 enum TwoFingerRate {
+    // VideoPlayerZoomGestureModifier samples playback speed when the axis
+    // actually wins, not when the second finger first touches the surface.
+    struct Session {
+        private(set) var start:Float?
+        private(set) var last:Float?
+        private let rates:[Float]
+        init(rates:[Float]) { self.rates = rates }
+        mutating func change(current:Float,axis:Int,x:Double,y:Double,width:Double,height:Double) -> Float? {
+            guard let target = TwoFingerRate.target(start ?? current,axis:axis,x:x,y:y,width:width,height:height,
+                                                     locked:true,rates:rates) else { return nil }
+            if start == nil { start = current }
+            if let last,abs(last-target) <= 0.001 { return nil }
+            last = target
+            return target
+        }
+    }
     static func target(_ original:Float, axis:Int, x:Double, y:Double, width:Double, height:Double,
                        locked:Bool = false, rates:[Float] = Pai.speeds) -> Float? {
-        guard axis == 1 || axis == 2,x.isFinite,y.isFinite,width > 0,height > 0,
+        guard axis == 1 || axis == 2,x.isFinite,y.isFinite,width.isFinite,height.isFinite,width > 0,height > 0,
+              original.isFinite,original > 0,rates.allSatisfy({ $0.isFinite && $0 > 0 }),
               let nearest = rates.indices.min(by:{ abs(rates[$0]-original) < abs(rates[$1]-original) }) else { return nil }
         let displacement = axis == 1 ? -y : x
         if !locked && (abs(displacement) < 8 || abs(displacement) <= abs(axis == 1 ? x : y)) { return nil }
@@ -760,7 +779,8 @@ enum ScreenDrag:Equatable {
         return y <= zone || y >= height-zone
     }
     static func unlock(startX:Double,width:Double,dy:Double,elapsed:Double,inline:Bool = false) -> Bool {
-        width > 0 && startX >= width/2 && dy >= (inline ? 72 : 24) && elapsed >= 1
+        width.isFinite && width > 0 && startX.isFinite && startX >= width/2 && startX <= width &&
+            dy.isFinite && dy >= (inline ? 72 : 24) && elapsed.isFinite && elapsed >= 1
     }
 }
 
@@ -1021,6 +1041,10 @@ enum PlayerFeedback: Equatable, Sendable {
 
     var usesSpeedHint:Bool {
         if case .speed = self { return true }
+        return false
+    }
+    var fingerAdjusting:Bool {
+        if case .fingerSpeed = self { return true }
         return false
     }
     func visible(hidden:Bool,picture:Bool) -> Bool {
@@ -1308,12 +1332,16 @@ enum RateChoices {
 }
 
 struct HeldRate:Equatable {
+    // A delayed slide or teardown may arrive after a new hold on the same
+    // item. Keep this identity across slide steps and the committed lock.
+    private(set) var token:UUID?
+    func owns(_ id:UUID?) -> Bool { id != nil && token == id }
     private(set) var previous:Float?
     private(set) var locked = false
     private(set) var pressing = false
     private var attempted:Float?
     mutating func begin(_ rate:Float) {
-        if previous == nil { previous = rate }
+        if previous == nil { previous = rate; token = UUID() }
         pressing = true
         attempted = nil
     }

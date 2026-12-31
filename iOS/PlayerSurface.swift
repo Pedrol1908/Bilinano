@@ -2187,6 +2187,10 @@ struct PlayerSurface: View {
             .onChange(of:engine.controlsPulse) {
                 if visible && engine.surfacePlaying && !voiceOver { visible = false } else { reveal() }
             }
+            .onChange(of:engine.feedback?.fingerAdjusting == true) { _,adjusting in
+                guard adjusting,engine.surfacePlaying,!voiceOver,!focus,preview == nil else { return }
+                visible = false
+            }
             .onChange(of:engine.ready) { reveal() }
             .onChange(of:focus) { if focus { reveal() } }
             .onChange(of:engine.surfacePlaying) { reveal() }

@@ -29066,5 +29066,74 @@ private func checkPartNetworkReturn710b() {
 }
 checkPartNetworkReturn710b()
 
+private func checkGestures710b() {
+    let origin = ViewportGesture.Sample(40,100,80,100)!
+    func point(_ x:Double,_ y:Double,_ radius:Double = 20) -> ViewportGesture.Sample {
+        ViewportGesture.Sample(x-radius,y,x+radius,y)!
+    }
+    // AVKit still handles its own pinch. Once claimed, returning the
+    // fingertips to their original positions cannot generate a chapter tap.
+    var native = ViewportGesture(start:origin,scale:1,canZoom:false,axis:2,nativePinch:true)
+    let spread = native.move(point(62,100,30))
+    let sideways = native.move(point(160,100,31))
+    check(spread == .waiting && native.pinching && sideways == .waiting && !native.speedLocked,
+          "native pinch cannot also apply a horizontal playback speed")
+    _ = native.move(origin)
+    check(native.chapterFraction(elapsed:0.2,width:320) == nil,"native pinch never commits a chapter")
+    var speed = ViewportGesture(start:origin,scale:1,canZoom:false,axis:2,nativePinch:true)
+    let diagonal = speed.move(point(72,112))
+    let straight = speed.move(point(72,111))
+    let crossed = speed.move(point(135,200,70))
+    check(diagonal == .waiting && straight == .speed(axis:2,dx:12,dy:11) &&
+          crossed == .speed(axis:2,dx:75,dy:100) && !speed.pinching,
+          "dominant axis wins only once on the native and custom surfaces")
+    check(speed.chapterFraction(elapsed:0.1,width:320) == nil,"speed cannot double as chapter input")
+    var idle = ViewportGesture(start:origin,scale:1,canZoom:false,axis:0,nativePinch:true)
+    _ = idle.move(point(60,100,28))
+    check(idle.pinching && idle.chapterFraction(elapsed:0.2,width:320) == nil,
+          "without a competing speed mode native pinch claims the shorter threshold")
+    let rates:[Float] = [0.75,1,1.25,1.5,2,3]
+    var steps = TwoFingerRate.Session(rates:rates)
+    check(steps.start == nil && steps.last == nil,"speed is not sampled until both fingers have chosen an axis")
+    let first = steps.change(current:1.25,axis:2,x:12,y:2,width:600,height:300)
+    let second = steps.change(current:1.25,axis:2,x:72,y:9,width:600,height:300)
+    let repeated = steps.change(current:1.5,axis:2,x:143,y:4,width:600,height:300)
+    let third = steps.change(current:1.5,axis:2,x:144,y:4,width:600,height:300)
+    let reversed = steps.change(current:2,axis:2,x:-72,y:4,width:600,height:300)
+    check(first == 1.25 && second == 1.5 && repeated == nil && third == 2 && reversed == 1 &&
+          steps.start == 1.25 && steps.last == 1,
+          "speed changes use the locked baseline, truncate toward zero and suppress duplicate feedback")
+    var invalid = TwoFingerRate.Session(rates:[1,.nan,2])
+    let bad = invalid.change(current:1,axis:1,x:0,y:-100,width:300,height:200)
+    check(bad == nil && invalid.start == nil &&
+          TwoFingerRate.target(.nan,axis:1,x:0,y:-100,width:300,height:200) == nil &&
+          TwoFingerRate.target(1,axis:1,x:0,y:-100,width:300,height:.infinity) == nil,
+          "invalid geometry and speed data do not capture an adjustment")
+    var hold = HeldRate()
+    check(!hold.owns(nil),"no delayed write can target an unstarted press")
+    hold.begin(1.25)
+    let old = hold.token
+    hold.begin(2.5)
+    check(hold.owns(old) && hold.previous == 1.25,"temporary slides retain the original rate and owner")
+    hold.lock()
+    let ended = hold.release()
+    check(ended == nil && hold.locked && hold.owns(old) && !hold.pressing,
+          "a committed lock survives the release of its owning finger")
+    let unlocked = hold.release(force:true)
+    check(unlocked == 1.25 && !hold.owns(old) && hold.token == nil,"unlock consumes its owner once")
+    hold.begin(1.5)
+    check(hold.owns(hold.token) && !hold.owns(old),"a prior touch cannot cancel a later hold on the same item")
+    let restored = hold.release()
+    check(restored == 1.5 && hold.token == nil,"cancelling a temporary rate restores the correct session")
+    check(!ScreenDrag.unlock(startX:401,width:400,dy:100,elapsed:1) &&
+          !ScreenDrag.unlock(startX:325,width:400,dy:.infinity,elapsed:2) &&
+          !ScreenDrag.unlock(startX:325,width:400,dy:100,elapsed:.infinity),
+          "only a finite downward drag starting inside the right half unlocks speed")
+    check(PlayerFeedback.fingerSpeed(2,axis:1).fingerAdjusting &&
+          !PlayerFeedback.speed(2,temporary:true,lockable:true).fingerAdjusting,
+          "the manual two-finger cue can hide controls independently of a temporary hold")
+}
+checkGestures710b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
