@@ -22,6 +22,12 @@ import AVKit
 struct ExternalMediaScene:View {
     let items:[ExternalMediaEntry]
     var script:PaiScript?
+    let access:BpxMediaAccess?
+    @AppStorage(BpxMediaStore.revisionKey) private var sourceRevision = ""
+    @State private var playingItem:ExternalMediaEntry?
+    @State private var resolving:Task<Void,Never>?
+    @State private var requestID = UUID()
+    @State private var attempts = 0
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var close
@@ -53,6 +59,10 @@ struct ExternalMediaScene:View {
         let id = UUID()
         let index,stream:Int
         let route:ExternalMediaRoute
+        let media:ExternalMediaEntry
+        let fresh:Bool
+        let retries:Int
+        let request:UUID
         let scope:HistoryScope
         let visit:UUID
         var origins:Set<String> {
@@ -62,19 +72,21 @@ struct ExternalMediaScene:View {
             })
         }
     }
-    init(items:[ExternalMediaEntry],start:Int,script:PaiScript? = nil) {
+    init(items:[ExternalMediaEntry],start:Int,script:PaiScript? = nil,access:BpxMediaAccess? = nil) {
         self.items = items
         self.script = script
+        self.access = access
         _index = State(initialValue:items.indices.contains(start) ? start : 0)
     }
-    private var current:ExternalMediaEntry? { items.indices.contains(index) ? items[index] : nil }
+    private var current:ExternalMediaEntry? { playingItem ?? (items.indices.contains(index) ? items[index] : nil) }
     private var isLive:Bool {
         guard let current else { return false }
         if let stream,current.streams.indices.contains(stream) { return current.live || current.streams[stream].live }
         return current.live
     }
     private var valid:Bool {
-        scope == library.historyScope && !library.privacy.locked && !library.showLogin
+        scope == library.historyScope && !library.privacy.locked && !library.showLogin &&
+            (access?.current(library) ?? true)
     }
     private func commit(_ change:(inout ExternalMediaPolicy.Shelf)->Void) {
         guard let scope,valid,!hidden else { return }
@@ -90,28 +102,80 @@ struct ExternalMediaScene:View {
         lastSaved = seconds
         commit { $0.remember(current,seconds:seconds,duration:engine.duration) }
     }
-    private func request(_ row:Int,route:Int? = nil) {
-        guard valid,phase == .active,let scope,items.indices.contains(row) else { return }
-        let target = items[row]
+    private func cancelResolution() {
+        requestID = UUID()
+        resolving?.cancel()
+        resolving = nil
+        confirm = nil
+    }
+    private func request(_ row:Int,route:Int? = nil,refresh:Bool = false,retries:Int = 0) {
+        guard valid,phase == .active,items.indices.contains(row) else { return }
+        cancelResolution()
+        let target = row == index ? (playingItem ?? items[row]) : items[row]
+        if let access,access.source.provider != target.provider { return }
+        let expired = route.map { !target.streams.indices.contains($0) || target.streams[$0].expired() } ?? false
+        if refresh || expired || target.initialRoute() == nil,
+           let input = target.resolver?.valueMap,let access,
+           let mount = access.source.mounts.first(where:{ $0.slot == "media.resolve" }) {
+            resolve(row,media:target,access:access,mount:mount,input:input,attempt:retries)
+            return
+        }
+        propose(row,target:target,route:route,fresh:false,retries:retries)
+    }
+    private func resolve(_ row:Int,media:ExternalMediaEntry,access:BpxMediaAccess,
+                         mount:BpxMediaSource.Mount,input:[String:Any],attempt:Int) {
+        let token = requestID
+        let generation = visit
+        resolving = Task { @MainActor in
+            defer { if requestID == token { resolving = nil } }
+            var count = attempt
+            while !Task.isCancelled,requestID == token,generation == visit,valid,phase == .active {
+                do {
+                    let payload = try await access.call(mount,input:input,library:library)
+                    guard !Task.isCancelled,requestID == token,generation == visit,valid,phase == .active else { return }
+                    let result = try BpxMediaRoutePolicy.resolved(payload,for:media)
+                    if result.initialRoute() != nil {
+                        propose(row,target:result,route:nil,fresh:true,retries:count)
+                        return
+                    }
+                    guard BpxMediaRoutePolicy.retry(media,attempts:count) else {
+                        issue = "来源返回的播放线路已过期，请稍后重试"
+                        return
+                    }
+                    count += 1
+                } catch is CancellationError { return }
+                catch {
+                    if requestID == token,!Task.isCancelled,valid {
+                        issue = (error as? Failure)?.message ?? "无法解析外部媒体，请稍后重试"
+                    }
+                    return
+                }
+            }
+        }
+    }
+    private func propose(_ row:Int,target:ExternalMediaEntry,route:Int?,fresh:Bool,retries:Int) {
+        guard let scope,valid,phase == .active else { return }
         guard let choice = route ?? target.initialRoute(),target.streams.indices.contains(choice),
               target.streams[choice].valid,!target.streams[choice].expired() else {
             issue = "没有可用线路，请更新来源或选择其他线路"
             return
         }
-        let action = Choice(index:row,stream:choice,route:target.streams[choice],scope:scope,visit:visit)
+        let action = Choice(index:row,stream:choice,route:target.streams[choice],media:target,
+                            fresh:fresh,retries:retries,request:requestID,scope:scope,visit:visit)
         if action.origins.isSubset(of:granted) { open(action) }
         else { confirm = action }
     }
     private func open(_ action:Choice) {
-        guard valid,phase == .active,scope == action.scope,visit == action.visit,
-              items.indices.contains(action.index),!action.route.expired() else {
+        guard valid,phase == .active,scope == action.scope,visit == action.visit,requestID == action.request,
+              items.indices.contains(action.index),items[action.index].identity == action.media.identity,
+              !action.route.expired() else {
             issue = "来源或播放会话已变化，请重新选择"
             return
         }
         let same = index == action.index && stream != nil
         let keep = same && !engine.ended
-        let target = items[action.index]
-        let nextTracks = same ? tracks : ExternalMediaTracks(raw:target.tracks)
+        let target = action.media
+        let nextTracks = same && !action.fresh ? tracks : ExternalMediaTracks(raw:target.tracks)
         if let message = nextTracks.validationError { issue = message; return }
         granted.formUnion(action.origins)
         let live = target.live || action.route.live
@@ -125,13 +189,15 @@ struct ExternalMediaScene:View {
         loading = nil
         issue = nil
         index = action.index
+        playingItem = target
+        attempts = action.retries
         stream = action.stream
         lastSaved = nil
         trackSession.reset()
-        if !same {
+        if !same || action.fresh {
             tracks = nextTracks
             captions = tracks.defaultCaption
-            bullets = true
+            if !same { bullets = true }
         } else if tracks.track(captions)?.remote != nil {
             captions = nil
         }
@@ -142,6 +208,8 @@ struct ExternalMediaScene:View {
         engine.open(action.route,live:live,at:at,autoplay:resume,rate:speed)
     }
     private func retire() {
+        cancelResolution()
+        playingItem = nil
         visit = UUID()
         trackSession.reset()
         selectedEpisode = nil
@@ -188,6 +256,12 @@ struct ExternalMediaScene:View {
     }
     @ViewBuilder private func controls(_ media:ExternalMediaEntry) -> some View {
         Section {
+            if resolving != nil {
+                ProgressView("正在解析播放线路")
+                Button("取消解析") { cancelResolution() }
+            } else if media.resolver != nil {
+                Button("重新获取线路",systemImage:"arrow.clockwise") { request(index,refresh:true) }
+            }
             if let message = engine.error {
                 Text(message).foregroundStyle(.secondary)
                 Button("重试当前线路") { request(index,route:stream) }
@@ -316,17 +390,27 @@ struct ExternalMediaScene:View {
         .onChange(of:engine.ended) { _,ended in
             guard ended,valid else { return }
             save(finished:true)
-            if advance,phase == .active,!list,confirm == nil,
+            if advance,phase == .active,!list,confirm == nil,resolving == nil,
                let next = ExternalMediaPolicy.next(count:items.count,current:index,live:isLive) { request(next) }
+        }
+        .onChange(of:engine.error) { _,error in
+            guard error != nil,valid,phase == .active,!list,confirm == nil,resolving == nil,
+                  let current,BpxMediaRoutePolicy.retry(current,attempts:attempts) else { return }
+            request(index,refresh:true,retries:attempts+1)
+        }
+        .onChange(of:sourceRevision) {
+            if let access,!access.current(library) { retire(); close() }
         }
         .onChange(of:phase) {
             if phase != .active { save(finished:engine.ended) }
             if phase == .background {
+                cancelResolution()
                 trackSession.reset()
                 if tracks.track(captions)?.remote != nil { captions = nil }
             }
         }
         .onChange(of:hidden) {
+            if access != nil,hidden { retire(); close(); return }
             loading?.cancel()
             trackSession.reset()
             if tracks.track(captions)?.remote != nil { captions = nil }

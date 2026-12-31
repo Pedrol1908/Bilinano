@@ -1,0 +1,546 @@
+// GPL-3.0 · BpxChannelScreen / BpxMediaDetailSheet / BpxMediaNavigation (710).
+import SwiftUI
+
+private typealias Channel = BpxMediaChannelPolicy
+
+// The source validates provider output. Only validated media queues and a
+// declared detail mount are navigable here. A feed cannot open an arbitrary
+// URI, load a remote poster or issue a second provider's search.
+private struct ChannelNavigation {
+    struct Queue:Identifiable {
+        let id = UUID()
+        let items:[ExternalMediaEntry]
+        let start:Int
+    }
+    var detail:Channel.Item?
+    var queue:Queue?
+    var issue:String?
+
+    @MainActor static func direct(_ item:Channel.Item,access:BpxMediaAccess) -> ExternalMediaEntry? {
+        guard item.playable else { return nil }
+        return BpxMediaRoutePolicy.groups(item.raw,source:access.source).first?.episodes.first
+    }
+    @MainActor mutating func open(_ target:Channel.Item,among siblings:[Channel.Item],access:BpxMediaAccess) {
+        guard siblings.contains(target) else { return }
+        if !target.detailID.isEmpty {
+            guard access.source.mounts.contains(where:{ $0.slot == "media.detail" }) else {
+                issue = "此来源没有提供详情入口"
+                return
+            }
+            detail = target
+            return
+        }
+        var start:Int?
+        var entries = [ExternalMediaEntry]()
+        for row in siblings {
+            guard let entry = Self.direct(row,access:access) else { continue }
+            if row.id == target.id { start = entries.count }
+            entries.append(entry)
+        }
+        guard let start else {
+            issue = "该条目没有获准使用的播放线路或解析器"
+            return
+        }
+        queue = Queue(items:entries,start:start)
+    }
+}
+
+private struct ChannelDestinations:ViewModifier {
+    let access:BpxMediaAccess
+    @Binding var route:ChannelNavigation
+    let allowed:Bool
+    let returned:() -> Void
+    func body(content:Content) -> some View {
+        content
+            .navigationDestination(item:$route.detail) { seed in
+                if allowed { BpxChannelDetail(access:access,seed:seed) }
+            }
+            .fullScreenCover(item:$route.queue,onDismiss:returned) { queue in
+                NavigationStack {
+                    Group {
+                        if allowed { ExternalMediaScene(items:queue.items,start:queue.start,access:access) }
+                        else { ContentUnavailableView("来源已停用或授权已变化",systemImage:"lock") }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction) {
+                            Button("关闭") { route.queue = nil }.accessibilityIdentifier("bpx-channel-close-player")
+                        }
+                    }
+                }
+            }
+            .problem($route.issue)
+    }
+}
+
+private struct ChannelCard:View {
+    let item:Channel.Item
+    let layout:Channel.Layout
+    let favorite:Bool
+    let resume:Double?
+    let open:() -> Void
+    var body:some View {
+        let raw = item.raw
+        let more = !item.detailID.isEmpty
+        let subtitle = item.subtitle
+        let duration = raw["durationSec"].int
+        let meta = [raw["authorName"].text.trimmed,raw["publishedAt"].text.trimmed,
+                    !item.live && duration > 0 ? Format.clock(duration) : ""]
+            .filter { !$0.isEmpty }.joined(separator:" · ")
+        return Button(action:open) {
+            VStack(alignment:.leading,spacing:7) {
+                HStack(spacing:6) {
+                    Image(systemName:item.live ? "dot.radiowaves.left.and.right" :
+                            more ? "rectangle.stack" : item.playable ? "play.circle.fill" : "text.alignleft")
+                        .foregroundStyle(item.live ? Color.red : Color.accentColor)
+                    if item.live { Text("直播").foregroundStyle(.red) }
+                    if !raw["badge"].text.isEmpty {
+                        Text(verbatim:raw["badge"].text).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength:0)
+                    if favorite { Image(systemName:"star.fill").foregroundStyle(.orange).accessibilityLabel("已收藏") }
+                    if more { Image(systemName:"chevron.right").foregroundStyle(.secondary) }
+                }.font(.caption.weight(.medium))
+                Text(verbatim:item.title).font(.headline).lineLimit(layout == .poster ? 4 : 2)
+                if !subtitle.isEmpty { Text(verbatim:subtitle).font(.subheadline).lineLimit(2) }
+                if !meta.isEmpty { Text(verbatim:meta).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if let resume,let seconds = Int(exactly:resume.rounded(.down)),seconds > 0 {
+                    Text("上次看到 " + Format.clock(seconds)).foregroundStyle(Color.accentColor).font(.caption)
+                }
+                if !more,!item.playable { Text("无站内播放入口").font(.caption).foregroundStyle(.secondary) }
+            }
+            .padding(14).frame(maxWidth:.infinity,minHeight:layout == .poster ? 170 : 0,alignment:.topLeading)
+            .background(.background,in:.rect(cornerRadius:16)).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!more && !item.playable)
+    }
+}
+
+struct BpxMediaChannel:View {
+    let access:BpxMediaAccess
+    let mount:BpxMediaSource.Mount
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
+    @AppStorage("privateMode") private var hidden = false
+    @AppStorage("remember") private var remember = true
+    @AppStorage(BpxMediaStore.revisionKey) private var revision = ""
+    @State private var feed:Channel.Feed
+    @State private var results:Channel.Feed?
+    @State private var keyword = ""
+    @State private var route = ChannelNavigation()
+    @State private var shelf = ExternalMediaPolicy.Shelf()
+    @State private var pinned:Channel.Layout?
+    @State private var active:Load?
+    @State private var failed:Load?
+    @State private var favoritesOnly = false
+    @State private var resumeOnly = false
+    @FocusState private var typing:Bool
+    private struct Load:Identifiable {
+        let id = UUID()
+        let mount:BpxMediaSource.Mount
+        let request:Channel.Request
+        let base:Channel.Feed
+    }
+    init(access:BpxMediaAccess,mount:BpxMediaSource.Mount) {
+        self.access = access
+        self.mount = mount
+        _feed = State(initialValue:Channel.Feed(channel:mount.id))
+    }
+    private var allowed:Bool {
+        _ = revision
+        return !hidden && !library.privacy.locked && access.current(library) &&
+            access.source.mounts.contains(mount) && ["channel.feed","search.source"].contains(mount.slot)
+    }
+    private var searchMount:BpxMediaSource.Mount? {
+        mount.slot == "search.source" ? mount : access.source.mounts.first { $0.slot == "search.source" }
+    }
+    private var page:Channel.Feed { results ?? feed }
+    private var style:Channel.Layout { textSize.isAccessibilitySize ? .list : pinned ?? page.layout }
+    private var columns:[GridItem] {
+        if style == .list { return [GridItem(.flexible())] }
+        return [GridItem(.adaptive(minimum:style == .poster ? 138 : 186),spacing:12,alignment:.top)]
+    }
+    private func records() {
+        guard allowed else { shelf = .init(); return }
+        shelf = ExternalMediaLibrary.read(library.historyScope)
+    }
+    private func reset() {
+        active = nil
+        failed = nil
+        results = nil
+        feed = .init(channel:mount.id)
+        keyword = ""
+        route = .init()
+        shelf = .init()
+        favoritesOnly = false
+        resumeOnly = false
+        typing = false
+    }
+    private func begin(_ base:Channel.Feed) {
+        guard allowed,let request = base.next else { return }
+        let source = request.query.isEmpty ? mount : searchMount
+        guard let source,source.slot == (request.query.isEmpty ? "channel.feed" : "search.source") else { return }
+        failed = nil
+        active = Load(mount:source,request:request,base:base)
+    }
+    private func load(_ job:Load) async {
+        guard allowed,active?.id == job.id,!Task.isCancelled else { return }
+        do {
+            let value = try await access.call(job.mount,input:job.request.input,library:library)
+            guard allowed,active?.id == job.id,!Task.isCancelled else { return }
+            var output = job.base
+            guard output.accept(value,for:job.request) else { failed = job; active = nil; return }
+            if job.request.query.isEmpty { feed = output; results = nil }
+            else { results = output }
+            active = nil
+        } catch {
+            guard allowed,active?.id == job.id,!Task.isCancelled else { return }
+            failed = job
+            active = nil
+        }
+    }
+    private func submit() {
+        let query = keyword.trimmed
+        guard allowed,phase == .active,!query.isEmpty,let searchMount else { return }
+        typing = false
+        favoritesOnly = false
+        resumeOnly = false
+        results = .init(channel:searchMount.id,query:query)
+        if let results { begin(results) }
+    }
+    private func leaveSearch() {
+        typing = false
+        active = nil
+        failed = nil
+        keyword = ""
+        results = nil
+        if feed.page == 0,mount.slot == "channel.feed" { begin(feed) }
+    }
+    private func choose(_ row:Channel.Item) {
+        guard allowed,phase == .active,page.rows.contains(row) else { return }
+        typing = false
+        route.open(row,among:page.rows,access:access)
+    }
+    private func favorite(_ row:Channel.Item) {
+        guard allowed,phase == .active,page.rows.contains(row),
+              let entry = ChannelNavigation.direct(row,access:access) else { return }
+        do { shelf = try ExternalMediaLibrary.update(library.historyScope) { $0.toggle(entry) } }
+        catch { route.issue = "无法保存本机收藏" }
+    }
+    private var search:some View {
+        HStack {
+            TextField("在此来源中搜索",text:$keyword)
+                .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .focused($typing).submitLabel(.search).onSubmit(submit)
+            Button("搜索",action:submit).disabled(keyword.trimmed.isEmpty)
+            if results != nil { Button(mount.slot == "channel.feed" ? "返回频道" : "取消",action:leaveSearch) }
+        }
+    }
+    @ViewBuilder private var filters:some View {
+        if results == nil,!feed.categories.isEmpty {
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack {
+                    ForEach(feed.categories) { choice in
+                        let selected = choice.id == (active?.request.filter ?? feed.filter)
+                        Button {
+                            guard allowed,phase == .active,!selected else { return }
+                            begin(feed.refreshing(filter:choice.id))
+                        } label: { Text(verbatim:choice.title).lineLimit(1) }
+                            .buttonStyle(.bordered).tint(selected ? Color.accentColor : .secondary)
+                            .accessibilityValue(selected ? "已选择" : "")
+                    }
+                }
+            }.accessibilityIdentifier("bpx-channel-categories")
+        }
+        HStack {
+            if let results {
+                Text(verbatim:"「" + results.query + "」" + (results.total.map { " · 共 \($0) 项" } ?? ""))
+                    .lineLimit(2)
+            } else { Text("已载入 \(page.rows.count) 项") }
+            Spacer()
+            Menu {
+                Toggle("只看本机收藏",isOn:$favoritesOnly)
+                if remember { Toggle("只看有进度的条目",isOn:$resumeOnly) }
+            } label: {
+                Label(favoritesOnly || (remember && resumeOnly) ? "已筛选" : "筛选",systemImage:"line.3.horizontal.decrease.circle")
+            }
+        }.font(.subheadline).foregroundStyle(.secondary)
+    }
+    @ViewBuilder private var cards:some View {
+        let selection = page.rows.filter { item in
+            guard favoritesOnly || (remember && resumeOnly) else { return true }
+            guard let entry = ChannelNavigation.direct(item,access:access) else { return false }
+            return (!favoritesOnly || shelf.favorite(entry)) && (!remember || !resumeOnly || shelf.resume(entry) != nil)
+        }
+        if !selection.isEmpty {
+            LazyVGrid(columns:columns,spacing:12) {
+                ForEach(selection) { row in
+                    let entry = ChannelNavigation.direct(row,access:access)
+                    ChannelCard(item:row,layout:style,favorite:entry.map { shelf.favorite($0) } ?? false,
+                        resume:remember ? entry.flatMap { shelf.resume($0) } : nil,open:{ choose(row) })
+                        .contextMenu {
+                            if let entry {
+                                let saved = shelf.favorite(entry)
+                                Button(saved ? "取消本机收藏" : "本机收藏",systemImage:saved ? "star.fill" : "star") {
+                                    favorite(row)
+                                }
+                            }
+                        }
+                }
+            }
+        } else if failed == nil,active == nil {
+            if !page.rows.isEmpty {
+                Text("已载入的可直接播放条目中没有符合筛选条件的内容。").foregroundStyle(.secondary)
+            } else if mount.slot == "search.source",results == nil {
+                Text("提交搜索后，此来源会收到关键词。").foregroundStyle(.secondary)
+            } else { Text(verbatim:page.hint).foregroundStyle(.secondary) }
+        }
+    }
+    @ViewBuilder private var footer:some View {
+        if active != nil {
+            ProgressView("正在获取内容").frame(maxWidth:.infinity)
+        } else if let failed {
+            Text(failed.request.query.isEmpty ? "频道加载失败，请重试。" : "搜索失败，请重试。")
+                .font(.callout).foregroundStyle(.secondary)
+            Button("重试") { begin(failed.base) }.buttonStyle(.bordered)
+        } else if page.page > 0,page.next != nil {
+            Button("加载更多") { begin(page) }.frame(maxWidth:.infinity)
+                .buttonStyle(.bordered).accessibilityIdentifier("bpx-channel-more")
+        }
+    }
+    var body:some View {
+        let current = allowed
+        let job = active
+        return Group {
+            if current {
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:14) {
+                        if searchMount != nil { search }
+                        filters
+                        cards
+                        footer
+                    }.padding()
+                }.scrollDismissesKeyboard(.interactively)
+            } else { ContentUnavailableView("来源已停用或授权已变化",systemImage:"lock") }
+        }
+        .background(Color(uiColor:.systemGroupedBackground))
+        .navigationTitle(mount.title.trimmed.or(access.source.title)).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if current {
+                ToolbarItemGroup(placement:.topBarTrailing) {
+                    Button("刷新",systemImage:"arrow.clockwise") { begin(page.refreshing()) }
+                        .disabled(active != nil || (mount.slot == "search.source" && results == nil))
+                    Menu("显示方式",systemImage:style.icon) {
+                        Button("跟随来源") { pinned = nil }
+                        ForEach(Channel.Layout.allCases,id:\.rawValue) { layout in
+                            Button(layout.title,systemImage:layout.icon) { pinned = layout }
+                        }
+                    }
+                }
+            }
+        }
+        .modifier(ChannelDestinations(access:access,route:$route,allowed:current,returned:records))
+        .onAppear(perform:records)
+        .onChange(of:current,initial:true) {
+            if !allowed { reset() }
+            else if mount.slot == "channel.feed",feed.page == 0,results == nil,active == nil { begin(feed) }
+        }
+        .task(id:job?.id) { if let job { await load(job) } }
+    }
+}
+
+private struct BpxChannelDetail:View {
+    let access:BpxMediaAccess
+    let seed:Channel.Item
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var hidden = false
+    @AppStorage("remember") private var remember = true
+    @AppStorage(BpxMediaStore.revisionKey) private var revision = ""
+    @State private var route = ChannelNavigation()
+    @State private var shelf = ExternalMediaPolicy.Shelf()
+    @State private var selected = 0
+    @State private var active:UUID?
+    @State private var model:Detail?
+    @State private var failed = false
+    private struct Detail {
+        let id = UUID()
+        let raw:Wire
+        let groups:[ExternalMediaPolicy.Group]
+        let related:[Channel.Item]
+        let epg:[Channel.Program]
+    }
+    private var allowed:Bool {
+        _ = revision
+        return !hidden && !library.privacy.locked && access.current(library)
+    }
+    private func records() {
+        guard allowed else { shelf = .init(); return }
+        shelf = ExternalMediaLibrary.read(library.historyScope)
+    }
+    private func reload() {
+        guard allowed else { return }
+        failed = false
+        active = UUID()
+    }
+    private func read(_ token:UUID) async {
+        guard allowed,active == token,!Task.isCancelled else { return }
+        guard let input = seed.detailInput,
+              let mount = access.source.mounts.first(where:{ $0.slot == "media.detail" }) else {
+            failed = true
+            active = nil
+            return
+        }
+        do {
+            let raw = try await access.call(mount,input:input,library:library)
+            guard allowed,active == token,!Task.isCancelled else { return }
+            let groups = BpxMediaRoutePolicy.groups(raw,source:access.source).filter { !$0.episodes.isEmpty }
+            let related = raw["related"].list.compactMap(Channel.Item.init).filter { $0.detailID != seed.detailID }
+            model = Detail(raw:raw,groups:groups,related:related,epg:Channel.Program.list(raw))
+            selected = 0
+            active = nil
+        } catch {
+            guard allowed,active == token,!Task.isCancelled else { return }
+            failed = true
+            active = nil
+        }
+    }
+    private func toggle(_ entry:ExternalMediaEntry,for detail:Detail) {
+        guard allowed,phase == .active,model?.id == detail.id else { return }
+        do { shelf = try ExternalMediaLibrary.update(library.historyScope) { $0.toggle(entry) } }
+        catch { route.issue = "无法保存本机收藏" }
+    }
+    private func play(_ index:Int,in detail:Detail,group:Int) {
+        guard allowed,phase == .active,model?.id == detail.id,selected == group,
+              detail.groups.indices.contains(group),detail.groups[group].episodes.indices.contains(index) else { return }
+        route.queue = .init(items:detail.groups[group].episodes,start:index)
+    }
+    private func heading(_ detail:Detail) -> some View {
+        let info = detail.raw
+        let tags = info["tags"].list.map { $0.text.trimmed }.filter { !$0.isEmpty }
+        let meta = [info["authorName"].text,info["statusText"].text] + tags
+        return Section {
+            VStack(alignment:.leading,spacing:8) {
+                Text(verbatim:info["title"].text.trimmed.or(seed.title)).font(.title2.bold())
+                if !info["subtitle"].text.isEmpty { Text(verbatim:info["subtitle"].text).font(.subheadline) }
+                Text(verbatim:meta.filter { !$0.isEmpty }.joined(separator:" · "))
+                    .foregroundStyle(.secondary).font(.caption)
+                if !info["description"].text.isEmpty {
+                    Text(verbatim:info["description"].text).font(.callout).textSelection(.enabled)
+                }
+            }.padding(.vertical,4)
+        }
+    }
+    @ViewBuilder private func schedule(_ programs:[Channel.Program]) -> some View {
+        if !programs.isEmpty {
+            Section("节目单") {
+                ForEach(programs) { item in
+                    VStack(alignment:.leading,spacing:4) {
+                        if item.current {
+                            Label("正在播出",systemImage:"waveform").foregroundStyle(.red).font(.caption.bold())
+                        }
+                        Text(verbatim:item.title).fontWeight(item.current ? .semibold : .regular)
+                        if !item.time.isEmpty {
+                            Text(verbatim:item.time).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityElement(children:.combine)
+                }
+            }
+        }
+    }
+    private func episode(_ item:ExternalMediaEntry,index:Int,group:Int,detail:Detail) -> some View {
+        let saved = shelf.favorite(item)
+        return HStack(spacing:12) {
+            Button {
+                play(index,in:detail,group:group)
+            } label: {
+                HStack {
+                    Image(systemName:item.live ? "dot.radiowaves.left.and.right" : "play.circle")
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(verbatim:item.title).font(.body.weight(.medium)).lineLimit(3)
+                        if !item.subtitle.isEmpty {
+                            Text(verbatim:item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        if remember,let value = shelf.resume(item),let seconds = Int(exactly:value.rounded(.down)) {
+                            Text("继续观看 · " + Format.clock(seconds)).font(.footnote).foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    Spacer(minLength:0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button(saved ? "取消收藏" : "收藏",systemImage:saved ? "star.fill" : "star") {
+                toggle(item,for:detail)
+            }.labelStyle(.iconOnly).buttonStyle(.borderless)
+        }
+    }
+    @ViewBuilder private func episodes(_ detail:Detail) -> some View {
+        if detail.groups.indices.contains(selected) {
+            let group = selected
+            let items = detail.groups[group].episodes
+            Section {
+                if detail.groups.count > 1 {
+                    Picker("分组",selection:$selected) {
+                        ForEach(detail.groups.indices,id:\.self) { index in
+                            Text(verbatim:detail.groups[index].title).tag(index)
+                        }
+                    }.accessibilityIdentifier("bpx-episode-group")
+                }
+                ForEach(items.indices,id:\.self) { index in
+                    episode(items[index],index:index,group:group,detail:detail)
+                }
+            } header: { Text(verbatim:detail.groups[group].title + " · " + String(items.count)) }
+        } else { Text("暂无可在站内播放的分集").foregroundStyle(.secondary) }
+    }
+    @ViewBuilder private func related(_ detail:Detail) -> some View {
+        if !detail.related.isEmpty {
+            Section("相关内容") {
+                ForEach(detail.related) { row in
+                    let direct = ChannelNavigation.direct(row,access:access)
+                    ChannelCard(item:row,layout:.list,favorite:direct.map { shelf.favorite($0) } ?? false,
+                        resume:remember ? direct.flatMap { shelf.resume($0) } : nil) {
+                            guard allowed,phase == .active,model?.id == detail.id else { return }
+                            route.open(row,among:detail.related,access:access)
+                        }
+                }
+            }
+        }
+    }
+    var body:some View {
+        let current = allowed
+        let token = active
+        return List {
+            if current {
+                if token != nil { ProgressView("正在获取详情") }
+                if failed {
+                    Text("媒体详情加载失败").foregroundStyle(.secondary)
+                    Button("重试",action:reload)
+                }
+                if let model {
+                    heading(model)
+                    schedule(model.epg)
+                    episodes(model)
+                    related(model)
+                }
+            } else { ContentUnavailableView("来源已停用或授权已变化",systemImage:"lock") }
+        }
+        .navigationTitle("媒体详情").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if current {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button("刷新",systemImage:"arrow.clockwise",action:reload).disabled(token != nil)
+                }
+            }
+        }
+        .modifier(ChannelDestinations(access:access,route:$route,allowed:current,returned:records))
+        .onAppear(perform:records)
+        .onChange(of:current,initial:true) {
+            if !allowed {
+                active = nil
+                model = nil
+                route = .init()
+                shelf = .init()
+            } else if model == nil,token == nil { reload() }
+        }
+        .task(id:token) { if let token { await read(token) } }
+    }
+}

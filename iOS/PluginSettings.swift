@@ -95,6 +95,9 @@ struct PluginSettings: View {
                 NavigationLink("视频书签与笔记") { VideoBookmarkSettings() }
                 BpxCommentFormatterSetting()
                 NavigationLink("本机播放器扩展") { BpxLocalTrackSettings() }
+                NavigationLink("BPX 视频来源") {
+                    BpxMediaSettings().id(aiLibrary.historyScope)
+                }.disabled(aiLibrary.privacy.locked)
                 NavigationLink("IPTV 播单与频道") {
                     IPTVLibraryView().id(aiLibrary.historyScope)
                 }.disabled(aiLibrary.privacy.locked)

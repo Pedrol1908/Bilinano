@@ -198,6 +198,7 @@ out("iOS/AppIcon.icon/Assets/mark.png", original(blue))
 out("LICENSE", original("LICENSE"))
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
 samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js","smart-player-control.bpx.js","video-bookmarks.bpx.js","menu-notes.bpx.js","comment-formatter.bpx.js")]
+samples.append("plugins/bpx-cookbook/external-vod-template.bpx.js")
 rows.append("    static let samples: [String:String] = [")
 for path in samples:
     body = original(path).decode("utf8")
@@ -673,12 +674,18 @@ ports["PlaybackReportPolicy.swift PlaybackReports.swift Transport.swift Library.
 ports["Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift"] = "DanmakuManager DanmakuTypeFilterPolicy DanmakuParser VideoDanmakuRenderSurface"
 ports["DetailPagingPolicy.swift DetailPaging.swift PlaybackUI.swift"] = "VerticalPriorityPagerGesture VideoContentSection TabletVideoLayout VideoDetailInlineScrollRecovery VideoDetailInlineCollapseState PlayerCollapseFlingConnection VideoDetailPredictiveBackFreeze"
 ports["VideoNoteSheet.swift VideoNoteEditor.swift VideoNotePolicy.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteEditorStatePolicy"
+ports["BpxMediaSourcePolicy.swift BpxMediaSettings.swift BpxMediaStore.swift BpxLocalTrackPolicy.swift ScriptModule.swift PluginSettings.swift"] = "BpxOfflineCodec BpxCompatibility BpxModels BpxPolicy BpxNetworkGuard BpxInstaller BpxSandboxRuntime BpxWorkshopComponents BpxInstallAuditSheet BpxSourceAuditSheet BpxBuiltinCatalog"
+ports["BpxMediaRoutePolicy.swift ExternalMediaPolicy.swift ExternalMediaScene.swift"] = "BpxMediaNavigation ExternalMediaLaunchStore ExternalMediaPlaybackPolicy ExternalMediaPlayerScreen BpxExternalMediaStore BpxSandboxRuntime"
+ports["BpxMediaChannelPolicy.swift BpxMediaChannel.swift"] = "BpxModels BpxChannelScreen BpxMediaDetailSheet BpxSourceSheets BpxMediaNavigation BpxSandboxRuntime"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxMediaSourcePolicy.swift BpxMediaSettings.swift BpxMediaStore.swift BpxLocalTrackPolicy.swift ScriptModule.swift PluginSettings.swift": ["BpxUniversalExternalMediaPolicyTest","BpxCompatibilityTest"],
+    "BpxMediaRoutePolicy.swift ExternalMediaPolicy.swift ExternalMediaScene.swift": ["BpxUniversalExternalMediaPolicyTest"],
+    "BpxMediaChannelPolicy.swift BpxMediaChannel.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "DetailPagingPolicy.swift DetailPaging.swift PlaybackUI.swift": ["VerticalPriorityPagerGestureTest","VideoDetailInlineScrollRecoveryTest","VideoDetailPredictiveBackFreezeTest"],
     "VideoNoteSheet.swift VideoNoteEditor.swift VideoNotePolicy.swift": ["VideoNoteContentCodecTest"],
     "Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift": ["DanmakuTypeFilterPolicyTest","DanmakuVisibilityTest"],
@@ -1122,6 +1129,7 @@ comment_preferences = "app/src/main/java/com/android/purebilibili/feature/settin
 original(comment_preferences)
 mapping["CommentHitHistory.swift CommentProjectionPolicy.swift CommentBlockPolicy.swift CommentBlockSettings.swift Discussion.swift CommentExcerpt.swift VideoCommentSearch.swift PlaybackUI.swift App.swift"].append(comment_preferences)
 mapping["BpxComposerPolicy.swift BpxComposerPanel.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxCommentFormatterPolicy.swift BpxCommentFormatter.swift CommentActionView.swift Discussion.swift"].append("plugins/bpx-cookbook/comment-formatter.bpx.js")
+mapping["BpxMediaSourcePolicy.swift BpxMediaSettings.swift BpxMediaStore.swift BpxLocalTrackPolicy.swift ScriptModule.swift PluginSettings.swift"].append("plugins/bpx-cookbook/external-vod-template.bpx.js")
 mapping["BpxMenuPolicy.swift BpxDetailPanel.swift BpxLocalTrackSettings.swift"].append("plugins/bpx-cookbook/menu-notes.bpx.js")
 mapping["VideoBookmarkSheet.swift VideoBookmarkSync.swift VideoBookmarkSyncPolicy.swift"].append("plugins/bpx-cookbook/video-bookmarks.bpx.js")
 mapping["BpxMenuPolicy.swift BpxDetailPanel.swift VideoBookmarkSheet.swift PlayerSurface.swift PlaybackUI.swift FullscreenTools.swift NativePlaybackPanel.swift"].extend(["plugins/bpx-cookbook/video-bookmarks.bpx.js","plugins/bpx-cookbook/menu-notes.bpx.js"])

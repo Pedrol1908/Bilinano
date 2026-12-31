@@ -28840,5 +28840,184 @@ private func checkVideoNotePreview710() {
 }
 checkVideoNotePreview710()
 
+private func checkBpxMediaSource710() {
+    typealias P = BpxMediaSource
+    let fixture = """
+    /// BPX 静态媒体测试
+    globalThis.BPX = {
+      manifest:{
+        bpxVersion:2,minAppVersionCode:710,id:"test.media",version:"1.0.0",
+        name:"媒体源",author:{name:"测试者"},description:"离线测试",
+        permissions:{externalPlayback:true,userDomains:true},
+        settings:[{type:"url",key:"apiBase",title:"可选端点"}],
+        mounts:[{slot:"channel.feed"},{slot:"search.source"},{slot:"media.detail"},{slot:"media.resolve"}]
+      },
+      handlers:{
+        async loadChannelFeed(ctx){return {items:[]}},
+        search(ctx){return {items:[]}},
+        loadMediaDetail(ctx){return {title:"片名"}},
+        resolveMedia(ctx){return {streams:[{url:"https://example.com/movie.mp4"}]}}
+      }
+    };
+    """
+    guard let script = try? P(fixture),script.mounts.count == 4 else {
+        check(false,"BPX v2 四槽静态清单应可解析");return
+    }
+    let feed = script.mounts[0],search = script.mounts[1],detail = script.mounts[2],resolve = script.mounts[3]
+    check(script.mounts.map(\.entry) == ["loadChannelFeed","search","loadMediaDetail","resolveMedia"] &&
+          script.declaresUserDomains && script.settings["apiBase"] as? String == "",
+          "四种媒体槽的默认入口与未启用的用户地址")
+    check(script.provider.hasPrefix("bpx.") && script.provider.count == 68 &&
+          (try? P(fixture))?.provider == script.provider && (try? P(fixture+"\n"))?.provider != script.provider,
+          "同名同版本但源字节变化不能共用标识")
+    let official = Pai.samples["external-vod-template.bpx.js"] ??
+        (try? String(contentsOfFile:"Android/plugins/bpx-cookbook/external-vod-template.bpx.js",encoding:.utf8))
+    if let official {
+        let value = try? P(official)
+        check(value?.id == "official.template.external_vod" && value?.mounts.count == 4 &&
+              value?.declaresUserDomains == true,"官方零联网模板静态读取")
+    }
+    func changed(_ from:String,_ to:String) -> String { fixture.replacingOccurrences(of:from,with:to) }
+    let denied = [
+        changed("externalPlayback:true","externalPlayback:false"),
+        changed("externalPlayback:true","externalPlayback:1"),
+        changed("userDomains:true","userDomains:true,storage:true"),
+        changed("userDomains:true","networkDomains:[\"media.example.com\"]"),
+        changed("userDomains:true","openExternalLink:true"),
+        changed("userDomains:true","videoContext:[\"metadata\"]"),
+        changed("userDomains:true","playerControl:true"),
+        changed("type:\"url\"","type:\"text\""),
+        changed("type:\"url\"","type:\"url\",default:\"https://example.com\""),
+        changed("media.resolve","player.track"),changed("search.source","channel.feed"),
+        changed("bpxVersion:2","bpxVersion:1"),changed("Code:710","Code:711"),
+        changed("name:\"媒体源\"","name:getName()"),changed("manifest:{","manifest:makeManifest({"),
+        changed("async loadChannelFeed(ctx){","async loadChannelFeed(ctx){BiliPai.storage.get('key');"),
+        changed("async loadChannelFeed(ctx){","async loadChannelFeed(ctx){fetch('https://example.com');"),
+        fixture+"\nglobalThis.BPX.manifest = {};"
+    ]
+    check(denied.allSatisfy { (try? P($0)) == nil },"拒绝越权、网络、重复槽、动态清单和尾随覆盖")
+    func valid(_ fields:[String:Any],_ mount:P.Mount) -> Bool {
+        do { try script.validate(Wire(fields),for:mount);return true } catch { return false }
+    }
+    let media:[String:Any] = ["url":"https://example.com/picture.mp4","audioUrl":"https://example.com/audio.m4a",
+                              "headers":["User-Agent":"BiliPai"]]
+    let row:[String:Any] = ["title":"片名","mediaId":"item","streams":[media],"meta":["kind":"vod"]]
+    check(valid(["items":[row]],feed) && valid(["items":[]],search) &&
+          valid(["title":"剧集","groups":[["episodes":[row]]],"related":[row]],detail),
+          "频道、搜索、分季选集和相关内容使用同一个地址策略")
+    let item:[String:Any] = ["streams":[media],"subtitles":[["label":"简中","isDefault":true,
+        "cues":[["fromSec":0,"toSec":6,"content":"片头"]]]],"danmaku":[["timeSec":2.5,"text":"弹幕"]]]
+    check(valid(item,resolve) && !valid(["streams":[]],resolve),"媒体解析必须返回可用线路且可携带内嵌轨道")
+    let unsafe = ["file:///bad","https://localhost/x","https://host.lan/x","http://127.0.0.1/x",
+                  "https://192.168.1.1/x","https://name:pass@example.com/x","https://example.com/x?SESSDATA=test"]
+    check(unsafe.allSatisfy { address in
+        !valid(["streams":[["url":address]]],resolve) &&
+        !valid(["streams":[["url":"https://example.com/x","audioUrl":address]]],resolve) &&
+        !valid(["streams":[media],"subtitles":[["label":"外部","url":address]]],resolve) &&
+        !valid(["title":"详情","related":[["title":"推荐","coverUrl":address]]],detail) &&
+        !valid(["title":"详情","groups":[["episodes":[["title":"选集","streams":[["url":address]]]]]]],detail)
+    },"危险域、凭据和本地地址不能通过字幕、音轨、选集或相关卡片进入播放")
+    let many = Dictionary(uniqueKeysWithValues:(0..<25).map { ("\($0)","值") })
+    check(!valid(["items":Array(repeating:row,count:201)],feed) &&
+          !valid(["items":[["title":"标题","meta":many]]],search) &&
+          !valid(["items":[["title":"标题","bvid":"xx"]]],feed) &&
+          !valid(["items":[["title":"标题","openUri":"https://example.com"]]],feed),
+          "频道数量、元数据、BV 号和外链权限")
+    check(!valid(["title":"剧集","groups":Array(repeating:["title":"组"],count:33)],detail) &&
+          !valid(["title":"剧集","groups":[["episodes":Array(repeating:row,count:501)]]],detail) &&
+          !valid(["streams":Array(repeating:media,count:33)],resolve) &&
+          !valid(["streams":[media],"subtitles":Array(repeating:["label":"轨"],count:33)],resolve),
+          "媒体源的分组、选集、线路与外挂轨道上限")
+    check(!valid(["streams":[["url":"https://example.com/a","headers":many]]],resolve) &&
+          !valid(["streams":[["url":"https://example.com/a","headers":["Cookie":"fixture"]]]],resolve) &&
+          !valid(["streams":[media],"videoUrl":"https://example.com/legacy"],resolve),
+          "请求头上限、凭据隔离和旧版直链字段隔离")
+}
+checkBpxMediaSource710()
+
+private func checkBpxMediaRoutes710() {
+    guard let script = Pai.samples["external-vod-template.bpx.js"],
+          let source = try? BpxMediaSource(script) else {
+        check(false,"bundled BPX VOD template exposes its four offline entry points")
+        return
+    }
+    let episodes:[[String:Any]] = [
+        ["id":"a","mediaId":"m","title":"起点","meta":["voice":"zh"]],
+        ["id":"b","mediaId":"m","title":"目的地"]
+    ]
+    let raw = Wire(["id":"series","title":"合集","meta":["voice":"en","edition":"1"],
+                    "groups":[["id":"g","episodes":episodes]]] as [String:Any])
+    let groups = BpxMediaRoutePolicy.groups(raw,source:source)
+    guard let first = groups.first?.episodes.first,let next = groups.first?.episodes.last else {
+        check(false,"detail builds resolver-only episodes"); return
+    }
+    let input = first.resolver ?? Wire()
+    check(first.identity != next.identity && input["mediaId"].text == "m" &&
+          input["episodeId"].text == "a" && input["meta"]["voice"].text == "zh" &&
+          input["meta"]["edition"].text == "1","episode context and progress remain independent")
+    check(first.streams.isEmpty && BpxMediaRoutePolicy.retry(first,attempts:1) &&
+          !BpxMediaRoutePolicy.retry(first,attempts:2),"at most two automatic refreshes")
+    let result = Wire(["id":"different","streams":[["url":"https://video.example.org/main.m3u8"]]] as [String:Any])
+    let resolved = try? BpxMediaRoutePolicy.resolved(result,for:first)
+    check(resolved?.identity == first.identity && resolved?.initialRoute() == 0 &&
+          resolved?.resolver?["episodeId"].text == "a","line refresh does not change progress or next episode")
+    check((try? BpxMediaRoutePolicy.resolved(Wire(["streams":[["url":"file:///tmp/local"]]]),for:first)) == nil,
+          "invalid result cannot replace the currently playing media")
+}
+checkBpxMediaRoutes710()
+
+// BpxChannelScreen, BpxMediaDetailSheet, BpxSandboxRuntime feed/search inputs and BpxModels (710).
+private func checkBpxMediaChannel710() {
+    typealias Channel = BpxMediaChannelPolicy
+    var feed = Channel.Feed(channel:"local")
+    guard let first = feed.next else { check(false,"频道首屏请求"); return }
+    check(first.input["page"] as? Int == 1 && first.input["pageSize"] as? Int == 20 &&
+          first.input["channelId"] as? String == "local" && first.input["cursor"] == nil &&
+          first.input["filter"] == nil && first.input["query"] == nil,
+          "频道首屏仅传挂载编号、页码和默认页长")
+    let seed:[String:Any] = ["id":"one","title":"示例","detailId":"detail","mediaId":"m1",
+        "mediaKind":"series","meta":["season":"2"],"coverUrl":"https://example.invalid/poster",
+        "openUri":"https://example.invalid/page"]
+    let live:[String:Any] = ["id":"two","title":"频道","isLive":true,"playable":true,"epgNow":"天气"]
+    let page = Wire(["items":[seed,live],"layout":"poster","hasMore":true,"nextCursor":"second",
+                     "categories":[["id":"tv","title":"剧集"],["id":"tv","title":"重复"],["id":"film","title":"电影"]]] as [String:Any])
+    guard feed.accept(page,for:first),let second = feed.next else { check(false,"读取频道列表和翻页标记"); return }
+    check(feed.rows.count == 2 && feed.layout == .poster && feed.categories.count == 2 &&
+          second.input["filter"] as? String == "tv" && second.input["cursor"] as? String == "second" &&
+          second.input["page"] as? Int == 2,"使用首个分类、去重分类、保留来源布局和翻页游标")
+    check(!feed.accept(page,for:first) && feed.rows.count == 2,"已过期的首页结果不能再次追加")
+    let input = feed.rows.first?.detailInput
+    check(input?["detailId"] as? String == "detail" && input?["mediaId"] as? String == "m1" &&
+          input?["itemTitle"] as? String == "示例" && input?["mediaKind"] as? String == "series" &&
+          (input?["meta"] as? [String:String])?["season"] == "2" &&
+          input?["openUri"] == nil && input?["coverUrl"] == nil && feed.rows.first?.playable == false,
+          "详情只传上游规定的上下文，不将任意链接或海报交给解析器")
+    check(feed.rows.last?.playable == true && feed.rows.last?.live == true &&
+          feed.rows.last?.subtitle == "正在播出 · 天气","频道直接播放与正在播出提示")
+    let filtered = feed.refreshing(filter:"film")
+    check(filtered.page == 0 && filtered.next?.filter == "film" && filtered.next?.cursor.isEmpty == true &&
+          filtered.categories == feed.categories && filtered.rows.isEmpty && feed.page == 1,
+          "变更分类重新从首页开始，切换失败时仍可保留原列表")
+    let more = Wire(["items":[live,["id":"three","title":"新条目"]],"hasMore":true,
+                     "nextCursor":"second"] as [String:Any])
+    let accepted = feed.accept(more,for:second)
+    check(accepted && feed.rows.count == 3 && feed.next == nil,"重复游标终止翻页，同时保留本页新增条目")
+    var search = Channel.Feed(channel:"search",query:" 搜索词 ",filter:"film")
+    guard let query = search.next else { check(false,"独立搜索请求"); return }
+    check(query.input["query"] as? String == "搜索词" && query.input["page"] as? Int == 1 &&
+          query.input["channelId"] == nil && query.input["filter"] == nil && query.input["cursor"] == nil,
+          "搜索只发送已提交的关键词和分页信息")
+    let result = Wire(["items":[seed],"total":2,"hasMore":true,"nextCursor":"ignored"] as [String:Any])
+    let searched = search.accept(result,for:query)
+    check(searched && search.total == 2 && search.next?.page == 2 && search.next?.input["cursor"] == nil,
+          "搜索使用数字翻页，频道游标不能流入搜索")
+    let schedule = Wire(["epgList":[["title":"天气","startTime":"09:00","endTime":"09:30","isCurrent":true],
+                                      ["title":"新闻","startTime":"09:30"],["title":""]]] as [String:Any])
+    let shows = Channel.Program.list(schedule)
+    check(shows.count == 2 && shows.first?.current == true && shows.first?.time == "09:00 – 09:30" &&
+          shows.last?.time == "09:30","节目单保留当前节目和单边时间，跳过空标题")
+}
+checkBpxMediaChannel710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -4,9 +4,11 @@ import CryptoKit
 
 // A literal-only reader. Never run a script to read its manifest. Require the
 // canonical globalThis.BPX declaration so a comment or string cannot supply it.
-private struct TrackManifestReader {
+struct TrackManifestReader {
     private let bytes:[UInt8]
     private var i = 0
+    // After manifest(), the next byte is inside the handlers object.
+    var remainingBytes:ArraySlice<UInt8> { bytes[i...] }
     private let problem = Failure("需要静态声明 globalThis.BPX 的 manifest 和 handlers，清单中请使用字面量。")
     init(_ script:String) {
         bytes = Array(script.utf8)

@@ -30,6 +30,7 @@ struct ExternalMediaEntry:Sendable {
     let streams:[ExternalMediaRoute]
     var tracks = Wire()
     var preferred = 0
+    var resolver:Wire? = nil
     var identity:String { ExternalMediaPolicy.key(provider,id) }
     func initialRoute(now:Date = .now) -> Int? {
         func available(_ index:Int) -> Bool {

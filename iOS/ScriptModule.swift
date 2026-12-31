@@ -190,30 +190,7 @@ import WebKit
                             "bpxSeed":session?.seed as Any? ?? NSNull(),
                             "video":callback?.merging(into:context) ?? context,
                             "defaults":settings]
-        runner.body = #"""
-        const prefix = [
-          '"use strict";',
-          'for (const name of ["fetch","XMLHttpRequest","WebSocket","WebTransport","EventSource","Worker","SharedWorker","importScripts","RTCPeerConnection","BroadcastChannel","indexedDB","caches"]) {',
-          '  Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});',
-          '}',
-          bpxPrefix
-        ].join("\n");
-        const suffix = bpxSuffix;
-        const url=URL.createObjectURL(new Blob([prefix,"\n",scriptSource,"\n",suffix],{type:"text/javascript"}));
-        let worker;
-        try {
-          worker=new Worker(url);
-          return await new Promise((resolve,reject)=>{
-            worker.onerror=()=>reject(Error("Track failure"));
-            worker.onmessageerror=()=>reject(Error("Track failure"));
-            worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
-            worker.postMessage({entry,video,defaults,bpxSeed,lifecycle});
-          });
-        } finally {
-          worker?.terminate();
-          URL.revokeObjectURL(url);
-        }
-        """#
+        runner.body = offlineWorker
         let envelope = try await runner.runDocument()
         try Task.checkCancellation()
         guard let active = owner(),active == initial,revision == BpxLocalTrackStore.revision,
@@ -245,6 +222,49 @@ import WebKit
             try BpxStorage.commit(session,changes:envelope.valueMap?["changes"],scope:active,
                 installation:row.installation,script:script,revision:revision,permitted:script.storage)
         }
+        return result
+    }
+    // Use the exact same inert document, worker and denial policy as local
+    // playback tracks. The worker never receives a persistent storage seed.
+    private static let offlineWorker = #"""
+        const prefix = [
+          '"use strict";',
+          'for (const name of ["fetch","XMLHttpRequest","WebSocket","WebTransport","EventSource","Worker","SharedWorker","importScripts","RTCPeerConnection","BroadcastChannel","indexedDB","caches"]) {',
+          '  Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});',
+          '}',
+          bpxPrefix
+        ].join("\n");
+        const suffix = bpxSuffix;
+        const url=URL.createObjectURL(new Blob([prefix,"\n",scriptSource,"\n",suffix],{type:"text/javascript"}));
+        let worker;
+        try {
+          worker=new Worker(url);
+          return await new Promise((resolve,reject)=>{
+            worker.onerror=()=>reject(Error("Track failure"));
+            worker.onmessageerror=()=>reject(Error("Track failure"));
+            worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
+            worker.postMessage({entry,video,defaults,bpxSeed,lifecycle});
+          });
+        } finally {
+          worker?.terminate();
+          URL.revokeObjectURL(url);
+        }
+        """#
+    static func mediaSource(_ script:BpxMediaSource,mount:BpxMediaSource.Mount,
+                            fields:[String:Any]) async throws -> Wire {
+        guard script.mounts.contains(mount),!UserDefaults.standard.bool(forKey:"privateMode") else {
+            throw CancellationError()
+        }
+        let runner = ScriptRuntime()
+        runner.offlineLimit = 12
+        runner.arguments = ["scriptSource":script.source,"entry":mount.entry,"lifecycle":false,
+                            "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
+                            "bpxSeed":NSNull(),"video":fields,"defaults":script.settings]
+        runner.body = offlineWorker
+        let envelope = try await runner.runDocument()
+        try Task.checkCancellation()
+        let result = try BpxStorage.result(envelope,session:nil)
+        try script.validate(result,for:mount)
         return result
     }
     private var offlineLimit:Double?
