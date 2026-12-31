@@ -30519,5 +30519,35 @@ private func checkListenReturn711a() {
 }
 checkListenReturn711a()
 
+private func checkSponsorLoop711() {
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.minimumSeconds = 0
+    config.behaviors["sponsor"] = SponsorBehavior.skipOnce.rawValue
+    let a = SponsorSegment(start:1,end:3,category:"sponsor",action:"skip",uuid:"lead")
+    let b = SponsorSegment(start:3,end:8,category:"sponsor",action:"skip",uuid:"outro")
+    let loop = AbLoop(aMs:1500,bMs:5000)
+    var cursor = SponsorCursor()
+    check(cursor.update(1.6,rows:[a,b],config:config,loop:loop).skip == nil,
+          "相接的两个片段覆盖 AB 时保护开头")
+    var gap = b
+    gap.start = 3.1
+    check(cursor.update(1.8,rows:[a,gap],config:config,loop:loop).skip == a,
+          "中间仍有可播时间时不阻止跳过，之前未消耗仅一次")
+    var muted = b
+    muted.action = "mute"
+    var other = SponsorCursor()
+    check(other.update(1.6,rows:[a,muted],config:config,loop:loop).skip == a,"静音不计入连续跳过")
+    let step = SponsorSkipTransition(end:8,duration:8,online:true,playing:true)
+    let lap = step?.lap(loop,position:3.2)
+    check(lap?.rewind == 1.5 && lap?.limit == 5 && step?.recorded(b,limit:lap?.limit)?.end == 5 &&
+          b.end == 8,"跨过 B 点的片尾直返 A，统计截止 B 并保留原片段")
+    check(step?.lap(loop,position:5) == nil && step?.lap(loop,position:.nan) == nil &&
+          step?.lap(.init(aMs:1500),position:3.5) == nil &&
+          SponsorSkipTransition(end:4,duration:8,online:true,playing:true)?.lap(loop,position:3.1) == nil,
+          "越界、无效时钟、单点与区间内跳过不触发直接回 A")
+}
+checkSponsorLoop711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

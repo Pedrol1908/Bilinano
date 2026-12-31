@@ -326,13 +326,40 @@ struct SponsorSkipTransition {
         guard row.action == "skip",loop.isActive,let a = loop.aMs,let b = loop.bMs else { return false }
         return row.startMs <= a && row.endMs >= b
     }
+    // SponsorResolution orders segments by start. Protect the head of a
+    // contiguous chain only if all its remaining automatic actions could
+    // actually run. Manual prompts and mutes do not advance the playhead.
+    static func coversLoopHead(_ row:SponsorSegment,loop:AbLoop,rows:[SponsorSegment],
+                               eligible:(SponsorSegment)->Bool) -> Bool {
+        guard row.action == "skip",loop.isActive,let a = loop.aMs,let b = loop.bMs,
+              row.startMs <= a,row.endMs > a else { return false }
+        if crossesEntireLoop(row,loop) { return true }
+        var edge = row.endMs
+        for tail in rows where tail.action == "skip" {
+            if tail.startMs > edge { break }
+            guard tail.endMs > edge,eligible(tail) else { continue }
+            edge = tail.endMs
+            if edge >= b { return true }
+        }
+        return false
+    }
+    // A partial tail jump ends this lap at B. Resolve the actual seek to A
+    // separately from the interval counted as skipped, without exposing a
+    // frame after B or generating an end-of-file notification.
+    func lap(_ loop:AbLoop,position:Double) -> (rewind:Double,limit:Double)? {
+        guard loop.isActive,let a = loop.aMs,let b = loop.bMs,position.isFinite else { return nil }
+        let start = Double(a)/1000,limit = Double(b)/1000
+        guard position >= start,position < limit,target >= limit else { return nil }
+        return (start,limit)
+    }
     // The service may advertise a tail longer than the AVPlayerItem. Use
     // the resolved end for local statistics and keep the original identity
     // for the undo banner, source comparisons and community feedback.
-    func recorded(_ row:SponsorSegment) -> SponsorSegment? {
-        guard row.action == "skip",row.start.isFinite,row.start >= 0,target > row.start else { return nil }
+    func recorded(_ row:SponsorSegment,limit:Double? = nil) -> SponsorSegment? {
+        let end = min(target,limit ?? target)
+        guard row.action == "skip",row.start.isFinite,row.start >= 0,end > row.start else { return nil }
         var record = row
-        record.end = target
+        record.end = end
         return record
     }
     struct Completion {
@@ -493,6 +520,7 @@ struct SponsorCursor {
                          loop:AbLoop = .init()) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
         var skip:SponsorSegment?, marker:SponsorSegment?
+        var protectedHead:Bool?
         if let watching,time >= watching.upperBound { self.watching = nil }
         // Keep the release boundary even if the original row is removed
         // during a local or community refresh.
@@ -521,8 +549,17 @@ struct SponsorCursor {
                 // Pre-mute both tracks before resume without spending a one-time action.
                 active.insert(id)
                 if advancing && behavior == .skipOnce { once.insert(id) }
-            } else if advancing && skip == nil && row.end <= (watching?.lowerBound ?? .infinity) &&
-                        !SponsorSkipTransition.crossesEntireLoop(row,loop) {
+            } else if advancing && skip == nil && row.end <= (watching?.lowerBound ?? .infinity) {
+                if loop.isActive,let a = loop.aMs,row.startMs <= a,row.endMs > a {
+                    if protectedHead == nil {
+                        protectedHead = SponsorSkipTransition.coversLoopHead(row,loop:loop,rows:rows) { next in
+                            !consumed.contains(next.identity) && !once.contains(next.identity) &&
+                            next.end <= (watching?.lowerBound ?? .infinity) &&
+                            next.end-next.start >= config.minimum && config.behavior(next).skips
+                        }
+                    }
+                    if protectedHead == true { continue }
+                }
                 skip = row
                 consume(row,behavior:behavior)
             }

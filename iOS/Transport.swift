@@ -12581,16 +12581,21 @@ private final class StereoTap {
                     playing:requestedPlay || player.rate > 0) else { return }
         sponsorMarker = nil
         let automatic = fromPlayback && sponsorPlaybackConfig.behavior(marker) == .automatic
-        sponsorCursor.relocate(transition.target,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
+        let lap = fromPlayback && !afterCurrent ? transition.lap(abLoop,position:clock) : nil
+        let destination = lap?.rewind ?? transition.target
+        if lap == nil {
+            sponsorCursor.relocate(destination,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
+        }
         let resume = transition.resume && !interruption.active && displacedIntent == nil && !usingProjection &&
             !dlna.active && !dlna.busy && !storySwitching && storyPrompt == nil && error == nil &&
             library?.privacy.locked == false && historyScope == library?.historyScope &&
             (fromPlayback || UIApplication.shared.applicationState == .active)
-        movePlayhead(transition.target,automatic:true)
-        if !offline,!live,!audioOnly,let item = source,let scope = historyScope,let recorded = transition.recorded(marker),
+        movePlayhead(destination,automatic:lap == nil,looping:lap != nil)
+        if !offline,!live,!audioOnly,let item = source,let scope = historyScope,
+           let recorded = transition.recorded(marker,limit:lap?.limit),
            let library,library.activeVideo === self {
             library.recordSponsorSkip(item,row:recorded,automatic:fromPlayback,scope:scope)
-            if sponsorConfig.communityTrackingEnabled == true,remoteSegments.contains(marker) {
+            if recorded.end == transition.target,sponsorConfig.communityTrackingEnabled == true,remoteSegments.contains(marker) {
                 let token = iteration,config = sponsorConfig
                 Task { @MainActor [weak self,weak library] in
                     guard let self,let library,self.iteration == token,self.source?.key == item.key,
@@ -12604,14 +12609,14 @@ private final class StereoTap {
                 }
             }
         }
-        if resume,transition.terminal { sponsorCompletion.arm(seekRevision) }
+        if resume,transition.terminal,lap == nil { sponsorCompletion.arm(seekRevision) }
         if resume,!fromPlayback,player.rate == 0 {
             // Do not turn a skip into an explicit replay at the last frame.
             startPlaying(restartAtEnd:false)
         }
         dismissSponsorSkip()
         guard fromPlayback,sponsorConfig.skipUndoBannerEnabled == true,
-              let seconds = SponsorUndoPolicy.savedSeconds(marker,target:transition.target) else {
+              let seconds = SponsorUndoPolicy.savedSeconds(marker,target:lap?.limit ?? transition.target) else {
             if sponsorConfig.skipToast != false,UIApplication.shared.applicationState == .active,
                !inPictureInPicture,!requestingPicture,!usingProjection,!dlna.active,!audioOnly,
                let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
