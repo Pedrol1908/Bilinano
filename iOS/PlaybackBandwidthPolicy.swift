@@ -93,6 +93,35 @@ enum PlaybackBandwidthPolicy {
         return ChunkRange(first:offset,last:end,total:total)
     }
 
+    // URLSession's inactivity timeout restarts on every packet. Measure
+    // the whole call too, while excluding only time our own limiter held
+    // the task suspended. Retry backoff remains part of the piece budget.
+    struct ReadClock:Sendable {
+        private var start,attempt:Double
+        private var paused:Double?
+        init(now:Double) { start = now; attempt = now }
+        mutating func begin(now:Double) { attempt = now }
+        mutating func pause(now:Double) {
+            if paused == nil,now.isFinite,now >= attempt { paused = now }
+        }
+        mutating func resume(now:Double) {
+            guard let paused,now.isFinite,now >= paused else { return }
+            let delay = now-paused
+            start += delay
+            attempt += delay
+            self.paused = nil
+        }
+        func elapsed(now:Double) -> Double {
+            let time = paused ?? now
+            guard time.isFinite,start.isFinite,time >= start else { return .infinity }
+            return time-start
+        }
+        func remaining(now:Double) -> Double {
+            let time = paused ?? now
+            guard time.isFinite,attempt.isFinite,time >= attempt else { return 0 }
+            return max(0,min(25-elapsed(now:now),15-(time-attempt)))
+        }
+    }
     // Three attempts and a shared deadline per bounded piece. Keep a
     // verified prefix in memory only, never in a published cache span.
     struct Retry:Equatable,Sendable {

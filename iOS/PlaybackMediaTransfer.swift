@@ -89,7 +89,12 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         var access:Policy.CacheAccess
         var attempts = 0
         var resumedPrefix = false
-        var started:Double = 0
+        var readClock = Policy.ReadClock(now:0)
+        var expiry:DispatchWorkItem?
+        func cancelExpiry() {
+            expiry?.cancel()
+            expiry = nil
+        }
         var retryAt:Double?
         var parallelGate = Policy.ParallelGate()
         init?(_ resource:AVAssetResourceLoadingRequest,source:Source,access:Policy.CacheAccess) {
@@ -191,7 +196,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             job.cancelWake()
             job.deadline = 0
             if let task = job.task {
-                if job.suspended { job.suspended = false; task.resume() }
+                if job.suspended { resumeTransfer(job,task:task) }
             } else if job.retryAt != nil { schedule(job) }
             else { completeChunk(job) }
         }
@@ -408,6 +413,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         jobs[job.id] = nil
         parallel.cancel(job.id)
         job.cancelWake()
+        job.cancelExpiry()
         if let task = job.task {
             calls[task.taskIdentifier] = nil
             task.cancel()
@@ -496,7 +502,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         guard let last = Policy.lastByte(window:start..<maxEnd,known:job.source.total != nil,rate:lastLimit)
         else { finish(job,error:URLError(.badURL)); return }
         job.last = last
-        job.started = now
+        job.readClock = .init(now:now)
         job.attempts = 0
         job.resumedPrefix = false
         job.buffer = Data()
@@ -598,13 +604,43 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         job.expected = 0
         job.suspended = false
         job.deadline = 0
+        let stamp = now
+        job.readClock.begin(now:stamp)
+        guard job.readClock.remaining(now:stamp) > 0 else { finish(job,error:URLError(.timedOut)); return }
         var request = baseRequest(job.source)
         request.setValue("bytes=\(start)-\(job.last)",forHTTPHeaderField:"Range")
         request.setValue(job.source.entity?.ifRange,forHTTPHeaderField:"If-Range")
         let task = session.dataTask(with:request)
         job.task = task
         calls[task.taskIdentifier] = job
+        armExpiry(job,task:task)
         task.resume()
+    }
+    private func resumeTransfer(_ job:Job,task:URLSessionDataTask) {
+        guard calls[task.taskIdentifier] === job,job.task === task,job.suspended else { return }
+        guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return }
+        job.suspended = false
+        job.readClock.resume(now:now)
+        if job.expiry == nil { armExpiry(job,task:task) }
+        task.resume()
+    }
+    private func armExpiry(_ job:Job,task:URLSessionDataTask) {
+        let expiry = DispatchWorkItem { [weak self,weak job,weak task] in
+            guard let self,let job,let task,self.jobs[job.id] === job,job.task === task,
+                  self.calls[task.taskIdentifier] === job else { return }
+            job.expiry = nil
+            // A limiter wake-up or a changed limit re-arms the call.
+            guard !job.suspended else { return }
+            guard job.readClock.remaining(now:self.now) == 0 else {
+                self.armExpiry(job,task:task)
+                return
+            }
+            self.calls[task.taskIdentifier] = nil
+            task.cancel()
+            self.endAttempt(job,error:URLError(.timedOut))
+        }
+        job.expiry = expiry
+        queue.asyncAfter(deadline:.now()+job.readClock.remaining(now:now),execute:expiry)
     }
     private func baseRequest(_ source:Source) -> URLRequest {
         var request = URLRequest(url:source.address)
@@ -739,15 +775,18 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         }
         guard delay > 0 else { return }
         job.deadline = stamp + delay
-        if !job.suspended { dataTask.suspend(); job.suspended = true }
+        if !job.suspended {
+            job.readClock.pause(now:stamp)
+            dataTask.suspend()
+            job.suspended = true
+        }
         job.cancelWake()
         let revision = job.revision
         let wake = DispatchWorkItem { [weak self,weak job,weak dataTask] in
             guard let self,let job,let dataTask,job.revision == revision,job.task === dataTask,job.suspended,
                   self.calls[dataTask.taskIdentifier] === job else { return }
             job.wake = nil
-            job.suspended = false
-            dataTask.resume()
+            self.resumeTransfer(job,task:dataTask)
         }
         job.wake = wake
         queue.asyncAfter(deadline:.now()+delay,execute:wake)
@@ -755,15 +794,21 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?) {
         if parallel.owns(task) { parallel.completed(task,error:error); return }
         guard let job = calls.removeValue(forKey:task.taskIdentifier),job.task === task else { return }
+        let expired = job.readClock.remaining(now:now) == 0
+        endAttempt(job,error:expired && error == nil ? URLError(.timedOut) : error)
+    }
+    private func endAttempt(_ job:Job,error:Error?) {
+        job.cancelExpiry()
         job.cancelWake()
         job.task = nil
+        job.readClock.resume(now:now)
         job.suspended = false
         guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return }
         if error != nil || job.expected == 0 || job.buffer.count != job.expected {
             let failure = (error as? URLError)?.code
             let stamp = now
             guard error == nil || failure != nil,
-                  let retry = Policy.Retry(attempt:job.attempts,elapsed:stamp-job.started,
+                  let retry = Policy.Retry(attempt:job.attempts,elapsed:job.readClock.elapsed(now:stamp),
                     received:job.buffer.count,expected:job.expected,entity:job.source.entity,failure:failure) else {
                 finish(job,error:error ?? URLError(.networkConnectionLost))
                 return
@@ -784,7 +829,6 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             guard let self,let job,job.revision == revision,self.jobs[job.id] === job else { return }
             job.wake = nil
             if job.retryAt != nil {
-                guard self.now - job.started < 25 else { self.finish(job,error:URLError(.timedOut)); return }
                 self.submit(job)
             } else { self.completeChunk(job) }
         }

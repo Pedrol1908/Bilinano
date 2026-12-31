@@ -31733,5 +31733,26 @@ private func checkCompanionSampling711g() {
 }
 checkCompanionSampling711g()
 
+private func checkSerialDeadline711g() {
+    typealias Clock = PlaybackBandwidthPolicy.ReadClock
+    var clock = Clock(now:10)
+    check(clock.remaining(now:10) == 15 && clock.remaining(now:24.5) == 0.5,
+          "持续有少量数据也不能重置单次请求时限")
+    clock.pause(now:13)
+    clock.pause(now:14)
+    check(clock.elapsed(now:50) == 3 && clock.remaining(now:50) == 12,"主动限速只暂停一次时钟")
+    clock.resume(now:53)
+    clock.resume(now:54)
+    check(clock.elapsed(now:64) == 14 && clock.remaining(now:64) == 1,
+          "限速结束或设置改变后恢复原剩余等待时间")
+    clock.begin(now:65)
+    check(clock.remaining(now:65) == 10 && clock.remaining(now:75) == 0,
+          "上次请求和退避消耗时间不能在下一次请求时重置")
+    clock.begin(now:76)
+    check(clock.remaining(now:76) == 0 && Clock(now:1).remaining(now:0) == 0 &&
+          Clock(now:0).remaining(now:.nan) == 0,"超过分片预算、时间倒退或无效时间均停止")
+}
+checkSerialDeadline711g()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
