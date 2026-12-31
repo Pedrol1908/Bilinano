@@ -109,6 +109,10 @@ private struct BpxMediaAudit:View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         Section("提供的功能") {
+            if !item.searches.isEmpty {
+                Text("点击主搜索页的扩展搜入口后，所选来源会收到已提交的关键词。输入建议和站内搜索结果不会传给脚本。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(item.mounts,id:\.self) { mount in
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:slot(mount.slot) + " · " + mount.title)

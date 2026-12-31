@@ -26,17 +26,27 @@ enum BpxMediaChannelPolicy {
         let id = UUID()
         let raw:Wire
         let title,detailID:String
+        let videoID:String?
         static func == (lhs:Self,rhs:Self) -> Bool { lhs.id == rhs.id }
         func hash(into hasher:inout Hasher) { hasher.combine(id) }
         init?(_ item:Wire) {
             guard item.valueMap != nil else { return nil }
             raw = item
             title = item["title"].text.trimmed.or("未命名媒体")
-            detailID = item["detailId"].text.trimmed
+            let bv = item["bvid"].text.trimmed
+            guard bv.isEmpty || bv.range(of:#"^BV[0-9A-Za-z]{10}\z"#,options:.regularExpression) != nil else { return nil }
+            // A native result takes precedence even if a provider also
+            // attached an external stream. Never include it in that queue.
+            videoID = bv.isEmpty ? nil : bv
+            detailID = bv.isEmpty ? item["detailId"].text.trimmed : ""
+        }
+        var nativeVideo:Media? {
+            guard let videoID else { return nil }
+            return Media(Wire(["bvid":videoID,"title":videoID]))
         }
         var live:Bool { raw["isLive"].yes || raw["mediaKind"].text.lowercased() == "live" }
         var playable:Bool {
-            detailID.isEmpty && (raw["playable"].yes || !raw["mediaId"].text.trimmed.isEmpty ||
+            videoID == nil && detailID.isEmpty && (raw["playable"].yes || !raw["mediaId"].text.trimmed.isEmpty ||
                 raw["streams"].list.contains { !$0["url"].text.trimmed.isEmpty })
         }
         // A detail favorite is only a local shelf identity. It must reopen
@@ -64,6 +74,7 @@ enum BpxMediaChannelPolicy {
             return input
         }
         fileprivate var stableID:String? {
+            if let videoID { return "bvid:" + videoID }
             for field in ["id","detailId","mediaId","bvid"] {
                 let value = raw[field].text.trimmed
                 if !value.isEmpty { return field + ":" + value }

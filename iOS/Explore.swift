@@ -5,6 +5,7 @@ struct Search: View {
     @Environment(Library.self) private var library
     @State private var input = ""
     @State private var query = ""
+    @State private var mediaSearch:BpxMediaSource.SearchSubmission?
     @State private var kind: SearchKind
     init(kind: SearchKind = .video) { _kind = State(initialValue: kind) }
     @State private var order = ""
@@ -79,8 +80,14 @@ struct Search: View {
                     Picker("搜索类型", selection: $kind) {
                         ForEach(SearchKind.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented).padding(.horizontal, 12)
-                    NavigationLink { ReadingSearch(initial:query) } label: {
-                        Label("搜索相关专栏与话题",systemImage:"newspaper").font(.footnote)
+                    VStack(spacing:0) {
+                        NavigationLink { ReadingSearch(initial:query) } label: {
+                            Label("搜索相关专栏与话题",systemImage:"newspaper").font(.footnote)
+                        }
+                        if let mediaSearch,!focused,mediaSearch.permits(input,current:library.historyScope,
+                            loggedIn:library.account?.id,hidden:privateMode) {
+                            BpxSearchSourcesBar(submission:mediaSearch).id(mediaSearch.id)
+                        }
                     }
                     if kind == .video {
                         ScrollView(.horizontal) {
@@ -138,6 +145,9 @@ struct Search: View {
             .background(Color.canvas)
             .toolbar(.hidden, for: .navigationBar)
             .destinations()
+            .onChange(of:library.historyScope) { mediaSearch = nil }
+            .onChange(of:privateMode) { mediaSearch = nil }
+            .onChange(of:query) { if query.isEmpty { mediaSearch = nil } }
             .task(id: suggestionKey) {
                 let word = suggestionKey
                 matches = []
@@ -161,6 +171,8 @@ struct Search: View {
         guard !text.trimmed.isEmpty else { return }
         query = text.trimmed
         input = query
+        mediaSearch = .init(query,scope:library.historyScope,hidden:privateMode || library.privacy.locked ||
+            library.showLogin || UserDefaults.standard.bool(forKey:"privateMode"))
         focused = false
         submission += 1
         if !UserDefaults.standard.bool(forKey: "privateMode") { library.remember(query) }

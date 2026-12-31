@@ -29825,5 +29825,40 @@ private func checkBpxLocate710e() {
 }
 checkBpxLocate710e()
 
+private func bpxSearchEntry710e() {
+    typealias Search = BpxMediaSource.SearchSubmission
+    let owner = HistoryScope(primary:8)
+    let search = Search("  正片  ",scope:owner,hidden:false)
+    check(Search("",scope:owner,hidden:false) == nil && Search("正片",scope:owner,hidden:true) == nil &&
+          search?.permits("正片",current:owner,loggedIn:8,hidden:false) == true,
+          "710 只有已提交的非空关键词可以进入扩展搜索")
+    check(search?.permits("正片2",current:owner,loggedIn:8,hidden:false) == false &&
+          search?.permits("正片",current:.init(primary:8),loggedIn:8,hidden:false) == false &&
+          search?.permits("正片",current:owner,loggedIn:nil,hidden:false) == false &&
+          search?.permits("正片",current:owner,loggedIn:8,hidden:true) == false,
+          "710 输入改变、同账号重登、退出及无痕都不能沿用旧搜索")
+    let source = """
+    globalThis.BPX = {
+      manifest:{bpxVersion:2,id:"test.search",name:"查找",author:{name:"作者"},permissions:{externalPlayback:true},
+        mounts:[{slot:"search.source",id:"last",priority:-2},{slot:"media.detail"},
+                {slot:"search.source",id:"first",priority:1},{slot:"search.source",id:"second",priority:1}]},
+      handlers:{search(ctx){return {items:[]}},loadMediaDetail(ctx){return {title:"影片"}}}
+    };
+    """
+    let result = try? BpxMediaSource(source)
+    check(result?.searches.map(\.id) == ["first","second","last"] && result?.mounts.first?.id == "last",
+          "710 媒体源按优先级降序展示搜索入口，同优先级保留清单顺序，详情入口不参与")
+    let bv = "BV1234567890"
+    let video = BpxMediaChannelPolicy.Item(Wire(["bvid":bv,"title":"第三方标题","detailId":"other",
+        "mediaId":"77","playable":true,"isLive":true,"aid":777,"cid":888,"coverUrl":"https://example.com/a.jpg"]))
+    check(video?.nativeVideo?.bv == bv && video?.nativeVideo?.kind == .video &&
+          video?.nativeVideo?.cid == 0 && video?.nativeVideo?.aid == 0 &&
+          video?.nativeVideo?.cover == "" && video?.playable == false && video?.detailInput == nil,
+          "710 站内视频仅带 BV 号，不能借用扩展元数据、外链或外部详情")
+    check(BpxMediaChannelPolicy.Item(Wire(["bvid":bv+"/v","title":"无效"])) == nil,
+          "710 不将相似的路径解析成站内视频")
+}
+bpxSearchEntry710e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

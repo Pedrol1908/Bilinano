@@ -4,8 +4,8 @@ import SwiftUI
 private typealias Channel = BpxMediaChannelPolicy
 
 // The source validates provider output. Only validated media queues and a
-// declared detail mount are navigable here. A feed cannot open an arbitrary
-// URI, load a remote poster or issue a second provider's search.
+// declared detail mount or a native BV are navigable here. A feed cannot
+// open an arbitrary URI or issue a second provider's search.
 private struct ChannelNavigation {
     struct Queue:Identifiable {
         let id = UUID()
@@ -13,6 +13,7 @@ private struct ChannelNavigation {
         let start:Int
     }
     var detail:Channel.Item?
+    var video:Media?
     var queue:Queue?
     var issue:String?
 
@@ -22,6 +23,10 @@ private struct ChannelNavigation {
     }
     @MainActor mutating func open(_ target:Channel.Item,among siblings:[Channel.Item],access:BpxMediaAccess) {
         guard siblings.contains(target) else { return }
+        if let video = target.nativeVideo {
+            self.video = video
+            return
+        }
         if !target.detailID.isEmpty {
             guard access.source.mounts.contains(where:{ $0.slot == "media.detail" }) else {
                 issue = "此来源没有提供详情入口"
@@ -52,6 +57,9 @@ private struct ChannelDestinations:ViewModifier {
     let returned:() -> Void
     func body(content:Content) -> some View {
         content
+            .navigationDestination(item:$route.video) { video in
+                if allowed { PrivacyGate { Detail(item:video) } }
+            }
             .navigationDestination(item:$route.detail) { seed in
                 if allowed { BpxChannelDetail(access:access,seed:seed) }
             }
@@ -89,10 +97,11 @@ private struct ChannelCard:View {
         return Button(action:open) {
             VStack(alignment:.leading,spacing:7) {
                 HStack(spacing:6) {
-                    Image(systemName:item.live ? "dot.radiowaves.left.and.right" :
+                    Image(systemName:item.videoID != nil ? "play.rectangle.fill" : item.live ? "dot.radiowaves.left.and.right" :
                             more ? "rectangle.stack" : item.playable ? "play.circle.fill" : "text.alignleft")
-                        .foregroundStyle(item.live ? Color.red : Color.accentColor)
-                    if item.live { Text("直播").foregroundStyle(.red) }
+                        .foregroundStyle(item.live && item.videoID == nil ? Color.red : Color.accentColor)
+                    if let bv = item.videoID { Text(verbatim:"站内视频 · " + bv) }
+                    else if item.live { Text("直播").foregroundStyle(.red) }
                     if !raw["badge"].text.isEmpty {
                         Text(verbatim:raw["badge"].text).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -106,11 +115,11 @@ private struct ChannelCard:View {
                 if let resume,let seconds = Int(exactly:resume.rounded(.down)),seconds > 0 {
                     Text("上次看到 " + Format.clock(seconds)).foregroundStyle(Color.accentColor).font(.caption)
                 }
-                if !more,!item.playable { Text("无站内播放入口").font(.caption).foregroundStyle(.secondary) }
+                if item.videoID == nil,!more,!item.playable { Text("无站内播放入口").font(.caption).foregroundStyle(.secondary) }
             }
             .padding(14).frame(maxWidth:.infinity,minHeight:layout == .poster ? 170 : 0,alignment:.topLeading)
             .background(.background,in:.rect(cornerRadius:16)).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(!more && !item.playable)
+        }.buttonStyle(.plain).disabled(item.videoID == nil && !more && !item.playable)
     }
 }
 

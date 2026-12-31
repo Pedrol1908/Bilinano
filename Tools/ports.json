@@ -5601,5 +5601,17 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceSheets.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
+  ],
+  "Explore.swift BpxSearchSourcesBar.swift BpxMediaSourcePolicy.swift BpxMediaChannel.swift BpxMediaChannelPolicy.swift BpxMediaSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/search/SearchScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceSheets.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt"
   ]
 }

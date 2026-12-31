@@ -8,6 +8,26 @@ import CryptoKit
 struct BpxMediaSource:Identifiable,Sendable {
     struct Mount:Identifiable,Sendable,Hashable {
         let id,title,entry,slot:String
+        let priority:Int
+    }
+    // BpxSearchSourcesEntryBar sorts within each installed extension.
+    // Sorting the manifest itself would change the default detail resolver.
+    var searches:[Mount] {
+        mounts.filter { $0.slot == "search.source" }.sorted { $0.priority > $1.priority }
+    }
+    struct SearchSubmission:Equatable,Sendable {
+        let query:String
+        let scope:HistoryScope
+        let id = UUID()
+        init?(_ text:String,scope:HistoryScope,hidden:Bool) {
+            let value = text.trimmed
+            guard !hidden,!value.isEmpty else { return nil }
+            query = value
+            self.scope = scope
+        }
+        func permits(_ input:String,current:HistoryScope,loggedIn:Int?,hidden:Bool) -> Bool {
+            !hidden && scope.accepts(current,loggedIn:loggedIn) && input.trimmed.utf8.elementsEqual(query.utf8)
+        }
     }
     let source,id,title,version,author,summary,provider:String
     let declaresUserDomains:Bool
@@ -167,7 +187,7 @@ struct BpxMediaSource:Identifiable,Sendable {
             let entry = ((row["entry"] as? String)?.trimmed ?? "").or(fallback)
             guard entry.range(of:#"^[A-Za-z_$][A-Za-z0-9_$]{0,127}\z"#,options:.regularExpression) != nil,
                   !["__proto__","prototype","constructor"].contains(entry) else { throw invalid }
-            mounts.append(.init(id:key,title:label.trimmed.or(title),entry:entry,slot:slot))
+            mounts.append(.init(id:key,title:label.trimmed.or(title),entry:entry,slot:slot,priority:priority))
         }
         self.source = source
         self.id = id

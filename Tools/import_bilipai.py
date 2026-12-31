@@ -690,12 +690,14 @@ ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift VideoCompanion.
 ports["VideoNoteEditor.swift VideoNotePublicPolicy.swift VideoNoteSheet.swift"] = "VideoPlaybackViewModel VideoNoteRepository VideoNoteResponse VideoNoteSection VideoNoteEditorStatePolicy VideoNoteContentCodec"
 ports["PlaybackUI.swift DetailBackPolicy.swift InlinePlayer.swift InlinePlayerPolicy.swift Discussion.swift"] = "VideoDetailPredictiveBackFreeze PlayerCollapseFlingConnection VideoDetailInlineCollapseMotion VideoDetailScrollCoordinator VideoDetailInlineCollapseState"
 ports["BpxMediaChannel.swift BpxMediaChannelPolicy.swift BpxMediaStore.swift"] = "BpxChannelScreen BpxMediaDetailSheet BpxMediaNavigation BpxSourceSheets BpxExternalMediaStore ExternalMediaPlayerScreen"
+ports["Explore.swift BpxSearchSourcesBar.swift BpxMediaSourcePolicy.swift BpxMediaChannel.swift BpxMediaChannelPolicy.swift BpxMediaSettings.swift"] = "SearchScreen BpxSourceSheets BpxChannelScreen BpxMediaDetailSheet BpxMediaNavigation BpxModels BpxInstallAuditSheet BpxSandboxRuntime"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Explore.swift BpxSearchSourcesBar.swift BpxMediaSourcePolicy.swift BpxMediaChannel.swift BpxMediaChannelPolicy.swift BpxMediaSettings.swift": ["BpxUniversalExternalMediaPolicyTest","BpxCompatibilityTest"],
     "BpxMediaChannel.swift BpxMediaChannelPolicy.swift BpxMediaStore.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "PlaybackUI.swift DetailBackPolicy.swift InlinePlayer.swift InlinePlayerPolicy.swift Discussion.swift": ["VideoDetailPredictiveBackFreezeTest","VideoDetailInlineCollapseMotionTest","VideoDetailScrollCoordinatorTest","VideoDetailInlineCollapseStateTest"],
     "VideoNoteEditor.swift VideoNotePublicPolicy.swift VideoNoteSheet.swift": ["VideoNoteEditorStatePolicyTest","VideoNoteContentCodecTest","VideoNoteTimestampRoundTripTest","VideoNoteTagPolicyTest"],
