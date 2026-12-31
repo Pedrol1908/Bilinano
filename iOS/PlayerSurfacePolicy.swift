@@ -846,6 +846,40 @@ enum PlayerSurfacePolicy {
     static func canAdjustTimeline(visible:Bool,ready:Bool,duration:Double) -> Bool {
         visible && ready && duration.isFinite && duration > 0
     }
+    // VideoProgressBar.pointerInput(duration), ProgressScrubSession and
+    // BottomControlBar.shouldCancelSeekDragOnPointerInputCompletion.
+    // A SwiftUI DragGesture can outlive the window geometry used for its
+    // anchors. Do not feed points from a new coordinate system into it.
+    struct TimelineViewport:Equatable {
+        let window:CGRect
+        let left,width,scale:CGFloat
+        let milliseconds:Double
+        init?(window:CGRect,rail:CGRect,scale:CGFloat,duration:Double) {
+            let ms = (duration*1000).rounded()
+            guard scale.isFinite,scale > 0,ms.isFinite,ms > 0,
+                  window.minX.isFinite,window.minY.isFinite,window.width.isFinite,window.height.isFinite,
+                  window.width > 1,window.height > 1,rail.minX.isFinite,rail.width.isFinite,
+                  rail.width > 1,rail.height.isFinite,rail.height > 0,rail.intersects(window) else { return nil }
+            self.window = window
+            self.scale = scale
+            left = rail.minX
+            width = rail.width
+            milliseconds = ms
+        }
+        func accepts(_ current:Self?,duration:Double) -> Bool {
+            guard let current,current.scale == scale,current.milliseconds == milliseconds,
+                  (duration*1000).rounded() == milliseconds else { return false }
+            // Compare with touch-down, never the preceding animation
+            // frame. The precision filmstrip may move the bar vertically
+            // inside an unchanged player without changing its time axis.
+            let pixel = 1 / scale
+            return abs(window.minX-current.window.minX) <= pixel &&
+                abs(window.minY-current.window.minY) <= pixel &&
+                abs(window.width-current.window.width) <= pixel &&
+                abs(window.height-current.window.height) <= pixel &&
+                abs(left-current.left) <= pixel && abs(width-current.width) <= pixel
+        }
+    }
     static func loadingMessage(recovery:String?,busy:Bool,buffering:Bool,requestingPicture:Bool,
                                checkingMP4:Bool,waitingForFrame:Bool,playing:Bool) -> String? {
         if let recovery { return recovery }

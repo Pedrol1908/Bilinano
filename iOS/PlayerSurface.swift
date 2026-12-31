@@ -325,6 +325,7 @@ private struct ShotTile: View {
 }
 
 private struct PlayerTimeline: View {
+    private typealias Viewport = PlayerSurfacePolicy.TimelineViewport
     let engine: Transport
     @Binding var drag: TimelineDrag?
     @Binding var dragOwner:UUID?
@@ -339,10 +340,13 @@ private struct PlayerTimeline: View {
     @State private var impact = UIImpactFeedbackGenerator(style:.light)
     let visible: Bool
     let coveredByFilm:Bool
+    let viewport:CGRect
+    let covered:Bool
     let finished: () -> Void
     let onFineGuide: () -> Void
     @AppStorage("chapterPosition") private var position = 1
     @Environment(\.scenePhase) private var phase
+    @Environment(\.displayScale) private var displayScale
     @GestureState private var dragging = false
     private struct Target:Equatable {
         let engine:ObjectIdentifier
@@ -351,12 +355,13 @@ private struct PlayerTimeline: View {
         let local:Bool
         let item:ObjectIdentifier?
         let revision:UInt?
-        let output:UUID?
+        let output:UUID
         let fullscreen:Bool
     }
     private struct Contact {
         let id = UUID()
         let target:Target
+        let layout:Viewport
         let began:Date
         let point:CGPoint
         func matches(_ event:DragGesture.Value) -> Bool {
@@ -371,8 +376,8 @@ private struct PlayerTimeline: View {
         let local = !remote && engine.dlna.sessionID == nil && !engine.usingProjection && !engine.player.isExternalPlaybackActive
         return Target(engine:ObjectIdentifier(engine),key:engine.source?.key,session:engine.dlna.sessionID,local:local,
             item:local ? engine.player.currentItem.map { ObjectIdentifier($0) } : nil,
-            revision:local ? engine.seekRevision : nil,output:local ? engine.outputRevision : nil,
-            fullscreen:local && engine.inFullScreen)
+            revision:local ? engine.seekRevision : nil,output:engine.outputRevision,
+            fullscreen:engine.inFullScreen)
     }
     private func clear(_ id:UUID?,lift:Bool) {
         guard let id,contact?.id == id else { return }
@@ -389,13 +394,16 @@ private struct PlayerTimeline: View {
         // cannot start seeking again when a new item appears underneath it.
         if lift { contact = nil }
     }
-    private func valid(_ touch:Contact) -> Bool {
+    private func valid(_ touch:Contact,layout:Viewport?,event:DragGesture.Value) -> Bool {
         contact?.id == touch.id && dragOwner == touch.id && drag != nil && touch.target == target &&
-            canAdjust && (!touch.target.local || (phase == .active && !engine.inPictureInPicture &&
-            !engine.requestingPicture && !engine.controlsLocked)) && (scrub?.accepts(engine) ?? true)
+            touch.layout.accepts(layout,duration:engine.surfaceDuration) &&
+            event.location.x.isFinite && event.location.y.isFinite && event.translation.height.isFinite &&
+            canAdjust && (scrub?.accepts(engine) ?? true)
     }
     private var canAdjust:Bool {
-        PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.surfaceSeekable,duration:engine.surfaceDuration)
+        !covered && phase == .active && !engine.inPictureInPicture && !engine.requestingPicture &&
+            !engine.controlsLocked && !engine.storySwitching && engine.storyPrompt == nil &&
+            PlayerSurfacePolicy.canAdjustTimeline(visible:visible,ready:engine.surfaceSeekable,duration:engine.surfaceDuration)
     }
     private var total: Double { max(1,engine.surfaceDuration) }
     private var time: Double { drag?.time ?? (remote ? nil : engine.dragPreview) ?? engine.surfaceClock }
@@ -416,6 +424,8 @@ private struct PlayerTimeline: View {
         let source = target
         GeometryReader { geo in
             let width = max(1,geo.size.width)
+            let layout = Viewport(window:viewport,rail:geo.frame(in:.global),scale:displayScale,
+                                  duration:engine.surfaceDuration)
             let bar = visible ? (dragging ? 7.0 : 4.0) : 2.0
             Canvas { context, size in
                 let mid = size.height / 2
@@ -470,7 +480,7 @@ private struct PlayerTimeline: View {
             .onContinuousHover(coordinateSpace:.local) { event in
                 switch event {
                 case .active(let point):
-                    guard visible,canAdjust,!remote,key == engine.source?.key else { hover = nil; return }
+                    guard visible,canAdjust,layout != nil,!remote,key == engine.source?.key else { hover = nil; return }
                     hover = FrameAnnotationPolicy.hover(pointer:true,
                         scrubbing:dragging || drag != nil || engine.dragPreview != nil || contact != nil,
                         x:point.x,width:width,duration:engine.surfaceDuration)
@@ -482,17 +492,17 @@ private struct PlayerTimeline: View {
                 .updating($dragging) { _,state,_ in state = true }
                 .onChanged { event in
                     if contact == nil {
-                        guard canAdjust,key != nil,source == target,
+                        guard canAdjust,key != nil,source == target,let layout,
                               let preview = TimelineDrag(origin:engine.surfaceClock,x:event.startLocation.x,width:width,
                                                          duration:engine.surfaceDuration,relative:relative) else { return }
-                        let touch = Contact(target:source,began:event.time,point:event.startLocation)
+                        let touch = Contact(target:source,layout:layout,began:event.time,point:event.startLocation)
                         contact = touch
                         dragOwner = touch.id
                         pulse = TimelinePulse()
                         drag = preview
                     }
                     guard let contact,contact.matches(event) else { return }
-                    guard valid(contact) else { clear(contact.id,lift:false); return }
+                    guard valid(contact,layout:layout,event:event) else { clear(contact.id,lift:false); return }
                     hover = nil
                     // A zero-distance tap, hover, remote TV seek or a VoiceOver
                     // adjustment must not put local danmaku into scrub mode.
@@ -514,7 +524,7 @@ private struct PlayerTimeline: View {
                 .onEnded { event in
                     guard let contact,contact.matches(event) else { return }
                     defer { clear(contact.id,lift:true) }
-                    guard valid(contact) else { return }
+                    guard valid(contact,layout:layout,event:event) else { return }
                     drag?.update(x:event.location.x,up:-event.translation.height,allowFine:fine,snap:snap && !remote,chapters:chapters,peaks:remote ? [] : engine.highlights)
                     if let position = drag?.commit,scrub?.accepts(engine) ?? true {
                         engine.surfaceSeek(position,session:contact.target.session)
@@ -522,6 +532,16 @@ private struct PlayerTimeline: View {
                     }
                     finished()
                 })
+            .onChange(of:layout) { previous,current in
+                if let contact,!contact.layout.accepts(current,duration:engine.surfaceDuration) {
+                    // Retire the preview and danmaku scrub immediately. A
+                    // resize back to the original width cannot revive it.
+                    clear(contact.id,lift:false)
+                }
+                if visible,hover != nil,previous?.accepts(current,duration:engine.surfaceDuration) != true {
+                    hover = nil
+                }
+            }
         }
         .onChange(of:dragging) {
             if !dragging { clear(contact?.id,lift:true) }
@@ -547,9 +567,6 @@ private struct PlayerTimeline: View {
             if let contact,contact.id != owner { clear(contact.id,lift:false) }
         }
         .onChange(of:adjustable) { if !adjustable { clear(contact?.id,lift:false); hover = nil } }
-        .onChange(of:phase != .active || engine.inPictureInPicture || engine.requestingPicture || engine.controlsLocked) {
-            if let contact,contact.target.local,!valid(contact) { clear(contact.id,lift:false) }
-        }
         .onChange(of:engine.dragPreview != nil) { if engine.dragPreview != nil { hover = nil } }
         .onDisappear { clear(contact?.id,lift:true); if dragOwner == nil { hover = nil } }
         .frame(height:visible ? 30 : 2)
@@ -559,7 +576,7 @@ private struct PlayerTimeline: View {
         .accessibilityLabel(remote ? "电视播放进度" : "播放进度")
         .accessibilityValue(Text(Format.clock(Int(time)) + " / " + Format.clock(Int(total)) + (remote ? "" : LoopTrack.voice(engine.abLoop))))
         .accessibilityAdjustableAction { direction in
-            guard canAdjust,session == engine.dlna.sessionID,key == engine.source?.key else { return }
+            guard canAdjust,source == target,session == engine.dlna.sessionID,key == engine.source?.key else { return }
             engine.surfaceSeek(time + (direction == .increment ? 10 : -10),session:session)
             finished()
         }
@@ -1939,7 +1956,7 @@ struct PlayerSurface: View {
         ChapterBar.buttonWidth(width:width,choice:position,hasChapters:!remote && !engine.chapters.isEmpty,
                                large:controlType >= .xxLarge)
     }
-    private func timeline(_ active:Bool,width:CGFloat = 0,coveredByFilm:Bool = false) -> some View {
+    private func timeline(_ active:Bool,viewport:CGRect,width:CGFloat = 0,coveredByFilm:Bool = false) -> some View {
         let slot = chapterButton(width)
         return HStack(spacing:6) {
             if active,slot > 0 {
@@ -1960,7 +1977,10 @@ struct PlayerSurface: View {
                 .accessibilityHidden(coveredByFilm)
             }
             PlayerTimeline(engine:engine,drag:$drag,dragOwner:$timelineOwner,previewTilt:$previewTilt,offerFine:$offerFine,hover:$hover,visible:active,
-                           coveredByFilm:coveredByFilm,finished:reveal,onFineGuide:beginFineGuide)
+                           coveredByFilm:coveredByFilm,viewport:viewport,
+                           covered:watchCovered || drawerOpen || nearbyPresented || portraitPanel != nil ||
+                               library.showLogin || library.privacy.locked || engine.source?.key != item.key,
+                           finished:reveal,onFineGuide:beginFineGuide)
         }.padding(.horizontal,active ? 13 : 0)
     }
     private func beginFineGuide() {
@@ -1974,13 +1994,13 @@ struct PlayerSurface: View {
             engine.duration > 0 && position != 0 && !watchCovered && !drawerOpen &&
             !controlType.isAccessibilitySize && phase == .active
     }
-    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat,strip:Bool,coveredByFilm:Bool) -> some View {
+    private func chrome(_ placement:PlayerSurfacePolicy.PlayButton,viewport:CGRect,width:CGFloat,strip:Bool,coveredByFilm:Bool) -> some View {
         VStack(spacing:0) {
             VStack(spacing:-6) {
                 if expanded { Color.clear.frame(height:40).allowsHitTesting(false) }
                 else { header(width:width) }
                 if position == 2 {
-                    timeline(true,width:width,coveredByFilm:coveredByFilm)
+                    timeline(true,viewport:viewport,width:width,coveredByFilm:coveredByFilm)
                     if strip { ChapterStripe(engine:engine,segments:engine.chapters).padding(.top,6) }
                 }
             }
@@ -1991,7 +2011,7 @@ struct PlayerSurface: View {
             VStack(spacing:-6) {
                 if position != 2 {
                     if strip { ChapterStripe(engine:engine,segments:engine.chapters).padding(.bottom,6) }
-                    timeline(true,width:width,coveredByFilm:coveredByFilm)
+                    timeline(true,viewport:viewport,width:width,coveredByFilm:coveredByFilm)
                 }
                 bottom(placement,width:width).padding(.leading,placement == .bottom ? 3 : 13).padding(.trailing,3)
                     .opacity(coveredByFilm ? 0 : 1)
@@ -2013,7 +2033,7 @@ struct PlayerSurface: View {
                 .padding(.top,max(CGFloat(y),CGFloat(engine.bulletChrome.top)+4)).padding(.leading,14)
         }
     }
-    private func display(_ size:CGSize,layout:PlayerShots.Layout?,request:PlayerShots.Owner?) -> some View {
+    private func display(_ size:CGSize,viewport:CGRect,layout:PlayerShots.Layout?,request:PlayerShots.Owner?) -> some View {
         let precise = layout?.strip == true && drag != nil
         let metrics = PlayerOverlayMetrics(width:Double(size.width),height:Double(size.height),full:expanded,
             compact:!expanded || size.height < 320,videoPortrait:engine.verticalVideo)
@@ -2037,7 +2057,7 @@ struct PlayerSurface: View {
                 commands.transition(.identity)
             }
             if showing {
-                chrome(placement,width:size.width,strip:available && size.height >= 220 && size.width >= 232,
+                chrome(placement,viewport:viewport,width:size.width,strip:available && size.height >= 220 && size.width >= 232,
                        coveredByFilm:precise)
                     .animation(steadyPreview || reduceMotion ? nil : .easeOut(duration:0.13),value:precise)
                     .onDisappear { engine.bulletChrome = BulletChrome() }
@@ -2059,7 +2079,7 @@ struct PlayerSurface: View {
             } else if PlayerSurfacePolicy.BottomProgress.visible(bottomProgress,expanded:expanded,controls:showing) {
                 VStack(spacing:0) {
                     Spacer(minLength:0)
-                    timeline(false)
+                    timeline(false,viewport:viewport)
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }
         }
@@ -2164,7 +2184,7 @@ struct PlayerSurface: View {
                 engine.dlna.sessionID == nil && engine.source?.key == item.key && phase == .active
             let layout = preview == nil ? nil : PlayerShots.Layout(size:geo.size,strip:strip)
             let request = layout == nil ? nil : shotOwner
-            display(geo.size,layout:layout,request:request)
+            display(geo.size,viewport:geo.frame(in:.global),layout:layout,request:request)
             .modifier(OfflinePlaylistGesture(engine:engine,key:item.key,size:geo.size,
                 enabled:swipeUpMore && expanded && !showing && !drawerOpen && !watchCovered &&
                     !nearbyPresented && portraitPanel == nil && phase == .active && preview == nil &&

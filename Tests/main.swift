@@ -31518,5 +31518,42 @@ private func checkIPTV711d() {
 }
 checkIPTV711d()
 
+// VideoProgressBar, ProgressScrubSession, BottomControlBar and
+// shouldCancelSeekDragOnPointerInputCompletion (711).
+private func checkSurfaceTimelineViewport711f() {
+    typealias Anchor = PlayerSurfacePolicy.TimelineViewport
+    let player = CGRect(x:20,y:80,width:980,height:650)
+    let rail = CGRect(x:160,y:635,width:820,height:30)
+    func frame(_ area:CGRect,_ bar:CGRect,_ scale:CGFloat = 2,_ duration:Double = 600) -> Anchor? {
+        Anchor(window:area,rail:bar,scale:scale,duration:duration)
+    }
+    guard let locked = frame(player,rail) else { check(false,"711 缺少有效进度条"); return }
+    check(locked.accepts(frame(player,rail),duration:600) &&
+          locked.accepts(frame(player,rail.offsetBy(dx:0,dy:-36)),duration:600),
+          "711 同一播放器内的精准胶片展开可上下移动进度条，不改变横向定位")
+    let rotated = CGRect(x:20,y:80,width:650,height:980)
+    let narrow = CGRect(x:160,y:950,width:470,height:30)
+    check(!locked.accepts(frame(rotated,narrow),duration:600) &&
+          !locked.accepts(frame(CGRect(x:20,y:80,width:780,height:650),rail),duration:600),
+          "711 旋转和 iPad 分屏调整时不可用旧宽度提交跳转")
+    check(!locked.accepts(frame(player.offsetBy(dx:0,dy:-200),rail.offsetBy(dx:0,dy:-200)),duration:600) &&
+          !locked.accepts(frame(player,rail.offsetBy(dx:-80,dy:0)),duration:600) &&
+          !locked.accepts(frame(player,CGRect(x:160,y:635,width:710,height:30)),duration:600),
+          "711 键盘推动视口、章节入口切换和横向轨道变窄都要取消旧手势")
+    check(locked.accepts(frame(player,rail.offsetBy(dx:0.45,dy:0)),duration:600) &&
+          !locked.accepts(frame(player,rail.offsetBy(dx:0.9,dy:0)),duration:600) &&
+          !locked.accepts(frame(player,rail,3),duration:600),
+          "711 亚像素抖动允许，持续位移按落指位置比较，切屏缩放变化拒绝")
+    check(locked.accepts(frame(player,rail,2,600.0003),duration:600.0003) &&
+          !locked.accepts(frame(player,rail,2,610),duration:610) &&
+          !locked.accepts(frame(player,rail),duration:610) &&
+          !locked.accepts(nil,duration:600),"711 参照上游毫秒时长，提交瞬间也需同一时间轴")
+    check(frame(.zero,rail) == nil && frame(player,.zero) == nil &&
+          frame(player,rail.offsetBy(dx:1700,dy:0)) == nil && frame(player,rail,0) == nil &&
+          frame(player,rail,2,.infinity) == nil && frame(player,rail,2,.nan) == nil,
+          "711 未布局、不可见、无比例和未知时长均不能产生有效拖动")
+}
+checkSurfaceTimelineViewport711f()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
