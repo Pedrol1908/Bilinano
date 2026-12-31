@@ -74,8 +74,12 @@ struct VideoNoteSheet: View {
         var retained = registry.edits.draft(lease)
         if !keep { retained = nil }
         else if let baseline,initial != nil {
-            retained = (dirty || edits.awaitingReceipt) ? FrameNotePolicy.Pending(baseline:baseline,editor:editor,
-                last:lastFrame,fromSummary:fromSummary,state:edits) : nil
+            if dirty || edits.awaitingReceipt {
+                var state = edits
+                state.rememberSelection(selectionHistory,in:editor)
+                retained = FrameNotePolicy.Pending(baseline:baseline,editor:editor,
+                    last:lastFrame,fromSummary:fromSummary,state:state)
+            } else { retained = nil }
         }
         registry.edits.finish(lease,owner:owner,draft:retained)
         self.lease = nil
@@ -1431,7 +1435,7 @@ private struct NoteSelectionEditor:View {
     let jump:(VideoNoteStamp,Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var preview = false
+    @State private var panels = VideoNoteSelection.Panels()
     @State private var focus:VideoNoteSelection.Bookmark?
     @State private var refocus = false
     @State private var range = NSRange(location:0,length:0)
@@ -1636,6 +1640,7 @@ private struct NoteSelectionEditor:View {
                     Text(timestampName(marker.stamp)).font(.footnote.monospacedDigit())
                     Button("跳到视频",systemImage:"play.circle") {
                         guard active(),!composing,shown.source == editor.blocks,shown.marker(at:range) == marker else { return }
+                        history.remember(range,in:shown)
                         keyboard.finish()
                         jump(marker.stamp,marker.id)
                     }.accessibilityIdentifier("note-selected-marker-jump")
@@ -1667,6 +1672,7 @@ private struct NoteSelectionEditor:View {
     private func jumpButton(_ link:VideoNoteReading.Link,in shown:VideoNoteSelection) -> some View {
         Button {
             guard active(),!composing,editor.blocks == shown.source else { return }
+            history.remember(range,in:shown)
             keyboard.finish()
             jump(link.stamp,link.id)
         } label: {
@@ -1681,12 +1687,13 @@ private struct NoteSelectionEditor:View {
     // document, including unsaved markers and changes made by undo / redo.
     private func panel(_ reading:VideoNoteReading,in shown:VideoNoteSelection) -> some View {
         VStack(alignment:.leading,spacing:10) {
-            Picker("连续编辑侧栏",selection:$preview) {
+            Picker("连续编辑侧栏",selection:$panels.sidePreview) {
                 Text("时间点").tag(false)
                 Text("实时预览").tag(true)
             }.pickerStyle(.segmented).disabled(composing)
+                .accessibilityIdentifier("note-editor-side-tabs")
             ScrollView {
-                if preview { livePreview(reading).disabled(composing) }
+                if panels.sidePreview { livePreview(reading).disabled(composing) }
                 else if reading.links.isEmpty {
                     Text("插入当前时间点后，可从这里跳回视频。").font(.callout).foregroundStyle(.secondary)
                 } else {
@@ -1703,7 +1710,7 @@ private struct NoteSelectionEditor:View {
     }
     private func workspace(_ shown:VideoNoteSelection,reading:VideoNoteReading,
                            enabled:Set<VideoNoteStyles.Format>?,wide:Bool) -> some View {
-        let hidden = preview && !wide
+        let hidden = panels.hidesEditor(wide:wide,composing:composing)
         return HStack(spacing:0) {
             // Keep the UITextView mounted to retain selection, scroll offset
             // and native input state when switching to the compact preview.
@@ -1713,7 +1720,9 @@ private struct NoteSelectionEditor:View {
                     restore:restore,commit:replace)
                     .accessibilityIdentifier("note-selectable-body")
                     .onAppear {
-                        if let saved = history.selection(in:shown) { range = saved }
+                        if let saved = history.selection(in:shown) ?? draft.resumeSelection?.restore(in:shown) {
+                            range = saved
+                        }
                     }
                     .onChange(of:range) { _,next in
                         typing.retain(next)
@@ -1730,6 +1739,10 @@ private struct NoteSelectionEditor:View {
             }
             if wide { Divider(); panel(reading,in:shown) }
         }
+        .onChange(of:editor) { panels.edited(wide:wide) }
+        .onChange(of:composing) { _,marked in
+            if marked { panels.edited(wide:wide) }
+        }
         .onChange(of:hidden) { _,visiblePreview in
             if visiblePreview {
                 focus = VideoNoteSelection.Bookmark(range,in:shown)
@@ -1745,7 +1758,7 @@ private struct NoteSelectionEditor:View {
     }
     private func pane(_ shown:VideoNoteSelection,wide:Bool) -> some View {
         let reading = VideoNoteReading(editor)
-        let previewing = preview && !wide
+        let previewing = panels.hidesEditor(wide:wide,composing:composing)
         let enabled = range.length == 0 ? typing.current(range,in:shown) : shown.active(range)
         let listed = shown.listed(range)
         let count = shown.ranges(range).count
@@ -1764,7 +1777,7 @@ private struct NoteSelectionEditor:View {
                         Button(previewing ? "继续编辑" : "预览",systemImage:previewing ? "pencil" : "eye") {
                             guard active(),!composing else { return }
                             editingTitle = false
-                            preview.toggle()
+                            panels.compactPreview.toggle()
                         }
                         .disabled(composing).accessibilityIdentifier("note-editor-preview-toggle")
                     }

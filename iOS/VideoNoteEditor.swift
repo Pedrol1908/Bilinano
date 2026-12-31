@@ -52,6 +52,13 @@ struct VideoNoteDraftState:Sendable {
     private(set) var origins:[Int?] = []
     private(set) var tokens = Set<UUID>()
     private(set) var undo:Undo?
+    // Only the current in-memory draft carries a caret to the next sheet.
+    // Do not retain an undo stack, keyboard or playback request in the draft.
+    private(set) var resumeSelection:VideoNoteSelection.Bookmark?
+    mutating func rememberSelection(_ history:VideoNoteSelection.History,in editor:VideoNoteDocument) {
+        guard let bookmark = history.focus ?? resumeSelection else { return }
+        resumeSelection = bookmark.restore(in:VideoNoteSelection(editor)) == nil ? nil : bookmark
+    }
     var submitted:VideoNoteDocument?
     var removalID:String?
     var awaitingReceipt:Bool { submitted != nil || removalID != nil }
@@ -693,7 +700,7 @@ struct VideoNoteSelection {
     // VideoNoteEditorSheet keeps one rich-text state when switching between
     // editor and preview. UIKit offsets are UTF-16. Canonically equivalent
     // Swift strings need not have the same spelling or valid caret offsets.
-    struct Bookmark {
+    struct Bookmark:Sendable {
         private let blocks:[VideoNoteBlock]
         private let spelling:String
         private let range:NSRange
@@ -814,6 +821,18 @@ struct VideoNoteSelection {
         let protected:Bool
         var copiedMarkers = 0
     }
+    // VideoNoteEditorSheet.previewMode and VideoNoteSidePanel.selectedTab
+    // are independent. A side preview must never hide the editor on rotation.
+    struct Panels {
+        var compactPreview = false
+        var sidePreview = false
+        func hidesEditor(wide:Bool,composing:Bool) -> Bool {
+            compactPreview && !wide && !composing
+        }
+        mutating func edited(wide:Bool) {
+            if wide { compactPreview = false }
+        }
+    }
     struct History {
         private struct Insertion {
             let before,after:VideoNoteDraftState
@@ -826,7 +845,7 @@ struct VideoNoteSelection {
         }
         private var past:[Change] = []
         private var future:[Change] = []
-        private var focus:Bookmark?
+        private(set) var focus:Bookmark?
         mutating func remember(_ selection:NSRange,in shown:VideoNoteSelection) {
             focus = Bookmark(selection,in:shown)
         }

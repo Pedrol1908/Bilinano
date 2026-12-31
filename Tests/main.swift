@@ -33472,5 +33472,47 @@ private func checkTrackOutput711n() {
 }
 checkTrackOutput711n()
 
+private func checkVideoNoteReopen711n() {
+    var panels = VideoNoteSelection.Panels()
+    panels.sidePreview = true
+    check(!panels.hidesEditor(wide:false,composing:false),"笔记横屏侧栏预览不会切换竖屏编辑区")
+    panels.compactPreview = true
+    panels.sidePreview = false
+    check(panels.hidesEditor(wide:false,composing:false),"笔记窄屏预览独立于时间点侧栏")
+    check(!panels.hidesEditor(wide:true,composing:false),"笔记宽屏仍可输入")
+    check(!panels.hidesEditor(wide:false,composing:true),"笔记组字中不隐藏编辑区")
+    panels.edited(wide:true)
+    check(!panels.hidesEditor(wide:false,composing:false),"宽屏继续输入后返回窄屏保留编辑态")
+
+    let first = VideoNoteStamp(seconds:30,cid:101,index:0,cidCount:2,label:"00:30")
+    let second = VideoNoteStamp(seconds:30,cid:202,index:1,cidCount:2,label:"00:30")
+    let local = VideoNoteDocument(title:"伴读",blocks:[.text(.init(text:"标题",bold:true)),
+        .stamp(first),.text(.init(text:"这句还没保存")), .stamp(second)])
+    let shown = VideoNoteSelection(local)
+    let scope = HistoryScope(primary:42,history:7)
+    guard let key = FrameNotePolicy.Key(scope:scope,aid:101),
+          let marker = shown.markers.last else { check(false,"准备视频笔记编辑会话"); return }
+    var sessions = FrameNotePolicy.Sessions()
+    let owner = UUID()
+    guard sessions.acquire(key,owner:owner) else { check(false,"申请视频笔记编辑会话"); return }
+    var history = VideoNoteSelection.History()
+    history.remember(marker.range,in:shown)
+    var state = VideoNoteDraftState(local)
+    state.rememberSelection(history,in:local)
+    sessions.finish(key,owner:owner,draft:.init(baseline:.empty,editor:local,last:nil,fromSummary:false,state:state))
+    let reopened = sessions.draft(key)
+    let focus = reopened?.state?.resumeSelection
+    check(reopened?.editor == local && focus?.restore(in:shown) == marker.range,"离开视频笔记再进保留未提交文字与选区")
+    check(focus?.marker(in:shown)?.stamp == second,"重进笔记恢复同秒时间点的正确分 P")
+    var changed = local
+    changed.blocks[3] = .stamp(first)
+    check(focus?.restore(in:VideoNoteSelection(changed)) == nil,"改换时间点所属分 P 后旧选区失效")
+    state.rememberSelection(history,in:changed)
+    check(state.resumeSelection == nil,"笔记修改后不暂存过期选区")
+    sessions.invalidate(scope)
+    check(sessions.draft(key) == nil,"笔记选区随账号会话清空")
+}
+checkVideoNoteReopen711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
