@@ -5833,5 +5833,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/CommandDanmakuOverlayStateTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/CommandDanmakuActionTouchUiRegressionTest.kt"
+  ],
+  "CaptionReselectionPolicy.swift CaptionSessionPolicy.swift SubtitleUI.swift FullscreenTools.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSubtitleControls.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt"
   ]
 }

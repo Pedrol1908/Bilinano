@@ -5968,6 +5968,7 @@ struct DetailPlayer: View {
                     Button { showingCaptions = true } label: { Label("字幕与语言",systemImage:"captions.bubble") }.disabled(!engine.ready)
                     if engine.subtitles.mode != .off { Button("关闭字幕") { engine.subtitles.display(.off) } }
                     else if engine.subtitles.primary != nil { Button("开启主字幕") { engine.subtitles.display(.primary) } }
+                    else if engine.subtitles.secondary != nil { Button("开启副字幕") { engine.subtitles.display(.secondary) } }
                 }
                 TimerAction(engine: engine)
                 if let url = entry.link { Link("在哔哩哔哩打开", destination: url) }

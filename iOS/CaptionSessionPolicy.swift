@@ -21,12 +21,29 @@ enum CaptionLoadPolicy {
         let first:CaptionTrack
         let second:CaptionTrack?
         let display:CaptionMode
+        let waiting:Choice?
         init?(previous:[CaptionTrack],files:[CaptionTrack],primary:CaptionTrack?,secondary:CaptionTrack?,
-              wanted:CaptionMode,explicit:Bool,automatic:CaptionAuto,muted:Bool) {
+              wanted:CaptionMode,explicit:Bool,automatic:CaptionAuto,muted:Bool,restoring:Choice? = nil) {
             guard !files.isEmpty,files.allSatisfy({ $0.file != nil && $0.url == nil }) else { return nil }
             let imports = previous.filter { $0.file == nil && $0.url == nil }
             let available = imports + files
             guard Set(available.map(\.id)).count == available.count else { return nil }
+            if explicit {
+                let desired = restoring ?? Choice(first:primary,second:secondary,mode:wanted)
+                let slots = CaptionReselectionPolicy.Slots(desired,tracks:available)
+                if slots.waiting != nil || restoring != nil {
+                    tracks = available
+                    // Keep a menu candidate for the legacy non-optional
+                    // first slot. The live session binds only exact keys.
+                    let candidate = slots.primary ?? files.first(where:{ $0.id != slots.secondary?.id }) ?? files[0]
+                    first = candidate
+                    second = slots.secondary?.id == candidate.id ? nil : slots.secondary
+                    display = slots.display
+                    waiting = slots.waiting
+                    return
+                }
+            }
+            waiting = nil
             func retained(_ track:CaptionTrack?) -> CaptionTrack? {
                 guard let track else { return nil }
                 return available.first { $0.id == track.id && $0.language == track.language }
@@ -101,6 +118,11 @@ enum CaptionLoadPolicy {
         init(first:CaptionTrack?,second:CaptionTrack?,mode:CaptionMode) {
             self.first = first.map(Binding.Track.init)
             self.second = second.map(Binding.Track.init)
+            self.mode = mode
+        }
+        init(left:Binding.Track?,right:Binding.Track?,mode:CaptionMode) {
+            first = left
+            second = right
             self.mode = mode
         }
     }
@@ -293,8 +315,8 @@ struct CaptionShelf {
     }
 
     struct Document {
-        let tracks:[CaptionTrack]
-        let cues:[String:[Subtitle]]
+        private(set) var tracks:[CaptionTrack]
+        private(set) var cues:[String:[Subtitle]]
         private(set) var offset:Double
         private(set) var textSize:TextSize
         let firstID:String?
@@ -349,7 +371,25 @@ struct CaptionShelf {
 
         private let native:NativeChoice?
         private let onlineChoice:CaptionLoadPolicy.Choice?
+        private let offlineChoice:CaptionLoadPolicy.Choice?
         var hasNativeChoice:Bool { native != nil || onlineChoice != nil }
+        var pendingChoice:CaptionLoadPolicy.Choice? {
+            guard let onlineChoice,onlineChoice.mode != .off else { return nil }
+            return onlineChoice
+        }
+        func offlineSlots(_ options:[CaptionTrack]) -> CaptionReselectionPolicy.Slots? {
+            guard let offlineChoice else { return nil }
+            let files = options.filter { $0.file != nil && $0.url == nil }
+            return CaptionReselectionPolicy.Slots(offlineChoice,tracks:tracks+files)
+        }
+        // Adding a file without selecting it, or moving one in the menu,
+        // must survive leaving before a pending native directory arrives.
+        mutating func updateImports(_ options:[CaptionTrack],lines:[String:[Subtitle]]) {
+            tracks = options.filter { CaptionReselectionPolicy.Source($0) == .local && lines[$0.id] != nil }
+            var imported:[String:[Subtitle]] = [:]
+            for track in tracks { imported[track.id] = lines[track.id] }
+            cues = imported
+        }
 
         // Use the same exact slot/language matching on re-entry as on an
         // in-place directory refresh. A replacement option is only a menu
@@ -389,10 +429,15 @@ struct CaptionShelf {
             native = selection
             let choice = waiting ?? CaptionLoadPolicy.Choice(first:first,second:second,mode:requested)
             let extensionID = BpxPlayerTrackPolicy.external.id
-            if explicit,!local,waiting != nil || selection != nil,
+            let closedEmptySlots = requested == .off && first == nil && second == nil
+            if explicit,!local,waiting != nil || selection != nil || closedEmptySlots,
                choice.first?.key != extensionID,choice.second?.key != extensionID {
                 onlineChoice = choice
             } else { onlineChoice = nil }
+            if explicit,local,waiting != nil || first?.file != nil || second?.file != nil || closedEmptySlots,
+               choice.first?.key != extensionID,choice.second?.key != extensionID {
+                offlineChoice = choice
+            } else { offlineChoice = nil }
         }
 
         // A user can return and leave before the manifest arrives. A single

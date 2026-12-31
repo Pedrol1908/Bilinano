@@ -701,7 +701,7 @@ private extension FullscreenMenu.Selection {
         }
         let subtitles = engine.subtitles
         if subtitles.primary != nil || subtitles.secondary != nil {
-            let modes = CaptionMode.allCases.filter { (!$0.first || subtitles.primary != nil) && (!$0.second || subtitles.secondary != nil) }
+            let modes = CaptionMode.allCases.filter { subtitles.supports($0) }
             var options:[UIMenuElement] = modes.map { mode in
                 action(mode.label,checked:subtitles.mode == mode) { $0.subtitles.display(mode) }
             }

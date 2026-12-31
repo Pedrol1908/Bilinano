@@ -125,7 +125,20 @@ enum SubtitleFontRegistry {
     private var request = CaptionRequest()
     var mode:CaptionMode { request.visible }
     var requestedMode:CaptionMode { request.wanted }
-    private var waitingForChoice:CaptionLoadPolicy.Choice?
+    private(set) var waitingForChoice:CaptionLoadPolicy.Choice?
+    var trackMenu:CaptionReselectionPolicy.Menu {
+        .init(session:identity,voice:voiceRevision,selection:selection,offline:offlineCaptionRevision,
+              documents:documentRevisions)
+    }
+    func accepts(_ menu:CaptionReselectionPolicy.Menu,track:CaptionTrack? = nil) -> Bool {
+        guard sourceLibrary?.privacy.locked != true,menu.accepts(trackMenu,track:track),
+              track.map({ tracks.contains($0) }) ?? true else { return false }
+        if let scope = loadScope {
+            guard let library = sourceLibrary else { return false }
+            return scope.accepts(library.historyScope,loggedIn:library.account?.id)
+        }
+        return true
+    }
     private(set) var failures:[TrackIssue] = []
     private(set) var readingTracks:[CaptionTrack] = []
     // A private session can still load subtitles. It never enters the shelf.
@@ -265,6 +278,10 @@ enum SubtitleFontRegistry {
         // A later retry may still supply the missing native companion.
         if saved == nil,options.isEmpty { return }
         message = nil
+        if saved == nil,waitingForChoice != nil {
+            refreshDirectory(options,preferred:preferred,muted:muted)
+            return
+        }
         if saved == nil,!explicitSelection,
            let update = restoring?.onlineDirectory(previous:tracks,options:options,preferred:preferred) {
             installDirectory(update,explicit:true)
@@ -283,6 +300,10 @@ enum SubtitleFontRegistry {
         }
         let savedDocument = restoring
         restoring = nil
+        if saved != nil,let slots = savedDocument?.offlineSlots(options) {
+            reselect(slots)
+            return
+        }
         if let restored = savedDocument?.resolve(options:options,offline:saved != nil,preferred:preferred) {
             primary = restored.0
             secondary = restored.1 ?? options.first(where:{ $0.id != restored.0.id })
@@ -303,7 +324,8 @@ enum SubtitleFontRegistry {
         guard copy != nil,initialized else { return nil }
         let automatic = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
         return .init(previous:tracks,files:files,primary:primary,secondary:secondary,
-                     wanted:requestedMode,explicit:explicitSelection,automatic:automatic,muted:muted)
+                     wanted:requestedMode,explicit:explicitSelection,automatic:automatic,muted:muted,
+                     restoring:waitingForChoice)
     }
     func replaceOffline(_ saved:SavedVideo,selection next:CaptionLoadPolicy.OfflineSelection) {
         // Retire the old disk reader before any new file can be requested.
@@ -315,11 +337,16 @@ enum SubtitleFontRegistry {
         lines = lines.filter { imports.contains($0.key) }
         copy = saved
         tracks = next.tracks
+        paintedLines = nil
+        failures = []
+        if let waiting = next.waiting {
+            reselect(.init(waiting,tracks:tracks))
+            return
+        }
         primary = next.first
         secondary = next.second
         waitingForChoice = nil
-        paintedLines = nil
-        failures = []
+        directoryNotice = nil
         apply(next.display,explicit:explicitSelection)
     }
     func refreshDirectory(_ options:[CaptionTrack],preferred:String,muted:Bool) {
@@ -335,11 +362,14 @@ enum SubtitleFontRegistry {
     }
     private func installDirectory(_ update:CaptionLoadPolicy.Directory,explicit:Bool) {
         waitingForChoice = update.waiting
-        directoryNotice = update.missingChoice ? "所选字幕暂不在列表中。刷新后若原轨恢复，会自动回到原来的位置。也可以手动改选。" : nil
-        let unchanged = update.first == primary && update.second == secondary && update.mode == request.wanted
+        directoryNotice = nil
+        let selected = update.waiting.map { CaptionReselectionPolicy.Slots($0,tracks:update.tracks) }
+        let left = selected == nil ? update.first : selected?.primary
+        let right = selected == nil ? update.second : selected?.secondary
+        let unchanged = left == primary && right == secondary && update.mode == request.wanted
         tracks = update.tracks
-        primary = update.first
-        secondary = update.second
+        primary = left
+        secondary = right
         if !Set(lines.keys).isSubset(of:update.retained) {
             lines = lines.filter { update.retained.contains($0.key) }
         }
@@ -367,7 +397,7 @@ enum SubtitleFontRegistry {
         lines[track.id] = policy.cues
         tracks = policy.tracks(tracks)
         // Do not displace a user choice or trigger any load from an external URL.
-        guard primary == nil,secondary == nil else { return }
+        guard primary == nil,secondary == nil,waitingForChoice == nil else { return }
         primary = track
         guard !explicitSelection,restoring?.hasNativeChoice != true else { return }
         let auto = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
@@ -413,15 +443,51 @@ enum SubtitleFontRegistry {
         guard !cues.isEmpty else { throw Failure("字幕内容为空") }
         return cues
     }
-    func install(_ cues:[Subtitle], name:String) {
+    // Keep a transcript read independent until the user chooses this exact
+    // document for playback. A newer active read always takes precedence.
+    func adoptPreview(_ request:DocumentRequest,cues:[Subtitle]) {
+        guard acceptsDocument(request),!cues.isEmpty,rows(request.track).isEmpty else { return }
+        lines[request.track.id] = cues
+    }
+    func install(_ cues:[Subtitle],name:String,into destination:CaptionReselectionPolicy.Destination? = nil) {
+        guard !cues.isEmpty else { return }
         let track = CaptionTrack(id:UUID().uuidString,language:"",label:name,ai:false)
         tracks.insert(track,at:0)
         lines[track.id] = cues
+        if let destination {
+            if destination == .list {
+                restoring?.updateImports(tracks,lines:lines)
+            } else { swap(track,first:destination == .primary) }
+            return
+        }
         secondary = primary ?? secondary
         primary = track
         display(.primary)
     }
+    func moveImport(_ track:CaptionTrack,_ direction:CaptionReselectionPolicy.Move) {
+        guard let list = CaptionReselectionPolicy.moving(track,direction,in:tracks) else { return }
+        tracks = list
+        restoring?.updateImports(tracks,lines:lines)
+    }
+    private func reselect(_ next:CaptionReselectionPolicy.Slots) {
+        waitingForChoice = next.waiting
+        directoryNotice = nil
+        primary = next.primary
+        secondary = next.secondary
+        paintedLines = nil
+        apply(next.display,explicit:true)
+    }
+    func exchangeWaiting() {
+        guard !busy,let waiting = waitingForChoice else { return }
+        reselect(CaptionReselectionPolicy.exchanged(waiting,tracks:tracks))
+    }
     func swap(_ track:CaptionTrack, first:Bool) {
+        if let pending = waitingForChoice ?? restoring?.pendingChoice {
+            guard let next = CaptionReselectionPolicy.replacing(pending,with:track,primary:first,
+                                                                 tracks:tracks) else { return }
+            reselect(next)
+            return
+        }
         guard let choice = request.choosing(track,asPrimary:first,first:primary,second:secondary,
                                             options:tracks) else { return }
         directoryNotice = nil
@@ -1205,6 +1271,7 @@ private struct CaptionCueLocator:View {
 }
 
 struct CaptionPanel:View {
+    private typealias Reselection = CaptionReselectionPolicy
     let engine:Transport
     let item:Media
     let retry:() -> Void
@@ -1221,7 +1288,8 @@ struct CaptionPanel:View {
     @State private var directoryTask:Task<Void,Never>?
     @State private var readingDocument:CaptionSession.DocumentRequest?
     @State private var failure:String?
-    @State private var sessionID:UUID?
+    @State private var importPlan:(menu:Reselection.Menu,destination:Reselection.Destination)?
+    @State private var sourceNotice:String?
     @State private var presentedSession:UUID?
     @State private var reading = false
     private struct Preview {
@@ -1247,6 +1315,7 @@ struct CaptionPanel:View {
             ScrollViewReader { proxy in
               Form {
                 Section("字幕轨道") {
+                    if let waiting = session.waitingForChoice { pending(waiting,token:token) }
                     if !session.tracks.isEmpty {
                         Picker("显示",selection:Binding(get:{ session.requestedMode },set:{
                             if current(token) { session.display($0) }
@@ -1254,7 +1323,9 @@ struct CaptionPanel:View {
                             ForEach(CaptionMode.allCases.filter(session.supports),id:\.rawValue) { Text($0.label).tag($0) }
                         }.pickerStyle(.segmented)
                         selector(primary:true)
-                        if session.tracks.count > 1 || session.secondary != nil { selector(primary:false) }
+                        if session.tracks.count > 1 || session.secondary != nil || session.waitingForChoice != nil {
+                            selector(primary:false)
+                        }
                         if let first = session.primary,let second = session.secondary {
                             Button("交换主副字幕",systemImage:"arrow.up.arrow.down") {
                                 if current(token) { session.exchange(first:first,second:second) }
@@ -1268,6 +1339,7 @@ struct CaptionPanel:View {
                     } else if !session.loadingDirectory {
                         Text(engine.offline ? "本集没有缓存字幕" : "本集没有平台字幕").foregroundStyle(.secondary)
                     }
+                    if let sourceNotice { Text(sourceNotice).font(.footnote).foregroundStyle(.secondary) }
                     if engine.offline,!engine.audioOnly,!engine.live {
                         offlineUpdate(token)
                     } else if !engine.offline,!item.bv.isEmpty,item.cid > 0 {
@@ -1304,14 +1376,19 @@ struct CaptionPanel:View {
                     NavigationLink("字幕偏好与样式") { CaptionAppearance(partOffset:offset) }
                 } footer: { Text("正数让字幕延后，负数让字幕提前。每个分 P 单独调整，最近的设置仅在本次使用期间保留。") }
                 Section {
-                    Button("从文件导入字幕") {
-                        guard current(token),!reading,!engine.offline || !session.loadingDirectory else { return }
-                        sessionID = token
-                        importing = true
+                    Menu("从文件导入字幕",systemImage:"doc.badge.plus") {
+                        ForEach(Reselection.Destination.allCases,id:\.rawValue) { destination in
+                            Button(destination.rawValue) {
+                                guard current(token),!reading,!engine.offline || !session.loadingDirectory else { return }
+                                importPlan = (session.trackMenu,destination)
+                                importing = true
+                            }
+                        }
                     }.disabled(reading || (engine.offline && session.loadingDirectory))
                     if reading { ProgressView(progress) }
                     exporter(token)
                 } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
+                importOrder(token)
                 transcript(token,proxy:proxy)
               }
               .background {
@@ -1328,8 +1405,9 @@ struct CaptionPanel:View {
             .toolbar { Button("完成") { close() } }
             .problem($failure)
             .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
-                guard let url = try? result.get(),sessionID == token,current(token) else { return }
-                open(url)
+                defer { importPlan = nil }
+                guard let url = try? result.get(),let plan = importPlan,plan.menu.session == token,current(token) else { return }
+                open(url,into:plan.destination,menu:plan.menu)
             }
             .fileExporter(isPresented:$exporting,document:file,contentType:format == .json ? .json : .data,
                           defaultFilename:filename) { result in
@@ -1346,11 +1424,13 @@ struct CaptionPanel:View {
             if let preview,!session.acceptsDocument(preview.request) {
                 self.preview = nil
                 highlighted = nil
+                sourceNotice = "浏览的字幕已变化，列表已改为跟随播放器。可在下方重新选择。"
             }
             if let readingDocument,!session.acceptsDocument(readingDocument) {
                 task?.cancel()
                 self.readingDocument = nil
                 reading = false
+                sourceNotice = "正在读取的字幕已变化，请重新选择轨道。"
             }
         }
         .onChange(of:session.offlineCaptionRevision) {
@@ -1366,6 +1446,55 @@ struct CaptionPanel:View {
             preview = nil
         }
         .onDisappear { directoryTask?.cancel(); task?.cancel() }
+    }
+
+    @ViewBuilder private func pending(_ waiting:CaptionLoadPolicy.Choice,token:UUID) -> some View {
+        let menu = session.trackMenu
+        let left = waiting.mode.first && session.primary == nil
+        let right = waiting.mode.second && session.secondary == nil
+        if left || right {
+            VStack(alignment:.leading,spacing:6) {
+                if left { Label("主字幕 · " + Reselection.description(waiting.first),systemImage:"clock") }
+                if right { Label("副字幕 · " + Reselection.description(waiting.second),systemImage:"clock") }
+                Text("更新列表时会按原轨恢复。可以单独改选主字幕或副字幕，另一轨的选择会保留。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("caption-waiting-tracks")
+            if waiting.mode == .bilingual,session.primary != nil || session.secondary != nil {
+                Button("互换主副位置并继续等待",systemImage:"arrow.up.arrow.down") {
+                    guard current(token),session.accepts(menu),session.waitingForChoice == waiting else { return }
+                    session.exchangeWaiting()
+                }.disabled(session.busy).accessibilityIdentifier("caption-swap-pending")
+            }
+            let action = session.requestedMode == .off ? "停止等待并关闭字幕" : "只保留当前\(session.requestedMode.label)"
+            Button(action) {
+                guard current(token),session.accepts(menu),session.waitingForChoice == waiting else { return }
+                session.display(session.requestedMode)
+            }.accessibilityIdentifier("caption-end-wait")
+        }
+    }
+
+    @ViewBuilder private func importOrder(_ token:UUID) -> some View {
+        let entries = session.tracks.filter { Reselection.Source($0) == .local }
+        let menu = session.trackMenu
+        if entries.count > 1 {
+            Section {
+                ForEach(entries) { track in
+                    HStack {
+                        Text(verbatim:Reselection.title(track,in:session.tracks)).lineLimit(2)
+                        Spacer()
+                        Button("上移",systemImage:"arrow.up") {
+                            if current(token),session.accepts(menu,track:track) { session.moveImport(track,.up) }
+                        }.disabled(entries.first == track)
+                        Button("下移",systemImage:"arrow.down") {
+                            if current(token),session.accepts(menu,track:track) { session.moveImport(track,.down) }
+                        }.disabled(entries.last == track)
+                    }.buttonStyle(.borderless).labelStyle(.iconOnly)
+                }
+            } header: { Text("导入文件顺序") } footer: {
+                Text("仅调整菜单顺序，不切换字幕或更改时间偏移。")
+            }
+        }
     }
 
     // OfflineSubtitleControlSheet. Opening this section is strictly local.
@@ -1473,6 +1602,7 @@ struct CaptionPanel:View {
     }
     @ViewBuilder private func transcript(_ token:UUID,proxy:ScrollViewProxy) -> some View {
         let track = transcriptTrack
+        let menu = session.trackMenu
         let cues = transcriptRows(track)
         let revision = session.timingRevision
         let voice = session.voiceRevision
@@ -1483,22 +1613,29 @@ struct CaptionPanel:View {
         if !session.tracks.isEmpty {
             Section {
                 Menu {
-                    Button("跟随播放器") { preview = nil }
+                    Button("跟随播放器") { preview = nil; sourceNotice = nil }
                     ForEach(session.tracks) { option in
-                        Button { prepare(option,sessionID:token,voice:voice,style:nil) } label: {
-                            if option == track { Label(option.label,systemImage:"checkmark") }
-                            else { Text(verbatim:option.label) }
+                        let title = Reselection.title(option,in:session.tracks)
+                        Button { prepare(option,sessionID:token,voice:voice,menu:menu,style:nil) } label: {
+                            if option == track { Label(title,systemImage:"checkmark") }
+                            else { Text(verbatim:title) }
                         }
                     }
                 } label: {
-                    LabeledContent("浏览字幕轨道",value:track?.label ?? "选择轨道")
+                    LabeledContent("浏览字幕轨道",value:track.map { Reselection.title($0,in:session.tracks) } ?? "选择轨道")
                 }
                 .disabled(reading || (engine.offline && session.loadingDirectory))
                 .accessibilityIdentifier("caption-transcript-track")
+                if let preview,session.acceptsDocument(preview.request),let track {
+                    Menu("将浏览轨用于播放",systemImage:"captions.bubble") {
+                        Button("设为主字幕") { select(track,primary:true,menu:menu) }
+                        Button("设为副字幕") { select(track,primary:false,menu:menu) }
+                    }.accessibilityIdentifier("caption-transcript-choose")
+                }
                 if !cues.isEmpty {
                     CaptionCueLocator(active:highlighted,count:cues.count,proxy:proxy)
                 } else if let track {
-                    Button("读取本轨字幕") { prepare(track,sessionID:token,voice:voice,style:nil) }
+                    Button("读取本轨字幕") { prepare(track,sessionID:token,voice:voice,menu:menu,style:nil) }
                         .disabled(reading || session.readingTracks.contains(track) || (engine.offline && session.loadingDirectory))
                 }
             } header: { Text("字幕列表") } footer: {
@@ -1542,30 +1679,56 @@ struct CaptionPanel:View {
         }
     }
 
+    private func select(_ track:CaptionTrack,primary:Bool,menu:Reselection.Menu) {
+        guard current(menu.session) else { return }
+        guard session.accepts(menu,track:track) else {
+            failure = "字幕列表或选择已变化，请重新选择。"
+            return
+        }
+        if let preview,preview.request.track == track {
+            session.adoptPreview(preview.request,cues:preview.cues)
+        }
+        session.swap(track,first:primary)
+        sourceNotice = nil
+    }
     private func selector(primary:Bool) -> some View {
         let chosen = primary ? session.primary:session.secondary
-        let token = session.identity
+        let companion = primary ? session.secondary:session.primary
+        let menu = session.trackMenu
+        let unavailable = primary ? session.waitingForChoice?.mode.first : session.waitingForChoice?.mode.second
+        let empty = unavailable == true ? "等待原轨 · 点击改选" : "未选择"
         return Menu {
-            ForEach(session.tracks) { track in
-                Button { if current(token) { session.swap(track,first:primary) } } label: {
-                    if track == chosen { Label(track.label,systemImage:"checkmark") }
-                    else { Text(track.label) }
+            ForEach(Reselection.Source.allCases,id:\.rawValue) { source in
+                let options = session.tracks.filter { Reselection.Source($0) == source }
+                if !options.isEmpty {
+                    Section(source.rawValue) {
+                        ForEach(options) { track in
+                            let title = Reselection.title(track,in:session.tracks)
+                            Button { select(track,primary:primary,menu:menu) } label: {
+                                if track == chosen { Label(title,systemImage:"checkmark") }
+                                else if track == companion { Label(title + " · 互换",systemImage:"arrow.up.arrow.down") }
+                                else { Text(verbatim:title) }
+                            }
+                        }
+                    }
                 }
             }
         } label: {
-            LabeledContent(primary ? "主字幕" : "副字幕",value:chosen?.label ?? "未选择")
-        }
+            LabeledContent(primary ? "主字幕" : "副字幕",
+                           value:chosen.map { Reselection.title($0,in:session.tracks) } ?? empty)
+        }.accessibilityIdentifier(primary ? "caption-select-primary" : "caption-select-secondary")
     }
     @ViewBuilder private func exporter(_ token:UUID) -> some View {
         let voice = session.voiceRevision
+        let menu = session.trackMenu
         if !session.tracks.isEmpty {
             Menu("导出字幕",systemImage:"square.and.arrow.up") {
                 ForEach(session.tracks) { track in
                     let prefix = track == session.primary ? "主字幕 · " : track == session.secondary ? "副字幕 · " : ""
-                    Menu(prefix + track.label) {
+                    Menu(prefix + Reselection.title(track,in:session.tracks)) {
                         ForEach(CaptionDocument.Format.allCases,id:\.rawValue) { style in
                             Button(style == .vtt ? "WebVTT" : style.rawValue.uppercased()) {
-                                prepare(track,sessionID:token,voice:voice,style:style)
+                                prepare(track,sessionID:token,voice:voice,menu:menu,style:style)
                             }
                         }
                     }
@@ -1575,7 +1738,12 @@ struct CaptionPanel:View {
             .accessibilityIdentifier("caption-export-tracks")
         }
     }
-    private func prepare(_ track:CaptionTrack,sessionID:UUID,voice:UUID,style:CaptionDocument.Format?) {
+    private func prepare(_ track:CaptionTrack,sessionID:UUID,voice:UUID,menu:Reselection.Menu,style:CaptionDocument.Format?) {
+        guard current(sessionID) else { return }
+        guard session.accepts(menu,track:track) else {
+            failure = "字幕轨道已失效，请重新选择。"
+            return
+        }
         guard let trackRevision = session.documentRevisions.token(track) else { return }
         let request = CaptionSession.DocumentRequest(session:sessionID,voice:voice,
             trackRevision:trackRevision,revision:session.offlineCaptionRevision,track:track)
@@ -1583,6 +1751,7 @@ struct CaptionPanel:View {
               session.acceptsDocument(request) else { return }
         task?.cancel()
         readingDocument = request
+        sourceNotice = nil
         reading = true
         progress = (style == nil ? "读取字幕 · " : "准备导出 · ") + track.label
         task = Task {
@@ -1627,7 +1796,7 @@ struct CaptionPanel:View {
             }
         }
     }
-    private func open(_ url:URL) {
+    private func open(_ url:URL,into destination:Reselection.Destination,menu:Reselection.Menu) {
         let identity = session.identity
         task?.cancel()
         readingDocument = nil
@@ -1638,10 +1807,14 @@ struct CaptionPanel:View {
             do {
                 let cues = try await Self.read(url)
                 try Task.checkCancellation()
-                guard current(identity) else { return }
-                preview = nil
-                highlighted = nil
-                session.install(cues,name:url.lastPathComponent)
+                guard current(identity),session.accepts(session.trackMenu) else { return }
+                let target:Reselection.Destination = session.accepts(menu) ? destination : .list
+                if target != .list {
+                    preview = nil
+                    highlighted = nil
+                }
+                session.install(cues,name:url.lastPathComponent,into:target)
+                sourceNotice = target != destination ? "选轨已变化，导入文件仅加入列表。请手动选用。" : nil
             } catch { if !Task.isCancelled,current(identity) { failure = error.localizedDescription } }
         }
     }

@@ -31231,5 +31231,99 @@ private func checkChapterCommand711d() {
 }
 checkChapterCommand711d()
 
+// 711 · VideoPlaybackViewModel.selectSubtitleTrack, PiliSubtitleSession,
+// PiliSubtitleTools and BiliSubtitlePolicy.buildSubtitleTrackOptions.
+private func checkCaptionReselection711e() {
+    typealias Policy = CaptionReselectionPolicy
+    typealias Load = CaptionLoadPolicy
+    func native(_ id:String,_ lan:String,ai:Bool = false,version:Int = 1) -> CaptionTrack {
+        CaptionTrack(id:id,language:lan,label:"字幕",ai:ai,
+                     url:URL(string:"https://i0.hdslb.com/subtitle/\(id).json?v=\(version)"))
+    }
+    let zh = native("zh","zh-CN"),en = native("en","en-US")
+    let newer = native("zh","zh-CN",version:2)
+    let translation = native("translation","zh-CN",ai:true)
+    let file = CaptionTrack(id:"local-a",language:"",label:"手稿.srt",ai:false)
+    let other = CaptionTrack(id:"local-b",language:"",label:"手稿.srt",ai:false)
+    let plugin = BpxPlayerTrackPolicy.external
+    let desired = Load.Choice(first:zh,second:en,mode:.bilingual)
+    let choices = [translation,en,file,other,plugin]
+    let missing = Policy.Slots(desired,tracks:choices)
+    check(missing.primary == nil && missing.secondary == en && missing.display == .secondary &&
+          missing.waiting == desired,"711 缺失主轨时同语言平台翻译不应被勾选，保留实际副轨")
+    let missingSecond = Policy.Slots(desired,tracks:[newer,translation])
+    check(missingSecond.primary == newer && missingSecond.secondary == nil && missingSecond.display == .primary &&
+          missingSecond.waiting == desired,"711 副轨失效只展示原主轨")
+    let recycled = Policy.Slots(desired,tracks:[native("zh","ja-JP"),en])
+    check(recycled.primary == nil && recycled.display == .secondary,"711 编号相同而语言不同仍需重新选择")
+    guard let changed = Policy.replacing(desired,with:file,primary:false,tracks:choices),
+          let stillWaiting = changed.waiting else { check(false,"711 替换另一轨后应继续等待主轨"); return }
+    check(stillWaiting.first == desired.first && stillWaiting.second?.key == file.id &&
+          changed.secondary == file && changed.primary == nil && changed.display == .secondary,
+          "711 用户改选导入副轨不能让暂缺的主轨丢失或让平台翻译代替主轨")
+    let returned = Policy.Slots(stillWaiting,tracks:[other,en,newer,file])
+    check(returned.primary == newer && returned.secondary == file && returned.display == .bilingual &&
+          returned.waiting == nil,"711 原轨带新签名返回后只自动恢复未改选的一侧")
+    let repaired = Policy.replacing(stillWaiting,with:translation,primary:true,tracks:choices)
+    check(repaired?.primary == translation && repaired?.secondary == file && repaired?.waiting == nil &&
+          repaired?.display == .bilingual,"711 明确选择平台翻译后放弃缺失的旧主轨，保留手选副轨")
+    let exchanged = Policy.exchanged(stillWaiting,tracks:choices)
+    let moved = Policy.replacing(stillWaiting,with:file,primary:true,tracks:choices)
+    check(exchanged.primary == file && exchanged.secondary == nil && exchanged.display == .primary &&
+          exchanged.waiting?.second == desired.first && moved?.waiting == exchanged.waiting,
+          "711 交换缺轨位置保留等待中的原始标识，不复制可用字幕")
+    let none = Policy.Slots(desired,tracks:[translation,file])
+    check(none.primary == nil && none.secondary == nil && none.display == .off && none.waiting == desired,
+          "711 主副同时缺失时两个无关候选都不能播放")
+    let picked = Policy.replacing(desired,with:file,primary:true,tracks:[translation,file])
+    check(picked?.primary == file && picked?.secondary == nil && picked?.display == .primary &&
+          picked?.waiting?.second == desired.second,"711 两侧均缺失时可逐个恢复")
+    check(Policy.replacing(desired,with:zh,primary:true,tracks:choices) == nil,
+          "711 过期菜单中的候选不能覆盖当前选择")
+    check(Policy.Source(plugin) == .plugin && Policy.Source(file) == .local &&
+          Policy.Source(translation) == .automatic && Policy.Source(en) == .platform &&
+          Policy.Source(en.offline(0)) == .cache &&
+          Policy.title(file,in:choices) != Policy.title(other,in:choices),
+          "711 导入文件重名时仍可区分平台、AI、缓存、扩展和本地文件")
+    let ordered = [file,en,plugin,other,translation]
+    guard let reordered = Policy.moving(other,.up,in:ordered) else { check(false,"711 无法上移导入文件"); return }
+    check(reordered == [other,en,plugin,file,translation] && Policy.moving(file,.down,in:reordered) == nil &&
+          Policy.moving(plugin,.down,in:ordered) == nil && Policy.Slots(stillWaiting,tracks:reordered).secondary == file,
+          "711 仅对调两份导入文件的菜单顺序，选轨按标识保持不变")
+    let cue = Subtitle(start:0,end:2,text:"例")
+    var saved = CaptionShelf.Document(tracks:[file,zh],lines:[file.id:[cue]],first:zh,
+        second:file,requested:.bilingual,offset:0.75,local:false,explicit:true)
+    saved.updateImports(reordered,lines:[file.id:[cue],other.id:[cue],plugin.id:[cue],en.id:[cue]])
+    let active = saved.onlineDirectory(previous:saved.tracks,options:[newer,en],preferred:"")
+    check(saved.tracks == [other,file] && saved.cues.count == 2 && saved.offset == 0.75 &&
+          active?.first == newer && active?.second == file,"711 等待平台目录时重排导入文件不覆盖双语选择或保留插件正文")
+    let offline = Load.OfflineSelection(previous:[zh.offline(0),en.offline(1)],files:[en.offline(0),translation.offline(1)],
+        primary:zh.offline(0),secondary:en.offline(1),wanted:.bilingual,explicit:true,automatic:.on,muted:false)
+    check(offline?.display == .secondary && offline?.waiting == desired,
+          "711 更新缓存时不能把与缺失轨同语种的其他文件自动接到屏幕上")
+    let held = CaptionShelf.Document(tracks:[en.offline(0),translation.offline(1)],lines:[:],first:nil,
+        second:en.offline(0),requested:.secondary,offset:0.5,local:true,explicit:true,waiting:desired)
+    let back = held.offlineSlots([en.offline(0),zh.offline(1)])
+    check(back?.primary == zh.offline(1) && back?.secondary == en.offline(0) && back?.display == .bilingual &&
+          back?.waiting == nil && held.onlineDirectory(previous:[],options:[newer,en],preferred:"") == nil,
+          "711 重新进入缓存按轨道键和语言而非文件下标恢复，不把缓存选择转成在线请求")
+    var revisions = Load.DocumentRevisions()
+    revisions.replace([],with:ordered)
+    let visit = UUID(),voice = UUID(),selection = UUID()
+    func menu(_ voiceID:UUID,_ action:UUID) -> Policy.Menu {
+        .init(session:visit,voice:voiceID,selection:action,offline:nil,documents:revisions)
+    }
+    let previous = menu(voice,selection)
+    revisions.replace(ordered,with:reordered)
+    check(previous.accepts(menu(voice,selection),track:file) &&
+          !previous.accepts(menu(UUID(),selection),track:file) && !previous.accepts(menu(voice,UUID()),track:file),
+          "711 菜单只重排时仍可用，切换配音或选轨后旧动作失效")
+    revisions.replace(reordered,with:[file,en])
+    revisions.replace([file,en],with:reordered)
+    check(!previous.accepts(menu(voice,selection),track:translation) && previous.accepts(menu(voice,selection),track:en),
+          "711 同一平台翻译撤回再出现，旧菜单失效但无关字幕仍可浏览")
+}
+checkCaptionReselection711e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
