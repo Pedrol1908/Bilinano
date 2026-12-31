@@ -32246,5 +32246,28 @@ private func checkVideoCommentPictures711j() {
 }
 checkVideoCommentPictures711j()
 
+// VideoNoteEditorSheet → onShareVideoNote(currentDocument(), editorFromAiSummary)
+do {
+    var document = VideoNoteDocument(title:"  新标题 ",blocks:[
+        .text(.init(text:"当前正文\n")), .quote(.init(text:"引文")),
+        .stamp(.init(seconds:5,cid:9,index:1,cidCount:1,label:"00:05"))
+    ])
+    let snapshot = document
+    let draft = VideoNoteEditor.share(videoTitle:"视频",bvid:"BV1xx411c7mD",document:document,isDraft:true)
+    check(draft?.subject == "新标题" && draft?.text.hasPrefix("新标题\nAI 整理草稿") == true,
+          "continuous editor shares the current subject with the AI notice")
+    check(draft?.text.contains("当前正文\n引文[00:05]") == true &&
+          draft?.text.hasSuffix("https://www.bilibili.com/video/BV1xx411c7mD") == true && snapshot == document,
+          "sharing the current note preserves quoted text and stamps without modifying the draft")
+    document.title = "  "
+    document.blocks = [.text(.init(text:"修改后"))]
+    let changed = VideoNoteEditor.share(videoTitle:"视频",bvid:"BV1xx411c7mD",document:document)
+    check(changed?.subject == "视频" && changed?.text.hasPrefix("视频\n\n修改后") == true,
+          "a later edit recomputes the subject and text independently of the previous AI share")
+    document.blocks = [.text(.init(text:" \n"))]
+    check(VideoNoteEditor.share(videoTitle:"视频",bvid:"BV1xx411c7mD",document:document) == nil,
+          "continuous editor does not offer to share a blank body")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

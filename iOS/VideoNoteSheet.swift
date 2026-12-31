@@ -196,6 +196,9 @@ struct VideoNoteSheet: View {
                 NoteSelectionEditor(editor:$editor,draft:$edits,history:$selectionHistory,currentTime:captureStamp,active:{
                     formatting && current && phase == .active && !loading && !saving &&
                         !removing && !refreshing && transfer == nil && !forbid
+                },share:{ document in
+                    guard !library.showLogin,CacheJob.validBV(item.bv) else { return nil }
+                    return VideoNoteEditor.share(videoTitle:item.title,bvid:item.bv,document:document,isDraft:fromSummary)
                 },livePreview:{ AnyView(previewBody($0)) },jump:selectStamp)
             }
             .alert(item:$jump) { request in
@@ -525,21 +528,21 @@ struct VideoNoteSheet: View {
     }
 
     @ViewBuilder private var sharing:some View {
-        if CacheJob.validBV(item.bv),current,phase == .active,!saving,!removing,!refreshing {
-            let local = VideoNoteEditor.hasBody(editor)
+        if CacheJob.validBV(item.bv),current,phase == .active,!library.showLogin,!saving,!removing,!refreshing {
+            let local = VideoNoteEditor.share(videoTitle:item.title,bvid:item.bv,document:editor,isDraft:fromSummary)
             let original = dirty && !conflict && !unverified ? saved : nil
+            let cloud = original.flatMap { VideoNoteEditor.share(videoTitle:item.title,bvid:item.bv,document:$0) }
             // The editor action shares the current text. The original cloud
             // action must not pick up any unsaved draft or AI insertion.
-            if local || original.map({ VideoNoteEditor.hasBody($0) }) == true {
+            if local != nil || cloud != nil {
                 Section {
-                    if local {
-                        ShareLink(item:VideoNoteEditor.shareText(videoTitle:item.title,bvid:item.bv,
-                                  document:editor,isDraft:fromSummary)) {
+                    if let local {
+                        ShareLink(item:local.text,subject:Text(verbatim:local.subject)) {
                             Label(dirty ? "分享当前草稿" : "分享笔记正文",systemImage:"square.and.arrow.up")
                         }.accessibilityIdentifier("note-share-current")
                     }
-                    if let original,VideoNoteEditor.hasBody(original) {
-                        ShareLink(item:VideoNoteEditor.shareText(videoTitle:item.title,bvid:item.bv,document:original)) {
+                    if let cloud {
+                        ShareLink(item:cloud.text,subject:Text(verbatim:cloud.subject)) {
                             Label("分享已保存的版本",systemImage:"doc.text")
                         }.accessibilityIdentifier("note-share-saved")
                     }
@@ -1432,6 +1435,7 @@ private struct NoteSelectionEditor:View {
     @Binding var history:VideoNoteSelection.History
     let currentTime:() -> VideoNoteStamp?
     let active:() -> Bool
+    let share:(VideoNoteDocument) -> VideoNoteEditor.Share?
     let livePreview:(VideoNoteReading) -> AnyView
     let jump:(VideoNoteStamp,Int) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -1443,6 +1447,7 @@ private struct NoteSelectionEditor:View {
     @State private var warning:String?
     @State private var composing = false
     @State private var keyboard = NoteSelectionKeyboard()
+    @FocusState private var editingTitle:Bool
     @State private var typing = VideoNoteSelection.Typing()
     @State private var linkRequest:VideoNoteClipboard.LinkRequest?
     @State private var showingLink = false
@@ -1754,10 +1759,20 @@ private struct NoteSelectionEditor:View {
         let listed = shown.listed(range)
         let count = shown.ranges(range).count
         return VStack(alignment:.leading,spacing:8) {
+                if !previewing {
+                    TextField("标题",text:$editor.title)
+                        .focused($editingTitle).submitLabel(.done)
+                        .onSubmit { editingTitle = false }
+                        .font(.headline).textFieldStyle(.roundedBorder)
+                        .disabled(!active() || composing)
+                        .accessibilityIdentifier("note-range-title")
+                        .padding(.horizontal)
+                }
                 HStack {
                     if !wide {
                         Button(previewing ? "继续编辑" : "预览",systemImage:previewing ? "pencil" : "eye") {
                             guard active(),!composing else { return }
+                            editingTitle = false
                             preview.toggle()
                         }
                         .disabled(composing).accessibilityIdentifier("note-editor-preview-toggle")
@@ -1771,7 +1786,10 @@ private struct NoteSelectionEditor:View {
                             guard active(),!composing else { return }
                             range = NSRange(location:0,length:shown.string.utf16.count)
                         }.disabled(composing)
-                        Button("收起键盘",systemImage:"keyboard.chevron.compact.down") { keyboard.finish() }
+                        Button("收起键盘",systemImage:"keyboard.chevron.compact.down") {
+                            editingTitle = false
+                            keyboard.finish()
+                        }
                             .labelStyle(.iconOnly)
                     }
                 }.padding(.horizontal)
@@ -1833,14 +1851,26 @@ private struct NoteSelectionEditor:View {
                 ToolbarItemGroup(placement:.topBarLeading) {
                     Button("撤销",systemImage:"arrow.uturn.backward") { restore(redo:false) }
                         .keyboardShortcut("z",modifiers:.command)
-                        .disabled(previewing || composing || !history.canUndo(editor))
+                        .disabled(previewing || editingTitle || composing || !history.canUndo(editor))
                         .accessibilityIdentifier("note-range-undo")
                     Button("重做",systemImage:"arrow.uturn.forward") { restore(redo:true) }
                         .keyboardShortcut("z",modifiers:[.command,.shift])
-                        .disabled(previewing || composing || !history.canRedo(editor))
+                        .disabled(previewing || editingTitle || composing || !history.canRedo(editor))
                         .accessibilityIdentifier("note-range-redo")
                 }
-                ToolbarItem(placement:.confirmationAction) { Button("完成") { keyboard.finish(); dismiss() } }
+                ToolbarItem(placement:.topBarTrailing) {
+                    if active(),let current = share(editor) {
+                        ShareLink(item:current.text,subject:Text(verbatim:current.subject)) {
+                            Label("分享当前草稿",systemImage:"square.and.arrow.up")
+                        }
+                        .labelStyle(.iconOnly)
+                        .disabled(editingTitle || composing || quoteEdit != nil || showingLink)
+                        .accessibilityIdentifier("note-range-share")
+                    }
+                }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("完成") { editingTitle = false; keyboard.finish(); dismiss() }
+                }
             }
     }
     var body:some View {

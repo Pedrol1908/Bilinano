@@ -1199,6 +1199,18 @@ enum VideoNoteEditor {
     static func shouldShowCard(enabled: Bool) -> Bool { enabled }
     static func shouldShowBody(defaultCollapsed: Bool, userExpanded: Bool) -> Bool { !defaultCollapsed || userExpanded }
 
+    // VideoContentSection.onShareVideoNote takes the subject and body from
+    // the same document, including any edits that have not been saved.
+    struct Share:Equatable,Sendable {
+        let subject:String
+        let text:String
+    }
+    static func share(videoTitle:String,bvid:String,document:VideoNoteDocument,isDraft:Bool = false) -> Share? {
+        guard hasBody(document) else { return nil }
+        return Share(subject:document.title.trimmed.isEmpty ? videoTitle : document.title.trimmed,
+                     text:shareText(videoTitle:videoTitle,bvid:bvid,document:document,isDraft:isDraft))
+    }
+
     // buildVideoNoteShareText
     static func shareText(videoTitle: String, bvid: String, document: VideoNoteDocument, isDraft: Bool = false) -> String {
         let name = document.title.trimmed.isEmpty ? videoTitle : document.title.trimmed
