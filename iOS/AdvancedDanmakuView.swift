@@ -184,34 +184,31 @@ private extension BasScene {
             return
         }
         let size = CGFloat(min(256,max(0.01,frame.font * fontScale)))
+        if node.button && budget < 2 { return }
+        // One immutable, hard-line layout per caption or button label.
+        // Long lines never wrap to fit the viewport or change the button target.
+        let layout = captions.layout(scene:hitIdentity,index:index,element:node,text:frame.text,
+                                     size:size,level:node.typeLevel(typeWeight))
+        let measured = layout.measured
         if node.button {
-            guard budget >= 2 else { return }
-            let font = DanmakuTypeface.font(size:size,level:node.typeLevel(typeWeight),family:node.typeFamily)
-            let rgba = Color(pai:tint ?? Int(node.number("textColor")))
-            let text = Text(verbatim:frame.text).font(font)
-                .foregroundColor(rgba.opacity(min(1,max(0,node.number("textAlpha",1)))))
-            let resolved = layer.resolve(text)
-            let glyphs = DanmakuTypeface.layout(resolved.measure(in:CGSize(width:4096,height:2048)))
-            guard let layout = node.buttonLayout(frame,glyphs:glyphs,stage:stage,tint:tint) else { return }
+            guard let box = node.buttonLayout(frame,glyphs:measured,stage:stage,tint:tint) else { return }
             budget -= 2
-            let box = CGSize(width:glyphs.width+40,height:glyphs.height+20)
-            if !layout.visible.isEmpty {
+            if !box.visible.isEmpty {
                 var button = layer
-                button.translateBy(x:layout.rect.minX,y:layout.rect.minY)
+                button.translateBy(x:box.origin.x,y:box.origin.y)
                 button.scaleBy(x:CGFloat(frame.scale),y:CGFloat(frame.scale))
                 let fill = Color(pai:Int(node.number("fillColor",16777215)))
                     .opacity(min(1,max(0,node.number("fillAlpha",1))))
-                button.fill(Path(roundedRect:CGRect(origin:.zero,size:box),cornerRadius:3),with:.color(fill))
-                button.draw(resolved,in:CGRect(origin:CGPoint(x:20,y:10),size:glyphs))
-                buttons.append(.init(scene:hitIdentity,node:index,rect:layout.visible,start:start,
-                                     end:start+Double(node.duration)/1000,milliseconds:layout.destination,label:layout.label,link:layout.link))
+                button.fill(Path(roundedRect:CGRect(origin:.zero,size:box.size),cornerRadius:3),with:.color(fill))
+                button.translateBy(x:20,y:10)
+                button.opacity *= min(1,max(0,node.number("textAlpha",1)))
+                layout.paint(button,fill:tint ?? Int(node.number("textColor")))
+                buttons.append(.init(scene:hitIdentity,node:index,rect:box.visible,start:start,
+                                     end:start+Double(node.duration)/1000,milliseconds:box.destination,label:box.label,link:box.link))
             }
             return
         }
         layer.opacity *= min(1,frame.alpha)
-        let layout = captions.layout(scene:hitIdentity,index:index,element:node,text:frame.text,
-                                     size:size,level:node.typeLevel(typeWeight))
-        let measured = layout.measured
         var box = measured
         if let width,let height { box = CGSize(width:width,height:height) }
         guard box.width >= 0,box.height >= 0,box.width <= 16384,box.height <= 8192,

@@ -33772,5 +33772,51 @@ private func checkCaptionDrop711o() {
 }
 checkCaptionDrop711o()
 
+private func checkBas711o() {
+    // BasTimelineTest: button and path retain fixed scale and only position animates.
+    let script = #"""
+    def button b {text="before" scale=2 alpha=.2 rotateZ=45 duration=4s}
+    def path p {scale=3 duration=4s}
+    set b {x=100 scale=8 alpha=0 text="after" fontSize=30} 2s
+    set p {y=100 scale=8} 2s
+    """#
+    guard let scene = BasScene.parse(script),
+          let button = scene.elements.first(where:{ $0.name == "b" }),
+          let path = scene.elements.first(where:{ $0.name == "p" }),
+          let pose = button.frame(1000,width:200,height:140,stage:200),
+          let vector = path.frame(1000,width:200,height:140,stage:200) else {
+        check(false,"BAS preserves a button with text-only transforms in mixed scripts")
+        return
+    }
+    check(button.metadata["rotateZ"] != nil && button.attributes["rotateZ"] == nil && pose.degrees == 0 &&
+          pose.alpha == 1 && pose.scale == 2 && pose.x == 50,"BAS inert button transforms leave animated coordinates intact")
+    check(pose.font == 30 && pose.text == "after" && vector.y == 50 && vector.scale == 3,
+          "BAS animated label and fixed path scale share the timeline")
+    let labelScript = #"def button b {x=100 y=80 scale=-1 text="a\n\nb\n" target=seek {time=2s}}"#
+    guard let node = BasScene.parse(labelScript)?.elements.first,
+          var frame = node.frame(0,width:200,height:140,stage:200) else {
+        check(false,"BAS negative-scale label parses")
+        return
+    }
+    let caption = BasScene.Caption(node,text:frame.text)
+    check(caption.lines == ["a","","b",""] && !caption.shadow && caption.stroke == 0,
+          "BAS hard lines including trailing empties preserve button-specific paint")
+    let stage = CGRect(x:10,y:20,width:200,height:140)
+    let glyphs = CGSize(width:40,height:20)
+    let box = node.buttonLayout(frame,glyphs:glyphs,stage:stage)
+    check(box?.origin == CGPoint(x:110,y:100) && box?.size == CGSize(width:80,height:40) &&
+          box?.rect == CGRect(x:30,y:60,width:80,height:40) && box?.label == CGRect(x:50,y:70,width:40,height:20) &&
+          box?.destination == 2000,"BAS mirrored button keeps drawing origin distinct from the normalized hit region")
+    frame.x = 10
+    let edge = node.buttonLayout(frame,glyphs:glyphs,stage:stage)
+    check(edge?.visible == CGRect(x:10,y:60,width:10,height:40) && edge?.destination == nil,
+          "BAS mirrored padding alone cannot seek")
+    frame.scale = 0
+    check(node.buttonLayout(frame,glyphs:glyphs,stage:stage) == nil,"BAS singular button is inert")
+    check(BasScene.parse(#"def button b {rotateX=10 target=url {time=2s}}"#) == nil,
+          "BAS button metadata never relaxes target validation")
+}
+checkBas711o()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

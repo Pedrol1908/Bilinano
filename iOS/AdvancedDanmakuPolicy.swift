@@ -378,8 +378,8 @@ struct BasNavigation:Equatable,Sendable {
 }
 
 // BiliPai 711 · BasModels / BasLexer / BasScriptParser / BasTimeline.
-// Accept retained text, paths and buttons with typed targets. Unknown commands,
-// targets and unsupported transforms fail the whole row. Templates bind typed data.
+// Accept retained text, paths and buttons with typed targets. Unknown commands
+// and unsupported targets fail the whole row. Templates bind typed data.
 struct BasScene:Sendable,Equatable {
     struct Budget {
         private var rows = 256
@@ -529,8 +529,9 @@ struct BasScene:Sendable,Equatable {
         init(_ node:Element,text:String) {
             lines = text.split(omittingEmptySubsequences:false,whereSeparator:{ $0.isNewline }).map(String.init)
             outline = Int(node.number("strokeColor",16777215)) & 0xffffff
-            stroke = CGFloat(min(12,max(0,node.number("strokeWidth"))))
-            shadow = node.number("textShadow",1) != 0
+            // BasScenePainter clears the label shadow before painting buttons.
+            stroke = node.button ? 0 : CGFloat(min(12,max(0,node.number("strokeWidth"))))
+            shadow = !node.button && node.number("textShadow",1) != 0
         }
         var margin:CGFloat { max(1+stroke/2,shadow ? 5 : 1) }
     }
@@ -608,6 +609,8 @@ struct BasScene:Sendable,Equatable {
         // BasScenePainter adds 20 and 10 on each side. Only text can
         // have a parent, so a button is a root with translation and uniform scale.
         struct ButtonLayout {
+            let origin:CGPoint
+            let size:CGSize
             let rect:CGRect
             let visible:CGRect
             let label:CGRect
@@ -615,15 +618,18 @@ struct BasScene:Sendable,Equatable {
             let link:BasNavigation?
         }
         func buttonLayout(_ frame:Frame,glyphs:CGSize,stage:CGRect,tint:Int? = nil) -> ButtonLayout? {
-            guard button,frame.scale.isFinite,frame.scale > 0,frame.scale <= 16,
+            guard button,frame.scale.isFinite,abs(frame.scale) > 0.0001,abs(frame.scale) <= 16,
                   frame.x.isFinite,frame.y.isFinite,glyphs.width.isFinite,glyphs.height.isFinite,
                   glyphs.width >= 0,glyphs.height >= 0,glyphs.width <= 4096,glyphs.height <= 2048,
                   stage.width > 0,stage.height > 0,stage.midX.isFinite,stage.midY.isFinite else { return nil }
             let s = CGFloat(frame.scale)
-            let rect = CGRect(x:stage.minX+CGFloat(frame.x),y:stage.minY+CGFloat(frame.y),
-                              width:(glyphs.width+40)*s,height:(glyphs.height+20)*s)
+            // Match BasScenePainter's T * S. A negative uniform scale draws
+            // left and above the authored origin. Only the hit rect is standardized.
+            let origin = CGPoint(x:stage.minX+CGFloat(frame.x),y:stage.minY+CGFloat(frame.y))
+            let size = CGSize(width:glyphs.width+40,height:glyphs.height+20)
+            let rect = CGRect(origin:origin,size:CGSize(width:size.width*s,height:size.height*s)).standardized
             guard rect.width <= 8192,rect.height <= 4096 else { return nil }
-            let label = rect.insetBy(dx:20*s,dy:10*s)
+            let label = rect.insetBy(dx:20*abs(s),dy:10*abs(s))
             let visible = stage.intersection(rect)
             // No invisible target and no large padding-only hit region after clipping.
             let ink = (tint ?? Int(number("textColor"))) & 0xffffff
@@ -632,7 +638,7 @@ struct BasScene:Sendable,Equatable {
                 number("textAlpha",1) >= 1.0/255 && !label.intersection(stage).isEmpty && !visible.isEmpty
             let navigable = readable && attributes["text"]?.text != nil && number("textAlpha",1) >= 0.5 &&
                 label.intersection(stage).width >= 8 && label.intersection(stage).height >= 8
-            return ButtonLayout(rect:rect,visible:visible,label:label,destination:readable ? destinationMS : nil,
+            return ButtonLayout(origin:origin,size:size,rect:rect,visible:visible,label:label,destination:readable ? destinationMS : nil,
                                 link:navigable ? attributes["target"]?.link : nil)
         }
         struct Frame {
@@ -1155,7 +1161,13 @@ struct BasScene:Sendable,Equatable {
         }
         func body(vector:Bool,button:Bool) throws -> Definition {
             try expect(.symbol(123))
-            let attrs = try fields(close:125,keys:Self.keys(vector:vector,button:button))
+            // BasScriptParser.validateProperties skips attributes outside the
+            // element's schema. Keep text-only transforms from button templates
+            // as metadata. materialize() uses the narrower render schema so
+            // these never change the button's visibility, transform or hit map.
+            var accepted = Self.keys(vector:vector,button:button)
+            if button { accepted.formUnion(["alpha","rotateX","rotateY","rotateZ"]) }
+            let attrs = try fields(close:125,keys:accepted)
             return Definition(vector:vector,button:button,fields:attrs.values)
         }
         func call(_ template:Template) throws -> Definition {
