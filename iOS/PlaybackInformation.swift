@@ -174,6 +174,7 @@ struct PlaybackInformationPanel:View {
     @State private var copied = false
     @State private var snapshot = PlaybackInformation()
     @State private var networkEvents = PlaybackInformation()
+    @State private var sourceForm:PlaybackSourceEdit.Form?
     @State private var loggedPair:UUID?
     @Environment(\.scenePhase) private var logPhase
     private var logRows:[PlaybackInformation.Row] {
@@ -205,6 +206,18 @@ struct PlaybackInformationPanel:View {
                         PlaybackCDNDiagnostics(engine:engine)
                     } header: { Text("播放线路") } footer: {
                         Text("仅列出当前分集可用的线路。切换保留进度、倍速和暂停状态，线路失败时仍会自动尝试其他可用地址。")
+                    }
+                }
+                if let owner = engine.sourceEditorOwner {
+                    Section {
+                        Button {
+                            sourceForm = engine.openSourceEditor(owner)
+                        } label: { Label("编辑播放地址",systemImage:"link") }
+                        .accessibilityIdentifier("edit-playback-sources")
+                    } footer: {
+                        if engine.usesEditedSource {
+                            Text("正在使用临时播放地址。恢复原线路后可投屏、剪辑和切换音轨。")
+                        }
                     }
                 }
                 if engine.codecOptions.count > 1 || engine.canTryMP4 || engine.compatible || engine.checkingMP4 {
@@ -315,6 +328,7 @@ struct PlaybackInformationPanel:View {
                 }
             }
             .navigationTitle("播放信息与同步")
+            .sheet(item:$sourceForm) { form in PlaybackSourceEditor(engine:engine,form:form) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { close() } }
             .task {

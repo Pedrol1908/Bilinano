@@ -657,12 +657,14 @@ ports["InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift Chapt
 ports["PortraitMenuPolicy.swift PortraitMenuEditor.swift PlayerSurface.swift Transport.swift PlaybackUI.swift Preferences.swift BpxDetailPanel.swift"] = "PlayerMenuStore PlayerMenuEditor VideoPlayerMenuEntries VideoPlayerOverlay VideoPlayerSection PiliEpisodeNavigation PlayerAspectRatioSession"
 ports["Danmaku.swift DanmakuColorPolicy.swift DanmakuColorView.swift DanmakuComposerPolicy.swift PlayerTools.swift Watch.swift CacheTransfer.swift Transport.swift PlaybackUI.swift"] = "DanmakuProto DanmakuParser DanmakuModels ByteDanceDanmakuEngine TextData TextDrawItem DanmakuTypeFilterPolicy DanmakuManager DanmakuColorOptions DanmakuComposerPolicy LandscapeDanmakuComposer PlainLandscapeDanmakuComposer"
 ports["ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift Preferences.swift"] = "VideoPlayerSectionPolicy VideoPlayerGestureFeedback VideoPlayerSection PortraitVideoPager PlaybackSettingsScreen SettingsModels SettingsManager SettingsShareRegistry"
+ports["PlaybackSourcePolicy.swift PlaybackSourceEditor.swift Transport.swift PlaybackInformation.swift"] = "PiliPlayerMenuPolicy PiliPlayerMenuSession VideoDetailScreenStateHolder VideoPlaybackViewModel"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackSourcePolicy.swift PlaybackSourceEditor.swift Transport.swift PlaybackInformation.swift": ["PiliPlayerMenuPolicyTest"],
     "InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Preferences.swift": ["TabletTheaterModePolicyTest"],
     "PortraitMenuPolicy.swift PortraitMenuEditor.swift PlayerSurface.swift Transport.swift PlaybackUI.swift Preferences.swift BpxDetailPanel.swift": ["FullscreenMenuCustomizationTest","PlayerAspectRatioSessionTest"],
     "Danmaku.swift DanmakuColorPolicy.swift DanmakuColorView.swift DanmakuComposerPolicy.swift PlayerTools.swift Watch.swift CacheTransfer.swift Transport.swift PlaybackUI.swift": ["DanmakuTypeFilterPolicyTest","DanmakuComposerPolicyTest","DanmakuProtoPolicyTest","TextDrawItemStrokeColorTest"],

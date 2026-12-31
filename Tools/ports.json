@@ -5259,5 +5259,12 @@
     "app/src/main/java/com/android/purebilibili/core/store/SettingsShareRegistry.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/LongPressSpeedSlideAndRingPolicyTest.kt",
     "app/src/main/res/values/strings_playback_plugins.xml"
+  ],
+  "PlaybackSourcePolicy.swift PlaybackSourceEditor.swift Transport.swift PlaybackInformation.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt"
   ]
 }

@@ -27816,5 +27816,36 @@ private func checkSpeedSlide710() {
 }
 checkSpeedSlide710()
 
+private func checkPlaybackSources710() {
+    typealias Edit = PlaybackSourceEdit
+    let video = "https://media.example.org/picture.m4s?value=a%2Bb%26c"
+    let audio = "https://media.example.org/audio.m4s"
+    let links = Edit.Links(picture:"  " + video + "\n",sound:" " + audio)
+    check(links?.video.absoluteString == video && links?.audio?.absoluteString == audio,
+          "更换地址保留签名查询串，分离音轨按原 URL 读取")
+    check(Edit.Links(picture:video,sound:"  ")?.audio == nil && Edit.Links(picture:video,sound:"  ") != nil &&
+          Edit.Links(picture:"",sound:audio) == nil && Edit.Links(picture:video,sound:"bad") == nil,
+          "视频必须有效，音轨可以省略，非法音频不能被当成省略")
+    check(Edit.media("http://media.example.org/p.mp4") != nil &&
+          ["file:///private/sample","blob:video","https://","https://me@media.example.org/v",
+           "https://media.example.org/v?SESSDATA=x","https://media.example.org/v?%61ccess_key=x",
+           "https://media.example.org/\nother"].allSatisfy { Edit.media($0) == nil },
+          "临时地址只接受网络媒体，拒绝账户参数、文件、换行与用户名")
+    let account = UUID(),visit = UUID(),pair = UUID(),output = UUID(),seat = UUID()
+    func owner(_ bv:String = "BV1",cid:Int = 7,user:UUID? = nil,track:UUID? = nil,window:UUID? = nil) -> Edit.Owner {
+        .init(bv:bv,cid:cid,account:user ?? account,visit:visit,pair:track ?? pair,output:output,seat:window ?? seat)
+    }
+    let displayed = owner()
+    check(displayed.matches(owner()) && !displayed.matches(owner("BV2")) &&
+          !displayed.matches(owner(cid:8)) && !displayed.matches(owner(user:UUID())) &&
+          !displayed.matches(owner(track:UUID())) && !displayed.matches(owner(window:UUID())) &&
+          !displayed.matches(nil),"菜单失效后不替换另一分 P、账号、输出窗口或媒体")
+    check(Edit.position(sample:1.5,requested:12.75,loading:true) == 12.75 &&
+          Edit.position(sample:0,requested:12.75,loading:false) == 0 &&
+          Edit.position(sample:.nan,requested:4.25,loading:false) == 4.25,
+          "换源失败保留待定位的小数进度，开始播放后遵守手动回到零秒")
+}
+checkPlaybackSources710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

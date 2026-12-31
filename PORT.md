@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 710 编辑播放地址。依据 PiliPlayerMenuPolicy、PiliPlayerMenuSession 和 VideoPlaybackViewModel，在播放信息中编辑本分 P 视频和可选音轨。应用前读取媒体轨道并绑定 BV、CID、账号、窗口、输出和当前轨道，保留播放意图与进度。临时线路不写入原清单、配置、投屏、剪辑或诊断；使用平台画质或手动恢复可退出。原地址过期按原身份重新请求。HTTP 仍受系统传输安全策略限制。待执行 checkPlaybackSources710 和双轨换源、失败恢复、取消及过期签名场景。
+
 - 710 长按调速。按 VideoPlayerSectionPolicy、VideoPlayerGestureFeedback 和播放器设置接入双轴判向、防抖、调速和锁定交接，提供圆环与经典胶囊两种显示，支持动态数字、减弱动效与首次滑动提示。备份保留样式，首次提示记录只留本机。待执行 checkSpeedSlide710 及长按期间取消、锁定、转屏和前后台场景。
 
 - 710 竖屏更多菜单、影院模式与弹幕。按 PlayerMenuStore 和 PlayerMenuEditor 接半屏独立排序、显示和隐藏，切换分 P 绑定原菜单目标，画幅可预选至下次全屏，BPX 操作保留视频与会话限制。手机影院模式和 iPad 舞台各自记忆，手机竖屏入口可隐藏，iPad 可展开侧栏。分段弹幕读取渐变样式表、描边和本人标记，使用跨段样式，会员样式不可用时按来源回落，保留关键词过滤。待执行 checkPortraitMenu710、checkInlineTheater710、checkDanmakuGradient710。

@@ -972,6 +972,7 @@ private final class StereoTap {
             preview:dragPreview != nil,video:pendingSeek != nil,audio:audioSeek != nil)
     }
     private var canRetainTier:Bool {
+        guard !usesEditedSource else { return false }
         guard let source,let scope = historyScope,source.episode == 0,
               source.kind == .video,source.interactive != true,source.cid > 0,source.bv.hasPrefix("BV"),
               !live,!offline,!audioOnly,!usingProjection,!checkingMP4,!compatible,!storySwitching,
@@ -1130,7 +1131,7 @@ private final class StereoTap {
         return options
     }
     func qualitySelected(_ row:Streams.QualityOption) -> Bool {
-        row.response == streams?.response && row.id == (hasAdaptiveChoices ? 0 : quality)
+        !usesEditedSource && row.response == streams?.response && row.id == (hasAdaptiveChoices ? 0 : quality)
     }
     func selectQuality(_ item:Streams.QualityOption,pair:UUID?) {
         guard let pair,let activePair = logPair,item.selectable,let streams,streams.response == item.response,!interruption.active,
@@ -1145,6 +1146,19 @@ private final class StereoTap {
             return
         }
         guard qualityMenu.contains(item) else { return }
+        if usesEditedSource {
+            guard pair == activePair,sourceEditorOwner != nil,!item.requestable else { return }
+            if item.id == 0,let cap = automaticMenuCap {
+                setVideoMode(.automatic(cap:cap,explicit:true))
+                restoreEditedSource(failed:false)
+            } else if item.id == quality {
+                setVideoMode(.manual(item.id))
+                restoreEditedSource(failed:false)
+            } else {
+                changeQuality(item.id,receiver:nil,allowStandby:false)
+            }
+            return
+        }
         if item.requestable {
             guard pair == activePair else { return }
             requestTier(item,pair:pair)
@@ -1228,6 +1242,7 @@ private final class StereoTap {
     @ObservationIgnored private var priorStreams:Streams?
     @ObservationIgnored private var priorQuality:Int = 0
     var canTryMP4:Bool {
+        guard !usesEditedSource else { return false }
         guard loadIssue?.countsFailure != false,
               let source,let streams,!compatible,!checkingMP4,!usingProjection,!audioOnly,!storySwitching,
               !changingLanguage,storyPrompt == nil,language.isEmpty,!busy,owner == library?.account?.id,
@@ -1356,6 +1371,7 @@ private final class StereoTap {
     }
     let dlna = PlayerDLNAController()
     private var eligibleForDLNA:Bool {
+        guard !usesEditedSource else { return false }
         guard let source,let library,library.activeVideo === self,seat.ownsDetail,source.kind == .video,
               (source.aid > 0 || source.episode > 0),source.cid > 0,historyScope == library.historyScope,
               owner == library.account?.id,!library.privacy.locked,!offline,!audioOnly,!live,
@@ -1536,6 +1552,7 @@ private final class StereoTap {
         return .init(scope:scope,detail:detail,session:id,device:device)
     }
     private func castTracks(_ item:AVPlayerItem,media:Media,session:UUID) -> CastObservation? {
+        guard !usesEditedSource else { return nil }
         guard item === player.currentItem,let video = (item.asset as? AVURLAsset)?.playbackAddress else { return nil }
         return CastObservation(player:ObjectIdentifier(player),video:video,
                                audio:(sound.currentItem?.asset as? AVURLAsset)?.playbackAddress,
@@ -1799,9 +1816,12 @@ private final class StereoTap {
         refreshTelevisionRemote()
     }
     var usingProjection:Bool { projectionQuality != nil }
-    var separateSound:Bool { ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil) }
+    var separateSound:Bool {
+        if usesEditedSource { return hasSeparateAudio }
+        return ready && !audioOnly && !usingProjection && (offline ? localCopy?.separateAudio == true : currentAudio != nil)
+    }
     var canPrepareProjection:Bool {
-        ready && !checkingMP4 && separateSound && !dlna.busy && !dlna.active && !live && !storySwitching && story == nil &&
+        !usesEditedSource && ready && !checkingMP4 && separateSound && !dlna.busy && !dlna.active && !live && !storySwitching && story == nil &&
             source?.interactive != true && !changingLanguage && language.isEmpty && owner == library?.account?.id
     }
     func prepareProjection() async throws {
@@ -1875,6 +1895,7 @@ private final class StereoTap {
     private(set) var currentVideo:Streams.Track?
     var currentCodec:VideoCodec? { currentVideo.flatMap { VideoCodec.family($0.codec) } }
     var codecOptions:[VideoCodec] {
+        guard !usesEditedSource else { return [] }
         guard ready,!busy,!audioOnly,!live,!offline,!compatible,!checkingMP4,!usingProjection,
               !inPictureInPicture,!storySwitching,storyPrompt == nil,!changingLanguage,!controlsLocked,
               let streams,owner == library?.account?.id else { return [] }
@@ -1883,6 +1904,7 @@ private final class StereoTap {
     // logPair can be nil until the user picks the only supported sound.
     // failurePair also identifies that pre-install state.
     var trackMenu:AdaptiveVideoPolicy.TrackMenu? {
+        guard !usesEditedSource else { return nil }
         guard let source,let streams,!live,!offline,!usingProjection,!compatible else { return nil }
         return .init(visit:iteration,response:streams.response,pair:failurePair,output:outputRevision,
             media:source.key,listening:audioOnly,request:audioRequest,speed:rate,awaitingSound:awaitingSound,
@@ -1938,10 +1960,10 @@ private final class StereoTap {
     var changingLanguage:Bool { requestedLanguage != nil }
     private(set) var languages:[Translation] = []
     var language:String { streams?.language ?? "" }
-    var audioOptions:[Streams.Sound] { streams?.sounds ?? [] }
-    var ordinaryAudio:Bool { streams?.ordinary != nil }
+    var audioOptions:[Streams.Sound] { usesEditedSource ? [] : streams?.sounds ?? [] }
+    var ordinaryAudio:Bool { !usesEditedSource && streams?.ordinary != nil }
     var missingVideoSound:Bool {
-        !audioOnly && ready && !live && !offline && !compatible && !usingProjection &&
+        !usesEditedSource && !audioOnly && ready && !live && !offline && !compatible && !usingProjection &&
             streams?.isDash == true && currentAudio == nil && sound.currentItem == nil
     }
     func audioActionLabel(_ option:Streams.Sound) -> String {
@@ -1974,6 +1996,7 @@ private final class StereoTap {
     @ObservationIgnored private var cdnReceipt:PlaybackCDN.Receipt?
     var pendingCDN:PlaybackCDN.Option? { choosingCDN?.option }
     private var playbackCDN:PlaybackCDN? {
+        guard !usesEditedSource else { return nil }
         guard ready,!busy,!audioOnly,!offline,!live,!compatible,!checkingMP4,!usingProjection,
               !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,!portraitPager,
               !storySwitching,storyPrompt == nil,!changingLanguage,!controlsLocked,!awaitingSound,
@@ -2180,7 +2203,7 @@ private final class StereoTap {
         return sample
     }
     func networkLog(_ pair:UUID) async -> PlaybackInformation {
-        guard logPair == pair,let main = player.currentItem else { return .init() }
+        guard !usesEditedSource,logPair == pair,let main = player.currentItem else { return .init() }
         let audio = sound.currentItem
         var output = PlaybackInformation()
         for (label,item) in [("主轨",main as AVPlayerItem?),("音轨",audio)] {
@@ -2312,6 +2335,140 @@ private final class StereoTap {
             }
             self.awaitCDNOutput("已切换至 " + option.title)
         }
+    }
+    // The temporary media belongs to this installed pair only. Keep the
+    // server-supplied tracks and mirror lists intact for an explicit return.
+    private var editedSource:PlaybackSourceEdit.Links?
+    var usesEditedSource:Bool { editedSource != nil }
+    var sourceEditorOwner:PlaybackSourceEdit.Owner? {
+        guard canSetPlaybackCDN,seat.ownsDetail,let detail = seat.detail,
+              let source,source.bv.hasPrefix("BV"),source.cid > 0,source.episodeRestriction == nil,
+              let scope = historyScope,let pair = logPair,streams != nil,currentVideo != nil,
+              !videoHosts.isEmpty,!compatible,!checkingMP4,!portraitPager,!preparingSelection,
+              !dlna.busy,!dlna.active,!usingProjection,!awaitingSound,!storySwitching,storyPrompt == nil,
+              !bulletScrubbing,dragPreview == nil,!sleepDeadlinePassed,audioHandoff == nil,
+              canStartTrackChange,pendingCodec == nil,reportedDenial == nil,voiceReturn == nil,
+              recoveryHint == nil,error == nil,player.status != .failed,player.currentItem?.status == .readyToPlay,
+              sound.currentItem == nil || (sound.status != .failed && sound.currentItem?.status == .readyToPlay)
+        else { return nil }
+        return .init(bv:source.bv,cid:source.cid,account:scope.session,visit:iteration,pair:pair,
+                     output:outputRevision,seat:detail)
+    }
+    func openSourceEditor(_ expected:PlaybackSourceEdit.Owner) -> PlaybackSourceEdit.Form? {
+        guard expected.matches(sourceEditorOwner),let video = videoHosts.first,let source else { return nil }
+        let original = PlaybackSourceEdit.Links(video:video,audio:audioHosts.first)
+        return .init(owner:expected,title:source.title,original:original,current:editedSource ?? original)
+    }
+    private static func editedAsset(_ url:URL) -> AVURLAsset {
+        var options:[String:Any] = [AVURLAssetHTTPCookiesKey:[HTTPCookie]()]
+        let now = Date.now.timeIntervalSince1970
+        if PlaybackCDN.allowed(url,now:now) || PlaybackCDN.allowed(url,now:now,trackRetry:true) {
+            options[AVURLAssetHTTPUserAgentKey] = Service.ua
+            options["AVURLAssetHTTPHeaderFieldsKey"] = ["Referer":Service.site]
+        }
+        return AVURLAsset(url:url,options:options)
+    }
+    // Do not replace either player until AVFoundation can read both tracks.
+    // Cancellation has no effect on the original items still on screen.
+    func applySourceEdit(_ links:PlaybackSourceEdit.Links,form:PlaybackSourceEdit.Form) async -> String? {
+        let changed = "播放状态已变化，请重新打开地址编辑器"
+        guard form.owner.matches(sourceEditorOwner),UIApplication.shared.applicationState == .active,
+              !Task.isCancelled else { return changed }
+        if links == form.original {
+            if usesEditedSource { restoreEditedSource(failed:false) }
+            return nil
+        }
+        guard PlaybackSourceEdit.Links(picture:links.video.absoluteString,sound:links.audio?.absoluteString ?? "") == links
+        else { return "播放地址无效" }
+        let picture = Self.editedAsset(links.video)
+        let audio = links.audio.map { Self.editedAsset($0) }
+        let embedded:[AVAssetTrack]
+        do {
+            embedded = try await withTaskCancellationHandler {
+                guard try await picture.load(.isPlayable),
+                      !(try await picture.loadTracks(withMediaType:.video)).isEmpty
+                else { throw URLError(.cannotDecodeContentData) }
+                if let audio {
+                    guard try await audio.load(.isPlayable),
+                          !(try await audio.loadTracks(withMediaType:.audio)).isEmpty
+                    else { throw URLError(.cannotDecodeContentData) }
+                    return try await picture.loadTracks(withMediaType:.audio)
+                }
+                return []
+            } onCancel: {
+                picture.cancelLoading()
+                audio?.cancelLoading()
+            }
+        } catch {
+            return "无法读取视频或音频轨道，仍保留当前线路"
+        }
+        guard !Task.isCancelled,form.owner.matches(sourceEditorOwner),
+              UIApplication.shared.applicationState == .active,!expireSleepTimer() else { return changed }
+        samplePosition()
+        let position = PlaybackSourceEdit.position(sample:clock,requested:requestedTime,loading:false)
+        let resume = trackChangePlayIntent && !queuedAudioPause
+        cancelPreheat()
+        cancelTierRequest()
+        cancelUpgrade()
+        automaticVideo?.interrupt()
+        selectionChanged()
+        warmPicture = nil
+        warmSound = nil
+        let main = AVPlayerItem(asset:picture)
+        // A user may provide a muxed video and a separate replacement sound.
+        // Disable the embedded track to prevent simultaneous audio playback.
+        if !embedded.isEmpty {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = embedded.map { original in
+                let input = AVMutableAudioMixInputParameters(track:original)
+                input.setVolume(0,at:.zero)
+                return input
+            }
+            main.audioMix = mix
+        }
+        install(video:links.video,audio:links.audio,jump:position,autoplay:resume,prepared:main,
+                preparedAudio:audio.map { AVPlayerItem(asset:$0) },temporary:links)
+        awaitCDNOutput("已应用临时播放地址")
+        return nil
+    }
+    private func restoreEditedSource(failed:Bool) {
+        guard usesEditedSource else { return }
+        guard let source,let library,let scope = historyScope,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id),owner == library.account?.id,
+              !library.privacy.locked,!library.showLogin,!offline,!live,!audioOnly,!usingProjection,
+              !dlna.active,!dlna.busy else {
+            editedSource = nil
+            finishRecovery("当前播放会话已变化，请重新打开视频",code:0)
+            return
+        }
+        let loading = !firstFrame || pendingSeek != nil
+        if !loading { samplePosition() }
+        let at = PlaybackSourceEdit.position(sample:clock,requested:requestedTime,loading:loading)
+        let resume = (failed ? requestedPlay : trackChangePlayIntent) && !queuedAudioPause &&
+            !sleepDeadlinePassed && !interruption.active && displacedIntent == nil && audioHandoff == nil
+        // Clear the override first so an error on the restored item cannot
+        // recursively restore it or count a custom host as an official CDN.
+        editedSource = nil
+        selectionChanged()
+        let now = Date.now.timeIntervalSince1970
+        let pictures = PlaybackReissue.routes(videoHosts,now:now)
+        let sounds = PlaybackReissue.routes(audioHosts,now:now)
+        guard let video = pictures.first,currentAudio == nil || !sounds.isEmpty else {
+            guard let retry = PlayerRestart.Retry(item:source,scope:scope,quality:quality,mode:effectiveVideoMode,
+                language:language,position:at,play:resume) else {
+                finishRecovery("原线路已过期，请重新打开视频",code:0)
+                return
+            }
+            let position = retry.position(duration:duration)
+            beginPlayback(source,library:library,jump:Int(position),part:source.cid,
+                          continuing:true,forcedPlay:resume,online:true,selectedEpisode:true,reloadPosition:position,retry:retry)
+            return
+        }
+        if player.status == .failed || sound.status == .failed { discardFailedPlayers() }
+        videoHosts = pictures
+        audioHosts = sounds
+        install(video:video,audio:sounds.first,jump:at,autoplay:resume)
+        awaitCDNOutput(failed ? "临时地址无法播放，已恢复原线路" : "已恢复原播放线路")
     }
     @ObservationIgnored private var videoHosts = [URL]()
     @ObservationIgnored private var audioHosts = [URL]()
@@ -4676,6 +4833,7 @@ private final class StereoTap {
         let totalMS:Int64
     }
     var clipSession:ClipSession? {
+        guard !usesEditedSource else { return nil }
         guard ready,inFullScreen,!busy,!audioOnly,!live,!controlsLocked,!inPictureInPicture,
               !requestingPicture,!usingProjection,!externalVideo,error == nil,
               !storySwitching,story == nil,storyPrompt == nil,
@@ -5602,6 +5760,7 @@ private final class StereoTap {
     }
 
     private func partCheckpoint(before target:Media,revision:Int) -> PartCheckpoint? {
+        guard !usesEditedSource else { return nil }
         if let opening = partOpening {
             // A fast third tap cannot turn an unconfirmed second part into
             // the recovery destination. Retain only the last committed part.
@@ -7032,6 +7191,7 @@ private final class StereoTap {
     }
     private func continuingAudio(for track:Streams.Track,streams:Streams,choice:Streams.AudioChoice,
                                  eligible:[URL]) -> [URL]? {
+        guard !usesEditedSource else { return nil }
         guard let change = qualitySwitch.pending,change.target == track,change.previous == currentVideo,
               ready,!busy,!audioOnly,!offline,!live,!compatible,!usingProjection,!changingLanguage,
               !storySwitching,!dlna.busy,!dlna.active,!player.isExternalPlaybackActive,
@@ -7352,6 +7512,7 @@ private final class StereoTap {
             return
         }
         outgoingFailure = nil
+        if usesEditedSource { restoreEditedSource(failed:true); return }
         selectionChanged()
         cancelPreheat()
         let token = iteration
@@ -7601,6 +7762,7 @@ private final class StereoTap {
         }
     }
     private func handleFailure(video:Bool,sound:Bool,error:NSError?,status:Int) {
+        if usesEditedSource { restoreEditedSource(failed:true); return }
         // Refusals and identity changes must win over all automatic actions,
         // including a pending track rollback and a local timeout retry.
         let diagnosis = SourceRecovery.resolve(status:status,error:error)
@@ -8405,6 +8567,7 @@ private final class StereoTap {
         return automaticMenuCap != nil
     }
     var qualityControlTitle:String {
+        if usesEditedSource { return "临时线路" }
         if let pendingTier {
             if pendingTier.stage == .offline { return "等待网络" }
             if pendingTier.stage == .positioning || pendingTier.stage == .preparing {
@@ -8442,6 +8605,7 @@ private final class StereoTap {
         } else { setVideoMode(.preset) }
     }
     private func canAdaptVideo(_ main:AVPlayerItem) -> Bool {
+        guard !usesEditedSource else { return false }
         guard partSelection == nil,ready,firstFrame,requestedPlay,!busy,!live,!audioOnly,!offline,!usingProjection,
               !compatible,!checkingMP4,!changingLanguage,!storySwitching,storyPrompt == nil,
               !dlna.active,!dlna.busy,!inPictureInPicture,!player.isExternalPlaybackActive,
@@ -8574,6 +8738,7 @@ private final class StereoTap {
     private(set) var weakOffer:WeakPlayback.Offer?
     private var weakNow:Int { Int(ProcessInfo.processInfo.systemUptime*1000) }
     private var weakAllowed:Bool {
+        guard !usesEditedSource else { return false }
         guard partSelection == nil,ready,!busy,firstFrame,requestedPlay,!offline,!live,!audioOnly,!usingProjection,!compatible,!checkingMP4,
               canStartTrackChange,!preparingSelection,pendingCodec == nil,!awaitingSound,
               !dlna.active,!dlna.busy,dlna.sessionID == nil,!player.isExternalPlaybackActive,
@@ -8827,6 +8992,7 @@ private final class StereoTap {
                 // Never let the old sample undo a later local or system command.
                 self.watchPlayback(main)
             } else {
+                if self.usesEditedSource { self.restoreEditedSource(failed:true); return }
                 self.samplePosition()
                 self.retainSwitchPosition()
                 if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
@@ -8975,6 +9141,7 @@ private final class StereoTap {
     }
 
     private func changeAudio(_ request:Int,automatic:Bool) {
+        guard !usesEditedSource else { return }
         guard ready || awaitingSound,owner == library?.account?.id,!usingProjection,!compatible,!checkingMP4,!storySwitching, !changingLanguage,
               (request == Pai.autoAudio && ordinaryAudio) || audioOptions.contains(where:{ $0.id == request }),
               automatic ? partPhase.mayChangeTracks : allowPartTrackChange() else { return }
@@ -9001,6 +9168,7 @@ private final class StereoTap {
     private var pendingRateAudio = false
     // Keep the video and its clock running while changing only the separate DASH sound.
     private func refreshAudio() {
+        guard !usesEditedSource else { return }
         guard ready || awaitingSound,!usingProjection,let streams,let video = videoHosts.first,!offline,!live else { return }
         let choice = streams.selection(audioRequest,rate:rate)
         if !awaitingSound && (!partPhase.mayChangeTracks || pendingSeek != nil ||
@@ -9077,6 +9245,7 @@ private final class StereoTap {
     }
 
     var voiceMenu:AdaptiveVideoPolicy.VoiceMenu? {
+        guard !usesEditedSource else { return nil }
         guard !live,!offline,!compatible,!usingProjection,source?.episode == 0,
               let pair = logPair,let response = streams?.response else { return nil }
         return .init(visit:iteration,response:response,pair:pair,output:outputRevision,pending:languageTicket)
@@ -9542,7 +9711,9 @@ private final class StereoTap {
     }
     #endif
     private func install(video: URL, audio: URL?, jump: Double, autoplay: Bool, prepared:AVPlayerItem? = nil,
-                         preparedAudio:AVPlayerItem? = nil,retainingSound:Bool = false) {
+                         preparedAudio:AVPlayerItem? = nil,retainingSound:Bool = false,
+                         temporary:PlaybackSourceEdit.Links? = nil) {
+        editedSource = temporary
         pendingPartReload = nil
         retryPoint = nil
         vibration.pause()
@@ -9595,7 +9766,7 @@ private final class StereoTap {
         }
         cancelBluetoothResume()
         let separate = !audioOnly && audio != nil
-        player.allowsExternalPlayback = !separate
+        player.allowsExternalPlayback = !separate && temporary == nil
         let exit = PlaybackExitBehavior.read()
         applyExitBehavior(exit)
         // Includes a listener queue advancing or resolving after background entry.
@@ -9604,7 +9775,7 @@ private final class StereoTap {
             requestedPlay = false
         }
         sound.allowsExternalPlayback = false
-        if !offline,!live,!usingProjection,streams?.isDash == true {
+        if temporary == nil,!offline,!live,!usingProjection,streams?.isDash == true {
             PlaybackMediaTransfer.shared.tracks(video:audioOnly ? 0 : currentVideo?.bandwidth ?? 0,
                                                  audio:currentAudio?.track.bandwidth ?? 0)
         }
@@ -10995,7 +11166,7 @@ private final class StereoTap {
            let route = weakRoute,weakIdentity() == route,weakTracker.recent(weakNow) { learnWeakPlayback(.manual) }
         cancelTierRequest()
         cancelUpgrade()
-        if allowStandby,receiver == nil,lock,resume,let currentVideo,
+        if !usesEditedSource,allowStandby,receiver == nil,lock,resume,let currentVideo,
            prepareUpgrade(track,from:currentVideo,streams:streams,explicit:true) { return }
         let previousPair = failurePair
         qualitySwitch.begin(from:currentVideo ?? streams.select(quality),to:track,position:position,autoplay:resume)
@@ -12443,6 +12614,7 @@ private final class StereoTap {
     }
     private func resetPlayback(keepingPicture:Bool = false,keepingReceiver:Bool = false,
                                retiringWith release:PlaybackRelease? = nil) {
+        editedSource = nil
         clearScreenMove()
         sponsorCompletion = SponsorSkipTransition.Completion()
         discardWindowPause()
@@ -12606,19 +12778,22 @@ private final class StereoTap {
         data.add("状态",state)
         data.add("阶段",stageName)
         data.add("错误码",errorCode == 0 ? nil : String(errorCode))
-        data.add("线路",missingVideoSound ? "DASH · 未选择音轨" : route)
+        data.add("线路",usesEditedSource ? (audio == nil ? "临时线路 · 单文件" : "临时线路 · 双轨") :
+            (missingVideoSound ? "DASH · 未选择音轨" : route))
         data.add("当前 CDN",cdnOptions.first(where:{ $0.current })?.title)
         if display != nil && !live && !audioOnly { data.add("首帧",firstFrame ? "已显示" : "等待画面") }
         if let soundSource = audio ?? main {
             let active = soundSource.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .audio }
             data.add("音轨检测",active ? (audio == nil ? "主文件内嵌" : "已选中独立音轨") : "未确认")
         }
-        if let audioHint { data.add("音质提示",audioHint) }
-        data.add("画质",Pai.quality[projectionQuality ?? quality])
+        if !usesEditedSource {
+            if let audioHint { data.add("音质提示",audioHint) }
+            data.add("画质",Pai.quality[projectionQuality ?? quality])
+        }
         if size.width > 0 && size.height > 0 && size.width < 100000 && size.height < 100000 {
             data.add("画面尺寸","\(Int(size.width)) × \(Int(size.height))")
         }
-        if !usingProjection && !compatible {
+        if !usesEditedSource && !usingProjection && !compatible {
             data.add("视频编码",codecName)
             data.add("编码切换记录",codecHint)
             data.add("视频标称码率",bitrate(currentVideo?.bandwidth))
