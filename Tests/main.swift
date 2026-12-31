@@ -30800,5 +30800,48 @@ private func checkPortraitQueueExit711b() {
 }
 checkPortraitQueueExit711b()
 
+private func checkBpxCategories711() {
+    typealias C = BpxMediaChannelPolicy
+    let row:[String:Any] = ["id":"list-key","mediaId":"real-id","title":"同名","playable":true]
+    let wrong:[String:Any] = ["id":"secondary","mediaId":"unrelated","title":"同名","playable":true]
+    let detail:[String:Any] = ["id":"detail-card","detailId":"show","title":"剧集"]
+    guard let sample = Pai.samples["external-vod-template.bpx.js"],let source = try? BpxMediaSource(sample),
+          let direct = C.Item(Wire(row))?.favoriteEntry(source),
+          let folder = C.Item(Wire(detail))?.favoriteEntry(source) else { check(false,"711 频道分类样本");return }
+    var shelf = ExternalMediaPolicy.Shelf()
+    shelf.toggle(direct)
+    shelf.toggle(folder)
+    let saved = C.Saved(shelf:shelf,provider:source.provider,remember:true)
+    var visible = C.Feed(channel:"original")
+    let choices = [["id":"a","title":"原分类"],["id":"b","title":"分类一"],["id":"c","title":"分类二"]]
+    func page(_ rows:[[String:Any]],more:Bool = false) -> Wire {
+        Wire(["items":rows,"categories":choices,"hasMore":more,"nextCursor":more ? "cursor" : ""] as [String:Any])
+    }
+    guard let start = visible.next,visible.accept(page([wrong]),for:start) else { check(false,"711 频道首页");return }
+    var scan = C.Categories(visible,saved:saved)
+    guard let first = scan.next,first.filter == "b",first.page == 1,scan.receive(page([row],more:true),for:first,source:source),
+          let ref = scan.found[direct.identity],let second = scan.next else { check(false,"711 跨分类定位媒体");return }
+    check(second.filter == "c" && scan.category(ref.request) == "分类一" && visible.filter == "a" &&
+          visible.rows.count == 1 && scan.valid(visible,saved:saved),"轮换分类且不切走当前列表")
+    check(ref.locate(page([wrong]),source:source) == nil && ref.locate(page([row,row]),source:source) == nil &&
+          ref.locate(page([wrong,row]),source:source)?.0.favoriteEntry(source)?.identity == direct.identity,
+          "同名和重复 ID 不能决定回放，调整顺序后重新按真实 ID 定位")
+    check(!scan.receive(page([wrong]),for:first,source:source),"旧分类迟到请求失效")
+    scan.fail(second)
+    guard let next = scan.next,next.filter == "b",next.page == 2,next.cursor == "cursor",
+          scan.receive(page([detail],more:true),for:next,source:source),
+          let seed = scan.detail else { check(false,"711 跨分类详情定位");return }
+    check(scan.next == nil && scan.found[folder.identity]?.match.canResume == false,
+          "分集候选等待详情，不把详情收藏当作可续播单片")
+    scan.resolve(nil,seed:seed,source:source)
+    scan.retryPages()
+    check(scan.next == second && scan.hasFailures && scan.found[direct.identity] != nil,
+          "重复游标停止翻页，失败分类单独重试并保留原记录")
+    check(!scan.valid(visible.refreshing(filter:"c"),saved:saved) &&
+          !scan.valid(visible,saved:C.Saved(shelf:.init(),provider:source.provider,remember:true)),
+          "切分类或移除记录后丢弃过期的跨分类查找")
+}
+checkBpxCategories711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

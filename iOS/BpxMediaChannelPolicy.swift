@@ -253,6 +253,12 @@ enum BpxMediaChannelPolicy {
             fresh.layout = layout
             return fresh
         }
+        // A secondary category carries only its next request and duplicate
+        // ledger between turns. Do not keep an entire feed of stream URLs.
+        fileprivate mutating func finishScanPage() {
+            rows.removeAll()
+            categories.removeAll()
+        }
         @discardableResult mutating func accept(_ raw:Wire,for request:Request) -> Bool {
             guard next == request,raw["items"].isList else { return false }
             if let style = Layout(rawValue:raw["layout"].text.trimmed.lowercased()) { layout = style }
@@ -284,6 +290,112 @@ enum BpxMediaChannelPolicy {
             // Page-number feeds can advance without a cursor.
             more = raw["hasMore"].yes && (cursor.isEmpty ? rows.count > before : seenCursors.insert(cursor).inserted)
             return true
+        }
+    }
+
+    // Android's BpxChannelScreen can re-open an extension's records even
+    // outside the visible category. The iOS shelf stores only opaque hashes.
+    // Use user-requested, read-only feed lookups to find the current media.
+    struct Categories {
+        struct Reference {
+            let match:Match
+            let request:Request
+            let detail:String
+            // Re-read the original page on tap. A renamed title, title
+            // collision or moved item is never enough to select a stream.
+            func locate(_ raw:Wire,source:BpxMediaSource) -> (Item,[Item])? {
+                guard raw["items"].isList else { return nil }
+                let rows = raw["items"].list.compactMap(Item.init)
+                let valid = rows.filter { item in
+                    guard item.videoID == nil,item.detailID == detail else { return false }
+                    if match.episode { return !detail.isEmpty }
+                    guard let entry = item.favoriteEntry(source) else { return false }
+                    return entry.identity == match.id && (!match.canResume || !entry.live)
+                }
+                guard valid.count == 1,let seed = valid.first else { return nil }
+                return (seed,rows)
+            }
+        }
+        private let channel,selected:String
+        private let choices:[Category]
+        let saved:Saved
+        private var queue:[Feed]
+        private var pending:Request?
+        private var page = Lookup()
+        private var waiting:[Item] = []
+        private var retry:[Request] = []
+        private var failed:[Feed] = []
+        private(set) var found:[String:Reference] = [:]
+        private(set) var pages = 0
+        init(_ visible:Feed,saved:Saved) {
+            channel = visible.channel
+            selected = visible.filter
+            choices = visible.categories
+            self.saved = saved
+            queue = visible.query.isEmpty ? visible.categories.filter { $0.id != visible.filter }
+                .map { Feed(channel:visible.channel,filter:$0.id) } : []
+        }
+        func valid(_ visible:Feed,saved:Saved) -> Bool {
+            self.saved == saved && visible.query.isEmpty && channel == visible.channel &&
+                visible.filter == selected && visible.categories == choices
+        }
+        var next:Request? { waiting.isEmpty ? queue.first?.next ?? retry.first : nil }
+        var detail:Item? { waiting.first }
+        var hasWork:Bool { next != nil || detail != nil || !failed.isEmpty }
+        var hasFailures:Bool { !failed.isEmpty || !retry.isEmpty }
+        func category(_ request:Request) -> String {
+            choices.first { $0.id == request.filter }?.title ?? request.filter
+        }
+        mutating func retryPages() {
+            queue.append(contentsOf:failed)
+            failed.removeAll()
+        }
+        mutating func fail(_ request:Request) {
+            guard request == next else { return }
+            if queue.first?.next == request { failed.append(queue.removeFirst()) }
+            else if retry.first == request {
+                let previous = retry.removeFirst()
+                retry.append(previous)
+            }
+        }
+        mutating func receive(_ raw:Wire,for request:Request,source:BpxMediaSource) -> Bool {
+            guard request == next else { return false }
+            var rows:[Item]
+            if var active = queue.first,active.next == request {
+                guard active.accept(raw,for:request) else { return false }
+                rows = active.rows
+                queue.removeFirst()
+                active.finishScanPage()
+                if active.next != nil { queue.append(active) }
+            } else {
+                guard retry.first == request,raw["items"].isList else { return false }
+                retry.removeFirst()
+                rows = raw["items"].list.compactMap(Item.init)
+            }
+            pages += 1
+            pending = request
+            page = .init()
+            page.sync(saved,rows:rows,source:source)
+            waiting = source.mounts.contains { $0.slot == "media.detail" } ?
+                rows.filter { !$0.detailID.isEmpty } : []
+            collect(rows,request:request)
+            return true
+        }
+        mutating func resolve(_ raw:Wire?,seed:Item,source:BpxMediaSource) {
+            guard let pending,seed.id == detail?.id else { return }
+            waiting.removeFirst()
+            if let raw {
+                page.include(raw,seed:seed,source:source)
+                collect([seed],request:pending)
+            } else if !retry.contains(pending) { retry.append(pending) }
+        }
+        private mutating func collect(_ rows:[Item],request:Request) {
+            let ids = Dictionary(uniqueKeysWithValues:rows.map { ($0.id,$0) })
+            for (key,match) in page.matches where found[key] == nil {
+                if let row = ids[match.row] {
+                    found[key] = Reference(match:match,request:request,detail:row.detailID)
+                }
+            }
         }
     }
 }

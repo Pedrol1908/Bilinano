@@ -5759,5 +5759,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt"
+  ],
+  "BpxMediaChannelPolicy.swift BpxMediaChannel.swift ExternalMediaPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxExternalMediaStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
   ]
 }
