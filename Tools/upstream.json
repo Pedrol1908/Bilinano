@@ -1205,6 +1205,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerLifecyclePlaybackPolicyTest.kt": "481d88c20fc54fb5408b2c9e86daac10593201c45df700581fcc23b0639f1b4b",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt": "8e8e619f1ac9b8002d0792da6ae51c06bb9d2fd002292e303fdb0cca1d8096d9",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt": "726a1102ab25afb35542f392727e93161cc84641c25d92a95834efb60cfc2ad5",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodecTest.kt": "65e5d2a8310b44bd6eefafdc1cc70d9b4bf5dbc65af72dd90d707a9000670708",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleOverridePolicyTest.kt": "171a3665d855fc652e223a62f222ba9e709b93e32e413ebce653a1ae4f21b14b",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimelineTest.kt": "9a008c2c6a6f0840f13ce95233ca2f2196b3d922f7b434b77f738c4a67b8d5c3",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleWordTimingTest.kt": "314d7fd11b0db5550291e35381f8e97f99f8df23be573742c8ed07be2e4879b8",

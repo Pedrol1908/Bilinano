@@ -335,6 +335,38 @@ enum SubtitleFontRegistry {
         guard let key = track?.id else { return [] }
         return lines[key] ?? []
     }
+    // PiliSubtitleTools loads one export independently of the selected
+    // tracks. A list preview uses the same path and never changes playback.
+    struct DocumentRequest:Equatable,Sendable {
+        let session,voice:UUID
+        let track:CaptionTrack
+    }
+    func acceptsDocument(_ request:DocumentRequest) -> Bool {
+        guard identity == request.session,voiceRevision == request.voice,tracks.contains(request.track),
+              sourceLibrary?.privacy.locked != true else { return false }
+        if let scope = loadScope {
+            guard let library = sourceLibrary else { return false }
+            return scope.accepts(library.historyScope,loggedIn:library.account?.id)
+        }
+        return sourceLibrary == nil || copy != nil || (request.track.file == nil && request.track.url == nil)
+    }
+    func document(_ request:DocumentRequest) async throws -> [Subtitle] {
+        try Task.checkCancellation()
+        guard acceptsDocument(request) else { throw Failure("字幕轨道已更新，请重新选择") }
+        let track = request.track
+        let available = rows(track)
+        if !available.isEmpty { return available }
+        let cues:[Subtitle]
+        if let copy,track.file != nil {
+            cues = try await readOffline(copy,track)
+        } else if copy == nil,track.file == nil,let url = track.url,CaptionTrack.trusted(url) {
+            cues = try await readOnline(track)
+        } else { throw Failure("这条字幕暂时不可用") }
+        try Task.checkCancellation()
+        guard acceptsDocument(request) else { throw Failure("字幕轨道已更新，请重新选择") }
+        guard !cues.isEmpty else { throw Failure("字幕内容为空") }
+        return cues
+    }
     func install(_ cues:[Subtitle], name:String) {
         let track = CaptionTrack(id:UUID().uuidString,language:"",label:name,ai:false)
         tracks.insert(track,at:0)
@@ -927,6 +959,8 @@ private struct CaptionPositionSettings:View {
 }
 
 struct CaptionAppearance: View {
+    private let partOffset:Binding<Double>?
+    init(partOffset:Binding<Double>? = nil) { self.partOffset = partOffset }
     @AppStorage(CaptionPalette.textKey) private var textColor = ""
     @AppStorage(CaptionPalette.strokeKey) private var strokeColor = ""
     private var palette:CaptionPalette { CaptionPalette(text:textColor,stroke:strokeColor,yellow:yellow) }
@@ -974,6 +1008,7 @@ struct CaptionAppearance: View {
                 }
                 Toggle("逐字高亮",isOn:$words)
                 Toggle("默认使用大号字幕",isOn:$big)
+                if let partOffset { CaptionOffsetControls(offset:partOffset) }
                 tone(.text)
                 tone(.stroke)
                 Toggle("放在视频顶部",isOn:$top)
@@ -1039,12 +1074,88 @@ struct CaptionAppearance: View {
     }
 }
 
+private struct CaptionOffsetControls:View {
+    typealias Shift = CaptionClockPolicy.Adjustment
+    @Binding var offset:Double
+    private func adjust(_ action:Shift) { offset = action.apply(offset) }
+    var body:some View {
+        let ms = Shift.milliseconds(offset)
+        let signed = ms > 0 ? "+\(ms)" : String(ms)
+        VStack(alignment:.leading,spacing:8) {
+            LabeledContent("字幕时间偏移") {
+                Text(signed + " ms").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value:Binding(get:{ Double(Shift.milliseconds(offset)) },
+                                 set:{ offset = Shift.seconds($0) }),in:-60_000...60_000,step:1)
+                .accessibilityLabel("字幕时间偏移")
+                .accessibilityValue(Text(signed + " 毫秒"))
+                .accessibilityIdentifier("caption-offset-slider")
+            HStack {
+                Button("−100 ms") { adjust(.earlier) }.disabled(ms <= Shift.range.lowerBound)
+                    .accessibilityLabel("字幕提前 100 毫秒")
+                    .accessibilityIdentifier("caption-offset-earlier")
+                Spacer()
+                Button("重置") { adjust(.reset) }.disabled(ms == 0)
+                    .accessibilityLabel("重置时间偏移")
+                    .accessibilityIdentifier("caption-offset-reset")
+                Spacer()
+                Button("+100 ms") { adjust(.later) }.disabled(ms >= Shift.range.upperBound)
+                    .accessibilityLabel("字幕延后 100 毫秒")
+                    .accessibilityIdentifier("caption-offset-later")
+            }
+            .font(.subheadline.monospacedDigit())
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical,4)
+    }
+}
+
 private struct CaptionFile:FileDocument {
     static var readableContentTypes:[UTType] { [.data,.json,.plainText] }
     let data:Data
     init(_ data:Data) { self.data = data }
     init(configuration:ReadConfiguration) throws { self.data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents:data) }
+}
+
+// Keep the playback clock in a leaf, so scrolling a long transcript does
+// not rebuild the full settings form on every time observation.
+private struct CaptionTranscriptClock:View {
+    let engine:Transport
+    let cues:[Subtitle]
+    let shift:Double
+    @Binding var highlighted:Int?
+    var body:some View {
+        let active = CaptionDocument.index(cues,at:engine.surfaceClock,delay:shift)
+        Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+            .onChange(of:active,initial:true) { _,index in highlighted = index }
+    }
+}
+
+private struct CaptionCueLocator:View {
+    let active:Int?
+    let count:Int
+    let proxy:ScrollViewProxy
+    var body:some View {
+        Button {
+            if let active { proxy.scrollTo("caption-cue-\(active)",anchor:.center) }
+        } label: {
+            HStack {
+                Image(systemName:"scope")
+                if let active {
+                    Text("定位当前字幕").lineLimit(1)
+                    Spacer()
+                    Text("\(active+1) / \(count)").monospacedDigit()
+                } else {
+                    Text("当前没有字幕")
+                    Spacer()
+                    Text("共 \(count) 条").monospacedDigit()
+                }
+            }
+        }
+        .disabled(active == nil)
+        .accessibilityIdentifier("caption-transcript-locate")
+    }
 }
 
 struct CaptionPanel:View {
@@ -1055,6 +1166,7 @@ struct CaptionPanel:View {
     @State private var importing = false
     @State private var exporting = false
     @State private var file:CaptionFile?
+    @State private var filename = ""
     @State private var format:CaptionDocument.Format = .srt
     @State private var task:Task<Void,Never>?
     @State private var directoryTask:Task<Void,Never>?
@@ -1062,6 +1174,13 @@ struct CaptionPanel:View {
     @State private var sessionID:UUID?
     @State private var presentedSession:UUID?
     @State private var reading = false
+    private struct Preview {
+        let request:CaptionSession.DocumentRequest
+        let cues:[Subtitle]
+    }
+    @State private var preview:Preview?
+    @State private var highlighted:Int?
+    @State private var progress = ""
     private var session:CaptionSession { engine.subtitles }
     private func current(_ token:UUID) -> Bool {
         guard presentedSession == token,token == session.identity,!engine.storySwitching,
@@ -1075,7 +1194,8 @@ struct CaptionPanel:View {
             if current(token) { session.offset = value }
         })
         NavigationStack {
-            Form {
+            ScrollViewReader { proxy in
+              Form {
                 Section("字幕轨道") {
                     if !session.tracks.isEmpty {
                         Picker("显示",selection:Binding(get:{ session.requestedMode },set:{
@@ -1128,11 +1248,8 @@ struct CaptionPanel:View {
                         }
                     }
                     .accessibilityIdentifier("caption-part-text-size")
-                    Stepper(String(format:"时间偏移 %+.3f 秒",session.offset),value:offset,in:-60...60,step:0.1)
-                    Slider(value:offset,in:-60...60,step:0.001)
-                        .accessibilityLabel("字幕时间偏移")
-                    Button("重置时间偏移") { if current(token) { session.offset = 0 } }
-                    NavigationLink("字幕偏好与样式") { CaptionAppearance() }
+                    CaptionOffsetControls(offset:offset)
+                    NavigationLink("字幕偏好与样式") { CaptionAppearance(partOffset:offset) }
                 } footer: { Text("正数让字幕延后，负数让字幕提前。每个分 P 单独调整，最近的设置仅在本次使用期间保留。") }
                 Section {
                     Button("从文件导入字幕") {
@@ -1140,11 +1257,21 @@ struct CaptionPanel:View {
                         sessionID = token
                         importing = true
                     }.disabled(reading)
-                    if reading { ProgressView() }
-                    exporter(primary:true,title:"导出主字幕")
-                    exporter(primary:false,title:"导出副字幕")
+                    if reading { ProgressView(progress) }
+                    exporter(token)
                 } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
-                transcript(token)
+                transcript(token,proxy:proxy)
+              }
+              .background {
+                  // Keep tracking the clock when the locator has scrolled
+                  // out of a long list and its row has been recycled.
+                  let track = transcriptTrack
+                  let rows = transcriptRows(track)
+                  if !rows.isEmpty {
+                      CaptionTranscriptClock(engine:engine,cues:rows,shift:session.offset,highlighted:$highlighted)
+                          .id(track?.id)
+                  }
+              }
             }.navigationTitle("字幕").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { close() } }
             .problem($failure)
@@ -1153,13 +1280,18 @@ struct CaptionPanel:View {
                 open(url)
             }
             .fileExporter(isPresented:$exporting,document:file,contentType:format == .json ? .json : .data,
-                          defaultFilename:"\(item.bv)-\(item.cid).\(format.rawValue)") { result in
+                          defaultFilename:filename) { result in
                 if current(token),case .failure(let error) = result { failure = error.localizedDescription }
                 file = nil
             }
         }
         .onAppear { if presentedSession == nil { presentedSession = token } }
         .onChange(of:session.identity) { directoryTask?.cancel(); task?.cancel(); close() }
+        .onChange(of:session.voiceRevision) {
+            task?.cancel()
+            reading = false
+            preview = nil
+        }
         .onDisappear { directoryTask?.cancel(); task?.cancel() }
     }
 
@@ -1202,7 +1334,14 @@ struct CaptionPanel:View {
     }
 
     private var transcriptTrack:CaptionTrack? {
-        session.mode == .secondary ? session.secondary : session.primary
+        if let preview,session.acceptsDocument(preview.request) { return preview.request.track }
+        return session.mode == .secondary ? session.secondary : session.primary ?? session.secondary
+    }
+    private func transcriptRows(_ track:CaptionTrack?) -> [Subtitle] {
+        let active = session.rows(track)
+        if !active.isEmpty { return active }
+        guard let preview,preview.request.track == track,session.acceptsDocument(preview.request) else { return [] }
+        return preview.cues
     }
     private var canJump:Bool {
         engine.surfaceSeekable && !engine.inPictureInPicture && !engine.requestingPicture &&
@@ -1212,36 +1351,68 @@ struct CaptionPanel:View {
         guard let ms = CaptionClockPolicy.boundary(seconds),ms >= 0 else { return "超出范围" }
         return Format.clock(ms/1000) + (ms%1000 == 0 ? "" : String(format:".%03d",ms%1000))
     }
-    @ViewBuilder private func transcript(_ token:UUID) -> some View {
+    @ViewBuilder private func transcript(_ token:UUID,proxy:ScrollViewProxy) -> some View {
         let track = transcriptTrack
-        let cues = session.rows(track)
+        let cues = transcriptRows(track)
         let revision = session.timingRevision
+        let voice = session.voiceRevision
         let shift = session.offset
         let receiver = engine.dlna.sessionID
         let output = engine.outputRevision
         let duration = engine.surfaceDuration
-        if !cues.isEmpty {
+        if !session.tracks.isEmpty {
+            Section {
+                Menu {
+                    Button("跟随播放器") { preview = nil }
+                    ForEach(session.tracks) { option in
+                        Button { prepare(option,sessionID:token,voice:voice,style:nil) } label: {
+                            if option == track { Label(option.label,systemImage:"checkmark") }
+                            else { Text(verbatim:option.label) }
+                        }
+                    }
+                } label: {
+                    LabeledContent("浏览字幕轨道",value:track?.label ?? "选择轨道")
+                }
+                .disabled(reading)
+                .accessibilityIdentifier("caption-transcript-track")
+                if !cues.isEmpty {
+                    CaptionCueLocator(active:highlighted,count:cues.count,proxy:proxy)
+                } else if let track {
+                    Button("读取本轨字幕") { prepare(track,sessionID:token,voice:voice,style:nil) }
+                        .disabled(reading || session.readingTracks.contains(track))
+                }
+            } header: { Text("字幕列表") } footer: {
+                Text("浏览其他轨道不会切换画面上的字幕。列表时间已计入本集偏移。")
+            }
+        }
+        if !cues.isEmpty,let track {
             Section {
                 ForEach(cues.indices,id:\.self) { index in
                     let cue = cues[index]
-                    let target = CaptionClockPolicy.target(cue,offset:shift,duration:duration)
-                    let visible = target != 0 || CaptionDocument.row(cues,at:0,delay:shift) == cue
+                    let target = CaptionDocument.seek(cues,index:index,offset:shift,duration:duration)
                     Button {
-                        guard let target,visible,current(token),canJump,session.timingRevision == revision,
+                        guard let target,current(token),canJump,session.timingRevision == revision,
+                              session.voiceRevision == voice,session.tracks.contains(track),
                               session.offset == shift,track == transcriptTrack,engine.outputRevision == output,
-                              receiver == engine.dlna.sessionID,
-                              target == CaptionClockPolicy.target(cue,offset:shift,duration:engine.surfaceDuration)
+                              receiver == engine.dlna.sessionID else { return }
+                        let currentRows = transcriptRows(track)
+                        guard currentRows.indices.contains(index),currentRows[index] == cue,
+                              target == CaptionDocument.seek(currentRows,index:index,offset:shift,duration:engine.surfaceDuration)
                         else { return }
                         engine.surfaceSeek(target,session:receiver)
                         close()
                     } label: {
                         HStack(alignment:.firstTextBaseline) {
-                            Text(visible ? target.map(timestamp) ?? (duration > 0 ? "超出范围" : "等待时长") : "超出范围")
+                            Text(target.map(timestamp) ?? (duration > 0 ? "不可定位" : "等待时长"))
                                 .font(.caption.monospacedDigit())
-                            Text(cue.text).foregroundStyle(.primary)
+                            Text(verbatim:cue.text)
+                                .foregroundStyle(highlighted == index ? Color.accentColor : Color.primary)
+                                .fontWeight(highlighted == index ? .semibold : .regular)
                         }
                     }
-                    .disabled(!canJump || target == nil || !visible)
+                    .disabled(!canJump || target == nil)
+                    .accessibilityAddTraits(highlighted == index ? .isSelected : [])
+                    .id("caption-cue-\(index)")
                 }
             } header: {
                 Text(receiver == nil ? "点击字幕跳转" : "点击字幕定位电视进度")
@@ -1265,23 +1436,66 @@ struct CaptionPanel:View {
             LabeledContent(primary ? "主字幕" : "副字幕",value:chosen?.label ?? "未选择")
         }
     }
-    @ViewBuilder private func exporter(primary:Bool,title:String) -> some View {
-        let token = session.identity
-        let track = primary ? session.primary : session.secondary
-        let cues = session.rows(track)
-        if !cues.isEmpty {
-            Menu(title) {
-                ForEach(CaptionDocument.Format.allCases,id:\.rawValue) { style in
-                    Button(style.rawValue.uppercased()) {
-                        guard current(token),track == (primary ? session.primary : session.secondary),
-                              session.rows(track) == cues else { return }
-                        do {
-                            file = CaptionFile(try CaptionDocument.encode(cues,format:style))
-                            format = style
-                            exporting = true
-                        } catch { failure = error.localizedDescription }
+    @ViewBuilder private func exporter(_ token:UUID) -> some View {
+        let voice = session.voiceRevision
+        if !session.tracks.isEmpty {
+            Menu("导出字幕",systemImage:"square.and.arrow.up") {
+                ForEach(session.tracks) { track in
+                    let prefix = track == session.primary ? "主字幕 · " : track == session.secondary ? "副字幕 · " : ""
+                    Menu(prefix + track.label) {
+                        ForEach(CaptionDocument.Format.allCases,id:\.rawValue) { style in
+                            Button(style == .vtt ? "WebVTT" : style.rawValue.uppercased()) {
+                                prepare(track,sessionID:token,voice:voice,style:style)
+                            }
+                        }
                     }
                 }
+            }
+            .disabled(reading || exporting)
+            .accessibilityIdentifier("caption-export-tracks")
+        }
+    }
+    private func prepare(_ track:CaptionTrack,sessionID:UUID,voice:UUID,style:CaptionDocument.Format?) {
+        let request = CaptionSession.DocumentRequest(session:sessionID,voice:voice,track:track)
+        guard current(sessionID),!reading,!exporting,session.acceptsDocument(request) else { return }
+        task?.cancel()
+        reading = true
+        progress = (style == nil ? "读取字幕 · " : "准备导出 · ") + track.label
+        task = Task {
+            defer { if !Task.isCancelled { reading = false } }
+            do {
+                let cached = transcriptRows(track)
+                let cues:[Subtitle]
+                if cached.isEmpty { cues = try await session.document(request) }
+                else { cues = cached }
+                try Task.checkCancellation()
+                guard current(sessionID),session.acceptsDocument(request) else { return }
+                guard let style else {
+                    preview = Preview(request:request,cues:cues)
+                    return
+                }
+                let revision = session.timingRevision
+                let worker = Task.detached(priority:.userInitiated) {
+                    try Task.checkCancellation()
+                    return try CaptionDocument.encode(cues,format:style)
+                }
+                let output = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                try Task.checkCancellation()
+                guard current(sessionID),session.acceptsDocument(request) else { return }
+                // Another reader can finish while the file is being encoded.
+                // Only reject a replacement of this particular track.
+                if session.timingRevision != revision {
+                    let latest = session.rows(track)
+                    if !latest.isEmpty,latest != cues { throw Failure("字幕内容已更新，请重新导出") }
+                }
+                file = CaptionFile(output)
+                filename = CaptionDocument.filename(bv:item.bv,cid:item.cid,label:track.label,format:style)
+                format = style
+                exporting = true
+            } catch {
+                if !Task.isCancelled,current(sessionID),session.voiceRevision == voice { failure = error.localizedDescription }
             }
         }
     }
@@ -1289,12 +1503,15 @@ struct CaptionPanel:View {
         let identity = session.identity
         task?.cancel()
         reading = true
+        progress = "正在读取字幕文件"
         task = Task {
             defer { if !Task.isCancelled { reading = false } }
             do {
                 let cues = try await Self.read(url)
                 try Task.checkCancellation()
                 guard current(identity) else { return }
+                preview = nil
+                highlighted = nil
                 session.install(cues,name:url.lastPathComponent)
             } catch { if !Task.isCancelled,current(identity) { failure = error.localizedDescription } }
         }

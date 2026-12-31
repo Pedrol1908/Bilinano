@@ -2,6 +2,28 @@
 import Foundation
 
 struct CaptionClockPolicy:Sendable {
+    // PiliSubtitleTools.showTiming stores a signed integer number of
+    // milliseconds. Never add fractional seconds to a previous slider value.
+    enum Adjustment:Sendable {
+        case earlier,reset,later
+        static let range = -60_000...60_000
+        static func milliseconds(_ seconds:Double) -> Int {
+            guard seconds.isFinite else { return 0 }
+            return Int((min(60,max(-60,seconds))*1000).rounded())
+        }
+        static func seconds(_ ms:Double) -> Double {
+            guard ms.isFinite else { return 0 }
+            return min(Double(range.upperBound),max(Double(range.lowerBound),ms.rounded()))/1000
+        }
+        func apply(_ seconds:Double) -> Double {
+            let ms = Self.milliseconds(seconds)
+            switch self {
+            case .earlier: return Self.seconds(Double(ms-100))
+            case .later: return Self.seconds(Double(ms+100))
+            case .reset: return 0
+            }
+        }
+    }
     static let holdMS = 280
     static let intervalMS = 100
     // The presentation can move between windows without changing the

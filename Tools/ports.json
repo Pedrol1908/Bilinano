@@ -5528,5 +5528,17 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemoryTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/MainCommentReplyVisibilityTest.kt",
     "app/src/androidTest/java/com/Android/purebilibili/feature/video/screen/VideoCommentLayoutSwitchUiTest.kt"
+  ],
+  "SubtitleUI.swift SubtitlePolicy.swift CaptionClockPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerSubtitleSettingsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimeline.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodecTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimelineTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt"
   ]
 }

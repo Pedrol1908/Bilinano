@@ -152,9 +152,15 @@ struct CaptionTrack: Identifiable, Codable, Equatable, Sendable {
 }
 
 enum CaptionDocument {
-    enum Format:String,CaseIterable { case json, vtt, srt }
+    enum Format:String,CaseIterable,Sendable { case json, vtt, srt }
     static let limit = 8 * 1024 * 1024
     static func row(_ cues:[Subtitle],at position:Double,delay:Double = 0) -> Subtitle? {
+        guard let i = index(cues,at:position,delay:delay) else { return nil }
+        return cues[i]
+    }
+    // The clock and the transcript must agree even when consecutive lines
+    // repeat their text or an offset moves several starts before time zero.
+    static func index(_ cues:[Subtitle],at position:Double,delay:Double = 0) -> Int? {
         guard let time = CaptionClockPolicy.position(position,offset:delay),time >= 0 else { return nil }
         var lo = 0, hi = cues.count
         while lo < hi {
@@ -164,7 +170,31 @@ enum CaptionDocument {
         }
         guard lo > 0,let end = CaptionClockPolicy.boundary(cues[lo-1].end),
               time <= end+CaptionClockPolicy.holdMS else { return nil }
-        return cues[lo-1]
+        return lo-1
+    }
+    static func seek(_ cues:[Subtitle],index row:Int,offset:Double,duration:Double) -> Double? {
+        guard cues.indices.contains(row),
+              let target = CaptionClockPolicy.target(cues[row],offset:offset,duration:duration),
+              index(cues,at:target,delay:offset) == row else { return nil }
+        return target
+    }
+    // PiliSubtitleTools accepts the original cue times for all three export
+    // formats. Use a language-specific file name without path components.
+    static func filename(bv:String,cid:Int,label:String,format:Format) -> String {
+        func safe(_ input:String,limit:Int,fallback:String) -> String {
+            let blocked = CharacterSet(charactersIn:"/\\:*?\"<>|").union(.controlCharacters)
+            var result = ""
+            for letter in input.trimmed {
+                let text = letter.unicodeScalars.contains(where:blocked.contains) ? "_" : String(letter)
+                if result.utf8.count + text.utf8.count > limit { break }
+                result += text
+            }
+            let value = result.trimmingCharacters(in:CharacterSet(charactersIn:" ."))
+            return value.isEmpty ? fallback : value
+        }
+        let video = safe(bv,limit:48,fallback:"BiliPai")
+        let language = safe(label,limit:120,fallback:"字幕")
+        return "\(video)_\(cid)_\(language).\(format.rawValue)"
     }
 
     private static func word(_ raw:Wire, from:Double,to:Double) -> Subtitle.Word? {

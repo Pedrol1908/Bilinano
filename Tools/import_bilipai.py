@@ -683,12 +683,14 @@ ports["CommentActionPolicy.swift ReplyThreadPolicy.swift Discussion.swift Networ
 ports["PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift Transport.swift"] = "CdnPlaybackDataSource CdnTransferPolicy CdnTransferRuntime CdnMirrorPoolPolicy CdnAutoConcurrencyController CdnRangeRequest CdnUrlClassifier CdnNodeCatalog PlaybackBandwidthLimiter PlaybackMediaCache VideoPlayerState"
 ports["PlaybackParallelPolicy.swift PlaybackNetworkSettings.swift Preferences.swift"] = "PlaybackNetworkSettingsScreen CdnTransferControls CdnRegionPlugin CdnMirrorPoolPolicy"
 ports["VideoCommentPolicy.swift Discussion.swift CommentLayoutPolicy.swift CommentExcerpt.swift PlaybackUI.swift"] = "SettingsManager VideoDetailScreenStateHolder VideoCommentSheetHost CommentSortFilterBar VideoCommentViewModel CommentScrollMemory VideoCommentScrollPositionEffects"
+ports["SubtitleUI.swift SubtitlePolicy.swift CaptionClockPolicy.swift"] = "PiliSubtitleTools PlayerSubtitleSettingsPanel PiliSubtitleSession BiliSubtitlePolicy SubtitlePositionTimeline SubtitleDocumentCodec"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SubtitleUI.swift SubtitlePolicy.swift CaptionClockPolicy.swift": ["SubtitleDocumentCodecTest","PiliSubtitleSessionTest","SubtitlePositionTimelineTest","BiliSubtitlePolicyTest"],
     "VideoCommentPolicy.swift Discussion.swift CommentLayoutPolicy.swift CommentExcerpt.swift PlaybackUI.swift": ["CommentSortFilterBarPolicyTest","CommentScrollMemoryTest","MainCommentReplyVisibilityTest","VideoCommentLayoutSwitchUiTest"],
     "PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift Transport.swift": ["CdnTransferPolicyTest","CdnMirrorPoolPolicyTest","CdnAutoConcurrencyControllerTest","CdnPlaybackDataSourceTest","CdnUrlClassifierTest"],
     "PlaybackParallelPolicy.swift PlaybackNetworkSettings.swift Preferences.swift": ["CdnMirrorPoolPolicyTest"],

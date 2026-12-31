@@ -29396,5 +29396,58 @@ private func checkComment710c() {
 }
 checkComment710c()
 
+private func checkSubtitle710c() {
+    typealias Adjust = CaptionClockPolicy.Adjustment
+    check(Adjust.earlier.apply(-59.956) == -60 && Adjust.later.apply(59.99) == 60 &&
+          Adjust.reset.apply(-59.99) == 0,"subtitle adjustment clamps at either minute and resets")
+    var offset = -0.001
+    for _ in 0..<100 { offset = Adjust.later.apply(offset) }
+    for _ in 0..<100 { offset = Adjust.earlier.apply(offset) }
+    check(offset == -0.001 && Adjust.milliseconds(offset) == -1,
+          "repeated 100 ms adjustments retain millisecond precision")
+    check(Adjust.milliseconds(.infinity) == 0 && Adjust.seconds(.nan) == 0 &&
+          Adjust.seconds(-1234) == -1.234 && Adjust.seconds(60_001) == 60,
+          "subtitle slider accepts only bounded millisecond values")
+    func cue(_ start:Double,_ end:Double,_ label:String) -> Subtitle {
+        Subtitle(start:start,end:end,text:label,words:nil)
+    }
+    let rows = [cue(0.2,0.5,"相同"),cue(0.6,1.2,"相同"),cue(2,3,"甲"),cue(2,3.5,"乙")]
+    check(CaptionDocument.index(rows,at:0.299,delay:0.1) == nil &&
+          CaptionDocument.index(rows,at:0.3,delay:0.1) == 0 &&
+          CaptionDocument.index(rows,at:0.7,delay:0.1) == 1,
+          "a delayed identical line changes highlight by its timestamp rather than text")
+    check(CaptionDocument.index(rows,at:1.48) == 1 && CaptionDocument.index(rows,at:1.481) == nil &&
+          CaptionDocument.index(rows,at:2) == 3 && CaptionDocument.row(rows,at:2) == rows[3],
+          "the list uses the renderer hold interval and tie-breaking for simultaneous cues")
+    check(CaptionDocument.seek(rows,index:0,offset:-0.7,duration:5) == nil &&
+          CaptionDocument.seek(rows,index:1,offset:-0.7,duration:5) == 0,
+          "only the visible cue can seek to zero after a negative offset")
+    check(CaptionDocument.seek(rows,index:2,offset:0.1,duration:5) == nil &&
+          CaptionDocument.seek(rows,index:3,offset:0.1,duration:5) == 2.1 &&
+          CaptionDocument.seek(rows,index:3,offset:0.1,duration:2.1) == nil,
+          "a transcript action cannot seek to a different simultaneous cue or the exact media end")
+    check(CaptionDocument.seek(rows,index:-1,offset:0,duration:5) == nil &&
+          CaptionDocument.seek(rows,index:4,offset:0,duration:5) == nil &&
+          CaptionDocument.seek(rows,index:1,offset:.nan,duration:5) == nil,
+          "ignore missing and invalid subtitle targets")
+    let safe = CaptionDocument.filename(bv:"BV123",cid:55,label:"简体/中文:AI",format:.vtt)
+    check(safe == "BV123_55_简体_中文_AI.vtt" &&
+          CaptionDocument.filename(bv:"",cid:81,label:"...",format:.srt) == "BiliPai_81_字幕.srt",
+          "filenames preserve part and language without path separators")
+    let long = CaptionDocument.filename(bv:String(repeating:"片",count:100),cid:88,
+                                        label:String(repeating:"翻译",count:400),format:.json)
+    check(long.utf8.count < 255 && long.hasSuffix(".json") && long.contains("_88_"),
+          "bound the UTF-8 filename while preserving CID and format")
+    let original = [cue(1.25,2.75,"原时间轴")]
+    for format in CaptionDocument.Format.allCases {
+        let encoded = try? CaptionDocument.encode(original,format:format)
+        let decoded = encoded.flatMap { try? CaptionDocument.decode($0,name:"字幕." + format.rawValue) }
+        check(decoded?.first?.start == 1.25 && decoded?.first?.end == 2.75 &&
+              CaptionDocument.seek(original,index:0,offset:0.1,duration:4) == 1.35,
+              "subtitle export keeps original cue times independently of the panel offset")
+    }
+}
+checkSubtitle710c()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
