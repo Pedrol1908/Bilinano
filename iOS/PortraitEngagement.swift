@@ -9,11 +9,11 @@ struct PortraitEngagement<Content:View>:View {
     @Binding var modal:Bool
     let comment:() -> Void
     let share:() -> Void
-    let content:(AnyView,AnyView) -> Content
+    let content:(AnyView,AnyView,AnyView) -> Content
 
     init(engine:Transport,item:Media,enabled:Bool,modal:Binding<Bool>,
          comment:@escaping () -> Void,share:@escaping () -> Void,
-         @ViewBuilder content:@escaping (AnyView,AnyView) -> Content) {
+         @ViewBuilder content:@escaping (AnyView,AnyView,AnyView) -> Content) {
         self.engine = engine
         self.item = item
         self.enabled = enabled
@@ -396,6 +396,10 @@ struct PortraitEngagement<Content:View>:View {
             } label: {
                 Label(active ? "取消点踩" : "点踩",systemImage:active ? "hand.thumbsdown.fill" : "hand.thumbsdown")
             }.disabled(!ready || loading != nil)
+        }
+    }
+    @ViewBuilder private var engagementSettings:some View {
+        if let bound = visit {
             Toggle("轻触收藏到默认收藏夹",isOn:$quick)
             if partial {
                 Button("重新加载互动状态",systemImage:"arrow.clockwise") {
@@ -502,7 +506,7 @@ struct PortraitEngagement<Content:View>:View {
     }
     var body:some View {
         ZStack(alignment:.bottomTrailing) {
-            content(AnyView(follow),AnyView(dislike))
+            content(AnyView(follow),AnyView(dislike),AnyView(engagementSettings))
             if let visit { rail(visit).id(visit.revision) }
         }
         .overlay(alignment:.top) { notice }

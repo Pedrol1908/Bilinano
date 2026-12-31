@@ -1413,20 +1413,20 @@ struct Discussion: View {
                              display:ReplyThreadPolicy.Display) -> some View {
         let item = shown[node.source]
         let parent = node.parent.map { shown[$0].name }
-        let annotation = parent.flatMap { name in
-            node.depth > indentLimit && !ReplyThreadPolicy.alreadyMentions(item.text,name:name) ? name : nil
-        }
+        let annotation = node.parentText(parent,message:item.text,limit:indentLimit)
         let context = foldContext
         let cursor = page
         let collapsed = folds.collapsed(in:context).contains(node.id) && !display.expanded.contains(node.id)
-        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:collapsed,toggle:{
+        let action = ReplyBranchAction(row:node,collapsed:collapsed,toggle:{
             guard let context,context == foldContext,cursor === page,canAct,threading,!working,
                   focusToken == nil,!confirmed.deleted(node.id),
                   !library.privacy.locked,!library.showLogin else { return }
             stopLocating(keepExcerpt:true)
             folds.toggle(node.id,collapsed:collapsed,shown:display,in:context)
-        }) {
-            measuredComment(item,index:index,filter:filter,replyTo:annotation,tree:node.depth > 0)
+        })
+        return ReplyThreadBranch(row:node,limit:indentLimit,collapsed:collapsed) {
+            measuredComment(item,index:index,filter:filter,replyTo:annotation,tree:threading,
+                            branch:node.descendants > 0 ? action : nil)
         }
         .background {
             if replyViewport != nil,threading {
@@ -1988,7 +1988,7 @@ struct Discussion: View {
         return filter
     }
     @ViewBuilder private func foldable<Content:View>(_ item:Remark,filter:LocalCommentFilter,
-                                                   root:Bool = false,@ViewBuilder content:() -> Content) -> some View {
+                                                   root:Bool = false,tree:Bool = false,@ViewBuilder content:() -> Content) -> some View {
         if let label = filter.projection?.decision(item.content,root:root).label {
             let disclosure = Disclosure(content:item.content,label:label)
             let open = revealedComments[item.id] == disclosure
@@ -2000,6 +2000,7 @@ struct Discussion: View {
                     .font(.footnote).foregroundStyle(.secondary).frame(minHeight:36)
             }
             .accessibilityIdentifier("comment-fold-"+item.id)
+            .padding(.leading,tree ? 46 : 0)
             if open { content() }
         } else { content() }
     }
@@ -2076,10 +2077,11 @@ struct Discussion: View {
         return dissolving.effect
     }
     private func measuredComment(_ item:Remark,index:Int,filter:LocalCommentFilter,
-                                 replyTo:String? = nil,tree:Bool = false) -> some View {
-        VStack(alignment:.leading,spacing:16) {
+                                 replyTo:String? = nil,tree:Bool = false,branch:ReplyBranchAction? = nil) -> some View {
+        VStack(alignment:.leading,spacing:0) {
             row(item,filter:filter,replyTo:replyTo,tree:tree)
-            Divider()
+            if let branch { branch.padding(.leading,46) }
+            Divider().padding(.top,tree ? 6 : 16).padding(.leading,tree ? 46 : 0)
         }
         .background {
             if videoPage != nil,let commentOwner {
@@ -2923,7 +2925,7 @@ struct Discussion: View {
     private func row(_ item:Remark,filter:LocalCommentFilter,replyTo:String? = nil,tree:Bool = false) -> some View {
         let allowed = canExportReply && target == nil && openedThread == nil && conversation == nil &&
             replyExport == nil && !searchingComments && removing == nil && !library.showLogin
-        return foldable(item,filter:filter) {
+        return foldable(item,filter:filter,tree:tree) {
             BpxReplyMenuHost(item:item,allowed:allowed) { choice in
                 replyRowContent(item,filter:filter,replyTo:replyTo,tree:tree,choice:choice)
             }
@@ -3015,14 +3017,19 @@ struct Discussion: View {
         let deletion = Removal(item:item,list:listKey,cursor:ObjectIdentifier(page),
                                source:changesOwner.map { ObjectIdentifier($0) },
                                presentation:removalPresentation,privacy:privateComments)
+        let dialog = canStyleReplies && item.id != root?.id ? VideoConversationPolicy.Key(floor:floor,anchor:item) : nil
+        let open: (() -> Void)? = dialog.map { key in { openConversation(item,key:key) } }
+        let profile = Media.author(item.mid,item.name,item.face)
         return HStack(alignment: .top, spacing: 10) {
-            if let profile = Media.author(item.mid, item.name, item.face) {
+            if let profile {
                 NavigationLink(value: profile) {
                     Cover(item.face, symbol: "person.fill").frame(width: 36, height: 36).clipShape(Circle())
                 }
+                .anchorPreference(key:ReplyAvatarPosition.self,value:.bounds) { tree ? $0 : nil }
             } else if tree {
                 Image(systemName:"person.crop.circle.fill")
                     .resizable().frame(width:36,height:36).foregroundStyle(.secondary).accessibilityHidden(true)
+                    .anchorPreference(key:ReplyAvatarPosition.self,value:.bounds) { $0 }
             }
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -3041,7 +3048,7 @@ struct Discussion: View {
                 }
                 if videoActions { CommentMetadataLine(item:item) }
                 if let replyTo {
-                    Text(verbatim:"回复 @"+replyTo).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim:replyTo).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }
                 message(item,allowReply:true)
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
@@ -3049,14 +3056,10 @@ struct Discussion: View {
                 CommentReactionBar(id:item.id,reaction:reacted,busy:busy,replyDisabled:inputDisabled,
                     owned:item.mid == library.account?.id,like:{ Task { await changeReaction(item,positive:true) } },
                     dislike:{ Task { await changeReaction(item,positive:false) } },reply:{ beginReply(item) },
-                    remove:{ if currentRemoval(deletion) { removing = deletion } })
+                    remove:{ if currentRemoval(deletion) { removing = deletion } },
+                    label:videoActions ? item.footerLabel : nil,conversation:open,
+                    conversationDisabled:working || picture,borrow:profile != nil && !tree)
                     .disabled(working || (dialogVisit != nil && page.busy))
-                if canStyleReplies,item.id != root?.id,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
-                    Button("查看对话",systemImage:"bubble.left.and.bubble.right") {
-                        openConversation(item,key:key)
-                    }.font(.caption).disabled(working || picture)
-                        .accessibilityIdentifier("comment-dialog-"+item.id)
-                }
                 if root == nil && (item.replies > 0 || !item.snippets.isEmpty) {
                     sample(item,filter:filter)
                 }

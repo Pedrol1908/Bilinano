@@ -163,6 +163,22 @@ enum ReplyThreadPolicy {
         let parent:Int?
         var descendants = 0
 
+        // The main comment sits outside the reply forest. A depth-zero
+        // branch starts a line only below its own avatar.
+        func elbow(_ limit:Int) -> Bool { depth > 0 && depth <= limit }
+        func fullRail(_ level:Int,limit:Int) -> Bool {
+            guard level >= 0,level < limit else { return false }
+            return continues(level) || (next && elbow(limit) && level == depth-1)
+        }
+        func leadsToChild(_ limit:Int,collapsed:Bool) -> Bool {
+            (descendants > 0 && !collapsed) || deepContinuation(limit)
+        }
+        func parentText(_ name:String?,message:String,limit:Int) -> String? {
+            if detached { return "上一级回复暂不可见" }
+            guard depth > limit,let name,!name.trimmed.isEmpty,
+                  !ReplyThreadPolicy.alreadyMentions(message,name:name) else { return nil }
+            return "回复 @" + name
+        }
         func continues(_ level:Int) -> Bool {
             guard (0..<30).contains(level) else { return false }
             return (rails & (UInt32(1) << level)) != 0
@@ -180,6 +196,41 @@ enum ReplyThreadPolicy {
         if width >= 520 { return 3 }
         return 2
     }
+    // ReplyComponents' metadata and footer wrap at control boundaries.
+    // Only the classic conversation footer may reclaim the avatar gutter,
+    // and only when the full set of controls then fits on a single line.
+    struct Flow {
+        let size:CGSize
+        let frames:[CGRect]
+        init(_ sizes:[CGSize],width:CGFloat?,footer:Bool,borrow:Bool) {
+            let gap:CGFloat = footer ? 4 : 6
+            let natural = sizes.reduce(CGFloat(0)) { $0 + $1.width } + CGFloat(max(0,sizes.count-1))*gap
+            let space = max(0,width.flatMap { $0.isFinite ? $0 : nil } ?? natural)
+            let extra = natural-space
+            let shift:CGFloat = footer && borrow && extra > 0 && extra <= 46 ? extra : 0
+            var result = [CGRect]()
+            var x = -shift,y:CGFloat = 0,height:CGFloat = 0,start = 0
+            func align() {
+                for i in start..<result.count { result[i].origin.y = y + (height-result[i].height)/2 }
+            }
+            for (i,value) in sizes.enumerated() {
+                if i > start,x+value.width > space+0.01 {
+                    align()
+                    start = i
+                    x = 0
+                    y += height + (footer ? 0 : 4)
+                    height = 0
+                }
+                if footer,i == sizes.count-1 { x = max(x,space-value.width) }
+                result.append(.init(origin:.init(x:x,y:y),size:value))
+                height = max(height,value.height)
+                x += value.width+gap
+            }
+            align()
+            frames = result
+            size = .init(width:space,height:y+height)
+        }
+    }
     static func alreadyMentions(_ message:String,name:String) -> Bool {
         let raw = message.trimmed
         guard !name.isEmpty,raw.hasPrefix("回复") || raw.hasPrefix("回覆") else { return false }
@@ -188,7 +239,7 @@ enum ReplyThreadPolicy {
         let colon = String(remaining.dropFirst(name.count+1)).trimmed.first
         return colon == ":" || colon == "："
     }
-    private enum Visit {
+    private enum TraversalStep {
         case enter(Int,parent:Int?,depth:Int,rails:UInt32,next:Bool)
         case finish(Int)
     }
@@ -200,11 +251,10 @@ enum ReplyThreadPolicy {
         if !threaded {
             return indices.map { Row(id:links[$0].id,source:$0,depth:0,rails:0,next:false,detached:false,parent:nil) }
         }
-        var top:[Int] = [],children:[String:[Int]] = [:],lastRoot = -1
+        var top:[Int] = [],children:[String:[Int]] = [:]
         for i in indices {
             let parent = links[i].parent
             if parent.isEmpty || parent == "0" || parent == root {
-                lastRoot = i
                 top.append(i)
             } else if parent == links[i].id || !unique.contains(parent) {
                 top.append(i)
@@ -214,9 +264,9 @@ enum ReplyThreadPolicy {
         }
         var rows:[Row] = []
         var seen = Set<Int>()
-        var visits:[Visit] = []
+        var visits:[TraversalStep] = []
         func walk(_ first:Int,next:Bool) {
-            visits.append(.enter(first,parent:nil,depth:1,rails:0,next:next))
+            visits.append(.enter(first,parent:nil,depth:0,rails:0,next:next))
             while let step = visits.popLast() {
                 switch step {
                 case .finish(let index):
@@ -229,7 +279,7 @@ enum ReplyThreadPolicy {
                     let index = rows.count
                     rows.append(Row(id:link.id,source:i,depth:depth,rails:rails,next:sibling,detached:detached,parent:parent))
                     guard let branch = children[link.id],!branch.isEmpty else { continue }
-                    let mask = sibling && depth <= 30 ? rails | (UInt32(1) << (depth-1)) : rails
+                    let mask = sibling && (1...30).contains(depth) ? rails | (UInt32(1) << (depth-1)) : rails
                     visits.append(.finish(index))
                     for k in branch.indices.reversed() {
                         visits.append(.enter(branch[k],parent:i,depth:depth+1,rails:mask,next:k+1 < branch.count))
@@ -237,7 +287,7 @@ enum ReplyThreadPolicy {
                 }
             }
         }
-        for i in top { walk(i,next:i < lastRoot) }
+        for index in top.indices { walk(top[index],next:index+1 < top.count) }
         // A malformed cycle has no natural top. Detach its first visible
         // member, and keep each reply usable exactly once without recursion.
         if rows.count < indices.count {
@@ -387,7 +437,7 @@ enum ReplyThreadPolicy {
             for row in shown.rows[..<index].reversed() where row.depth < depth {
                 if shown.expanded.contains(row.id) { ids.remove(row.id) }
                 depth = row.depth
-                if depth <= 1 { break }
+                if depth == 0 { break }
             }
             if collapsed { ids.remove(id) }
             else { ids.insert(id) }

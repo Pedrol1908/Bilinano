@@ -170,7 +170,7 @@ enum MobileCommentPolicy {
                 if raw["type"].exists,!["0","1"].contains(raw["type"].text) { continue }
                 let topic = raw.first("oid_str","oid")
                 guard topic.isEmpty || topic == "0" || Int(topic) == read.oid else { continue }
-                guard let row = Remark(raw),row.canReply else { continue }
+                guard let row = Remark(raw,showUpFlag:data["config"]["show_up_flag"].yes),row.canReply else { continue }
                 guard let root = Int(row.threadRoot.or("0")),root >= 0 else { continue }
                 if let floor = read.root {
                     guard root == 0 || root == floor,Int(row.id) != floor else { continue }

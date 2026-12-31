@@ -48,7 +48,7 @@ struct PortraitMenuEditor:View {
                 } header: {
                     Text("显示与排序")
                 } footer: {
-                    Text("拖动调整顺序。播放时只显示当前可用的操作。这里的设置只影响半屏播放器的更多菜单，全屏菜单单独保存。")
+                    Text("拖动调整顺序。播放时只显示当前可用的操作。半屏与竖屏连播共用排序和显隐，全屏菜单单独保存。")
                 }
                 Button("恢复默认菜单") { draft = PortraitMenu() }
                     .disabled(draft == PortraitMenu())

@@ -582,11 +582,15 @@ enum MessageCardRPC {
         let member = try row.child(13),control = try row.child(14)
         let author:[String:Any] = ["mid":member.number(1),"uname":member.string(2),"avatar":member.string(4)]
         let flags:[String:Any] = ["location":control.string(25),"translation_switch":control.number(37)]
+        let labels = try control.all(19).prefix(32).map { data -> [String:String] in
+            let label = try DialogFields(data)
+            return ["text_content":label.string(1)]
+        }
         let raw:[String:Any] = [
             "rpid":id,"root":key.root,"parent":row.number(7),"dialog":key.dialog,
             "mid":row.number(5),"like":min(row.number(9),Int(Int32.max)),
             "ctime":min(row.number(10),253402300799),"count":row.number(11),
-            "member":author,"action":control.number(1),"reply_control":flags,
+            "member":author,"action":control.number(1),"reply_control":flags,"card_label":labels,
             "content":try dialogContent(row.child(12))
         ]
         guard let reply = Remark(Wire(raw)) else { throw Fault.invalid }

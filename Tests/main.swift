@@ -11462,7 +11462,7 @@ func checkReplyThreadPolicy() {
     let flat = Tree.build(links,root:"1",threaded:false,collapsed:["2"])
     check(flat.map(\.id) == links.map(\.id) && flat.allSatisfy { $0.depth == 0 },
           "classic mode keeps the original page order without folding")
-    check(tree.map(\.id) == ["2","3","4","5","6"] && tree.map(\.depth) == [1,2,3,2,1] &&
+    check(tree.map(\.id) == ["2","3","4","5","6"] && tree.map(\.depth) == [0,1,2,1,0] &&
           tree.map(\.descendants) == [3,1,0,0,0],
           "threaded replies resolve an out-of-order parent and preserve sibling order")
     let narrow = Tree.build(links,root:"1",threaded:true,collapsed:["2","3"])
@@ -11470,7 +11470,7 @@ func checkReplyThreadPolicy() {
     check(narrow.map(\.id) == ["2","6"] && expanded.map(\.id) == ["2","3","5","6"],
           "an outer branch can be reopened without losing a nested fold")
     let deep = tree.first { $0.id == "4" }
-    check(deep?.parent == 3 && deep?.continues(0) == true && deep?.continues(1) == true &&
+    check(deep?.parent == 3 && deep?.continues(0) == true && deep?.continues(1) == false &&
           deep?.continues(30) == false,"deep rails preserve actual parent source and avoid unsafe shifts")
     let detached = Tree.build([.init(id:"8",parent:"7"),.init(id:"9",parent:"9"),
                                .init(id:"10",parent:"11"),.init(id:"11",parent:"10"),.init(id:"8",parent:"1")],
@@ -11479,7 +11479,7 @@ func checkReplyThreadPolicy() {
           detached.first?.parent == nil,"hidden, cyclic and self parents stay detached and usable")
     let chain = (1...1800).map { Tree.Link(id:String($0),parent:String($0-1)) }
     let long = Tree.build(chain,root:"0",threaded:true,collapsed:[])
-    check(long.last?.depth == 1800 && long.first?.descendants == 1799,
+    check(long.last?.depth == 1799 && long.first?.descendants == 1799,
           "building a deep thread never relies on recursive calls")
     check([519.0,520,680,840].map { Tree.depthLimit($0) } == [2,3,4,5] &&
           Tree.alreadyMentions(" 回复 @甲 ：你好",name:"甲") &&
@@ -27846,6 +27846,134 @@ private func checkPlaybackSources710() {
           "换源失败保留待定位的小数进度，开始播放后遵守手动回到零秒")
 }
 checkPlaybackSources710()
+
+private func checkReplyLayout710() throws {
+    typealias Tree = ReplyThreadPolicy
+    let links = [Tree.Link(id:"20",parent:"10"),.init(id:"30",parent:"20"),
+                 .init(id:"40",parent:"30"),.init(id:"50",parent:"40"),
+                 .init(id:"60",parent:"30"),.init(id:"70",parent:"20"),.init(id:"80",parent:"10")]
+    let rows = Tree.build(links,root:"10",threaded:true,collapsed:[])
+    guard rows.count == 7 else { throw Failure("楼中楼分支样本不完整") }
+    check(rows.map(\.depth) == [0,1,2,3,2,1,0] && rows.map { $0.elbow(2) } == [false,true,true,false,true,true,false],
+          "710 主楼位于回复树以外，首层没有缩进或从上方接入的弯线")
+    check(rows.map { $0.deepContinuation(1) } == [false,false,true,true,false,false,false] &&
+          rows.allSatisfy { !$0.deepContinuation(2) },"窄栏深层延续仅连接尚未结束的兄弟分支")
+    check(!rows[0].fullRail(0,limit:2) && rows[0].leadsToChild(2,collapsed:false) &&
+          !rows[0].leadsToChild(2,collapsed:true) && !rows[0].fullRail(-1,limit:2),
+          "首层仅在展开时从头像下沿连接，折叠时去掉引线")
+    check(rows[3].fullRail(0,limit:2) && rows[3].fullRail(1,limit:2) &&
+          !rows[3].fullRail(2,limit:2) && !rows[5].fullRail(0,limit:2),
+          "超过可见缩进时不在正文区域增加连线")
+    check(rows[3].parentText("甲",message:"新内容",limit:2) == "回复 @甲" &&
+          rows[3].parentText("甲",message:"回复 @甲：已有",limit:2) == nil &&
+          rows[3].parentText("甲",message:"新内容",limit:3) == nil,"深层父回复提示不重复已有称呼")
+    let orphan = Tree.build([.init(id:"2",parent:"3")],root:"1",threaded:true,collapsed:[])
+    check(orphan.first?.depth == 0 && orphan.first?.parentText(nil,message:"内容",limit:2) == "上一级回复暂不可见",
+          "被过滤或尚未取到的父回复不泄露昵称")
+    let subject = Subject(id:"99",type:1)
+    let scope = HistoryScope(primary:9)
+    let context = Tree.Folds.Context(floor:.init(subject:subject,root:"10",scope:scope),target:"50")
+    var folds = Tree.Folds()
+    let shown = Tree.display(rows,collapsed:[],target:nil)
+    folds.toggle("20",collapsed:false,shown:shown,in:context)
+    folds.toggle("30",collapsed:false,shown:shown,in:context)
+    let focus = Tree.display(rows,collapsed:folds.collapsed(in:context),target:"50")
+    folds.toggle("40",collapsed:false,shown:focus,in:context)
+    check(folds.collapsed(in:context) == ["40"],"定位后手动折叠下级时，从深处一直保留到零层的展开路径")
+    let controls = [CGSize(width:44,height:44),CGSize(width:60,height:44),CGSize(width:140,height:44)]
+    let tree = Tree.Flow(controls,width:220,footer:true,borrow:false)
+    let flat = Tree.Flow(controls,width:220,footer:true,borrow:true)
+    let tiny = Tree.Flow(controls,width:188,footer:true,borrow:true)
+    check(tree.frames.first?.minX == 0 && tree.frames.last?.maxX == 220 && tree.frames.last?.minY == 44 &&
+          tree.size.height == 88,"树形底栏守住头像栏，删除与赞踩整体靠右换行")
+    check(flat.frames.first?.minX == -32 && flat.size.height == 44 &&
+          tiny.frames.first?.minX == 0 && tiny.size.height == 88,"经典样式只在能节省一行时借用头像下方空间")
+    let flags:[String:Any] = ["rpid":55,"oid":99,"up_action":["like":true]]
+    let read = try MobileCommentPolicy.Read(subject:subject,root:nil,sort:1,scope:scope,version:0,privacy:false)
+    let data = Wire(["config":["show_up_flag":true],"replies":[flags]] as [String:Any])
+    let parsed = try MobileCommentPolicy.Page(data,read:read,first:true).rows.first
+    check(parsed?.creatorLiked == true && parsed?.footerLabel == nil && Remark(Wire(flags))?.creatorLiked == false,
+          "只有服务端允许时，UP 主点赞状态才能补为时间旁的标签")
+    var custom = flags
+    custom["card_label"] = [["text_content":"  "],["text_content":"热评"],["text_content":"UP主觉得很赞"]]
+    let special = Remark(Wire(custom),showUpFlag:true)
+    check(special?.creatorLiked == false && special?.footerLabel == "热评","首个非空卡片优先，其他标签仍在底栏")
+    custom["card_label"] = [["text_content":" UP主觉得很赞 "]]
+    let direct = Remark(Wire(custom))
+    check(direct?.creatorLiked == true && direct?.footerLabel == nil,"服务端直接提供点赞标签时只显示一次")
+}
+try checkReplyLayout710()
+
+private func checkShortMenu710() {
+    guard var a = Media(Wire(["bvid":"BV1234567890","aid":3,"cid":9])),
+          var b = Media(Wire(["bvid":"BV1234567891","aid":4,"cid":10])) else {
+        check(false,"竖屏反馈构造视频"); return
+    }
+    a.name = " UP "
+    a.mid = 8
+    a.title = " 片段 "
+    b.mid = 8
+    b.title = "片段"
+    var menu = PortraitMenu()
+    let short:Set<PortraitMenu.Item> = [.clean,.lock,.dislike,.notInterested,.details,.next]
+    check(menu.visible(short) == [.clean,.details,.notInterested,.lock],"默认点踩隐藏，本地不感兴趣与锁定可见")
+    menu.show(.dislike,true)
+    menu.show(.notInterested,false)
+    check(PortraitMenu.read(menu.encoded)?.visible(short) == [.clean,.details,.dislike,.lock],
+          "本地反馈和站内点踩分开控制")
+    var feedback = ShortMenuPolicy()
+    feedback.mark(a,at:Date(timeIntervalSince1970:20))
+    check(feedback.dislikedBvids == [a.bv] && feedback.recentDislikedVideos.first?.title == "片段" &&
+          feedback.recentDislikedVideos.first?.creatorName == "UP" &&
+          feedback.recentDislikedVideos.first?.dislikedAtMillis == 20000,
+          "仅保留当前 BV 和上游记录展示所需资料")
+    var queue = ShortMenuPolicy.Feed()
+    check(!queue.append([a],feedback:feedback,seed:nil) && queue.received == 1,
+          "被隐藏的一整批仍消耗原推荐游标")
+    check(queue.append([a,b],feedback:feedback,seed:nil) && queue.rows.map(\.bv) == [b.bv],
+          "同一 UP 主相同标题的视频仍允许推荐")
+    var explicit = ShortMenuPolicy.Feed()
+    check(explicit.append([a,b],feedback:feedback,seed:a.key) && explicit.rows.map(\.key) == [a.key,b.key],
+          "用户明确指定的入口视频不受推荐过滤影响")
+    feedback.mark(b)
+    a.title = "新标题"
+    feedback.mark(a)
+    check(feedback.recentDislikedVideos.map(\.bvid) == [b.bv,a.bv] &&
+          feedback.recentDislikedVideos.last?.title == "新标题","重复反馈移到最近并替换旧标题")
+    feedback.restore(a.bv)
+    check(feedback.dislikedBvids == [b.bv] && feedback.recentDislikedVideos.map(\.bvid) == [b.bv] &&
+          !queue.append([a,b],feedback:feedback,seed:nil) && queue.rows.map(\.key) == [b.key],
+          "恢复推荐只影响后续新条目，保留已播放页和之前的插入位置")
+    var ignored = a
+    ignored.bv = " "
+    feedback.mark(ignored)
+    check(feedback.dislikedBvids == [b.bv],"跳过空 BV")
+    for index in 1...205 {
+        var item = a
+        item.bv = "BV\(index)"
+        feedback.mark(item)
+    }
+    check(feedback.dislikedBvids.count == 200 && feedback.recentDislikedVideos.count == 24 &&
+          feedback.dislikedBvids.first == "BV6" && feedback.recentDislikedVideos.first?.bvid == "BV182",
+          "竖屏拒绝列表最多 200 条，最近详情最多 24 条")
+    let store = "portrait.menu.tests." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:store) else { check(false,"竖屏反馈临时偏好"); return }
+    defer { defaults.removePersistentDomain(forName:store) }
+    let scope = HistoryScope(primary:2,history:4)
+    let replacement = HistoryScope(primary:2,history:4)
+    let other = HistoryScope(primary:7,history:4)
+    check(!feedback.write(scope,current:replacement,user:2,defaults:defaults) &&
+          !feedback.write(scope,current:scope,user:3,defaults:defaults),"旧页面和账号变化阻断写入")
+    check(feedback.write(scope,current:scope,user:2,defaults:defaults) &&
+          ShortMenuPolicy.read(replacement,defaults:defaults) == feedback &&
+          ShortMenuPolicy.read(other,defaults:defaults).dislikedBvids.isEmpty,
+          "同账号重进保留，不同主账号间隔离")
+    defaults.set(true,forKey:"privateMode")
+    check(!ShortMenuPolicy().write(scope,current:scope,user:2,defaults:defaults) &&
+          ShortMenuPolicy.read(scope,defaults:defaults).dislikedBvids.isEmpty,
+          "无痕模式不增删、不显示竖屏反馈")
+}
+checkShortMenu710()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

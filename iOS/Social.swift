@@ -85,6 +85,12 @@ enum ReplyPrimaryTap:Equatable {
 struct Remark: Identifiable {
     let id, name, face, text, date: String
     let locationBadge,sexBadge:String?
+    // ReplyComponents.resolveReplySpecialLabelText. The service's first
+    // label takes precedence over a creator reaction synthesized locally.
+    static let creatorLike = "UP主觉得很赞"
+    let specialLabel:String?
+    var creatorLiked:Bool { specialLabel == Self.creatorLike }
+    var footerLabel:String? { creatorLiked ? nil : specialLabel }
     var threadParent,threadRoot,threadDialog:String
     let shareExtras:ReplySharePolicy.Extras
     let translationAvailable:Bool
@@ -106,8 +112,9 @@ struct Remark: Identifiable {
         replies = min(Int.max - 1,max(replies,previews.count)) + 1
         previews = Array(([preview] + previews).prefix(10))
     }
-    init?(_ raw: Wire) { self.init(raw,inline:true) }
-    private init?(_ raw:Wire,inline:Bool) {
+    init?(_ raw: Wire) { self.init(raw,inline:true,showUpFlag:false) }
+    init?(_ raw:Wire,showUpFlag:Bool) { self.init(raw,inline:true,showUpFlag:showUpFlag) }
+    private init?(_ raw:Wire,inline:Bool,showUpFlag:Bool) {
         id = raw.first("rpid_str","rpid")
         threadParent = raw.first("parent_str","parent").trimmed
         threadRoot = raw.first("root_str","root").trimmed
@@ -124,6 +131,8 @@ struct Remark: Identifiable {
         date = [Format.age(raw["ctime"].int),raw["reply_control"]["location"].text].filter { !$0.isEmpty }.joined(separator: " · ")
         locationBadge = CommentLocationPolicy.badge(raw["reply_control"]["location"].text)
         sexBadge = CommentLocationPolicy.sex(user["sex"].text)
+        let label = raw["card_label"].list.lazy.map { $0["text_content"].text.trimmed }.first { !$0.isEmpty }
+        specialLabel = label ?? (showUpFlag && raw["up_action"]["like"].yes ? Self.creatorLike : nil)
         replies = max(raw["rcount"].int,raw["count"].int)
         let photos = raw["content"]["pictures"].list.compactMap { picture -> (String,Double)? in
             guard let url = ReplyMedia.original(picture["img_src"].text) else { return nil }
@@ -136,7 +145,9 @@ struct Remark: Identifiable {
         charged = !raw["reply_control"]["charged_desc"].text.trimmed.isEmpty ||
             raw["card_label"].list.contains { $0["text_content"].text.contains("充电") }
         // Keep only one level. Child previews cannot recursively expand the response.
-        searchChildren = inline ? raw["replies"].list.prefix(10).compactMap { Remark($0,inline:false) } : []
+        searchChildren = inline ? raw["replies"].list.prefix(10).compactMap {
+            Remark($0,inline:false,showUpFlag:showUpFlag)
+        } : []
         liked = raw["action"].int == 1
         disliked = raw["action"].int == 2
         content = CommentContent(raw)

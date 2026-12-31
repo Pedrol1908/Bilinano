@@ -5266,5 +5266,27 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuSession.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt"
+  ],
+  "ShortMenuPolicy.swift PortraitChrome.swift ShortVideo.swift PortraitMenuPolicy.swift PortraitMenuEditor.swift PortraitEngagement.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/PlayerMenuEditor.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/player/PlayerMenuStore.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/TodayWatchFeedbackStore.kt",
+    "app/src/test/java/com/android/purebilibili/core/store/TodayWatchFeedbackStoreTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/FullscreenMenuCustomizationTest.kt"
+  ],
+  "ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift CommentActionView.swift Social.swift MobileCommentPolicy.swift VideoCommentSearchPolicy.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/ReplyComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/ResponseModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRows.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowContent.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentGrpcRepository.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/model/response/CommentSpecialLabelParsingTest.kt"
   ]
 }

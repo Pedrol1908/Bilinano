@@ -76,20 +76,46 @@ struct ReplyRowFocus:ViewModifier,Animatable {
     }
 }
 
+// A folded keyword row can insert an extra control above the avatar.
+// Resolve the connector against the actual avatar in the same layout pass.
+struct ReplyAvatarPosition:PreferenceKey {
+    static let defaultValue:Anchor<CGRect>? = nil
+    static func reduce(value:inout Anchor<CGRect>?,nextValue:() -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+struct ReplyBranchAction:View {
+    let row:ReplyThreadPolicy.Row
+    let collapsed:Bool
+    let toggle:() -> Void
+    var body:some View {
+        Button(action:toggle) {
+            HStack(spacing:4) {
+                Text(collapsed ? "展开 \(row.descendants) 条回复" : "收起分支")
+                Image(systemName:collapsed ? "chevron.down" : "chevron.up")
+            }
+            .font(.footnote.weight(.medium))
+            .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("subreply-branch-"+row.id)
+    }
+}
+
 struct ReplyThreadBranch<Content:View>:View {
     let row:ReplyThreadPolicy.Row
     let limit:Int
     let collapsed:Bool
-    let toggle:() -> Void
     @ViewBuilder let content:() -> Content
     @Environment(\.layoutDirection) private var direction
     private var inset:CGFloat { 24*CGFloat(min(row.depth,limit)) }
-    private var connectors:some View {
+    private func connectors(avatar:CGFloat) -> some View {
         let rtl = direction == .rightToLeft
         return Canvas { context,size in
-            guard row.depth > 0 else { return }
             let level = min(row.depth,limit)
-            let middle:CGFloat = 26 // 8 points of row spacing + the 18 point avatar radius
+            let middle = avatar + 8
             func mirror(_ x:CGFloat) -> CGFloat { rtl ? size.width-x : x }
             func rail(_ i:Int) -> CGFloat { mirror(18+24*CGFloat(i)) }
             var path = Path()
@@ -99,20 +125,20 @@ struct ReplyThreadBranch<Content:View>:View {
                 path.addLine(to:CGPoint(x:rail(i),y:last))
             }
             for i in 0..<limit {
-                if row.continues(i) || (row.next && row.depth <= limit && i == level-1) {
+                if row.fullRail(i,limit:limit) {
                     line(i,0,size.height)
                 }
             }
-            if !row.detached,row.depth <= limit {
+            if row.elbow(limit) {
                 let x = rail(level-1),end = mirror(24*CGFloat(level)-2)
                 let bend = middle-9
-                if !row.next { line(level-1,0,bend) }
+                if !row.fullRail(level-1,limit:limit) { line(level-1,0,bend) }
                 path.move(to:CGPoint(x:x,y:bend))
                 path.addCurve(to:CGPoint(x:end,y:middle),control1:CGPoint(x:x,y:middle),
                               control2:CGPoint(x:end,y:middle))
             }
             if row.depth > limit { line(level,0,middle-20) }
-            if (row.descendants > 0 && !collapsed) || row.deepContinuation(limit) {
+            if row.leadsToChild(limit,collapsed:collapsed) {
                 line(level,middle+20,size.height)
             }
             context.stroke(path,with:.color(Color.secondary.opacity(0.38)),
@@ -123,24 +149,15 @@ struct ReplyThreadBranch<Content:View>:View {
         .accessibilityHidden(true)
     }
     var body:some View {
-        VStack(alignment:.leading,spacing:0) {
-            content()
-            if row.descendants > 0 {
-                Button(action:toggle) {
-                    HStack(spacing:5) {
-                        Text(collapsed ? "展开 \(row.descendants) 条回复" : "收起分支")
-                        Image(systemName:collapsed ? "chevron.down" : "chevron.up")
+        content()
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.leading,inset)
+            .backgroundPreferenceValue(ReplyAvatarPosition.self) { anchor in
+                if row.depth > 0 || row.leadsToChild(limit,collapsed:collapsed) {
+                    GeometryReader { proxy in
+                        connectors(avatar:anchor.map { proxy[$0].midY } ?? 18)
                     }
-                    .font(.footnote.weight(.medium))
-                    .frame(minWidth:48,minHeight:48)
-                    .contentShape(.rect)
                 }
-                .accessibilityIdentifier("subreply-branch-"+row.id)
-                .padding(.leading,46)
             }
-        }
-        .frame(maxWidth:.infinity,alignment:.leading)
-        .padding(.leading,inset)
-        .background { if row.depth > 0 { connectors } }
     }
 }

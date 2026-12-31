@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 710 评论与竖屏连播。按 SubReplyThreadRows、ReplyComponents、CommentGrpcRepository 等去掉楼中楼首层缩进，窄屏调整嵌套连线、折叠与回展，时间旁展示 UP 主点赞标签。短视频与半屏共用独立菜单设置，支持清屏、锁定、上下集、弹幕及字幕操作。TodayWatchFeedbackStore 的不感兴趣仅过滤本机新推荐，按账号隔离并保留明确选中的视频，站内点踩单独处理。待执行 checkShortMenu710、checkReplyLayout710 和既有树状回复断言。
+
 - 710 编辑播放地址。依据 PiliPlayerMenuPolicy、PiliPlayerMenuSession 和 VideoPlaybackViewModel，在播放信息中编辑本分 P 视频和可选音轨。应用前读取媒体轨道并绑定 BV、CID、账号、窗口、输出和当前轨道，保留播放意图与进度。临时线路不写入原清单、配置、投屏、剪辑或诊断；使用平台画质或手动恢复可退出。原地址过期按原身份重新请求。HTTP 仍受系统传输安全策略限制。待执行 checkPlaybackSources710 和双轨换源、失败恢复、取消及过期签名场景。
 
 - 710 长按调速。按 VideoPlayerSectionPolicy、VideoPlayerGestureFeedback 和播放器设置接入双轴判向、防抖、调速和锁定交接，提供圆环与经典胶囊两种显示，支持动态数字、减弱动效与首次滑动提示。备份保留样式，首次提示记录只留本机。待执行 checkSpeedSlide710 及长按期间取消、锁定、转屏和前后台场景。

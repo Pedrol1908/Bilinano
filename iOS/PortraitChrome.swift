@@ -56,6 +56,47 @@ private struct PortraitChromeTitle:View {
     }
 }
 
+struct PortraitShortMenuActions {
+    var clean,lock,style,previous,next,reject:(() -> Void)?
+    var heat = false
+    var rejected = false
+}
+
+struct ShortMenuHistory:View {
+    let value:ShortMenuPolicy
+    let restore:(String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(value.dislikedBvids.reversed()),id:\.self) { bv in
+                        let recent = value.recentDislikedVideos.last { $0.bvid == bv }
+                        HStack(spacing:12) {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(verbatim:recent?.title.trimmed.or(bv) ?? bv).lineLimit(2)
+                                if let recent,!recent.creatorName.isEmpty {
+                                    Text(verbatim:recent.creatorName).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button("恢复") { restore(bv) }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel(Text("恢复推荐 " + (recent?.title.trimmed.or(bv) ?? bv)))
+                        }
+                    }
+                } footer: {
+                    Text("只影响当前账号在本机收到的后续竖屏推荐。恢复后可再次推荐该视频，当前列表顺序保持不变。")
+                }
+            }
+            .overlay { if value.dislikedBvids.isEmpty { ContentUnavailableView("暂无隐藏视频",systemImage:"eye") } }
+            .navigationTitle("竖屏不感兴趣")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
 struct PortraitChrome<ProgressEntries:View>:View {
     let engine:Transport
     let item:Media
@@ -67,6 +108,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     let supplement:() -> PortraitPageOwner?
     let presentedPage:() -> PortraitPageOwner?
     let openChapters:(PortraitPageOwner,[Chapter]) -> Void
+    let menuActions:PortraitShortMenuActions
     let episodeLabel:String?
     let playbackValue:String
     let toggle:() -> Void
@@ -77,6 +119,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     let previewAuthor:() -> Void
     let follow:AnyView
     let dislike:AnyView
+    let engagementSettings:AnyView
     let progressEntries:ProgressEntries
 
     @Environment(Library.self) private var library
@@ -91,11 +134,12 @@ struct PortraitChrome<ProgressEntries:View>:View {
     @State private var editorPause = DanmakuComposerPolicy.NativePause()
     @State private var editorWindow = PortraitComposerWindow.Reference()
     @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(PortraitMenu.key) private var menuPreference = ""
     @State private var reload:UInt = 0
     @State private var reloadCaptions:UUID?
     @State private var warning:String?
 
-    private enum Tool:Equatable { case captions,send,nearby }
+    private enum Tool:Equatable { case captions,send,nearby,editor,settings }
     private struct Panel:Identifiable {
         let id = UUID()
         let tool:Tool
@@ -106,6 +150,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
         let composer:DanmakuComposerPolicy.Visit?
         let page:PortraitPageOwner?
         let initial:DanmakuComposerPolicy.Draft?
+        let available:Set<PortraitMenu.Item>
     }
     private struct Load:Equatable {
         let owner:PortraitPageOwner
@@ -167,7 +212,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
         guard modalID == panel.id,presentation?.id == panel.id,!library.privacy.locked,panel.scope == library.historyScope,
               panel.loan == engine.portraitLoan?.id,panel.media.key == source?.key,panel.captions == engine.subtitles.identity,
               !engine.inPictureInPicture,!engine.requestingPicture else { return false }
-        if panel.tool == .captions {
+        if panel.tool == .captions || panel.tool == .editor || panel.tool == .settings {
             guard let page = panel.page,page.slot == item.key,page == presentedPage() else { return false }
         } else if panel.tool == .nearby {
             guard !privateMode,!library.showLogin,!engine.dlna.active,!engine.usingProjection else { return false }
@@ -222,7 +267,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
         var composer:DanmakuComposerPolicy.Visit?
         var owner:PortraitPageOwner?
         var initial:DanmakuComposerPolicy.Draft?
-        if tool == .captions {
+        if tool == .captions || tool == .editor || tool == .settings {
             guard let expected,expected == captionPage,expected == presentedPage() else { return }
             owner = expected
         } else if tool == .nearby {
@@ -243,7 +288,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
         }
         let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,
                           scope:library.historyScope,loan:engine.portraitLoan?.id,composer:composer,
-                          page:owner,initial:initial)
+                          page:owner,initial:initial,available:tool == .editor ? availableMenu : [])
         presentation = value
         modalID = value.id
         openPanel = value
@@ -277,6 +322,13 @@ struct PortraitChrome<ProgressEntries:View>:View {
         PrivacyGate {
             if owns(panel) {
                 switch panel.tool {
+                case .editor:
+                    PortraitMenuEditor(available:panel.available).id(panel.id)
+                case .settings:
+                    NavigationStack {
+                        PlaybackGestures()
+                            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { openPanel = nil } } }
+                    }
                 case .nearby:
                     NearbyPanel().environment(library).id(panel.id)
                 case .captions:
@@ -524,11 +576,105 @@ struct PortraitChrome<ProgressEntries:View>:View {
             .accessibilityIdentifier("portrait-more-subtitles")
         }
     }
+    private var availableMenu:Set<PortraitMenu.Item> {
+        guard let media = source,captionPage != nil else { return [] }
+        var slots:Set<PortraitMenu.Item> = [.settings,.details,.subtitles]
+        if menuActions.lock != nil { slots.insert(.lock) }
+        if menuActions.clean != nil { slots.insert(.clean) }
+        if menuActions.style != nil { slots.insert(.style) }
+        if menuActions.reject != nil,!privateMode { slots.insert(.notInterested) }
+        if menuActions.previous != nil { slots.insert(.previous) }
+        if menuActions.next != nil { slots.insert(.next) }
+        if episodeLabel?.isEmpty == false { slots.insert(.episodes) }
+        if menuActions.heat { slots.insert(.heatmap) }
+        if !engine.chapters.isEmpty { slots.insert(.chapters) }
+        if !engine.offline,engine.detailConfirmed,media.episode == 0,media.aid > 0,media.cid > 0 {
+            slots.insert(.dislike)
+        }
+        if media.episodeHidesBullets != true {
+            slots.insert(.danmaku)
+            if !privateMode,!engine.offline,media.aid > 0,media.cid > 0 { slots.insert(.send) }
+        }
+        if engine.voiceOptions != nil { slots.insert(.translation) }
+        return slots
+    }
+    private func validMenu(_ slot:PortraitMenu.Item,_ page:PortraitPageOwner) -> Bool {
+        interactive && page == captionPage && page == presentedPage() &&
+            availableMenu.contains(slot) && !(PortraitMenu.read(menuPreference) ?? PortraitMenu()).hidden.contains(slot)
+    }
+    private func menuButton(_ slot:PortraitMenu.Item,_ page:PortraitPageOwner,_ icon:String,
+                            title:String? = nil,action:@escaping () -> Void) -> some View {
+        Button(title ?? slot.title,systemImage:icon) {
+            guard validMenu(slot,page) else { return }
+            action()
+        }.accessibilityIdentifier("portrait-more-" + slot.rawValue)
+    }
+    @ViewBuilder private func shortMenuItem(_ slot:PortraitMenu.Item,_ page:PortraitPageOwner) -> some View {
+        switch slot {
+        case .clean:
+            if let clean = menuActions.clean { menuButton(slot,page,"rectangle",action:clean) }
+        case .lock:
+            if let lock = menuActions.lock { menuButton(slot,page,"lock.fill",action:lock) }
+        case .details:
+            menuButton(slot,page,"text.bubble",title:"视频详情与评论",action:details)
+        case .notInterested:
+            if let reject = menuActions.reject {
+                menuButton(slot,page,menuActions.rejected ? "eye" : "eye.slash",
+                           title:menuActions.rejected ? "取消不感兴趣" : "不感兴趣",action:reject)
+            }
+        case .settings:
+            menuButton(slot,page,"slider.horizontal.3") { open(.settings,from:page) }
+        case .danmaku:
+            let enabled = bullets
+            menuButton(slot,page,"text.bubble",title:enabled ? "关闭弹幕" : "开启弹幕") {
+                guard bullets == enabled else { return }
+                bullets.toggle()
+                if !bullets { engine.invalidateBulletTouch() }
+            }
+        case .send:
+            menuButton(slot,page,"paperplane") { open(.send) }
+        case .style:
+            if let style = menuActions.style { menuButton(slot,page,"slider.horizontal.3",action:style) }
+        case .dislike: dislike
+        case .previous:
+            if let previous = menuActions.previous { menuButton(slot,page,"backward.end",action:previous) }
+        case .next:
+            if let next = menuActions.next { menuButton(slot,page,"forward.end",action:next) }
+        case .episodes:
+            menuButton(slot,page,"rectangle.stack",title:episodeLabel,action:episodes)
+        case .chapters:
+            let chapters = engine.chapters
+            menuButton(slot,page,"list.bullet.rectangle",title:"视频章节 · \(chapters.count)") {
+                openChapters(page,chapters)
+            }.accessibilityIdentifier("portrait-more-chapters")
+        case .heatmap: progressEntries
+        case .subtitles:
+            if !PortraitProgressPolicy.Captions.options(engine.subtitles.tracks).isEmpty,
+               engine.subtitles.primary != nil || engine.subtitles.secondary != nil {
+                captionChoices(page)
+            } else {
+                menuButton(slot,page,"captions.bubble",title:"字幕设置与导入") { open(.captions,from:page) }
+            }
+        case .translation:
+            PlaybackVoiceMenu(engine:engine) { validMenu(slot,page) }
+        default: EmptyView()
+        }
+    }
     private var more:some View {
         let key = source?.key
         let session = engine.subtitles.identity
         let page = captionPage
         return Menu {
+            if let page {
+                let menu = PortraitMenu.read(menuPreference) ?? PortraitMenu()
+                ForEach(menu.visible(availableMenu),id:\.self) { slot in
+                    shortMenuItem(slot,page)
+                }
+                Button("编辑竖屏更多菜单",systemImage:"list.bullet.indent") {
+                    open(.editor,from:page)
+                }.disabled(!interactive).accessibilityIdentifier("portrait-more-editor")
+                Divider()
+            }
             if let item = source,engine.detailConfirmed,item.episode == 0,item.aid > 0,item.cid > 0,!engine.offline {
                 Button("视频简介",systemImage:"text.alignleft") {
                     guard interactive,key == source?.key,session == engine.subtitles.identity else { return }
@@ -547,7 +693,19 @@ struct PortraitChrome<ProgressEntries:View>:View {
                         if accessible,key == source?.key,session == engine.subtitles.identity { engine.returnFromMP4() }
                     }
                 } else {
-                    TrackControls(engine:engine)
+                    // Voice selection is a reorderable entry above. Keep
+                    // codec, CDN and bitrate available when translation is hidden.
+                    VideoCodecMenu(engine:engine)
+                    PlaybackCDNMenu(engine:engine)
+                    if let audio = engine.trackMenu,!engine.audioOptions.isEmpty {
+                        Menu {
+                            PlaybackAudioChoices(engine:engine,menu:audio) {
+                                interactive && page != nil && page == captionPage
+                            }
+                        } label: {
+                            Label("音质 · " + (engine.audioName ?? "选择音轨"),systemImage:"waveform")
+                        }.disabled(engine.changingLanguage || engine.confirmingLanguage || engine.storySwitching)
+                    }
                     if engine.canTryMP4 {
                         Button("兼容播放 · 公开 MP4") {
                             if accessible,key == source?.key,session == engine.subtitles.identity,
@@ -558,14 +716,12 @@ struct PortraitChrome<ProgressEntries:View>:View {
                 Button {
                     if interactive,key == source?.key,session == engine.subtitles.identity { enhance() }
                 } label: { Label("画质增强",systemImage:"wand.and.stars") }.disabled(!interactive)
-                if let page { captionChoices(page) }
-                progressEntries
             }
-            dislike
-            VideoMenu(item:profile)
+            engagementSettings
+            Menu("资料库与分享",systemImage:"square.and.arrow.up") { VideoMenu(item:profile) }
         } label: {
             Image(systemName:"ellipsis.circle").font(.title2).frame(width:44,height:44)
-        }.accessibilityLabel("更多操作")
+        }.menuOrder(.fixed).accessibilityLabel("更多操作")
     }
     private var tools:some View {
         let page = captionPage

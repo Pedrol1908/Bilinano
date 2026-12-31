@@ -325,6 +325,11 @@ struct StoryFeed: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("reduceMotion") private var steadyPager = false
     @State private var feed = StoryFeedSession()
+    @State private var recommendations = ShortMenuPolicy.Feed()
+    @State private var localFeedback = ShortMenuPolicy()
+    @State private var rejectionPage:PortraitPageOwner?
+    @State private var hiddenBatch = false
+    @State private var feedbackScope:HistoryScope?
     @State private var scope:HistoryScope?
     @State private var pager = PortraitSwitchPolicy()
     @State private var selected:String?
@@ -556,6 +561,7 @@ struct StoryFeed: View {
             #endif
             trackingPage = now == .tracking
             if now == .interacting {
+                rejectionPage = nil
                 focus = nil
                 pager.userBeganScrolling()
                 lastRecenter = nil
@@ -639,6 +645,9 @@ struct StoryFeed: View {
         .onChange(of:privateMode) {
             portraitComposer = .init()
             heatMemory = PortraitHeatMemory.Store()
+            rejectionPage = nil
+            feedbackScope = nil
+            localFeedback = ShortMenuPolicy.read(library.historyScope)
         }
         .sheet(isPresented:$showIntroduction,onDismiss:finishIntroduction) {
             if let visit = introVisit {
@@ -653,6 +662,20 @@ struct StoryFeed: View {
                     showIntroduction = false
                 }).id(visit.id)
             } else { Button("返回播放") { showIntroduction = false } }
+        }
+        .sheet(isPresented:Binding(get:{ feedbackScope != nil },set:{ if !$0 { feedbackScope = nil } })) {
+            PrivacyGate {
+                if let expected = feedbackScope,expected == library.historyScope,!privateMode {
+                    ShortMenuHistory(value:localFeedback,restore:{ bv in
+                        guard active,!privateMode,feedbackScope == expected,expected == library.historyScope else { return }
+                        var feedback = ShortMenuPolicy.read(expected)
+                        feedback.restore(bv)
+                        if feedback.write(expected,current:library.historyScope,user:library.account?.id) {
+                            localFeedback = feedback
+                        }
+                    })
+                }
+            }
         }
         .sheet(isPresented:$choosing,onDismiss:chooseEpisode) {
             if let list = externalList,let slot = pager.committed {
@@ -798,44 +821,73 @@ struct StoryFeed: View {
         }
         .task(id:request) {
             guard externalList == nil,let ticket = request,let scope,scope == library.historyScope else { return }
-            await feed.next(scope:scope)
-            guard !Task.isCancelled,ticket == request,scope == library.historyScope else { return }
+            hiddenBatch = false
+            // An entirely dismissed page should neither stall the pager nor
+            // trigger unbounded fetching. Never retry a failed API response.
+            for _ in 0..<3 {
+                let count = recommendations.received
+                await feed.next(scope:scope)
+                guard !Task.isCancelled,ticket == request,scope == library.historyScope else { return }
+                localFeedback = ShortMenuPolicy.read(scope)
+                let appended = recommendations.append(feed.rows,feedback:localFeedback,seed:nil)
+                hiddenBatch = !appended && feed.rows.count > count && feed.message == nil
+                if !hiddenBatch || feed.exhausted || feed.busy { break }
+            }
             request = nil
-            deck.append(feed.rows)
+            deck.append(recommendations.rows)
             if let first = pager.seed(keys:keys) {
                 selected = first
                 activate()
             }
+            if let page = rejectionPage {
+                rejectionPage = nil
+                advanceRejected(page)
+            }
         }
+    }
+    private func lockPortrait(_ owner:PortraitPagerLockPolicy.Owner?) {
+        guard let owner,owner == portraitLockOwner,canLockPortrait else { return }
+        if let source = player.source,let slot = currentSlot { deck.confirm(source,slot:slot) }
+        player.releaseSpeed(force:true)
+        player.dragPreview = nil
+        player.invalidateBulletTouch()
+        window = nil
+        lockedPortrait = owner
+        portraitLockHaptic &+= 1
+        revealPortraitLock()
+    }
+    private func toggleClean() {
+        guard acceptsPortrait,!scrubbing,!manipulating,!voiceOver else { return }
+        player.portraitClean.toggle()
+        chromeVisible = !player.portraitClean
+        if player.portraitClean { player.invalidateBulletTouch() }
     }
     private var options:some View {
         Menu {
             let owner = portraitLockOwner
+            let page = presentedPage
             Button {
-                guard let owner,owner == portraitLockOwner,canLockPortrait else { return }
-                if let source = player.source,let slot = currentSlot {
-                    deck.confirm(source,slot:slot)
-                }
-                player.releaseSpeed(force:true)
-                player.dragPreview = nil
-                player.invalidateBulletTouch()
-                window = nil
-                lockedPortrait = owner
-                portraitLockHaptic &+= 1
-                revealPortraitLock()
+                guard let page,page == presentedPage else { return }
+                lockPortrait(owner)
             } label: {
                 Label("锁定屏幕",systemImage:"lock.fill")
-            }.disabled(!canLockPortrait).accessibilityIdentifier("portrait-lock")
+            }.disabled(!canLockPortrait || page == nil).accessibilityIdentifier("portrait-lock")
             Button(player.portraitClean ? "退出清屏" : "清屏播放") {
-                guard acceptsPortrait,!scrubbing,!manipulating else { return }
-                player.portraitClean.toggle()
-                chromeVisible = !player.portraitClean
-                if player.portraitClean { player.invalidateBulletTouch() }
-            }.disabled(!acceptsPortrait || voiceOver)
+                guard let page,page == presentedPage else { return }
+                toggleClean()
+            }.disabled(!acceptsPortrait || voiceOver || page == nil)
             if active,ownsPlayer,let slot = currentSlot,ownsSlot(slot) {
                 SessionBackgroundControls(engine:player)
             }
             chapterMenuEntry("portrait-chapters")
+            if !privateMode,!localFeedback.dislikedBvids.isEmpty {
+                let expected = library.historyScope
+                Button("管理不感兴趣的视频 · \(localFeedback.dislikedBvids.count)",systemImage:"eye.slash") {
+                    guard acceptsPortrait,!privateMode,expected == library.historyScope else { return }
+                    localFeedback = ShortMenuPolicy.read(expected)
+                    feedbackScope = expected
+                }
+            }
             if externalList == nil {
                 Toggle("只看竖屏视频",isOn:$onlyVertical)
                 if onlyVertical {
@@ -1048,7 +1100,7 @@ struct StoryFeed: View {
     }
     private var portraitBlocked:Bool { portraitOverlayBusy || basWaiting }
     private var portraitOverlayBusy:Bool {
-        introVisit != nil || choosing || showEnhancement || showBulletPreferences || chromeModal || engagementModal ||
+        introVisit != nil || choosing || showEnhancement || showBulletPreferences || feedbackScope != nil || chromeModal || engagementModal ||
             comments != nil || authorPreview != nil || chapterVisit != nil ||
             sharing != nil || loginAfterShare != nil || player.selectedBullet != nil ||
             library.privacy.locked || library.showLogin || player.inPictureInPicture || player.requestingPicture
@@ -1106,6 +1158,8 @@ struct StoryFeed: View {
         !portraitLocked && !player.portraitClean && (chromeVisible || voiceOver || player.error != nil)
     }
     private func resetPortraitInput() {
+        rejectionPage = nil
+        feedbackScope = nil
         chromeModalID = nil
         portraitComposer.leavePage()
         chapterVisit = nil
@@ -1218,7 +1272,6 @@ struct StoryFeed: View {
     // must not affect a replacement item, even on the same BV and CID.
     @ViewBuilder private func portraitProgressEntries(_ row:Media) -> some View {
         if let page = supplementOwner,page.slot == row.key {
-            chapterMenuEntry("portrait-more-chapters")
             if let part = portraitHeatPart {
                 let visible = hiddenHeatPart != part
                 Toggle(isOn:Binding(get:{ hiddenHeatPart != part },set:{ value in
@@ -1386,7 +1439,7 @@ struct StoryFeed: View {
                     if player.compatible { Button("恢复原线路") { if acceptsPortrait { player.returnFromMP4() } } }
                 }.buttonStyle(.bordered)
             }
-            if let message = feed.message {
+            if let message = feed.message ?? (hiddenBatch ? "本批推荐均已隐藏" : nil) {
                 Button { request = UUID() } label: {
                     Label(message + " · 重新加载",systemImage:"arrow.clockwise").font(.caption).lineLimit(2)
                 }.disabled(feed.busy)
@@ -1418,6 +1471,82 @@ struct StoryFeed: View {
         .allowsHitTesting(acceptsPortrait && !scrubbing && !manipulating)
         .opacity(portraitLocked ? 0 : 1)
     }
+    private func menuNeighbor(_ slot:String,next:Bool) -> Media? {
+        if let list = externalList {
+            return list.adjacent(from:slot,next:next,wrap:completion == CompletionChoice.loop.rawValue)
+        }
+        guard let current = series,current.available else { return nil }
+        let rows = current.neighbors(includeSeason:true,reverse:library.descending(current.season.collectionID))
+        return next ? rows.after.first : rows.before.last
+    }
+    private func menuStep(_ page:PortraitPageOwner,next:Bool) -> (() -> Void)? {
+        guard let row = menuNeighbor(page.slot,next:next) else { return nil }
+        return {
+            guard acceptsPortrait,!scrubbing,!manipulating,showChrome,page == supplementOwner,
+                  menuNeighbor(page.slot,next:next)?.key == row.key else { return }
+            if externalList != nil { selectPlaylistRow(row,from:page.slot,previous:!next) }
+            else if let current = series,current.includes(row) { navigate(row,series:current,completed:false) }
+        }
+    }
+    @discardableResult private func advanceRejected(_ page:PortraitPageOwner) -> Bool {
+        let currentKeys = keys
+        guard acceptsPortrait,!scrubbing,!manipulating,!trackingPage,showChrome,!privateMode,
+              presentedPage == page,localFeedback.dislikedBvids.contains(page.bv),
+              let index = currentKeys.firstIndex(of:page.slot),currentKeys.indices.contains(index+1),
+              pager.handoff(from:page.slot,to:currentKeys[index+1],keys:currentKeys,completed:false) else { return false }
+        focus = Focus(key:currentKeys[index+1],manual:true,animateAdvance:true)
+        return true
+    }
+    private func rejectPortrait(_ page:PortraitPageOwner,marked:Bool) {
+        guard acceptsPortrait,!privateMode,!scrubbing,!manipulating,!trackingPage,showChrome,
+              page == supplementOwner,let source = progressSource,source.key == page.key,
+              source.bv == page.bv,!source.bv.trimmed.isEmpty,source.episode == 0 else { return }
+        var feedback = ShortMenuPolicy.read(page.scope)
+        guard feedback.dislikedBvids.contains(page.bv) == marked else {
+            localFeedback = feedback
+            return
+        }
+        if marked { feedback.restore(page.bv) }
+        else {
+            var item = source
+            if let row = currentSlot {
+                if item.mid <= 0 { item.mid = row.mid }
+                if item.name.trimmed.isEmpty { item.name = row.name }
+                if item.title.trimmed.isEmpty { item.title = row.title }
+            }
+            feedback.mark(item)
+        }
+        guard feedback.write(page.scope,current:library.historyScope,user:library.account?.id) else { return }
+        localFeedback = feedback
+        rejectionPage = nil
+        player.showFeedback(.message(marked ? "已取消不感兴趣" : "已标记不感兴趣","eye.slash"))
+        guard !marked,!advanceRejected(page),externalList == nil,keys.last == page.slot,
+              !feed.exhausted,feed.message == nil else { return }
+        rejectionPage = page
+        if request == nil { request = UUID() }
+    }
+    private func shortMenuActions(_ row:Media) -> PortraitShortMenuActions {
+        guard let page = supplementOwner,page.slot == row.key else { return .init() }
+        let owner = portraitLockOwner
+        let marked = localFeedback.dislikedBvids.contains(page.bv)
+        var links = PortraitShortMenuActions()
+        if canLockPortrait { links.lock = { if page == supplementOwner { lockPortrait(owner) } } }
+        if !voiceOver { links.clean = { if page == supplementOwner { toggleClean() } } }
+        if !privateMode,!player.offline,player.source?.episode == 0 {
+            links.rejected = marked
+            links.reject = { rejectPortrait(page,marked:marked) }
+        }
+        if player.source?.episodeHidesBullets != true {
+            links.style = {
+                guard acceptsPortrait,!manipulating,!scrubbing,page == supplementOwner else { return }
+                showBulletPreferences = true
+            }
+        }
+        links.previous = menuStep(page,next:false)
+        links.next = menuStep(page,next:true)
+        links.heat = portraitHeatPart != nil
+        return links
+    }
     private func portraitButtons(_ row:Media) -> some View {
         let generation = pageGeneration
         let eligible = acceptsPortrait && !scrubbing && !manipulating && pager.pendingPresentation == nil &&
@@ -1432,10 +1561,11 @@ struct StoryFeed: View {
                 guard acceptsPortrait,pager.committed == row.key,ownsSlot(row),
                       let item = player.source else { return }
                 sharing = PortraitShareVisit(source:item,engine:player,scope:library.historyScope,slot:row.key)
-            }) { follow,dislike in
+            }) { follow,dislike,engagementSettings in
             PortraitChrome(engine:player,item:row,visible:$chromeVisible,modalID:$chromeModalID,
                 portraitComposer:$portraitComposer,
                 enabled:eligible,supplement:{ supplementOwner },presentedPage:{ presentedPage },openChapters:openChapterList,
+                menuActions:shortMenuActions(row),
                 episodeLabel:episodeTitle,playbackValue:playbackValue(row),toggle:{
                     guard generation == pageGeneration,acceptsPortrait,!scrubbing,!manipulating,
                           pager.pendingPresentation == nil,selected == row.key,pager.committed == row.key else { return }
@@ -1449,7 +1579,7 @@ struct StoryFeed: View {
                 },introduction:{
                     guard acceptsPortrait,pager.committed == row.key,ownsSlot(row),
                           let visit = PortraitDetailVisit(slot:row.key,engine:player,scope:library.historyScope,
-                              series:series,feed:externalList?.rows ?? feed.rows),visit.matches(player,library:library) else { return }
+                              series:series,feed:externalList?.rows ?? recommendations.rows),visit.matches(player,library:library) else { return }
                     introRoute = nil
                     introVisit = visit
                     showIntroduction = true
@@ -1463,7 +1593,8 @@ struct StoryFeed: View {
                           let preview = UPPreviewVisit(engine:player,slot:row.key,rows:deck.rows,scope:library.historyScope),
                           preview.valid(player,library:library) else { return }
                     authorPreview = preview
-                },follow:follow,dislike:dislike,progressEntries:portraitProgressEntries(row))
+                },follow:follow,dislike:dislike,engagementSettings:engagementSettings,
+                  progressEntries:portraitProgressEntries(row))
         }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
@@ -1695,6 +1826,9 @@ struct StoryFeed: View {
         trackingPage = false
         lastRecenter = nil
         deck = PortraitDeck()
+        recommendations = .init()
+        localFeedback = .init()
+        hiddenBatch = false
         watchHint = NextWatchPolicy()
         focus = nil
         choosing = false
@@ -1710,6 +1844,7 @@ struct StoryFeed: View {
             return
         }
         scope = library.historyScope
+        localFeedback = ShortMenuPolicy.read(library.historyScope)
         let initial = mainVisit?.snapshot
         if let list = externalList,let initial {
             // Preserve order on both sides of the current entry, including
@@ -1732,7 +1867,8 @@ struct StoryFeed: View {
             return
         }
         feed.start(scope:library.historyScope,seed:initial?.item ?? seed,onlyVertical:onlyVertical,minRatio:ratio,fixture:fixture)
-        deck.append(feed.rows)
+        recommendations.append(feed.rows,feedback:localFeedback,seed:(initial?.item ?? seed)?.key)
+        deck.append(recommendations.rows)
         if let first = pager.seed(keys:keys) {
             if let initial,initial.item.key == first,let seconds = initial.seconds {
                 pager.remember(key:first,position:seconds,play:initial.play)

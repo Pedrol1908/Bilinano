@@ -161,12 +161,12 @@ struct VideoCommentSearchPolicy {
                 let top = data["top"]
                 let pinned = [top["upper"],top["admin"],top["vote"],data["upper"]["top"]]
                 for value in pinned + data["top_replies"].list + data["hots"].list {
-                    if let row = Remark(value) { add(row,root:nil) }
+                    if let row = Remark(value,showUpFlag:data["config"]["show_up_flag"].yes) { add(row,root:nil) }
                 }
             }
         }
         for value in raw {
-            guard let row = Remark(value) else { incomplete = true; continue }
+            guard let row = Remark(value,showUpFlag:data["config"]["show_up_flag"].yes) else { incomplete = true; continue }
             guard add(row,root:request.root) else { incomplete = true; continue }
             if request.loadingRoot { remoteRoots.insert(row.id) }
         }
