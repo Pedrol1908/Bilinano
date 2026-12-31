@@ -3021,6 +3021,13 @@ struct Discussion: View {
             VStack(alignment:.leading,spacing:6) {
                 transferNotice(entry,value:value)
                 if entry.phase.finished {
+                    if let lookup = Posts.Lookup(subject:subject,scope:key.scope,root:key.root,recipient:key.target,
+                                                 viewer:library.account?.id,privacy:false,entry:entry) {
+                        CommentPostLookupButton(lookup:lookup,current:{
+                            key == postKey(reply ? target : nil) && library.videoPosts.entry(key) == entry &&
+                                canAct && !working && !picture && (reply ? replySession?.value === value : composerDraft === value)
+                        }).id(entry.token).buttonStyle(.bordered)
+                    }
                     HStack {
                         Button("刷新评论") {
                             guard key == postKey(reply ? target : nil),library.videoPosts.entry(key) == entry,
@@ -3042,6 +3049,15 @@ struct Discussion: View {
         } else if let entry = value.localReceipt,!library.privacy.locked {
             VStack(alignment:.leading,spacing:6) {
                 transferNotice(entry,value:value)
+                if videoActions,privateComments,
+                   let lookup = Posts.Lookup(subject:subject,scope:library.historyScope,root:root?.id,
+                                             recipient:reply ? target?.id : nil,viewer:library.account?.id,
+                                             privacy:true,entry:entry) {
+                    CommentPostLookupButton(lookup:lookup,current:{
+                        value.localReceipt == entry && canAct && !working && !picture && privateComments &&
+                            (reply ? replySession?.value === value : composerDraft === value)
+                    }).id(entry.token).buttonStyle(.bordered)
+                }
                 HStack {
                     Button("刷新评论") {
                         guard value.localReceipt == entry,canAct,!working,!page.busy,!library.privacy.locked else { return }

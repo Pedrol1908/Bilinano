@@ -133,7 +133,8 @@ enum CommentPostPolicy {
                 return String(number) == expected
             }
         }
-        return compatible([row["mid"],row["member"]["mid"]],String(user)) &&
+        return compatible([row["rpid"],row["rpid_str"],data["rpid"],data["rpid_str"]],id) &&
+            compatible([row["mid"],row["member"]["mid"]],String(user)) &&
             compatible([row["oid"],row["oid_str"]],subject.id) &&
             compatible([row["type"]],String(subject.type)) &&
             compatible([row["root"],row["root_str"]],root) &&

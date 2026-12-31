@@ -30913,5 +30913,61 @@ private func checkBulletProjection711c() throws {
 }
 try checkBulletProjection711c()
 
+// 711 · VideoCommentViewModel.sendComment / CommentRepository read-only receipt lookup.
+private func checkCommentReceiptLookup711() {
+    typealias Posts = ReplyThreadPolicy.Posts
+    let scope = HistoryScope(primary:77)
+    let subject = Subject(id:"18",type:1)
+    let token = UUID()
+    func lookup(_ phase:Posts.Phase,root:String? = nil,recipient:String? = nil,viewer:Int? = 77,
+                privacy:Bool = false) -> Posts.Lookup? {
+        .init(subject:subject,scope:scope,root:root,recipient:recipient,viewer:viewer,privacy:privacy,
+              entry:.init(token:token,sync:true,phase:phase))
+    }
+    func row(_ fields:[String:Any] = [:]) -> Remark {
+        let basic:[String:Any] = ["rpid_str":"8000000001","oid":18,"type":1,"mid":77,"content":["message":"正文"]]
+        return Remark(Wire(basic.merging(fields) { _,new in new }))!
+    }
+    check(lookup(.preparing) == nil && lookup(.uploading(completed:1,total:2)) == nil && lookup(.posting) == nil &&
+          lookup(.unknown,viewer:8) == nil && lookup(.unknown,root:"no") == nil && lookup(.confirmed("0")) == nil,
+          "711 未完成的写入、错账号、无效楼层或回执不能定位")
+    guard let main = lookup(.unknown),let direct = lookup(.confirmed("8000000001")),
+          let root = lookup(.unknown,recipient:"51"),let floor = lookup(.unknown,root:"51"),
+          let child = lookup(.confirmed("8000000001"),root:"51",recipient:"63",privacy:true) else {
+        check(false,"711 查询目标应可用"); return
+    }
+    check(main.anchor == nil && main.sync && main.accepts(row()) && !main.accepts(row(["root":51,"parent":51])) &&
+          direct.anchor?.requested == 8000000001 && direct.anchor?.root == 8000000001 &&
+          direct.accepts(row()) && !direct.accepts(row(["rpid_str":"123"])),
+          "711 未知结果只查主评列表，有回执时按完整编号只读定位")
+    check(root == floor && !root.sync && root.accepts(row(["root":51,"parent":51])) &&
+          root.accepts(row(["root":51,"parent":0])) && !root.accepts(row(["root":51,"parent":63])),
+          "711 主楼回复与楼内直接回复使用同一范围，不混入对子回复的回复")
+    check(child.privacy && child.anchor?.root == 51 && child.anchor?.target == 8000000001 &&
+          child.accepts(row(["root":51,"parent":63])) && !child.accepts(row(["root":51,"parent":0])) &&
+          !child.accepts(row(["root":52,"parent":63])) && !child.accepts(row(["root":51,"parent":64])),
+          "711 无痕查询也须同时命中评论编号、楼层和父回复")
+    check(!main.accepts(row(["mid":78])) && !main.accepts(row(["member":["mid":78]])) &&
+          !main.accepts(row(["type":17])) && !main.accepts(row(["oid":19])) &&
+          !main.accepts(row(["invisible":1])) && !main.accepts(row(["parent":52])),
+          "711 查询剔除错误账号、主题、类型、隐藏和楼内回复")
+    let conflicting = Wire(["rpid":123,"reply":["rpid":123,"rpid_str":"456"]])
+    check(!CommentPostPolicy.matches(conflicting,id:"123",subject:subject,user:77,root:nil,parent:nil) &&
+          !CommentPostPolicy.matches(Wire(["rpid":456,"reply":["rpid":123]]),id:"123",subject:subject,
+                                     user:77,root:nil,parent:nil),
+          "711 内外编号冲突时保留草稿，不能依据其中一个编号确认")
+    guard let key = Posts.Key(subject:subject,scope:scope,root:nil,recipient:nil,viewer:77,privateMode:false) else {
+        check(false,"711 需要有效评论目标");return
+    }
+    var ledger = Posts()
+    check(ledger.begin(key,token:token,sync:true) && ledger.dispatch(key,token:token),"711 发布一次")
+    ledger.finish(key,token:token,result:.unknown)
+    let prior = ledger.entry(key)
+    _ = main.accepts(row())
+    check(prior?.token == main.token && ledger.entry(key) == prior && !ledger.begin(key,token:UUID(),sync:false),
+          "711 即使查到一条相同作者评论也不得自动解除发送限制")
+}
+checkCommentReceiptLookup711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

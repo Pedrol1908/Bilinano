@@ -92,6 +92,54 @@ enum ReplyThreadPolicy {
                 return true
             }
         }
+        // Resolve the original target, never the text currently in the editor.
+        // An unknown write has no trustworthy rpid. List only the author's
+        // replies to that exact parent, without inferring success from a match.
+        struct Lookup:Equatable,Sendable {
+            let subject:Subject
+            let scope:HistoryScope
+            let root,parent,reply:String?
+            let token:UUID
+            let privacy,sync:Bool
+            init?(subject:Subject,scope:HistoryScope,root:String?,recipient:String?,
+                  viewer:Int?,privacy:Bool,entry:Entry) {
+                func valid(_ id:String) -> Bool {
+                    guard let value = Int(id),value > 0 else { return false }
+                    return String(value) == id
+                }
+                guard subject.type == 1,valid(subject.id),scope.primary > 0,scope.primary == viewer,
+                      root.map(valid) != false,recipient.map(valid) != false else { return nil }
+                switch entry.phase {
+                case .unknown:reply = nil
+                case .confirmed(let id):
+                    guard valid(id),id != root,id != recipient else { return nil }
+                    reply = id
+                default:return nil
+                }
+                self.subject = subject
+                self.scope = scope
+                self.root = root ?? recipient
+                parent = recipient ?? root
+                token = entry.token
+                self.privacy = privacy
+                sync = entry.sync && root == nil && recipient == nil
+            }
+            var anchor:CommentAnchor? {
+                guard let reply,let target = Int(reply),let oid = Int(subject.id) else { return nil }
+                return CommentAnchor(type:subject.type,oid:oid,root:Int(root ?? reply) ?? 0,target:target)
+            }
+            func accepts(_ row:Remark) -> Bool {
+                guard let id = Int(row.id),id > 0,String(id) == row.id,reply == nil || reply == row.id,
+                      !row.content.invisible,row.mid == scope.primary,row.content.author == scope.primary,
+                      row.content.objectID == subject.id,row.content.replyType == 0 || row.content.replyType == subject.type
+                else { return false }
+                if let root {
+                    guard row.id != root,row.id != parent,row.threadRoot == root else { return false }
+                    return row.threadParent == parent || (parent == root && row.threadParent.or("0") == "0")
+                }
+                return row.threadRoot.or("0") == "0" && row.threadParent.or("0") == "0"
+            }
+        }
         private var requests:[Key:Entry] = [:]
         func entry(_ key:Key?) -> Entry? { key.flatMap { requests[$0] } }
         mutating func begin(_ key:Key,token:UUID,sync:Bool,pictures:Int = 0) -> Bool {

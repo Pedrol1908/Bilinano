@@ -231,6 +231,142 @@ struct CommentVisibilitySheet:View {
     private func resultRetry() { result = nil; attempt = UUID() }
 }
 
+// VideoCommentViewModel.sendComment and CommentRepository's read routes.
+// Inspect only the current account's server rows. This view cannot publish,
+// acknowledge, change the discussion cursor, or clear a draft.
+struct CommentPostLookupButton:View {
+    let lookup:ReplyThreadPolicy.Posts.Lookup
+    let current:()->Bool
+    @State private var presented = false
+    var body:some View {
+        Button(lookup.reply == nil ? "查询我的评论" : "按编号定位",systemImage:"scope") {
+            if current() { presented = true }
+        }
+        .accessibilityIdentifier("comment-post-lookup")
+        .sheet(isPresented:$presented) {
+            CommentPostLookup(lookup:lookup,current:{ presented && current() })
+                .id(lookup.token)
+        }
+    }
+}
+
+private struct CommentPostLookup:View {
+    let lookup:ReplyThreadPolicy.Posts.Lookup
+    let current:()->Bool
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacy = false
+    @State private var rows:[Remark] = []
+    @State private var trail = VideoCommentPolicy.PageTrail()
+    @State private var cursor:[String:String]?
+    @State private var request = UUID()
+    @State private var loading = true
+    @State private var error:String?
+    private var valid:Bool {
+        lookup.scope.accepts(library.historyScope,loggedIn:library.account?.id) &&
+            !library.privacy.locked && !library.showLogin && phase != .background &&
+            privacy == lookup.privacy && current()
+    }
+    private func start(reset:Bool) {
+        guard valid,!loading,phase == .active else { return }
+        if reset {
+            trail = .init()
+            cursor = nil
+            rows = []
+        }
+        error = nil
+        loading = true
+        request = UUID()
+    }
+    private func read(_ id:UUID) async {
+        func active() -> Bool {
+            !Task.isCancelled && request == id && valid &&
+                UserDefaults.standard.bool(forKey:"privateMode") == lookup.privacy
+        }
+        guard active(),loading else { return }
+        defer { if request == id { loading = false } }
+        do {
+            if let reply = lookup.reply {
+                guard let anchor = lookup.anchor,let number = Int(reply) else { throw Failure("评论编号无效") }
+                let data = try await Service.shared.scopedRequest(.getReplyDetail,anchor.fields(number),scope:lookup.scope)
+                guard active() else { return }
+                let result = try anchor.verify(data,id:number)
+                guard result.root == anchor.root,lookup.accepts(result.entry) else { throw Failure("评论来源不符") }
+                rows = [result.entry]
+            } else {
+                let page = cursor ?? [:]
+                let batch = try await Service.shared.commentPage(lookup.subject,root:lookup.root,sort:0,cursor:page,
+                    scope:lookup.scope,followGoods:false,locations:false)
+                guard active() else { return }
+                guard batch.header?.disabled != true else { throw Failure("评论区已关闭",12002) }
+                var seen = Set(rows.map(\.id))
+                let found = batch.items.filter { row in
+                    batch.replyIDs?.contains(row.id) != false && lookup.accepts(row) && seen.insert(row.id).inserted
+                }
+                rows.append(contentsOf:found)
+                switch trail.advance(from:page,to:batch.next,grew:!found.isEmpty,requests:1) {
+                case .more,.probe:cursor = batch.next
+                case .end:cursor = nil
+                case .stalled:cursor = nil; error = "评论分页没有前进，已停止查询。"
+                }
+            }
+        } catch {
+            guard active() else { return }
+            let code = (error as? Failure)?.code ?? 0
+            self.error = VideoCommentPolicy.readBlock(code) ?? (lookup.reply == nil ?
+                "暂时无法读取评论。请稍后再查，避免重复发布。" :
+                "暂未读到与这个编号和楼层相符的评论，可能还在同步。")
+        }
+    }
+    var body:some View {
+        NavigationStack {
+            List {
+                if valid {
+                    Section {
+                        if let reply = lookup.reply {
+                            LabeledContent("发布回执",value:reply).textSelection(.enabled)
+                        } else {
+                            Text("仅列出当前账号在这里发布的评论。相同内容也可能是以前发的，没找到也可能还在同步。")
+                        }
+                        if let root = lookup.root { LabeledContent("所在楼层",value:root) }
+                        if let parent = lookup.parent,parent != lookup.root { LabeledContent("回复对象编号",value:parent) }
+                        if lookup.sync { Text("这次也选择了同步到动态，请单独查看动态是否已发布。") }
+                    } footer: {
+                        Text("查询不会重新发送、解除发送限制或改变草稿。")
+                    }
+                    ForEach(rows) { row in
+                        VStack(alignment:.leading,spacing:8) {
+                            Text("评论编号 \(row.id)").font(.caption.monospacedDigit()).textSelection(.enabled)
+                            if row.createdAt > 0 {
+                                Text(Date(timeIntervalSince1970:Double(row.createdAt)),format:.dateTime.year().month().day().hour().minute().second())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !row.text.isEmpty { Text(verbatim:row.text).textSelection(.enabled) }
+                            PictureStrip(images:row.pictures,replyAspect:row.singleAspect)
+                        }
+                    }
+                    if loading { ProgressView("正在查询评论") }
+                    else {
+                        if let error { Text(error).foregroundStyle(.secondary) }
+                        else if rows.isEmpty { Text("已读取的页面中没有找到对应评论。").foregroundStyle(.secondary) }
+                        if cursor != nil {
+                            Button(error == nil ? "继续查下一页" : "重试当前页") { start(reset:false) }
+                        }
+                        Button("重新查询") { start(reset:true) }
+                    }
+                }
+            }
+            .privacySensitive()
+            .navigationTitle(lookup.reply == nil ? "查询我的评论" : "已发布的评论")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("返回草稿") { dismiss() } } }
+        }
+        .task(id:request) { [request] in await read(request) }
+        .onChange(of:valid,initial:true) { if !valid { dismiss() } }
+    }
+}
+
 struct CommentMentionField:View {
     let draft:VideoReplyDraft
     private var text:String { draft.text }

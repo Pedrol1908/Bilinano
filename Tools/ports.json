@@ -5790,5 +5790,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPluginPipelineTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicyTest.kt"
+  ],
+  "CommentActionPolicy.swift CommentActionView.swift Discussion.swift ReplyThreadPolicy.swift": [
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/CommentThreadLocation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRows.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentThreadLocationTest.kt",
+    "core-data/src/test/java/com/android/purebilibili/data/repository/CommentTargetRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt"
   ]
 }
