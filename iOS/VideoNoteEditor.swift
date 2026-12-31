@@ -64,6 +64,12 @@ struct VideoNoteDraftState:Sendable {
         origins.insert(contentsOf:Array(repeating:nil,count:count),at:index)
     }
     mutating func restoreRows(_ state:Self) { origins = state.origins }
+    mutating func splitRow(at index:Int,using split:VideoNotePastePolicy.Split) {
+        let saved = origins[index]
+        var rows = [Int?](repeating:nil,count:split.blocks.count)
+        if let owner = split.owner { rows[owner] = saved }
+        origins.replaceSubrange(index...index,with:rows)
+    }
     mutating func inheritTokens(_ state:Self) { tokens.formUnion(state.tokens) }
     mutating func removeRow(_ index:Int) {
         if origins.indices.contains(index) { origins.remove(at:index) }
@@ -479,7 +485,8 @@ struct VideoNoteStyles {
 }
 
 // VideoNoteSection's rich selection. UIKit provides UTF-16 offsets. The
-// displayed marker is never reparsed as a timestamp or used as an identity.
+// typed text cannot manufacture a CID. Only a native paste can look up
+// complete, unambiguous markers that are already in the current document.
 struct VideoNoteSelection {
     typealias Format = VideoNoteStyles.Format
     struct Part {
@@ -716,12 +723,13 @@ struct VideoNoteSelection {
         let range:NSRange
         let text:String
         var pasted:[VideoNoteText.Run]? = nil
+        var clipboard = false
         func valid(in string:String) -> Bool {
             range.location >= 0 && range.length >= 0 && range.location <= string.utf16.count &&
                 range.length <= string.utf16.count-range.location && Range(range,in:string) != nil
         }
         static func committed(from old:String,to new:String,proposed:Self?) -> Self? {
-            guard proposed?.pasted != nil || !old.utf8.elementsEqual(new.utf8) else { return nil }
+            guard proposed?.pasted != nil || proposed?.clipboard == true || !old.utf8.elementsEqual(new.utf8) else { return nil }
             if let proposed,proposed.valid(in:old),
                (old as NSString).replacingCharacters(in:proposed.range,with:proposed.text).utf8.elementsEqual(new.utf8) {
                 return proposed
@@ -749,6 +757,7 @@ struct VideoNoteSelection {
         let surface:VideoNoteSelection
         let cursor:NSRange
         let protected:Bool
+        var copiedMarkers = 0
     }
     struct History {
         private struct Insertion {
@@ -762,6 +771,11 @@ struct VideoNoteSelection {
         }
         private var past:[Change] = []
         private var future:[Change] = []
+        private var focus:Bookmark?
+        mutating func remember(_ selection:NSRange,in shown:VideoNoteSelection) {
+            focus = Bookmark(selection,in:shown)
+        }
+        func selection(in shown:VideoNoteSelection) -> NSRange? { focus?.restore(in:shown) }
         func canUndo(_ editor:VideoNoteDocument) -> Bool { past.last?.after == editor.blocks }
         func canRedo(_ editor:VideoNoteDocument) -> Bool { future.last?.before == editor.blocks }
         @discardableResult
@@ -890,11 +904,55 @@ struct VideoNoteSelection {
             guard editor.blocks == shown.source,draft.origins.count == editor.blocks.count,
                   edit.valid(in:shown.string),!edit.text.contains("\u{fffc}"),!edit.text.contains("\0") else { return nil }
             let text = edit.text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+            guard !edit.clipboard || edit.text.utf8.elementsEqual(text.utf8) else { return nil }
             if let pasted = edit.pasted {
                 guard !pasted.isEmpty,pasted.allSatisfy({ !$0.text.isEmpty }),
                       pasted.map(\.text).joined().utf8.elementsEqual(text.utf8) else { return nil }
             }
+            guard let plan = VideoNotePastePolicy.plan(edit,in:shown) else { return nil }
             var output = editor,state = draft
+            var kept = plan.retained > 0
+            var cursorRow:Int?
+            var cursorOffset = 0,start = edit.range.location
+            // The fragments never overlap. Apply them backwards so every
+            // original source row and range stays valid until its turn.
+            for (index,fragment) in plan.fragments.enumerated().reversed() {
+                let count = output.blocks.count
+                guard let change = Self.splice(fragment,shown:shown,output:&output,state:&state,typing:typing) else { return nil }
+                kept = kept || change.protected
+                if index == plan.fragments.count-1 {
+                    cursorRow = change.anchor
+                    cursorOffset = change.offset
+                    start = change.start
+                    if cursorRow == nil,plan.retained > 0 {
+                        cursorRow = shown.markers.last(where:{ NSMaxRange($0.range) <= fragment.edit.range.location })?.id
+                        cursorOffset = Int.max
+                    }
+                } else if let row = cursorRow {
+                    cursorRow = row + (output.blocks.count-count)
+                }
+            }
+            guard state.origins.count == output.blocks.count,output.blocks != editor.blocks else { return nil }
+            let result = VideoNoteSelection(output)
+            if let cursorRow,let part = result.parts.first(where:{ $0.index == cursorRow }) {
+                start = part.range.location+min(cursorOffset,part.range.length)
+            }
+            let cursor = NSRange(location:min(start,result.string.utf16.count),length:0)
+            if !canUndo(editor) { past.removeAll() }
+            future.removeAll()
+            past.append(.init(before:editor.blocks,after:output.blocks,range:edit.range,
+                insertion:.init(before:draft,after:state,cursor:cursor)))
+            if past.count > 40 { past.removeFirst() }
+            editor = output
+            draft = state
+            return .init(surface:result,cursor:cursor,protected:kept,copiedMarkers:plan.copied)
+        }
+
+        private static func splice(_ fragment:VideoNotePastePolicy.Fragment,shown:VideoNoteSelection,
+                                   output:inout VideoNoteDocument,state:inout VideoNoteDraftState,typing:Typing?)
+            -> (anchor:Int?,offset:Int,start:Int,protected:Bool)? {
+            let edit = fragment.edit
+            let text = edit.text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
             var start = edit.range.location
             var anchor:Int?
             var localOffset = 0
@@ -926,7 +984,7 @@ struct VideoNoteSelection {
                     }
                 }
             } else {
-                guard !text.isEmpty else { return nil }
+                guard !text.isEmpty else { return (nil,0,start,false) }
                 let point = edit.range.location
                 let pending = typing?.overrideFor(edit,in:shown)
                 let host = shown.textHost(at:point)
@@ -960,20 +1018,17 @@ struct VideoNoteSelection {
                     localOffset = text.utf16.count
                 }
             }
-            guard state.origins.count == output.blocks.count,output.blocks != editor.blocks else { return nil }
-            let result = VideoNoteSelection(output)
-            if let anchor,let part = result.parts.first(where:{ $0.index == anchor }) {
-                start = part.range.location+min(localOffset,part.range.length)
+            if !fragment.hits.isEmpty {
+                guard let index = anchor,state.origins.indices.contains(index),
+                      case .text(let row) = output.blocks[index],
+                      let split = VideoNotePastePolicy.split(row,origin:state.origins[index],
+                          at:localOffset-text.utf16.count,through:localOffset,hits:fragment.hits) else { return nil }
+                output.blocks.replaceSubrange(index...index,with:split.blocks)
+                state.splitRow(at:index,using:split)
+                anchor = index+split.blocks.count-1
+                localOffset = split.offset
             }
-            let cursor = NSRange(location:min(start,result.string.utf16.count),length:0)
-            if !canUndo(editor) { past.removeAll() }
-            future.removeAll()
-            past.append(.init(before:editor.blocks,after:output.blocks,range:edit.range,
-                insertion:.init(before:draft,after:state,cursor:cursor)))
-            if past.count > 40 { past.removeFirst() }
-            editor = output
-            draft = state
-            return .init(surface:result,cursor:cursor,protected:kept)
+            return (anchor,localOffset,start,kept)
         }
     }
 }
@@ -1045,7 +1100,7 @@ enum VideoNoteClipboard {
         // A plain paste inherits the selected or pending typing style.
         // An attributed paste includes unstyled regions between styled runs.
         let rich = segments.contains { !$0.formats.isEmpty }
-        return .init(range:range,text:text,pasted:rich ? segments : nil)
+        return .init(range:range,text:text,pasted:rich ? segments : nil,clipboard:true)
     }
     struct LinkRequest {
         let shown:VideoNoteSelection

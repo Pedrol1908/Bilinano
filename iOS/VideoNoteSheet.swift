@@ -1456,13 +1456,24 @@ private struct NoteSelectionEditor:View {
     private func replace(_ edit:VideoNoteSelection.Edit,_ shown:VideoNoteSelection) -> VideoNoteSelection.Replacement? {
         guard active(),editor.blocks == shown.source else { return nil }
         guard let result = history.replace(edit,shown:shown,editor:&editor,draft:&draft,typing:typing) else {
-            warning = edit.text.contains("\u{fffc}") ? "请粘贴文字，笔记正文不支持附件。" :
-                "这里的引用或时间点是独立片段，请在段落编辑中修改。"
+            if edit.clipboard,edit.valid(in:shown.string),
+               (shown.string as NSString).substring(with:edit.range).utf8.elementsEqual(edit.text.utf8) {
+                warning = nil
+            } else if edit.clipboard,edit.text.contains("[") {
+                warning = "无法原样保留选区中的时间点。请按原顺序选中完整标签，或将内容粘贴到空白处。"
+            } else {
+                warning = edit.text.contains("\u{fffc}") ? "请粘贴文字，笔记正文不支持附件。" :
+                    "这里的引用或时间点是独立片段，请在段落编辑中修改。"
+            }
             return nil
         }
         typing = .init()
         range = result.cursor
-        warning = result.protected ? "已替换选中的正文，保留了引用和时间点。" : nil
+        if result.copiedMarkers > 0 {
+            warning = "已粘贴 \(result.copiedMarkers) 个可跳转时间点。未匹配的标签按文字保留。"
+        } else {
+            warning = result.protected ? "已替换选中的正文，保留了引用和时间点。" : nil
+        }
         return result
     }
     private func requestLink(_ shown:VideoNoteSelection) {
@@ -1537,6 +1548,11 @@ private struct NoteSelectionEditor:View {
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack(spacing:14) {
                     Text(timestampName(marker.stamp)).font(.footnote.monospacedDigit())
+                    Button("跳到视频",systemImage:"play.circle") {
+                        guard active(),!composing,shown.source == editor.blocks,shown.marker(at:range) == marker else { return }
+                        keyboard.finish()
+                        jump(marker.stamp,marker.id)
+                    }.accessibilityIdentifier("note-selected-marker-jump")
                     Button("改为当前进度",systemImage:"clock.arrow.2.circlepath") {
                         change(marker,in:shown,remove:false)
                     }.accessibilityIdentifier("note-marker-update")
@@ -1598,9 +1614,19 @@ private struct NoteSelectionEditor:View {
             // and native input state when switching to the compact preview.
             ZStack(alignment:.topLeading) {
                 NoteSelectionSurface(shown:shown,selection:$range,composing:$composing,keyboard:keyboard,
-                    typing:range.length == 0 ? enabled : nil,active:{ !hidden && active() },commit:replace)
+                    typing:range.length == 0 ? enabled : nil,active:{ !hidden && active() },
+                    restore:restore,commit:replace)
                     .accessibilityIdentifier("note-selectable-body")
-                    .onChange(of:range) { _,next in typing.retain(next) }
+                    .onAppear {
+                        if let saved = history.selection(in:shown) { range = saved }
+                    }
+                    .onChange(of:range) { _,next in
+                        typing.retain(next)
+                        if active(),!composing { history.remember(next,in:shown) }
+                    }
+                    .onChange(of:editor.blocks) {
+                        if active(),!composing { history.remember(range,in:shown) }
+                    }
                     .opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
                 if hidden {
                     ScrollView { livePreview(reading).padding() }
@@ -1733,8 +1759,29 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     let keyboard:NoteSelectionKeyboard
     let typing:Set<VideoNoteStyles.Format>?
     let active:() -> Bool
+    let restore:(Bool) -> Void
     let commit:(VideoNoteSelection.Edit,VideoNoteSelection) -> VideoNoteSelection.Replacement?
     @Environment(\.dynamicTypeSize) private var typeSize
+    // UITextView's hardware shortcuts would otherwise restore the native
+    // text transaction without its CID, formats or Quill source row map.
+    @MainActor final class BodyView:UITextView {
+        var restore:((Bool) -> Void)?
+        override var keyCommands:[UIKeyCommand]? {
+            guard markedTextRange == nil,restore != nil else { return super.keyCommands }
+            let undo = UIKeyCommand(input:"z",modifierFlags:.command,action:#selector(step(_:)))
+            let redo = UIKeyCommand(input:"z",modifierFlags:[.command,.shift],action:#selector(step(_:)))
+            undo.wantsPriorityOverSystemBehavior = true
+            redo.wantsPriorityOverSystemBehavior = true
+            let other = (super.keyCommands ?? []).filter { command in
+                command.input != "z" || (command.modifierFlags != .command && command.modifierFlags != [.command,.shift])
+            }
+            return [undo,redo]+other
+        }
+        @objc private func step(_ command:UIKeyCommand) {
+            guard markedTextRange == nil else { return }
+            restore?(command.modifierFlags.contains(.shift))
+        }
+    }
     @MainActor final class Coordinator:NSObject,UITextViewDelegate,UITextPasteDelegate {
         var owner:NoteSelectionSurface
         var surface:VideoNoteSelection
@@ -1867,7 +1914,11 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context:Context) -> UITextView {
-        let view = UITextView()
+        let view = BodyView()
+        view.restore = { [weak state = context.coordinator] redo in
+            guard let state,!state.rendering,state.owner.active(),!state.owner.composing else { return }
+            state.owner.restore(redo)
+        }
         view.isEditable = true
         view.isSelectable = true
         // Use UIKit's own copy, cut and paste menu. Do not fetch the system
@@ -1896,6 +1947,7 @@ private struct NoteSelectionSurface:UIViewRepresentable {
     }
     static func dismantleUIView(_ view:UITextView,coordinator:Coordinator) {
         if coordinator.owner.keyboard.view === view { coordinator.owner.keyboard.view = nil }
+        (view as? BodyView)?.restore = nil
         view.pasteDelegate = nil
         view.delegate = nil
     }

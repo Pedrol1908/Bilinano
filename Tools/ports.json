@@ -5809,5 +5809,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt"
+  ],
+  "VideoNotePastePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteTagPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicyTest.kt"
   ]
 }

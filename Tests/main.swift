@@ -31083,5 +31083,94 @@ private func checkInterruptedPart711d() {
 }
 checkInterruptedPart711d()
 
+// VideoNoteSection.htmlToDocument, VideoNoteTimestampRoundTripTest,
+// VideoNoteTagPolicy, VideoNoteEditorStatePolicy (711).
+private func checkNoteMultiStampPaste711() throws {
+    typealias Surface = VideoNoteSelection
+    typealias Clipboard = VideoNoteClipboard
+    let raw = #"""
+    [{"insert":"前尾","attributes":{"font":"keep"}},
+     {"insert":{"tag":{"cid":101,"seconds":30,"title":"00:30","index":0,"cidCount":2,"key":"first"}}},
+     {"insert":{"tag":{"cid":202,"seconds":30,"title":"00:30","index":1,"cidCount":2,"key":"second"}}},
+     {"insert":"末"}]
+    """#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"分 P","content":raw]),id:"711",aid:7)
+    guard let original = base.saved else { throw Failure("缺少多时间点样本") }
+    let shown = Surface(original)
+    var editor = original,state = VideoNoteDraftState(original,savedCount:4)
+    var history = Surface.History()
+    let point = NSRange(location:1,length:0)
+    let pieces:[Clipboard.Piece] = [
+        .init(text:"👩‍💻[P2 0",styles:[.bold]),
+        .init(text:"0:30]中[P1 00:",styles:[.italic]),
+        .init(text:"30][P1 00:30][P9 00:30]后",styles:[.underline])
+    ]
+    guard let edit = Clipboard.paste(pieces,at:point),
+          let applied = history.replace(edit,shown:shown,editor:&editor,draft:&state),
+          editor.blocks.count == 8,case .text(let first) = editor.blocks[0],case .text(let middle) = editor.blocks[2],
+          case .text(let last) = editor.blocks[4],let other = applied.surface.markers.first else {
+        throw Failure("711 粘贴多时间点失败")
+    }
+    check(applied.copiedMarkers == 2 && applied.surface.markers.map { $0.stamp.cid } == [202,101,101,202] &&
+          applied.cursor == NSRange(location:1+edit.text.utf16.count,length:0),
+          "711 多个相同秒数按完整分 P 标签还原，光标在粘贴的 UTF-16 末尾")
+    check(first.text == "前👩‍💻" && first.segments.last?.formats == [.bold] && middle.italic && middle.text == "中" &&
+          last.segments.first?.formats == [.underline] && last.text == "[P1 00:30][P9 00:30]后尾",
+          "711 时间点可跨样式，超出已知次数和未知分 P 的标签保留为正文")
+    check(state.origins == [0,nil,nil,nil,nil,1,2,3] && middle.continuedSource == 0 && last.continuedSource == 0,
+          "711 仅正文续段继承来源，复制的时间点不能写回原云端标签")
+    let parts = [Part(id:101,title:"甲",duration:55,number:1),Part(id:202,title:"乙",duration:60,number:2)]
+    check(VideoNotePlayback.destination(other.stamp,current:101,duration:55,parts:parts) ==
+          .part(cid:202,number:2,seconds:30) &&
+          VideoNotePlayback.destination(other.stamp,current:101,duration:55,parts:[parts[0]]) == nil,
+          "711 粘贴生成的可跳转时间点仍须按真实 CID 和目标时长判断")
+    let encoded = try base.encode(editor,origins:state.origins)
+    let rows = try JSONSerialization.jsonObject(with:Data(encoded.content.utf8)) as? [[String:Any]]
+    let tags = rows?.compactMap { ($0["insert"] as? [String:Any])?["tag"] as? [String:Any] }
+    check(tags?.compactMap { $0["key"] as? String } == ["first","second"] &&
+          tags?.compactMap { $0["cid"] as? Int } == [202,101,101,202],
+          "711 原有标签的未知字段只保留在原云端行")
+    history.remember(other.range,in:applied.surface)
+    let changed = editor,origins = state.origins
+    let undo = history.restore(&editor,draft:&state,redo:false)
+    check(undo == point && editor == original && state.origins == [0,1,2,3] && !history.canUndo(editor) &&
+          history.selection(in:Surface(editor)) == nil,"711 所有片段一次撤销，旧选区不能套用到另一份正文")
+    let redo = history.restore(&editor,draft:&state,redo:true)
+    check(redo == applied.cursor && editor == changed && state.origins == origins &&
+          history.selection(in:Surface(editor)) == other.range,"711 重做恢复同一批时间点和选区，不重新读取剪贴板")
+    _ = history.restore(&editor,draft:&state,redo:false)
+    let full = NSRange(location:0,length:shown.string.utf16.count)
+    let replacement:[Clipboard.Piece] = [.init(text:"👋[P1 00:30]",styles:[.bold]),.init(text:"中[P2 00:30]新尾",styles:[.italic])]
+    guard let whole = Clipboard.paste(replacement,at:full),
+          let kept = history.replace(whole,shown:shown,editor:&editor,draft:&state) else {
+        throw Failure("711 完整标签选区替换失败")
+    }
+    check(kept.protected && kept.copiedMarkers == 0 && kept.surface.string == whole.text &&
+          kept.surface.markers.map { $0.stamp.cid } == [101,202] && state.origins == [0,1,nil,2,3] &&
+          kept.cursor.location == whole.text.utf16.count && !history.canRedo(editor),
+          "711 全选粘贴同顺序标签只修改标签间的正文，保留原始行和唯一一份时间点")
+    _ = try base.encode(editor,origins:state.origins)
+    let undone = history.restore(&editor,draft:&state,redo:false)
+    check(undone == full && editor == original && state.origins == [0,1,2,3],"711 全文粘贴一次撤销")
+    let inverted = Clipboard.paste([.init(text:"前[P2 00:30]后[P1 00:30]")],at:full)
+    let refused = inverted.flatMap { history.replace($0,shown:shown,editor:&editor,draft:&state) }
+    check(refused == nil && editor == original && state.origins == [0,1,2,3],"711 调换不可变标签的顺序时不能部分写入")
+    let typed = Surface.Edit(range:point,text:"[P1 00:30]")
+    let literal = history.replace(typed,shown:shown,editor:&editor,draft:&state)
+    check(literal?.copiedMarkers == 0 && literal?.surface.markers.count == 2,"711 输入法和普通键入不解析时间点")
+    var ambiguous = original
+    if let firstStamp = shown.markers.first?.stamp {
+        var duplicate = firstStamp
+        duplicate.cid = 303
+        ambiguous.blocks.append(.stamp(duplicate))
+    }
+    let plain = Clipboard.paste([.init(text:"[P1 00:30]")],at:point)
+    let ambiguousPlan = plain.flatMap { VideoNotePastePolicy.plan($0,in:Surface(ambiguous)) }
+    let exactPlan = plain.flatMap { VideoNotePastePolicy.plan($0,in:shown) }
+    check(ambiguousPlan?.copied == 0 && exactPlan?.copied == 1,
+          "711 不同 CID 共用同一标签时保留普通文字，无歧义的纯文本粘贴才生成时间点")
+}
+try checkNoteMultiStampPaste711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
