@@ -106,76 +106,107 @@ struct ScriptPage: View {
     }
 }
 
-private struct ScriptItem: View {
+private struct ScriptItem:View {
     let script:PaiScript
     let item:Wire
-    @State private var player = AVPlayer()
-    @State private var selection: URL?
-    @State private var error:String?
-    @State private var playing = false
-    @State private var bullets = BulletSnapshot()
-    @State private var clock = 0.0
-    private var streams:[(String,URL)] { PaiScript.streams(item) }
-    var body: some View {
-        List {
-            if playing {
-                ZStack {
-                    VideoPlayer(player:player)
-                    if !bullets.isEmpty { BulletOverlay(snapshot:bullets,time:clock) }
-                }.aspectRatio(16/9,contentMode:.fit)
-                if !script.manifest["danmakuFunctionName"].text.isEmpty && script.permissions.contains("DANMAKU_STREAM") {
-                    Button("读取插件弹幕") { Task { await loadBullets() } }
+    private let groups:[ExternalMediaPolicy.Group]
+    @Environment(Library.self) private var library
+    @AppStorage("privateMode") private var hidden = false
+    @AppStorage("remember") private var remember = true
+    @State private var favoritesOnly = false
+    @State private var shelf = ExternalMediaPolicy.Shelf()
+    @State private var scope:HistoryScope?
+
+    init(script:PaiScript,item:Wire) {
+        self.script = script
+        self.item = item
+        groups = script.permissions.contains("EXTERNAL_MEDIA_PLAYBACK")
+            ? ExternalMediaPolicy.groups(item,provider:script.storeKey) : []
+    }
+
+    private func refresh() {
+        scope = library.historyScope
+        shelf = hidden || library.privacy.locked ? .init() : ExternalMediaLibrary.read(library.historyScope)
+        if hidden || library.privacy.locked { favoritesOnly = false }
+    }
+    private var showRecords:Bool {
+        !hidden && !library.privacy.locked && scope == library.historyScope
+    }
+    @ViewBuilder private var guide:some View {
+        let programs = item["epgList"].list
+        if !programs.isEmpty {
+            Section("节目单") {
+                ForEach(programs.indices,id:\.self) { idx in
+                    let row = programs[idx]
+                    let times = [row["startTime"].text,row["endTime"].text].filter { !$0.isEmpty }
+                    VStack(alignment:.leading,spacing:4) {
+                        if row["isCurrent"].yes {
+                            Label(row["title"].text,systemImage:"dot.radiowaves.left.and.right").foregroundStyle(.tint)
+                        } else { Text(row["title"].text) }
+                        if !times.isEmpty { Text(times.joined(separator:" – ")).font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
             }
+        } else if !item["epgNow"].text.isEmpty {
+            LabeledContent("正在播放",value:item["epgNow"].text)
+        }
+    }
+    @ViewBuilder private func episode(_ group:ExternalMediaPolicy.Group,_ index:Int) -> some View {
+        let media = group.episodes[index]
+        let saved = showRecords && shelf.favorite(media)
+        if !favoritesOnly || !showRecords || saved {
+            NavigationLink {
+                ExternalMediaScene(items:group.episodes,start:index,script:script)
+            } label: {
+                VStack(alignment:.leading,spacing:4) {
+                    HStack {
+                        Image(systemName:media.live ? "dot.radiowaves.left.and.right" : "play.circle")
+                        Text(media.title).lineLimit(2)
+                        if saved { Image(systemName:"star.fill").foregroundStyle(.orange) }
+                    }
+                    if showRecords,remember,let position = shelf.resume(media) {
+                        Text("续播至 \(Int(min(position,Double(Int32.max)))) 秒").font(.caption).foregroundStyle(.secondary)
+                    } else if media.streams.count > 1 {
+                        Text("\(media.streams.count) 条线路").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func children(_ rows:[Wire],title:String) -> some View {
+        if !rows.isEmpty {
+            Section(title) {
+                ForEach(rows.indices,id:\.self) { i in
+                    let child = rows[i]
+                    NavigationLink(child["title"].text.or("分集 \(i+1)")) { ScriptItem(script:script,item:child) }
+                }
+            }
+        }
+    }
+    var body:some View {
+        List {
             if !item["description"].text.isEmpty { Text(item["description"].text) }
-            if !streams.isEmpty && script.permissions.contains("EXTERNAL_MEDIA_PLAYBACK") {
-                Section("播放线路") {
-                    ForEach(streams.indices,id:\.self) { idx in
-                        Button { selection = streams[idx].1 } label: {
-                            LabeledContent(streams[idx].0,value:streams[idx].1.host ?? "")
-                        }
+            if !item["authorName"].text.isEmpty { LabeledContent("作者",value:item["authorName"].text) }
+            if !item["statusText"].text.isEmpty { Text(item["statusText"].text).foregroundStyle(.secondary) }
+            guide
+            if !groups.isEmpty,!library.privacy.locked {
+                if showRecords { Toggle("仅看本机收藏",isOn:$favoritesOnly) }
+                ForEach(groups.indices,id:\.self) { i in
+                    let group = groups[i]
+                    Section(group.title) {
+                        ForEach(group.episodes.indices,id:\.self) { index in episode(group,index) }
                     }
                 }
             }
             if !item["link"].text.isEmpty && !script.manifest["detailFunctionName"].text.isEmpty {
                 NavigationLink("读取更多详情") { ScriptPage(script:script,module:Wire(),link:item["link"].text) }
             }
-            ForEach(item["childItems"].list.indices,id:\.self) { i in
-                let child = item["childItems"].list[i]
-                NavigationLink(child["title"].text.or("分集 \(i+1)")) { ScriptItem(script:script,item:child) }
-            }
+            children(item["childItems"].list,title:"分集详情")
+            children(item["related"].list,title:"相关内容")
         }.navigationTitle(item["title"].text)
-            .confirmationDialog("用系统播放器连接 \(selection?.host ?? "")？",isPresented:Binding(get:{selection != nil},set:{ if !$0 { selection = nil } }),titleVisibility:.visible,presenting:selection) { url in
-                Button("播放") {
-                    bullets = BulletSnapshot(); clock = 0
-                    player.replaceCurrentItem(with:AVPlayerItem(url:url)); playing = true; player.play()
-                }
-            } message: { _ in Text("媒体服务器会收到播放请求和网络地址。") }
-            .task(id:playing) {
-                while playing && !Task.isCancelled {
-                    if player.currentItem?.status == .failed { error = "外部媒体播放失败"; playing = false; break }
-                    let now = player.currentTime().seconds
-                    if now.isFinite { clock = now }
-                    do { try await Task.sleep(for:.milliseconds(bullets.isEmpty ? 500 : 60)) } catch { return }
-                }
-            }
-            .onDisappear { player.pause() }
-            .problem($error)
-    }
-    private func loadBullets() async {
-        do {
-            let data = try await ScriptRuntime.call(script,name:script.manifest["danmakuFunctionName"].text,args:["title":item["title"].text])
-            let rules = PaiRules.active(scope:"danmaku")
-            let rows = data.list.prefix(10000).compactMap { row -> Bullet? in
-                let text = String(row["text"].text.prefix(300))
-                guard !text.isEmpty,row["timeMs"].int >= 0 else { return nil }
-                let mode = row["mode"].text
-                let token = row["color"].text
-                let color = token.hasPrefix("#") ? Int(token.dropFirst(),radix:16) : Int(token)
-                return rules.transform(Bullet(start:Double(row["timeMs"].int)/1000,mode:mode == "top" ? 5 : mode == "bottom" ? 4 : 1,
-                                              color:(color ?? 0xffffff) & 0xffffff,text:text))
-            }.sorted { $0.start < $1.start }
-            bullets = BulletSnapshot(rows:rows)
-        } catch { self.error = error.localizedDescription }
+            .onAppear { refresh() }
+            .onChange(of:library.historyScope) { refresh() }
+            .onChange(of:library.privacy.locked) { refresh() }
+            .onChange(of:hidden) { refresh() }
     }
 }

@@ -67,6 +67,7 @@ final class BpxImageFetch:@unchecked Sendable {
     private var finished = false
     private var issued = false
     private var response = Data()
+    private var wireLimit = BpxImagePolicy.maxWire
     private func finish(_ data:Data? = nil) {
         guard !finished else { return }
         finished = true
@@ -87,7 +88,7 @@ final class BpxImageFetch:@unchecked Sendable {
             guard let self,!self.finished else { return }
             guard error == nil else { self.finish(); return }
             if let data {
-                guard data.count <= BpxImagePolicy.maxWire-self.response.count else { self.finish(); return }
+                guard data.count <= self.wireLimit-self.response.count else { self.finish(); return }
                 self.response.append(data)
             }
             if done { self.finish(self.response) }
@@ -148,14 +149,23 @@ final class BpxImageFetch:@unchecked Sendable {
         session.start(queue:queue)
     }
     private func load(_ url:URL,allowed:Set<String>) async throws -> Data {
+        guard let request = BpxImagePolicy.request(url,allowed:allowed) else { throw Failure("图片地址未获授权") }
+        return try await load(url,request:request,maxWire:BpxImagePolicy.maxWire)
+    }
+    // Both image and playlist requests are built by the host application.
+    // No script can supply raw HTTP headers or opt out of DNS/TLS checks.
+    func load(_ url:URL,request:Data,maxWire:Int) async throws -> Data {
         try Task.checkCancellation()
-        guard let request = BpxImagePolicy.request(url,allowed:allowed),let host = url.host,
+        guard url.scheme?.lowercased() == "https",url.user == nil,url.password == nil,let host = url.host,
+              maxWire > 0,maxWire <= max(BpxImagePolicy.maxWire,10*1024*1024),
+              !request.isEmpty,request.count <= 32*1024,
               let raw = UInt16(exactly:url.port ?? 443),let port = NWEndpoint.Port(rawValue:raw)
-        else { throw Failure("图片地址未获授权") }
+        else { throw Failure("请求地址或大小无效") }
         return try await withTaskCancellationHandler(operation:{
             try await withCheckedThrowingContinuation { (pending:CheckedContinuation<Data,Error>) in
                 queue.async {
-                    guard !self.finished else { pending.resume(throwing:CancellationError()); return }
+                    guard !self.finished,self.ticket == nil else { pending.resume(throwing:CancellationError()); return }
+                    self.wireLimit = maxWire
                     self.ticket = pending
                     self.queue.asyncAfter(deadline:.now()+12) { [weak self] in self?.finish() }
                     let operation = BlockOperation { [weak self] in

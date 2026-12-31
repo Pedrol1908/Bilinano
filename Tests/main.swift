@@ -28215,5 +28215,211 @@ private func checkCompanionInsights710() {
 }
 checkCompanionInsights710()
 
+private func checkExternalMedia710() {
+    typealias Policy = ExternalMediaPolicy
+    let now = Date(timeIntervalSince1970:200)
+    let urls:[[String:Any]] = [
+        ["url":"https://media.example.org/expired","expiresAtMs":200000],
+        ["url":"https://media.example.org/main","audioUrl":"https://audio.example.org/voice"],
+        ["url":"https://media.example.org/drop","audioUrl":"https://127.0.0.1/a"],
+        ["url":"https://media.example.org/drop2","headers":["User-Agent":"bad\r\nfield"]],
+        ["url":"http://media.example.org/legacy"]
+    ]
+    let raw = Wire(["id":"title-1","streams":urls,"defaultStreamIndex":0] as [String:Any])
+    guard let movie = ExternalMediaEntry.module(raw,provider:"one"),
+          let other = ExternalMediaEntry.module(raw,provider:"two") else {
+        check(false,"external VOD loads"); return
+    }
+    check(movie.streams.count == 2 && movie.initialRoute(now:now) == 1,"expired route and malformed tracks are skipped")
+    check(movie.initialRoute(now:Date(timeIntervalSince1970:199)) == 0,"route is valid until expiry")
+    check(movie.streams.last?.hosts == ["media.example.org","audio.example.org"],"both hosts included in confirmation")
+    check(Policy.key("ab","c") != Policy.key("a","bc"),"provider and ID are framed")
+    check(BpxMenuPolicy.mediaURL("https://u:p@media.example.org/file") == nil,"no source credentials")
+    check(BpxMenuPolicy.mediaURL("https://example.local/video") == nil,"private names blocked")
+    check(Policy.next(count:3,current:1,live:false) == 2 && Policy.next(count:3,current:2,live:false) == nil,"episode bounds")
+    check(Policy.next(count:3,current:1,live:true) == nil,"live channel stays selected")
+    var shelf = Policy.Shelf()
+    shelf.remember(movie,seconds:4.999,duration:100)
+    check(shelf.resume(movie) == nil,"no progress under five seconds")
+    shelf.remember(movie,seconds:5,duration:100)
+    shelf.toggle(movie)
+    check(shelf.resume(movie) == 5 && shelf.favorite(movie) && !shelf.favorite(other) && shelf.resume(other) == nil,"provider isolation")
+    shelf.remember(movie,seconds:95,duration:100)
+    check(shelf.resume(movie) == nil,"near-completion clears previous progress")
+    shelf.toggle(other)
+    shelf.remove(provider:movie.provider)
+    check(shelf.favorite(other) && !shelf.favorite(movie),"uninstall removes only that provider")
+    for i in 0...200 {
+        let entry = ExternalMediaEntry(provider:"one",id:"\(i)",title:"",subtitle:"",live:false,streams:movie.streams)
+        shelf.toggle(entry)
+        shelf.remember(entry,seconds:Double(i+5),duration:0)
+    }
+    check(shelf.history.count == 200 && shelf.favorites.count == 200 && shelf.history.last?.seconds == 6,"bounded recency")
+    let child = ["title":"first","videoUrl":"https://media.example.org/file"]
+    let series = Wire(["id":"root","title":"Show","isLive":true,"groups":[["title":"A","episodes":[child,child]],["title":"B","episodes":[child]]]] as [String:Any])
+    let groups = Policy.groups(series,provider:"one")
+    let episodes = groups.flatMap(\.episodes)
+    check(groups.count == 2 && Set(episodes.map(\.identity)).count == 3,"grouped children without IDs are distinct")
+    if let first = episodes.first {
+        shelf.remember(first,seconds:60,duration:500)
+        check(first.live && shelf.resume(first) == nil && first.title == "Show · first","live children inherit the parent")
+    }
+}
+checkExternalMedia710()
+
+// BpxIptvPlaylistImporterTest 710, raw response framing and cache ownership.
+private func checkIPTV710() {
+    typealias TV = IPTVPolicy
+    do {
+        let m3u = """
+        #EXTM3U
+        #EXTINF:-1 tvg-name="CCTV1" tvg-logo="https://img.example.com/cctv1.png" group-title="央视频道",CCTV-1 综合
+        https://stream.example.com/cctv1/main.m3u8
+        #EXTINF:-1 tvg-logo="http://192.168.1.1/bad-logo.png" group-title="央视频道",CCTV-1 综合
+        https://stream.example.com/cctv1/backup.m3u8$高清
+        #EXTINF:-1 group-title="测试",本地内网流
+        http://127.0.0.1:8080/live.m3u8
+        #EXTINF:-1 group-title="测试",组播协议
+        rtp://239.0.0.1:5140
+        #EXTINF:-1 group-title="卫视频道" tvg-name="湖南卫视",
+        http://cdn.example.net/hunan/live.flv
+        """
+        var source = TV.Builder()
+        try source.append(Data(("\u{feff}" + m3u.replacingOccurrences(of:"\n",with:"\r\n")).utf8))
+        let parsed = try source.finish(local:true)
+        check(parsed.channels.count == 2 && parsed.invalid == 2 && parsed.count == 3,"IPTV 忽略内网线路和组播地址")
+        check(parsed.groups == ["央视频道","卫视频道"],"IPTV 以首次出现顺序列出分组")
+        check(parsed.channels.first?.logo?.absoluteString == "https://img.example.com/cctv1.png","IPTV 保留首个可用台标")
+        check(parsed.channels.first?.streams.last?.tag == "高清","IPTV 合并 M3U 同名频道并保留标签")
+        check(parsed.channels.last?.name == "湖南卫视","IPTV 标题为空时使用 tvg-name")
+        let txt = """
+        央视频道,#genre#
+        CCTV1,https://v4.example.com/cctv1.m3u8$IPv4#https://v6.example.com/cctv1.m3u8$IPv6
+        CCTV2,http://10.0.0.2/internal.ts#https://v4.example.com/cctv2/stream
+        卫视频道,#genre#
+        江苏卫视,https://v4.example.com/js.flv
+        """
+        var merged = TV.Builder()
+        try merged.append(Data(txt.utf8))
+        check(merged.result.channels.count == 3 && merged.result.invalid == 1,"IPTV TXT 同台多线与分类")
+        check(merged.result.channels.first?.streams.map(\.tag) == ["IPv4","IPv6"],"IPTV 线路按原顺序展示")
+        guard let first = merged.result.channels.first else { check(false,"缺少 TXT 首台"); return }
+        try merged.append(Data("央视频道,#genre#\nCCTV1,https://v4.example.com/cctv1.m3u8#https://v5.example.com/a".utf8))
+        check(merged.result.channels.first?.streams.count == 3,"IPTV 附加源合并并去重")
+        check(first.matches("cctv",group:nil,favorites:[first.id]),"IPTV 收藏内按名称忽略大小写搜索")
+        check(first.matches("央视",group:"央视频道",favorites:nil),"IPTV 允许按分组搜索")
+        check(!first.matches("",group:"卫视频道",favorites:nil) && !first.matches("",group:nil,favorites:[]),"IPTV 分组和收藏筛选独立")
+        var filtered = TV.Builder(blocked:["cctv2","卫视"])
+        try filtered.append(Data(txt.utf8))
+        check(filtered.result.channels.map(\.id) == [first.id],"IPTV 屏蔽关键词后保留收藏标识")
+        var many = TV.Builder()
+        let routes = (1...14).map { "频道,https://tv.example.org/\($0).m3u8" }.joined(separator:"\n")
+        try many.append(Data(routes.utf8))
+        check(many.result.count == 12 && many.result.excess == 2,"IPTV 同频道最多十二条线路")
+        var short = parsed
+        try short.fitLocalBudget(3)
+        check(short.channels.isEmpty && short.truncated == parsed.channels.count,"IPTV 紧凑容量按整个频道截断")
+        var media = TV.Builder()
+        let segments = Data("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nhttps://cdn.example.org/segment.ts".utf8)
+        check((try? media.append(segments)) == nil,"IPTV 不将媒体分片当作频道")
+        check(TV.media("file:///local.m3u8") == nil && TV.media("https://user:pass@cdn.example.org/live") == nil,"IPTV 禁用文件与带凭据的线路")
+        check(TV.subscriptionURL("http://example.com/list") == nil && TV.subscriptionURL("https://localhost/live") == nil,"IPTV 订阅仅支持公网 HTTPS")
+        check(TV.subscriptionURL("https://example.com/live?to%6Ben=abc") == nil,"IPTV 订阅禁止编码凭据")
+        check((try? TV.agent("x\r\nCookie: secret")) == nil,"IPTV 禁止 User-Agent 头注入")
+        let url = "https://live.example.org/tv/list.m3u"
+        let plan = try TV.Subscription(primary:url,backup:url,excluded:"abc， TEST\ndef")
+        check(plan.urls.count == 1 && plan.blocked == ["abc","test","def"],"IPTV 主备同址只读取一次")
+        let stamp = Date(timeIntervalSince1970:1000)
+        check(plan.fresh(stamp,now:stamp.addingTimeInterval(900)) && !plan.fresh(stamp,now:stamp.addingTimeInterval(901)),"IPTV 缓存默认十五分钟")
+        let disabled = try TV.Subscription(primary:url,minutes:0)
+        check(!disabled.fresh(stamp,now:stamp) && !plan.fresh(stamp,now:stamp.addingTimeInterval(-1)),"IPTV 不缓存及系统时间回退")
+        let request = try TV.request(plan.primary,agent:"test/1.0")
+        let wire = String(decoding:request,as:UTF8.self)
+        check(wire.hasPrefix("GET /tv/list.m3u HTTP/1.1\r\n") && wire.contains("User-Agent: test/1.0\r\n") && !wire.contains("Cookie:"),"IPTV 请求只带指定请求头")
+        let chunk = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+        if case .data(let bytes) = try TV.reply(Data(chunk.utf8),from:plan.primary) {
+            check(bytes == Data("abc".utf8),"IPTV 支持完整分块响应")
+        } else { check(false,"IPTV 响应解析错误") }
+        let same = Data("HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n".utf8)
+        if case .redirect(let target) = try TV.reply(same,from:plan.primary) {
+            check(target.absoluteString == "https://live.example.org/next","IPTV 仅允许同源 HTTPS 重定向")
+        } else { check(false,"IPTV 同源跳转丢失") }
+        for location in ["https://bad.example.org/x","http://live.example.org/x","https://live.example.org:444/x","//localhost/a"] {
+            let data = Data("HTTP/1.1 302 Found\r\nLocation: \(location)\r\n\r\n".utf8)
+            check((try? TV.reply(data,from:plan.primary)) == nil,"IPTV 拦截跨域、端口变更、内网与降级")
+        }
+        for bad in ["Content-Length: 123","Content-Length: 1\r\nContent-Length: 1","Transfer-Encoding: chunked","Content-Encoding: gzip"] {
+            let data = Data("HTTP/1.1 200 OK\r\n\(bad)\r\n\r\nx".utf8)
+            check((try? TV.reply(data,from:plan.primary)) == nil,"IPTV 拒绝截断、重复或不支持的响应头")
+        }
+    } catch { check(false,"IPTV 710 解析失败 \(error)") }
+}
+checkIPTV710()
+
+private func checkExternalMediaTracks710() {
+    typealias P = ExternalMediaTracks
+    let a:[String:Any] = ["fromSec":2.5,"toSec":4,"content":"  上层  "]
+    let b:[String:Any] = ["fromSec":1,"toSec":2.5,"content":"下层"]
+    let c:[String:Any] = ["fromSec":0,"toSec":5,"content":"持续"]
+    let d:[String:Any] = ["fromSec":1,"toSec":0,"content":"倒置"]
+    let captions:[[String:Any]] = [
+        ["label":"空轨","cues":[]],
+        ["id":"sub","label":"甲","language":"zh","isDefault":true,"cues":[a,b,c,d]],
+        ["id":"sub","label":"乙","isDefault":true,"cues":[a]]
+    ]
+    let bullets:[[String:Any]] = [
+        ["timeSec":2.25,"timeMs":85,"text":"  固定  ","mode":"TOP","color":"#112233"],
+        ["timeMs":1250,"text":"滚动","mode":"unknown","color":"255"],
+        ["timeSec":0,"timeMs":1250,"text":"下方","mode":"bottom","color":"#80112233"],
+        ["timeSec":-1,"timeMs":500,"text":"毫秒回退"],["timeMs":-22,"text":"归零"],
+        ["timeMs":1,"text":"\n"],["timeSec":"abc","text":"时间非法"]
+    ]
+    let chapters:[[String:Any]] = [
+        ["startSec":8.8,"label":"尾声"],["startSec":2.5,"label":"开场"],
+        ["startSec":6,"endSec":6.3,"label":"转场"],["startSec":-1,"label":"越界"],["label":" "]
+    ]
+    let tracks = P(raw:Wire(["subtitles":captions,"danmaku":bullets,"chapters":chapters]))
+    check(!tracks.empty && tracks.captions.count == 2 && tracks.defaultCaption == 1 && tracks.track(2)?.label == "乙",
+          "BPX 重复扩展 ID 仍可独立选轨，以第一条 isDefault 为准")
+    check(tracks.track(nil) == nil && tracks.track(0) == nil && tracks.track(99) == nil &&
+          P(raw:Wire(["subtitles":[["label":"字幕","cues":[a]]]])).defaultCaption == nil,
+          "关闭、不存在和未声明默认字幕都保留空选择")
+    let index = tracks.track(1)?.cues
+    check(index?.text(at:2.5) == "上层\n下层\n持续" && index?.text(at:4) == "上层\n持续" &&
+          index?.text(at:5) == "持续" && index?.text(at:5.1) == nil && index?.text(at:.nan) == nil &&
+          index?.text(at:-1) == nil,"BPX 按原顺序合并重叠字幕，含两端，排除异常时间")
+    check(tracks.bullets.map(\.start) == [0,0.5,1.25,1.25,2.25] && tracks.bullets.map(\.mode) == [1,1,1,4,5] &&
+          tracks.bullets.last?.text == "固定","BPX 秒优先、毫秒回退和 JS 固定弹幕映射")
+    check(tracks.bullets.map(\.color) == [0xffffffff,0xffffffff,255,0x80112233,0xff112233] &&
+          P.color(" -1 ") == 0xffffffff && P.color("#12345") == nil && P.color("no") == nil,
+          "BPX 弹幕遵循十进制和 ARGB 颜色约定")
+    check(tracks.activeBullets(at:1.25,lookback:0.75).map(\.text) == ["滚动","下方"] &&
+          tracks.activeBullets(at:.infinity,lookback:4).isEmpty,"弹幕可回拖，窗口不保留已到期元素")
+    check(tracks.chapters.map(\.start) == [2.5,6,8.8] && tracks.chapterEnd(at:0) == 6 &&
+          tracks.chapterEnd(at:1) == 7 && tracks.chapterEnd(at:2,duration:20) == 20 &&
+          tracks.chapterEnd(at:3) == nil,"章节过滤排序，保留精确跳转和至少一秒时间区间")
+    let many = Array(repeating:["label":"x"],count:33)
+    check(P(raw:Wire(["subtitles":many])).validationError != nil &&
+          P(raw:Wire(["subtitles":[["label":" "]]])).validationError != nil &&
+          P(raw:Wire(["subtitles":[["label":"x","url":"file:///bad"]]])).validationError != nil &&
+          P(raw:Wire(["subtitles":[["label":"x","url":"https://127.0.0.1/track"]]])).validationError != nil,
+          "BPX 拒绝超限字幕、空名称和非法媒体 URL")
+    let raw:[String:Any] = ["label":"在线","url":"https://example.com/sub.srt?q=1","cues":[a],"isDefault":true]
+    let remote = P(raw:Wire(["subtitles":[raw]]))
+    check(remote.track(0)?.cues.empty == true && remote.track(0)?.remote?.format == "srt" &&
+          remote.track(0)?.remote?.origin == "https://example.com","远程来源只展示主机，不降级到内嵌内容")
+    if let source = remote.track(0)?.remote {
+        let srt = Data("1\n00:00:02,000 --> 00:00:04,000\n字幕\n\n".utf8)
+        check((try? source.decode(srt))?.text(at:3) == "字幕","远程字幕复用宿主本地文档解析")
+        let xml = P.Remote(url:source.url,mimeType:"application/ttml+xml")
+        let data = Data(#"<tt><body begin="1s"><div><p begin="00:00:01.500" dur="1500ms">第<span>一</span><br/>二</p></div></body></tt>"#.utf8)
+        let text = try? xml.decode(data)
+        check(text?.text(at:2.5) == "第一\n二" && text?.text(at:4) == "第一\n二" && text?.text(at:4.1) == nil,
+              "TTML 解析嵌套时间和换行")
+        check((try? xml.decode(Data("<!DOCTYPE tt><tt/>".utf8))) == nil,"TTML 不接受文档类型声明")
+    }
+}
+checkExternalMediaTracks710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

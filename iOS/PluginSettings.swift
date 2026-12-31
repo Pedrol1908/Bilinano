@@ -95,6 +95,9 @@ struct PluginSettings: View {
                 NavigationLink("视频书签与笔记") { VideoBookmarkSettings() }
                 BpxCommentFormatterSetting()
                 NavigationLink("本机播放器扩展") { BpxLocalTrackSettings() }
+                NavigationLink("IPTV 播单与频道") {
+                    IPTVLibraryView().id(aiLibrary.historyScope)
+                }.disabled(aiLibrary.privacy.locked)
                 NavigationLink("查看来源和许可") {
                     List(Pai.samples.keys.sorted(),id:\.self) { name in
                         NavigationLink(name) {
@@ -155,7 +158,11 @@ struct PluginSettings: View {
             .confirmationDialog("移除插件及其本地存储？",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),presenting:deleting) { item in
                 Button("移除",role:.destructive) {
                     save(scripts.filter { $0.id != item.id })
-                    if !scripts.contains(where: { $0.id == item.id }) { UserDefaults.standard.removeObject(forKey:item.storeKey) }
+                    if !scripts.contains(where: { $0.id == item.id }) {
+                        UserDefaults.standard.removeObject(forKey:item.storeKey)
+                        do { try ExternalMediaLibrary.update(aiLibrary.historyScope) { $0.remove(provider:item.storeKey) } }
+                        catch { self.error = "已移除插件，未能清除当前账号的媒体记录" }
+                    }
                 }
             }
             .problem($error)

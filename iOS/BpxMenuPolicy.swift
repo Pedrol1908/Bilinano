@@ -142,6 +142,10 @@ enum BpxMenuPolicy {
         }
         return true
     }
+    static func mediaURL(_ raw:String) -> URL? {
+        guard let url = PlaybackSourceEdit.media(raw),let host = url.host,allowedHost(host) else { return nil }
+        return url
+    }
     static func externalURL(_ raw:String) -> URL? {
         guard raw.rangeOfCharacter(from:.controlCharacters) == nil,!raw.contains("\\"),
               let url = URL(string:raw),url.scheme?.lowercased() == "https",
