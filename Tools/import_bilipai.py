@@ -660,12 +660,14 @@ ports["ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift Preferenc
 ports["PlaybackSourcePolicy.swift PlaybackSourceEditor.swift Transport.swift PlaybackInformation.swift"] = "PiliPlayerMenuPolicy PiliPlayerMenuSession VideoDetailScreenStateHolder VideoPlaybackViewModel"
 ports["ShortMenuPolicy.swift PortraitChrome.swift ShortVideo.swift PortraitMenuPolicy.swift PortraitMenuEditor.swift PortraitEngagement.swift"] = "TodayWatchFeedbackStore PortraitVideoPager PlayerMenuStore PlayerMenuEditor VideoPlayerMenuEntries VideoPlayerOverlay"
 ports["ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift CommentActionView.swift Social.swift MobileCommentPolicy.swift VideoCommentSearchPolicy.swift Network.swift"] = "SubReplyThreadRows SubReplyThreadRowContent SubReplyDetailComponents ReplyComponents VideoCommentViewModel CommentGrpcRepository ResponseModels"
+ports["InlinePlayerPolicy.swift InlinePlayer.swift PlaybackUI.swift MiniFullscreenRotationPolicy.swift"] = "VideoDetailScrollCoordinator VideoDetailInlineCollapseState PlayerCollapseFlingConnection PlayerAutoRotateObserver VideoDetailPlatformPolicy"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "InlinePlayerPolicy.swift InlinePlayer.swift PlaybackUI.swift MiniFullscreenRotationPolicy.swift": ["VideoDetailScrollCoordinatorTest","PlayerRotationSequenceTest"],
     "ShortMenuPolicy.swift PortraitChrome.swift ShortVideo.swift PortraitMenuPolicy.swift PortraitMenuEditor.swift PortraitEngagement.swift": ["TodayWatchFeedbackStoreTest","FullscreenMenuCustomizationTest"],
     "ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift CommentActionView.swift Social.swift MobileCommentPolicy.swift VideoCommentSearchPolicy.swift Network.swift": ["SubReplyThreadRowsTest","ReplyComponentsPolicyTest","CommentSpecialLabelParsingTest"],
     "PlaybackSourcePolicy.swift PlaybackSourceEditor.swift Transport.swift PlaybackInformation.swift": ["PiliPlayerMenuPolicyTest"],

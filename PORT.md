@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 710 详情页折叠与转屏。仅暂停时缩小按横、竖片各自的规则决定是否吸附，保留部分折叠的实际高度和列表余量。手动全屏必须确认手机进入横持角度才允许回正退出，保护期内保留最新方向，在同一窗口再次判断；拖动、姿态失效或换窗口时撤销延迟操作。待执行 checkInlineRelease710，设备旋转与分屏仍待集中验收。
+
 - 710 评论与竖屏连播。按 SubReplyThreadRows、ReplyComponents、CommentGrpcRepository 等去掉楼中楼首层缩进，窄屏调整嵌套连线、折叠与回展，时间旁展示 UP 主点赞标签。短视频与半屏共用独立菜单设置，支持清屏、锁定、上下集、弹幕及字幕操作。TodayWatchFeedbackStore 的不感兴趣仅过滤本机新推荐，按账号隔离并保留明确选中的视频，站内点踩单独处理。待执行 checkShortMenu710、checkReplyLayout710 和既有树状回复断言。
 
 - 710 编辑播放地址。依据 PiliPlayerMenuPolicy、PiliPlayerMenuSession 和 VideoPlaybackViewModel，在播放信息中编辑本分 P 视频和可选音轨。应用前读取媒体轨道并绑定 BV、CID、账号、窗口、输出和当前轨道，保留播放意图与进度。临时线路不写入原清单、配置、投屏、剪辑或诊断；使用平台画质或手动恢复可退出。原地址过期按原身份重新请求。HTTP 仍受系统传输安全策略限制。待执行 checkPlaybackSources710 和双轨换源、失败恢复、取消及过期签名场景。

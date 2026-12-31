@@ -5288,5 +5288,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/ReplyComponentsPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/data/model/response/CommentSpecialLabelParsingTest.kt"
+  ],
+  "InlinePlayerPolicy.swift InlinePlayer.swift PlaybackUI.swift MiniFullscreenRotationPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlatformPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinator.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapseFlingConnection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerAutoRotateObserver.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinatorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSequenceTest.kt"
   ]
 }

@@ -1142,6 +1142,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt": "05079ae9cbafe919313cbe4a80ca74b3d6e4fa4dc7eada139513770a280eabc7",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerCollapseAutoPausePolicyTest.kt": "f7bd4666df45e22b2dce5159acd37bd5248ee3f47bc8bb40e4da5693594e08ad",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSensitivityTest.kt": "f90115700e7b707d0aebbb12d708fa5e2190bd70e2e54a94c8bcb8973dad8c25",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSequenceTest.kt": "a61a04196e0cdf5d61b353997a20a15a6fa57df09cd61fc95a36be50a4962008",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PortraitDetailPresentationPolicyTest.kt": "6544f3ce19f63bb71905f3af9b9dd30c29c60905f5271ec653ab50c73425a42b",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PortraitInWindowFullscreenMotionTest.kt": "bba534dceaa7d6170ae8bac40a5d951abab0c4ee1a9c567b78d9e59128539ef9",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/QualitySwitchFailureDialogStructureTest.kt": "192aeb67c3cc9e4abea633b7819b8377a9dac8a88c81b8ecc3368004628491e2",

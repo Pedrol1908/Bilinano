@@ -27975,5 +27975,47 @@ private func checkShortMenu710() {
 }
 checkShortMenu710()
 
+private func checkInlineRelease710() {
+    check(!InlineViewport.snaps(4,tall:false) && !InlineViewport.snaps(4,tall:true) &&
+          InlineViewport.snaps(7,tall:true) && !InlineViewport.snaps(7,tall:false) &&
+          InlineViewport.snaps(8,tall:false) && !InlineViewport.snaps(8,tall:true),
+          "按视频纵横选择仅暂停折叠规则，其他规则仍按松手速度吸附")
+    func end(_ snap:Bool,_ y:Double,_ velocity:Double) -> InlineTravel.Finish? {
+        let size = InlineViewport(key:"current",width:390,height:850,expanded:300,
+                                  enabled:true,visible:true,compact:100,snapOnRelease:snap)
+        var travel = InlineTravel()
+        travel.attach(size)
+        let token = travel.begin(at:0)
+        _ = travel.follow(token,y:y)
+        travel.release(token,speed:velocity)
+        return travel.finish(token,y:y)
+    }
+    let partial = end(false,60,800)
+    check(partial?.travel == 60 && partial?.collapsed == nil && partial?.y == 60 &&
+          end(true,60,800)?.travel == 200,"暂停时折叠停在实际高度，普通模式保留快速甩动")
+    check(end(false,240,0)?.collapsed == true && end(false,240,0)?.listOffset == 40,
+          "超过折叠范围后仅将剩余量交给列表")
+    var manual = PlayerRotation()
+    manual.manual(expanding:true,now:1)
+    check(manual.update(48,expanded:true,hold:false,sensitivity:.standard,now:1.1) == nil &&
+          manual.update(0,expanded:true,hold:false,sensitivity:.standard,now:2) == nil,
+          "尚未达到横持进入角度时手动全屏不会被回正动作中断")
+    check(manual.update(75,expanded:true,hold:false,sensitivity:.standard,now:3) == .topRight &&
+          manual.update(0,expanded:true,hold:false,sensitivity:.standard,now:3.1) == nil &&
+          manual.reconsider(expanded:true,hold:false,sensitivity:.standard,now:3.4) == nil &&
+          manual.reconsider(expanded:true,hold:false,sensitivity:.standard,now:3.5) == .upright &&
+          manual.reconsider(expanded:true,hold:false,sensitivity:.standard,now:3.6) == nil,
+          "回正后停住，保护期结束仍能按最后一次姿态转回竖屏且只处理一次")
+    _ = manual.update(90,expanded:false,hold:false,sensitivity:.standard,now:3.6)
+    _ = manual.update(270,expanded:false,hold:false,sensitivity:.standard,now:3.7)
+    check(manual.reconsider(expanded:false,hold:false,sensitivity:.standard,now:4.0) == .topLeft,
+          "保护期内最新有效方向替换旧方向")
+    _ = manual.update(0,expanded:true,hold:false,sensitivity:.standard,now:4.1)
+    manual.restartObservation()
+    check(manual.reconsider(expanded:true,hold:false,sensitivity:.standard,now:4.6) == nil,
+          "回到另一窗口时不消费旧窗口的方向")
+}
+checkInlineRelease710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

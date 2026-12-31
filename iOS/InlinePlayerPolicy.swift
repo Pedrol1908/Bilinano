@@ -7,6 +7,10 @@ struct InlineViewport:Hashable {
     let width,height,expanded:Double
     let enabled,visible:Bool
     var compact = InlinePresentationPolicy.bar
+    var snapOnRelease = true
+    static func snaps(_ rule:Int,tall:Bool) -> Bool {
+        PlayerSurfacePolicy.rule(rule,tall:tall) != .paused
+    }
     var range:Double {
         guard enabled,visible,expanded.isFinite,width.isFinite,height.isFinite,width > 0,height > 0,
               compact.isFinite,compact >= 0 else { return 0 }
@@ -97,7 +101,8 @@ struct InlineTravel {
     mutating func finish(_ token:Int,y:Double) -> Finish? {
         guard token == generation,let start,let viewport,let list = follow(token,y:y) else { return nil }
         let changed = moved
-        let target = changed ? InlineViewport.target(travel:travel,range:viewport.range,velocity:velocity) : nil
+        let target = changed && viewport.snapOnRelease
+            ? InlineViewport.target(travel:travel,range:viewport.range,velocity:velocity) : nil
         if let target { state.updateOffset(-target) }
         let collapsed:Bool?
         if changed && travel == viewport.range && start < travel { collapsed = true }

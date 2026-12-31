@@ -86,19 +86,40 @@ struct PlayerRotation:Equatable,Sendable {
     mutating func restartObservation() {
         last = nil
         appliedAt = nil
+        manualAt = nil
+        deferred = nil
     }
     private var waitForUpright = false
     private var waitForLandscape = false
     private var last:Target?
     private var appliedAt:Double?
-    mutating func manual(expanding:Bool) {
+    private var manualAt:Double?
+    private struct Deferred:Equatable,Sendable {
+        let sample:Int
+        let until:Double
+    }
+    private var deferred:Deferred?
+    mutating func manual(expanding:Bool,now:Double? = nil) {
         waitForUpright = !expanding
         waitForLandscape = expanding
         last = nil
         appliedAt = nil
+        manualAt = now.flatMap { $0.isFinite ? $0 : nil }
+        deferred = nil
+    }
+    mutating func cancelPending() { deferred = nil }
+    // Only the current scene's sensor loop can consume a deferred reading.
+    mutating func reconsider(expanded:Bool,hold:Bool,sensitivity:Sensitivity,now:Double) -> Target? {
+        guard let request = deferred,now.isFinite,now >= request.until else { return nil }
+        deferred = nil
+        guard now-request.until <= 0.3 else { return nil }
+        return update(request.sample,expanded:expanded,hold:hold,sensitivity:sensitivity,now:now)
     }
     mutating func update(_ sample:Int,expanded:Bool,hold:Bool,sensitivity:Sensitivity,now:Double) -> Target? {
-        guard now.isFinite,let target = sensitivity.candidate(sample,expanded:expanded) else { return nil }
+        deferred = nil
+        // A manual expansion can rotate the window before the phone moves.
+        guard now.isFinite,let target = sensitivity.candidate(sample,expanded:expanded && !waitForLandscape)
+        else { return nil }
         if waitForUpright {
             if target == .upright { waitForUpright = false }
             return nil
@@ -106,9 +127,18 @@ struct PlayerRotation:Equatable,Sendable {
         if target == .upright {
             guard expanded,!waitForLandscape,!hold else { return nil }
         } else { waitForLandscape = false }
+        if let manualAt,now >= manualAt,now < manualAt+0.5,
+           (target == .upright) == expanded {
+            deferred = .init(sample:sample,until:manualAt+0.5)
+            return nil
+        }
+        manualAt = nil
         if let last,let appliedAt,now >= appliedAt {
             let sameAxis = (last == .upright) == (target == .upright)
-            if !sameAxis && now - appliedAt < 0.5 { return nil }
+            if !sameAxis && now < appliedAt+0.5 {
+                deferred = .init(sample:sample,until:appliedAt+0.5)
+                return nil
+            }
             if target == last,expanded == (target != .upright) { return nil }
         }
         last = target

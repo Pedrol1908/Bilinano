@@ -2947,15 +2947,26 @@ struct DetailPlayer: View {
                 continue
             }
             guard expanded == engine.inFullScreen,!inlineReturn.consumesBack,
-                  engine.dragPreview == nil,!engine.heldRate.pressing,!engine.storySwitching,engine.storyPrompt == nil,
-                  let sample = sensor.accelerometerData,sample.timestamp > lastSample else { continue }
+                  engine.dragPreview == nil,!engine.heldRate.pressing,!engine.storySwitching,engine.storyPrompt == nil else {
+                rotationIntent.cancelPending()
+                continue
+            }
             let scene = host.scene
-            lastSample = sample.timestamp
-            let g = sample.acceleration
-            guard let degrees = PlayerRotation.degrees(x:g.x,y:g.y,z:g.z) else { continue }
+            let now = ProcessInfo.processInfo.systemUptime
+            let sensitivity = PlayerRotation.Sensitivity(rawValue:turnPreset) ?? .standard
             var next = rotationIntent
-            let target = next.update(degrees,expanded:expanded,hold:stayHorizontal,
-                sensitivity:.init(rawValue:turnPreset) ?? .standard,now:sample.timestamp)
+            let target:PlayerRotation.Target?
+            if let sample = sensor.accelerometerData,sample.timestamp > lastSample {
+                lastSample = sample.timestamp
+                let g = sample.acceleration
+                guard now-sample.timestamp < 0.4,let degrees = PlayerRotation.degrees(x:g.x,y:g.y,z:g.z) else {
+                    rotationIntent.cancelPending()
+                    continue
+                }
+                target = next.update(degrees,expanded:expanded,hold:stayHorizontal,sensitivity:sensitivity,now:now)
+            } else {
+                target = next.reconsider(expanded:expanded,hold:stayHorizontal,sensitivity:sensitivity,now:now)
+            }
             if next != rotationIntent { rotationIntent = next }
             guard let target else { continue }
             if target == .upright {
@@ -2979,7 +2990,7 @@ struct DetailPlayer: View {
         }
         if !sensor,next != expanded,!inlineReturn.consumesBack {
             engine.sensorLandscape = nil
-            if autoTurn { rotationIntent.manual(expanding:next) }
+            if autoTurn { rotationIntent.manual(expanding:next,now:ProcessInfo.processInfo.systemUptime) }
         }
         if next {
             guard !expanded else { return }
@@ -5101,7 +5112,8 @@ struct DetailPlayer: View {
                 expanded:Double(expandedHeight),paused:inlinePaused,section:area)
         let viewport = InlineViewport(key:entry.key + library.historyScope.session.uuidString,
             width:Double(size.width),height:Double(size.height),expanded:Double(expandedHeight),
-            enabled:canFold,visible:singleColumn && !expanded && !engine.inFullScreen,compact:compact)
+            enabled:canFold,visible:singleColumn && !expanded && !engine.inFullScreen,compact:compact,
+            snapOnRelease:InlineViewport.snaps(collapseMode,tall:inlinePresentation.tall))
         return InlinePlayerPane(motion:inlinePlayer,layout:viewport,engine:engine,
                                 reduced:reduceReturnMotion || steadyPlayer)
     }

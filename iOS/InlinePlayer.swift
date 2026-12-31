@@ -60,7 +60,8 @@ import SwiftUI
         guard token == travel.generation else { return }
         var result:InlineTravel.Finish?
         let captured = command
-        withAnimation(reduced ? nil : .easeOut(duration:0.18),completionCriteria:.logicallyComplete) {
+        let animate = !reduced && travel.viewport?.snapOnRelease == true
+        withAnimation(animate ? .easeOut(duration:0.18) : nil,completionCriteria:.logicallyComplete) {
             result = travel.finish(token,y:y)
             updateHeight()
             if let result { settled(result) }
