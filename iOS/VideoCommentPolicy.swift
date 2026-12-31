@@ -83,6 +83,19 @@ enum VideoCommentPolicy {
 
     // Values exposed to Service.commentPage. The mobile API maps 1/0 to
     // modes 3/2, while the legacy main list also offers a reply-count sort.
+    // SettingsManager.getCommentDefaultSortMode / CommentSortMode.fromApiMode.
+    // The preference stores the upstream mode, never a Service cursor value.
+    enum MainOrder:Int,CaseIterable {
+        case hot = 3,newest = 2
+        static let preference = "commentDefaultSortMode"
+        init(preferred:Int) { self = Self(rawValue:preferred) ?? .hot }
+        var sort:Int { self == .hot ? 1 : 0 }
+        var label:String { self == .hot ? "最热" : "最新" }
+        static func initial(preferred:Int,thread:Bool) -> Int {
+            thread ? VideoCommentPolicy.defaultSort(thread:true) : Self(preferred:preferred).sort
+        }
+        static func slotWidth(glass:Bool) -> Double { glass ? 56 : 66 }
+    }
     static func defaultSort(thread:Bool) -> Int { thread ? 0 : 1 }
     static func supports(_ sort:Int,thread:Bool) -> Bool {
         sort == 0 || sort == 1 || (!thread && sort == 2)

@@ -5216,7 +5216,7 @@ struct DetailPlayer: View {
                     !leavingDetail && portraitPending == nil && !engine.portraitPager &&
                     !engine.inFullScreen && !engine.inPictureInPicture && !engine.requestingPicture
             },open:{ area = 1 }) {
-                previewHeading(commentTotal.map { "热门评论 " + Format.count($0) } ?? "热门评论",section:1)
+                previewHeading(commentTotal.map { page.previewTitle + " " + Format.count($0) } ?? page.previewTitle,section:1)
             }.id(ObjectIdentifier(page))
         }
     }

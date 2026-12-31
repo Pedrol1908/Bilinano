@@ -176,7 +176,7 @@ struct PictureStrip: View {
     }
 }
 
-// One hot-comment cursor per confirmed video and account. The initial request
+// One selected comment cursor per confirmed video and account. The initial request
 // can outlive a tab change, but never feeds a reply thread or a different sort.
 @MainActor @Observable final class VideoCommentPage {
     let translations = VideoCommentTranslations()
@@ -255,12 +255,20 @@ struct PictureStrip: View {
         guard threadID == nil else { return }
         var writes = confirmed
         guard let delta = ticket.apply(under:currentParent(parent),writes:&writes) else { return }
+        retainReading(after:ticket)
         apply(writes,delta:delta)
+    }
+    private func retainReading(after ticket:VideoCommentPolicy.Removals.Ticket) {
+        guard threadID == nil else { return }
+        for cursor in [current,positions.session(wide:true)] {
+            cursor.layout.removed(ticket.id,under:ticket.root)
+        }
     }
     fileprivate func confirmRemoval(_ ticket:VideoCommentPolicy.Removals.Ticket,under parent:Remark?) -> Bool {
         var writes = confirmed
         let live = currentParent(parent)
         guard let delta = pendingRemovals.confirm(ticket,under:live,writes:&writes) else { return false }
+        retainReading(after:ticket)
         apply(writes,delta:delta)
         VideoCommentPreviewCache.shared.removed(ticket,under:live,from:self)
         return true
@@ -317,6 +325,13 @@ struct PictureStrip: View {
     fileprivate let replyDrafts = VideoReplyDrafts()
     private(set) var secondary:CursorPage<Remark>?
     var selected:CursorPage<Remark> { secondary ?? page }
+    // When newest is the default, no hot page has been requested yet.
+    // Preview the selected rows without issuing a second network read.
+    var previewCursor:CursorPage<Remark> {
+        if current.sort == 0,!page.started,!page.busy { return selected }
+        return page
+    }
+    var previewTitle:String { previewCursor === page ? "热门评论" : "最新评论" }
     let threadID:String?
     var previewRevision = 0
     init(aid:Int,session:HistoryScope,threadID:String? = nil,expectedCount:Int = 0,knownChildren:Int = 0,
@@ -329,7 +344,8 @@ struct PictureStrip: View {
         self.expectedCount = max(0,expectedCount)
         self.knownChildren = max(0,knownChildren)
         var initial = PlaybackCommentPositions(aid:aid)
-        initial.select(VideoCommentPolicy.defaultSort(thread:threadID != nil))
+        let preferred = UserDefaults.standard.integer(forKey:VideoCommentPolicy.MainOrder.preference)
+        initial.select(VideoCommentPolicy.MainOrder.initial(preferred:preferred,thread:threadID != nil))
         self.positions = initial
         if let threadID {
             secondary = CursorPage()
@@ -339,7 +355,10 @@ struct PictureStrip: View {
                 portraitCount.enter(floor,declared:self.knownChildren,balance:balance)
             }
         }
-        else { VideoCommentPreviewCache.shared.register(self) }
+        else {
+            if initial.current.sort != 1 { secondary = CursorPage() }
+            VideoCommentPreviewCache.shared.register(self)
+        }
     }
     func select(_ sort:Int) {
         guard VideoCommentPolicy.supports(sort,thread:threadID != nil),current.sort != sort else { return }
@@ -434,7 +453,8 @@ private struct CommentRowBounds:PreferenceKey {
     struct Value:Equatable {
         var rows:[CommentLayoutPolicy.Row] = []
         var owner:UUID?
-        var shown:Set<String> = []
+        var shown:[String] = []
+        var revision:UInt?
     }
     static let defaultValue = Value()
     static func reduce(value:inout Value,nextValue:() -> Value) {
@@ -443,6 +463,7 @@ private struct CommentRowBounds:PreferenceKey {
         if let owner = next.owner {
             value.owner = owner
             value.shown = next.shown
+            value.revision = next.revision
         }
     }
 }
@@ -491,6 +512,7 @@ struct DiscussionPosition:ViewModifier {
     @State private var readingMount = DetailReadingMount()
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:Destination?
+    @State private var touchingComments = false
     @State private var lease = DetailScrollLease()
     private var attached:UUID? { lease.owner }
     @State private var mounted:Destination?
@@ -673,6 +695,7 @@ struct DiscussionPosition:ViewModifier {
         interruptedLease = nil
         queuedRelated = related
         scrolling = nil
+        touchingComments = false
         token = nil
         let id:UUID
         if let pane { id = pane.motion.attach(pane.layout) }
@@ -720,14 +743,19 @@ struct DiscussionPosition:ViewModifier {
                 Task { @MainActor in
                     guard let memory,owns(activeLease),activeCommentOwner == commentOwner,
                           mounted == destination,destination.panelWidth == panelWidth,
-                          memory.positions.session(commentHost) === session else { return }
+                          memory.positions.session(commentHost) === session,
+                          value.revision == memory.confirmed.revision else { return }
                     // A reply can be removed before this queued geometry reaches the main actor.
                     // Check the current page once, then evaluate the measured rows in constant time.
                     let selected = Set(memory.selected.items.map(\.id))
-                    let target = session.layout.measure(value.rows,owner:activeCommentOwner) { key in
-                        value.shown.contains(key) && selected.contains(key)
+                    let shown = Set(value.shown)
+                    if touchingComments || scrolling != nil { session.layout.touch(activeCommentOwner) }
+                    let removing = session.layout.recoveringRemoval
+                    let target = session.layout.measure(value.rows,owner:activeCommentOwner,order:value.shown) { key in
+                        shown.contains(key) && selected.contains(key)
                     }
-                    guard lease.canRestore(activeLease),scrolling == nil,mounted == destination else { return }
+                    guard lease.canRestore(activeLease) || removing,
+                          !touchingComments,scrolling == nil,mounted == destination else { return }
                     switch target {
                     case .none: break
                     case .reveal(let id): position.scrollTo(id:id,anchor:.top)
@@ -796,6 +824,9 @@ struct DiscussionPosition:ViewModifier {
                 }
                 refreshPhase(phase,offset:offset,lease:activeLease,destination:destination)
                 let y = max(0,offset)
+                if session != nil {
+                    touchingComments = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
                 if phase == .tracking || phase == .interacting {
                     lease.touch(activeLease)
                     readingMount.touch(activeLease)
@@ -1105,6 +1136,54 @@ private struct CommentReceiptControl:View {
     init(_ floor:VideoCommentPolicy.Floor,composer:VideoReplyDraft) {
         visit = .init(owner:floor)
         self.composer = composer
+    }
+}
+
+// CommentSortFilterBar.kt. Keep the two primary choices directly reachable.
+// The menu also lets the user set the starting mode for new videos without
+// moving this page, clearing its draft, or reloading its current cursor.
+private struct MainCommentSortBar:View {
+    private typealias Mode = VideoCommentPolicy.MainOrder
+    @Binding var sort:Int
+    @AppStorage(VideoCommentPolicy.MainOrder.preference) private var preferred = VideoCommentPolicy.MainOrder.hot.rawValue
+    @AppStorage("glass") private var glass = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var current:String { Mode.allCases.first { $0.sort == sort }?.label ?? "回复最多" }
+    private var defaultOrder:Binding<Int> {
+        Binding(get:{ Mode(preferred:preferred).rawValue },set:{ preferred = Mode(preferred:$0).rawValue })
+    }
+    private var menu:some View {
+        Menu {
+            Picker("本视频排序",selection:$sort) {
+                ForEach(Mode.allCases,id:\.rawValue) { mode in Text(mode.label).tag(mode.sort) }
+                Text("回复最多").tag(2)
+            }.pickerStyle(.inline)
+            Divider()
+            Picker("新视频默认排序",selection:defaultOrder) {
+                ForEach(Mode.allCases,id:\.rawValue) { mode in Text(mode.label).tag(mode.rawValue) }
+            }.pickerStyle(.menu)
+        } label: {
+            Image(systemName:"arrow.up.arrow.down.circle").frame(width:36,height:40)
+        }
+        .accessibilityLabel("评论排序").accessibilityValue(current)
+        .accessibilityIdentifier("comment-sort")
+    }
+    var body:some View {
+        HStack(spacing:4) {
+            if sort == 2 || textSize.isAccessibilitySize {
+                Text(current).font(.subheadline).lineLimit(1).minimumScaleFactor(0.75)
+            } else {
+                Picker("评论排序",selection:$sort) {
+                    ForEach(Mode.allCases,id:\.rawValue) { mode in
+                        Text(mode.label).tag(mode.sort).accessibilityLabel("切换至" + mode.label)
+                    }
+                }.pickerStyle(.segmented)
+                .frame(width:CGFloat(Mode.slotWidth(glass:glass && !reduceTransparency))*2,height:40)
+                .accessibilityIdentifier("video-comment-sort-tabs")
+            }
+            menu
+        }
     }
 }
 
@@ -2333,7 +2412,9 @@ struct Discussion: View {
                     Image(systemName:"line.3.horizontal.decrease.circle").frame(width:34,height:34)
                 }.accessibilityLabel("评论屏蔽")
                 if canStyleReplies { styleButton }
-                if dialogVisit == nil {
+                if dialogVisit == nil,videoActions,root == nil,videoPage != nil {
+                    MainCommentSortBar(sort:sortBinding).disabled(sortBlocked)
+                } else if dialogVisit == nil {
                     Picker("排序", selection:sortBinding) {
                         if root != nil,subject.type == 1 {
                             Text("按时间").tag(0); Text("按热度").tag(1)
@@ -2432,9 +2513,10 @@ struct Discussion: View {
             if root != nil,videoActions {
                 ReplyPagingTrigger(owner:owner,window:moreReplies,load:prefetchReplies)
             }
-            if videoPage != nil,let commentOwner {
+            if let videoPage,let commentOwner {
                 Color.clear.preference(key:CommentRowBounds.self,
-                    value:.init(owner:commentOwner,shown:Set(canStyleReplies ? branches.map(\.id) : shown.map(\.id))))
+                    value:.init(owner:commentOwner,shown:canStyleReplies ? branches.map(\.id) : shown.map(\.id),
+                                revision:classified ? videoPage.confirmed.revision : nil))
                     .allowsHitTesting(false)
             }
         }

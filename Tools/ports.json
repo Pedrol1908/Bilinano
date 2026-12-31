@@ -5515,5 +5515,18 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicy.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackNetworkSettingsScreen.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicyTest.kt"
+  ],
+  "VideoCommentPolicy.swift Discussion.swift CommentLayoutPolicy.swift CommentExcerpt.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoCommentScrollPositionEffects.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemory.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBar.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBarPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/CommentScrollMemoryTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/MainCommentReplyVisibilityTest.kt",
+    "app/src/androidTest/java/com/Android/purebilibili/feature/video/screen/VideoCommentLayoutSwitchUiTest.kt"
   ]
 }

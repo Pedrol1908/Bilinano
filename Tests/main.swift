@@ -29330,5 +29330,71 @@ private func checkParallelProfile710b() throws {
 }
 try checkParallelProfile710b()
 
+private func checkComment710c() {
+    typealias Mode = VideoCommentPolicy.MainOrder
+    typealias L = CommentLayoutPolicy
+    check(Mode.allCases.map(\.rawValue) == [3,2] && Mode.allCases.map(\.sort) == [1,0] &&
+          Mode.initial(preferred:2,thread:false) == 0 && Mode.initial(preferred:3,thread:false) == 1 &&
+          Mode.initial(preferred:0,thread:false) == 1 && Mode.initial(preferred:42,thread:false) == 1 &&
+          Mode.initial(preferred:3,thread:true) == 0 && Mode.initial(preferred:2,thread:true) == 0,
+          "710 评论默认排序兼容上游 3/2，未知值回到最热，楼中楼按时间")
+    check(Mode.slotWidth(glass:true) == 56 && Mode.slotWidth(glass:false) == 66,
+          "710 评论排序的玻璃和标准布局保留双档等宽槽")
+    func frame(_ owner:UUID,_ id:String,_ index:Int,_ y:Double,_ height:Double = 80) -> L.Row {
+        .init(owner:owner,id:id,index:index,top:y,height:height)
+    }
+    let original = ["a","b","c","d"]
+    func seed(_ layout:L,_ y:Double) -> UUID {
+        let owner = layout.attach()
+        let rows = original.enumerated().map { frame(owner,$0.element,$0.offset,100+Double($0.offset)*100) }
+        _ = layout.measure(rows,owner:owner,order:original,exists:{ _ in true })
+        check(layout.save(y,owner:owner),"710 保存评论当前位置")
+        return owner
+    }
+    let layout = L(),drawer = L()
+    let phone = seed(layout,224),side = seed(drawer,429)
+    layout.removed("d",under:nil)
+    check(layout.anchor?.id == "b" && !layout.recoveringRemoval,"710 下方删除不打断本行")
+    layout.removed("a",under:nil)
+    check(layout.recoveringRemoval && layout.anchor == .init(id:"b",index:0,inset:24),
+          "710 删除上方主评保留同一编号和行内偏移")
+    let shifted = [frame(phone,"b",0,115),frame(phone,"c",1,221)]
+    check(layout.measure(shifted,owner:phone,order:["b","c"],exists:{ _ in true }) == .align(139) &&
+          !layout.recoveringRemoval && layout.measure(shifted,owner:phone,order:["b","c"],exists:{ _ in true }) == .none,
+          "710 删除后同一次重排只校正一次")
+    layout.removed("nested",under:"b")
+    check(layout.measure([frame(phone,"b",0,115,12)],owner:phone,order:["b","c"],exists:{ _ in true }) == .align(126),
+          "710 删除楼中楼预览导致主评缩短，偏移不越过正文")
+    layout.removed("b",under:nil)
+    check(layout.anchor?.id == "c" && layout.anchor?.inset == 0 &&
+          layout.measure([frame(phone,"new",0,104)],owner:phone,order:["new","c"],exists:{ _ in true }) == .reveal("c"),
+          "710 当前主评删除后按原顺序定位后继，拒绝同位置新行")
+    check(layout.measure([frame(phone,"c",1,231)],owner:phone,order:["new","c"],exists:{ _ in true }) == .align(231),
+          "710 懒加载后只由后继的新几何决定实际落点")
+    drawer.detach(side)
+    drawer.removed("d",under:nil)
+    drawer.removed("c",under:nil)
+    check(drawer.anchor?.id == "b" && !drawer.recoveringRemoval && layout.anchor?.id == "c",
+          "710 隐藏抽屉连续删除末尾两条，退到自己原来可见的前一条")
+    let reopened = drawer.attach()
+    check(drawer.measure([frame(side,"b",1,500)],owner:side,order:["a","b"],exists:{ _ in true }) == .none &&
+          drawer.measure([frame(reopened,"b",1,174)],owner:reopened,order:["a","b"],exists:{ _ in true }) == .align(174),
+          "710 抽屉重开不接受旧宿主回调")
+    drawer.removed("b",under:nil)
+    drawer.touch(reopened)
+    check(!drawer.recoveringRemoval &&
+          drawer.measure([frame(reopened,"a",0,105)],owner:reopened,order:["a"],exists:{ _ in true }) == .none,
+          "710 用户手势优先，取消删除后的自动滚动")
+    drawer.removed("a",under:nil)
+    check(drawer.anchor == nil && !drawer.recoveringRemoval,"710 空列表没有可替代锚点")
+    let hidden = L()
+    let owner = seed(hidden,201)
+    hidden.removed("b",under:nil)
+    check(hidden.measure([frame(owner,"x",1,213)],owner:owner,order:["a","x","d"],
+                         exists:{ $0 != "c" }) == .none && hidden.anchor == nil,
+          "710 后继已被规则隐藏时不定位隐藏评论或新插入的评论")
+}
+checkComment710c()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

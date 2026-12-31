@@ -302,7 +302,7 @@ struct TabletCommentPreview<Heading:View>:View {
             page.subject.type == 1 && page.threadID == nil && page.session == library.historyScope
     }
     private var candidates:[Remark] {
-        page.page.items.filter {
+        page.previewCursor.items.filter {
             !page.confirmed.deleted($0.id) && VideoCommentPolicy.Preview.main($0.content,subject:page.subject)
         }
     }
@@ -317,7 +317,7 @@ struct TabletCommentPreview<Heading:View>:View {
             }
         }
         guard !rows.isEmpty else { return nil }
-        return Input(page:ObjectIdentifier(page),cursor:ObjectIdentifier(page.page),revision:page.confirmed.revision,
+        return Input(page:ObjectIdentifier(page),cursor:ObjectIdentifier(page.previewCursor),revision:page.confirmed.revision,
                      scope:page.session,viewer:library.account?.id ?? 0,
                      creator:creator,rules:rules,rows:rows,privacy:privateMode)
     }
@@ -341,7 +341,7 @@ struct TabletCommentPreview<Heading:View>:View {
     }
     var body:some View {
         let request = input
-        let cursor = ObjectIdentifier(page.page)
+        let cursor = ObjectIdentifier(page.previewCursor)
         let filter = published.flatMap { $0.input == request ? $0.filter : nil }
         let rows = filter.map { filter in
             Array(candidates.lazy.filter { !$0.text.trimmed.isEmpty && !filter.blocks($0.content) }.prefix(3))
@@ -374,14 +374,14 @@ struct TabletCommentPreview<Heading:View>:View {
                         }
                     }
                 } else {
-                    let loading = page.page.busy || (request != nil && filter == nil)
+                    let loading = page.previewCursor.busy || (request != nil && filter == nil)
                     Button {
-                        guard available,ObjectIdentifier(page.page) == cursor else { return }
+                        guard available,ObjectIdentifier(page.previewCursor) == cursor else { return }
                         open()
                     } label: {
                         HStack {
                             if loading { ProgressView().controlSize(.small) }
-                            Text(loading ? "正在加载热门评论" : "点击进入评论区")
+                            Text(loading ? "正在加载" + page.previewTitle : "点击进入评论区")
                             Spacer()
                             Image(systemName:"chevron.right")
                         }
