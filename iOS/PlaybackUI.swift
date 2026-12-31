@@ -2491,12 +2491,40 @@ private struct WindowSwipeOverlay:View {
 // onAppear can run during the push, well before it owns the visible page.
 private struct DetailEntryClock:UIViewControllerRepresentable {
     let running:Bool
+    let tracksEntry:Bool
+    let backTransition:@MainActor (DetailBackFreeze.Event) -> Void
     let visibility:@MainActor (UUID,Bool) -> Void
     let tick:@MainActor (UUID) -> Bool
     final class Controller:UIViewController {
         var config:DetailEntryClock?
         private var visit:UUID?
         private var link:CADisplayLink?
+        private var pendingBack:UUID?
+        private func beginBackIfNeeded() {
+            guard pendingBack == nil,let config,let transition = transitionCoordinator,
+                  transition.initiallyInteractive,let from = transition.viewController(forKey:.from) else { return }
+            // Ignore a presentation over the video and interactive pushes
+            // in another navigation column. Do not replace the system delegate.
+            var cursor = parent
+            while let node = cursor,node !== from { cursor = node.parent }
+            guard cursor === from else { return }
+            let edge = navigationController?.interactivePopGestureRecognizer?.state
+            guard from.isMovingFromParent || from.isBeingDismissed || edge == .began || edge == .changed else { return }
+            let id = UUID()
+            let send = config.backTransition
+            send(.began(id))
+            // The completion, unlike notifyWhenInteractionChanges, includes
+            // the spring that returns a cancelled page to its former position.
+            let registered = transition.animate(alongsideTransition:nil) { context in
+                send(.completed(id,cancelled:context.isCancelled))
+            }
+            if !registered { pendingBack = id }
+        }
+        func finishBack(cancelled:Bool) {
+            guard let id = pendingBack else { return }
+            pendingBack = nil
+            config?.backTransition(.completed(id,cancelled:cancelled))
+        }
         override func loadView() {
             view = UIView()
             view.backgroundColor = .clear
@@ -2504,16 +2532,22 @@ private struct DetailEntryClock:UIViewControllerRepresentable {
         }
         override func viewDidAppear(_ animated:Bool) {
             super.viewDidAppear(animated)
+            finishBack(cancelled:true)
             let id = visit ?? UUID()
             visit = id
-            config?.visibility(id,true)
+            if config?.tracksEntry == true { config?.visibility(id,true) }
             refresh()
         }
         override func viewWillDisappear(_ animated:Bool) {
             super.viewWillDisappear(animated)
+            beginBackIfNeeded()
             stop()
-            if let visit { config?.visibility(visit,false) }
+            if let visit,config?.tracksEntry == true { config?.visibility(visit,false) }
             visit = nil
+        }
+        override func viewDidDisappear(_ animated:Bool) {
+            super.viewDidDisappear(animated)
+            finishBack(cancelled:false)
         }
         func stop() {
             link?.invalidate()
@@ -2549,6 +2583,7 @@ private struct DetailEntryClock:UIViewControllerRepresentable {
     }
     static func dismantleUIViewController(_ controller:Controller,coordinator:()) {
         controller.stop()
+        controller.finishBack(cancelled:false)
         controller.config = nil
     }
 }
@@ -3055,6 +3090,7 @@ struct DetailPlayer: View {
     @State private var detailStartY = CGFloat.infinity
     @State private var commentSuppressesReturn = false
     @State private var returnMedia:String?
+    @State private var nativeBack = DetailBackFreeze()
     @State private var dragMotion = FreeDragReturn.Motion()
     #if DEBUG && targetEnvironment(simulator)
     @State private var observedDragCancel = false
@@ -3648,10 +3684,11 @@ struct DetailPlayer: View {
         else { dismissDetail() }
     }
     private func leaveVideo(mini:Bool = false) {
-        guard !leavingDetail else { return }
+        guard !leavingDetail,!nativeBack.frozen else { return }
         if mini && !engine.supportsMini { return }
         if engine.seat.detail == token { engine.discardWindowPause() }
         inlinePlayer.holdForNavigation()
+        pinnedMotion.holdForNavigation()
         miniRequest = mini
         leavingDetail = true
         close()
@@ -3892,6 +3929,8 @@ struct DetailPlayer: View {
         .onChange(of:phase,initial:true) {
             if phase != .active {
                 landscapeDM.pause.discard()
+                inlinePlayer.holdForNavigation()
+                pinnedMotion.holdForNavigation()
                 engine.discardInlinePause()
                 if inlineReturn.consumesBack { inlineReturn = InlineRotationReturn(); expanded = false }
             }
@@ -3906,6 +3945,8 @@ struct DetailPlayer: View {
         }
         .onGeometryChange(for:CGRect.self) { $0.frame(in:.global) } action: { bounds in
             if playerHostSize != bounds.size {
+                inlinePlayer.holdForNavigation()
+                pinnedMotion.holdForNavigation()
                 if let motion = tabletMotion,motion.window != bounds.size { tabletMotion = nil }
                 cancelReturn(reset:true)
             }
@@ -3926,7 +3967,7 @@ struct DetailPlayer: View {
         "\(token)/\(library.historyScope.session)/\(entry.key)/\(area)"
     }
     private var returnEnabled:Bool {
-        guard freeDragReturn,entryActive,phase == .active,!returnVoiceOver,
+        guard freeDragReturn,entryActive,phase == .active,!returnVoiceOver,!nativeBack.frozen,
               !engine.controlsLocked,!engine.requestingPicture,!engine.storySwitching,
               engine.seat.detail == token,!engine.live,!engine.audioOnly else { return false }
         return FreeDragReturn.Region.eligible(phone:UIDevice.current.userInterfaceIdiom == .phone,size:playerHostSize,
@@ -3949,6 +3990,8 @@ struct DetailPlayer: View {
                 return
             }
             if state == .began {
+                inlinePlayer.holdForNavigation()
+                pinnedMotion.holdForNavigation()
                 returnMedia = owner
                 dragMotion.begin(now:ProcessInfo.processInfo.systemUptime,dx:0,dy:0)
             }
@@ -4172,7 +4215,26 @@ struct DetailPlayer: View {
         portraitReturn(video,engine.portraitTransferTime,engine.relatedPlaybackIntent)
     }
 
+    private func detailBackTransition(_ event:DetailBackFreeze.Event) {
+        switch event {
+        case let .began(id):
+            nativeBack.begin(id,interactive:true)
+            inlinePlayer.holdForNavigation()
+            pinnedMotion.holdForNavigation()
+            cancelReturn(reset:true)
+        case let .completed(id,cancelled):
+            switch nativeBack.complete(id,cancelled:cancelled) {
+            case .leave: leavePlaybackSession()
+            case .cancelled:
+                // UIKit never relinquished this seat. The scroll owners
+                // restore their offsets as holdInlineReading becomes false.
+                if engine.seat.detail == token { entryShown = true }
+            case .ignore,.committed: break
+            }
+        }
+    }
     private func leavePlaybackSession() {
+        if nativeBack.deferExit() { return }
         entryShown = false
         // The UIKit controller owns entryVisit. A cancelled transition can
         // bring this same controller back without creating a new visit.
@@ -4208,8 +4270,9 @@ struct DetailPlayer: View {
         // Initial restoration binds a new HistoryScope even for a guest. Starting
         // before that binding would look like an account change and stop the player.
         .background {
-            if entryWork.stagger {
-                DetailEntryClock(running:needsEntryFrames,visibility:entryVisibility,tick:entryTick)
+            if entryWork.stagger || item.episode > 0 {
+                DetailEntryClock(running:entryWork.stagger && needsEntryFrames,tracksEntry:entryWork.stagger,
+                    backTransition:detailBackTransition,visibility:entryVisibility,tick:entryTick)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
@@ -4809,11 +4872,11 @@ struct DetailPlayer: View {
         }
     }
     private var returningVideo:Bool {
-        returnMedia != nil || dragMotion.release != nil
+        nativeBack.frozen || returnMedia != nil || dragMotion.release != nil
     }
     private var holdInlineReading:Bool {
-        InlineCommentRefreshPolicy.suspendInline(fullscreen:expanded || engine.inFullScreen,
-            preview:returnMedia != nil,restoring:dragMotion.release != nil,leaving:leavingDetail)
+        phase != .active || InlineCommentRefreshPolicy.suspendInline(fullscreen:expanded || engine.inFullScreen,
+            preview:nativeBack.frozen || returnMedia != nil,restoring:dragMotion.release != nil,leaving:leavingDetail)
     }
     private var mayRefreshComments:Bool {
         ownsEntry && allowsDetailInput && phase == .active && !holdInlineReading &&
@@ -5251,7 +5314,7 @@ struct DetailPlayer: View {
         .onScrollGeometryChange(for:Int.self) { geometry in
             Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
         } action: { _,y in
-            if combined { departure.scrollY = Double(y) }
+            if combined,!holdInlineReading { departure.scrollY = Double(y) }
         }
         .accessibilityIdentifier("video-pinned-intro")
     }
@@ -5313,6 +5376,7 @@ struct DetailPlayer: View {
             .onScrollGeometryChange(for:Int.self) { geometry in
                 Int(max(0,geometry.contentOffset.y + geometry.contentInsets.top).rounded())
             } action: { _,y in
+                guard !holdInlineReading,detailPagingHold == nil else { return }
                 if showFeed { departure.scrollY = max(0,Double(y)-pane.travel) }
                 let top = y <= 1 && pane.travel < 1
                 if detailsAtTop != top { detailsAtTop = top }

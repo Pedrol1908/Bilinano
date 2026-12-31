@@ -35,8 +35,8 @@ import SwiftUI
     func offset(_ section:Int) -> Double { offsets[section] ?? 0 }
     func owns(_ id:UUID?) -> Bool { id != nil && id == owner }
     func remember(_ list:Double,section:Int,owner id:UUID?) {
-        guard let id,owner == id else { return }
-        offsets[section] = list
+        guard let id,owner == id,list.isFinite else { return }
+        offsets[section] = max(0,list)
     }
     func takeRelated(_ target:RelatedScrollTarget,owner id:UUID?) -> Bool {
         guard owns(id),appliedRelated != target.id else { return false }
@@ -57,7 +57,9 @@ import SwiftUI
 
     func finish(_ token:Int,y:Double,engine:Transport,reduced:Bool,
                 settled:@escaping @MainActor (InlineTravel.Finish) -> Void) {
-        guard token == travel.generation else { return }
+        guard token == travel.generation,let visit = owner else { return }
+        let output = engine.outputRevision
+        let seat = engine.seat.detail
         var result:InlineTravel.Finish?
         let captured = command
         let animate = !reduced && travel.viewport?.snapOnRelease == true
@@ -67,7 +69,10 @@ import SwiftUI
             if let result { settled(result) }
         } completion: { [weak self,weak engine] in
             guard let self,let engine,let result,let collapsed = result.collapsed,
-                  self.travel.generation == result.generation,self.owner != nil,
+                  self.travel.generation == result.generation,self.owner == visit,
+                  self.travel.viewport?.visible == true,self.travel.viewport?.enabled == true,
+                  engine.outputRevision == output,engine.seat.detail == seat,seat != nil,
+                  !engine.requestingPicture,!engine.dlna.active,!engine.dlna.busy,
                   let captured,UIApplication.shared.applicationState == .active else { return }
             engine.settledInlinePlayer(collapsed:collapsed,command:captured)
         }

@@ -5581,5 +5581,16 @@
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoNoteTimestampRoundTripTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteTagPolicyTest.kt"
+  ],
+  "PlaybackUI.swift DetailBackPolicy.swift InlinePlayer.swift InlinePlayerPolicy.swift Discussion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinator.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseMotion.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapseFlingConnection.kt",
+    "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailPredictiveBackFreeze.kt",
+    "app/src/test/java/com/android/purebilibili/navigation3/VideoDetailPredictiveBackFreezeTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseMotionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinatorTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseStateTest.kt"
   ]
 }

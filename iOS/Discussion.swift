@@ -578,7 +578,23 @@ struct DiscussionPosition:ViewModifier {
     @State private var pull = InlineCommentRefreshPolicy()
     @State private var refreshing:RefreshRequest?
     @State private var refreshHint:String?
-    @State private var interruptedLease:UUID?
+    @State private var interruptedList:InlineScrollBookmark?
+    @State private var deferredMount:UUID?
+    @State private var deferredFrames:DetailReadingFrames?
+    @State private var frozenInline = false
+    @State private var motionRevision = 0
+    @State private var dragFrame:InlineScrollFrame?
+    private struct GeometrySample:Equatable {
+        let position:CommentLayoutPolicy.Sample?
+        let frame:InlineScrollFrame?
+        init(_ value:ScrollGeometry) {
+            let width = Double(value.containerSize.width)
+            frame = InlineScrollFrame(width:width,height:Double(value.containerSize.height),
+                top:Double(value.contentInsets.top),bottom:Double(value.contentInsets.bottom))
+            position = CommentLayoutPolicy.Sample(signed:Double(value.contentOffset.y + value.contentInsets.top),
+                                                   width:width)
+        }
+    }
 
     private var refreshEnabled:Bool {
         allowRefresh && !holdInline && section == 1 && pane != nil && memory != nil
@@ -643,16 +659,45 @@ struct DiscussionPosition:ViewModifier {
             // Invalidate a pending snap without issuing any play/pause intent.
             // A retained split view may not disappear when the player expands.
             pane.motion.holdForNavigation()
-            if scrolling == destination { interruptedLease = id }
+            // An idle list may be aligned by a row ID rather than points.
+            // Never replace that alignment when no drag was interrupted.
+            if scrolling == destination || touchingComments {
+                interruptedList = InlineScrollBookmark(owner:id,offset:session?.offset ?? pane.motion.offset(section))
+            }
+            dragFrame = nil
             scrolling = nil
+            touchingComments = false
             token = nil
-        } else if interruptedLease == id {
-            interruptedLease = nil
-            // Restore only an interrupted list. Never wake an unopened tab,
-            // change selection, or let a retired host move a replacement.
-            let offset = session?.offset ?? pane.motion.offset(section)
-            position.scrollTo(y:CGFloat(offset+pane.travel))
+        } else {
+            defer { interruptedList = nil; deferredMount = nil; deferredFrames = nil }
+            guard memory?.positions.session(commentHost) === session else { return }
+            if let frames = deferredFrames,frames.owner == id {
+                readingMount.measure(frames,host:reading,id:id,pane:pane,position:$position)
+            }
+            // A different layout can mount during a cancelled navigation.
+            // Its own retained anchor takes precedence over the old points.
+            if deferredMount == id {
+                restorePosition(id,session:session)
+            } else if let target = interruptedList?.target(id,travel:pane.travel) {
+                position.scrollTo(y:CGFloat(target))
+            }
         }
+    }
+    private func acceptsFrame(_ frame:InlineScrollFrame?,owner id:UUID?,destination:Destination,
+                              session:CommentScrollMemory.Session?) -> Bool {
+        guard let pane,let dragFrame,scrolling == destination,!dragFrame.accepts(frame) else { return true }
+        guard owns(id),mounted == destination else { return false }
+        // SwiftUI can report a keyboard or split-window correction as the
+        // last delta of an old finger. Do not settle that into a pause.
+        pane.motion.holdForNavigation()
+        self.dragFrame = nil
+        scrolling = nil
+        touchingComments = false
+        token = nil
+        pull.reset()
+        let bookmark = InlineScrollBookmark(owner:id,offset:session?.offset ?? pane.motion.offset(section))
+        if let target = bookmark?.target(id,travel:pane.travel) { position.scrollTo(y:CGFloat(target)) }
+        return false
     }
     private struct Destination:Equatable {
         let session:ObjectIdentifier?
@@ -679,7 +724,7 @@ struct DiscussionPosition:ViewModifier {
             (previousSession?.layout.owns(commentOwner) ?? true)
     }
     private func restoreIntro(_ target:RelatedScrollTarget?,id:UUID?) -> Bool {
-        guard section == 0,let pane,owns(id) else { return false }
+        guard !frozenInline,section == 0,let pane,owns(id) else { return false }
         let fresh = target.map { pane.motion.takeRelated($0,owner:id) } ?? false
         guard lease.canRestore(id),scrolling == nil else { return true }
         if readingMount.restore(reading,id:id,pane:pane,position:$position) { return true }
@@ -692,7 +737,10 @@ struct DiscussionPosition:ViewModifier {
         guard !Task.isCancelled else { return }
         mounted = nil
         retireRefresh()
-        interruptedLease = nil
+        interruptedList = nil
+        deferredMount = nil
+        deferredFrames = nil
+        dragFrame = nil
         queuedRelated = related
         scrolling = nil
         touchingComments = false
@@ -702,19 +750,27 @@ struct DiscussionPosition:ViewModifier {
         else { id = UUID() }
         lease.attach(id)
         readingMount.attach(reading,id,pane:pane)
-        let offset = session?.offset ?? (pane?.motion.offset(section) ?? 0)
         previousSession?.layout.detach(commentOwner)
         previousSession = session
         // Claim synchronously: an old task resuming after the yield must not
         // steal the cursor from the new pane. Expose it only after mounting.
         commentOwner = session?.layout.attach()
-        let travel = pane?.travel ?? 0
         // Rebind layout and the retained comment cursor before measuring the list.
         await Task.yield()
         guard !Task.isCancelled,owns(id),memory?.positions.session(commentHost) === session,
               session == nil || destination.panelWidth == panelWidth else { return }
         mounted = destination
         lease.mounted(id)
+        if frozenInline,pane != nil {
+            deferredMount = id
+            return
+        }
+        restorePosition(id,session:session)
+    }
+    private func restorePosition(_ id:UUID,session:CommentScrollMemory.Session?) {
+        guard owns(id),!frozenInline else { return }
+        let offset = session?.offset ?? (pane?.motion.offset(section) ?? 0)
+        let travel = pane?.travel ?? 0
         updateBack(offset,session:session)
         if restoreIntro(queuedRelated,id:id) { return }
         guard lease.canRestore(id),scrolling == nil else { return }
@@ -734,6 +790,7 @@ struct DiscussionPosition:ViewModifier {
             panelWidth:panelWidth)
         let activeCommentOwner = mounted == destination ? commentOwner : nil
         let activeLease = attached
+        let revision = motionRevision
         content.scrollPosition($position)
             .environment(\.sideReplyColumn,sideReplies)
             .environment(\.commentOwner,activeCommentOwner)
@@ -741,7 +798,8 @@ struct DiscussionPosition:ViewModifier {
             .onPreferenceChange(CommentRowBounds.self) { value in
                 guard let session,let activeCommentOwner,value.owner == activeCommentOwner else { return }
                 Task { @MainActor in
-                    guard let memory,owns(activeLease),activeCommentOwner == commentOwner,
+                    guard !frozenInline,revision == motionRevision,
+                          let memory,owns(activeLease),activeCommentOwner == commentOwner,
                           mounted == destination,destination.panelWidth == panelWidth,
                           memory.positions.session(commentHost) === session,
                           value.revision == memory.confirmed.revision else { return }
@@ -770,7 +828,10 @@ struct DiscussionPosition:ViewModifier {
             .task(id:destination) { await restore(session,destination:destination) }
             .onDisappear {
                 retireRefresh()
-                interruptedLease = nil
+                interruptedList = nil
+                deferredMount = nil
+                deferredFrames = nil
+                dragFrame = nil
                 previousSession?.layout.detach(commentOwner)
                 previousSession = nil
                 commentOwner = nil
@@ -786,7 +847,8 @@ struct DiscussionPosition:ViewModifier {
             .onPreferenceChange(DetailFramesKey.self) { value in
                 guard let activeLease,value.owner == activeLease else { return }
                 Task { @MainActor in
-                    guard owns(activeLease) else { return }
+                    guard revision == motionRevision,owns(activeLease) else { return }
+                    if frozenInline { deferredFrames = value; return }
                     readingMount.measure(value,host:reading,id:activeLease,pane:pane,position:$position)
                 }
             }
@@ -796,13 +858,16 @@ struct DiscussionPosition:ViewModifier {
                 _ = restoreIntro(related,id:activeLease)
             }
             .onChange(of:reading?.content) { old,new in
-                guard old?.scope == new?.scope,mounted == destination,owns(activeLease),
+                guard !frozenInline,old?.scope == new?.scope,mounted == destination,owns(activeLease),
                       lease.canRestore(activeLease),scrolling == nil else { return }
                 readingMount.restore(reading,id:activeLease,pane:pane,position:$position)
             }
             .scrollDisabled(holdInline || coveredByFloor != nil)
             .scrollBounceBehavior(allowRefresh ? .always : .automatic,axes:.vertical)
-            .onChange(of:holdInline) {
+            .onChange(of:holdInline,initial:true) { _,held in
+                guard frozenInline != held else { return }
+                frozenInline = held
+                motionRevision &+= 1
                 suspendMotion(activeLease,destination:destination,session:session)
             }
             .onChange(of:refreshEnabled) { if !refreshEnabled { retireRefresh() } }
@@ -813,8 +878,11 @@ struct DiscussionPosition:ViewModifier {
                 if !Task.isCancelled,refreshHint == hint { refreshHint = nil }
             }
             .onScrollPhaseChange { _,phase,context in
-                guard owns(activeLease),!holdInline else { return }
+                guard owns(activeLease),!holdInline,!frozenInline,mounted == destination else { return }
                 let geo = context.geometry
+                let frame = GeometrySample(geo).frame
+                if phase != .tracking,phase != .interacting,
+                   !acceptsFrame(frame,owner:activeLease,destination:destination,session:session) { return }
                 let offset = Double(geo.contentOffset.y+geo.contentInsets.top)
                 guard offset.isFinite else { return }
                 if session != nil {
@@ -833,6 +901,8 @@ struct DiscussionPosition:ViewModifier {
                     session?.layout.touch(commentOwner)
                 }
                 if phase == .interacting {
+                    if pane != nil,frame == nil { return }
+                    dragFrame = frame
                     scrolling = destination
                     if let pane { token = pane.motion.begin(attached,at:y,engine:pane.engine) }
                 }
@@ -842,7 +912,7 @@ struct DiscussionPosition:ViewModifier {
                 }
                 if phase == .idle {
                     scrolling = nil
-                    defer { token = nil }
+                    defer { token = nil; dragFrame = nil }
                     guard let pane,let token else {
                         if self.pane == nil { store(y,session:session) }
                         return
@@ -853,11 +923,10 @@ struct DiscussionPosition:ViewModifier {
                     }
                 }
             }
-            .onScrollGeometryChange(for:CommentLayoutPolicy.Sample?.self) { geometry in
-                CommentLayoutPolicy.Sample(signed:Double(geometry.contentOffset.y + geometry.contentInsets.top),
-                                           width:Double(geometry.containerSize.width))
-            } action: { _,sample in
-                guard let sample else { return }
+            .onScrollGeometryChange(for:GeometrySample.self) { geometry in
+                GeometrySample(geometry)
+            } action: { _,reading in
+                guard let sample = reading.position else { return }
                 if let session {
                     guard destination.panelWidth == panelWidth,memory?.positions.session(commentHost) === session,
                           activeLease == nil || owns(activeLease) else { return }
@@ -870,7 +939,8 @@ struct DiscussionPosition:ViewModifier {
                     }
                 }
                 let y = sample.y
-                guard !holdInline,owns(activeLease),mounted == destination else { return }
+                guard !holdInline,!frozenInline,owns(activeLease),mounted == destination,
+                      acceptsFrame(reading.frame,owner:activeLease,destination:destination,session:session) else { return }
                 if refreshEnabled,scrolling == destination {
                     pull.observe(offset:Double(sample.signed),allowed:pullEnabled)
                 }

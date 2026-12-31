@@ -1,4 +1,32 @@
 // GPL-3.0 · VideoDetailBackPolicy and VideoDetailScreenStateHolder
+import Foundation
+
+// VideoDetailPredictiveBackFreeze. UIKit's interaction can end before its
+// navigation transition does. Retain the scroll freeze up to completion and
+// leave the playback session only if the detail really disappeared.
+struct DetailBackFreeze:Equatable {
+    enum Event { case began(UUID), completed(UUID,cancelled:Bool) }
+    enum Completion:Equatable { case ignore,cancelled,committed,leave }
+    private(set) var transition:UUID?
+    private var pendingExit = false
+    var frozen:Bool { transition != nil }
+    mutating func begin(_ id:UUID,interactive:Bool) {
+        guard interactive,transition != id else { return }
+        transition = id
+        pendingExit = false
+    }
+    mutating func deferExit() -> Bool {
+        guard frozen else { return false }
+        pendingExit = true
+        return true
+    }
+    mutating func complete(_ id:UUID,cancelled:Bool) -> Completion {
+        guard transition == id else { return .ignore }
+        defer { self = Self() }
+        return cancelled ? .cancelled : pendingExit ? .leave : .committed
+    }
+}
+
 enum DetailBackPolicy:Equatable {
     case exitFull,exitTheater,comments,back,keepLandscape
 

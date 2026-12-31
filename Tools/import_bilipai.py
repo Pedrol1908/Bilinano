@@ -688,12 +688,14 @@ ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsigh
 ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift PlayerSurface.swift Transport.swift"] = "SponsorBlockPlaybackSession VideoPlaybackViewModel VideoPlaybackPolicies VideoAbLoopPolicy PlayerSponsorSegmentsPanel PiliSponsorMenuSession"
 ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift VideoCompanion.swift"] = "OnDemandRequestCache CompanionInsightLoader CompanionInsights VideoFreeAiChatController"
 ports["VideoNoteEditor.swift VideoNotePublicPolicy.swift VideoNoteSheet.swift"] = "VideoPlaybackViewModel VideoNoteRepository VideoNoteResponse VideoNoteSection VideoNoteEditorStatePolicy VideoNoteContentCodec"
+ports["PlaybackUI.swift DetailBackPolicy.swift InlinePlayer.swift InlinePlayerPolicy.swift Discussion.swift"] = "VideoDetailPredictiveBackFreeze PlayerCollapseFlingConnection VideoDetailInlineCollapseMotion VideoDetailScrollCoordinator VideoDetailInlineCollapseState"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackUI.swift DetailBackPolicy.swift InlinePlayer.swift InlinePlayerPolicy.swift Discussion.swift": ["VideoDetailPredictiveBackFreezeTest","VideoDetailInlineCollapseMotionTest","VideoDetailScrollCoordinatorTest","VideoDetailInlineCollapseStateTest"],
     "VideoNoteEditor.swift VideoNotePublicPolicy.swift VideoNoteSheet.swift": ["VideoNoteEditorStatePolicyTest","VideoNoteContentCodecTest","VideoNoteTimestampRoundTripTest","VideoNoteTagPolicyTest"],
     "CompanionInsightPolicy.swift CompanionInsightLoader.swift VideoCompanion.swift": ["OnDemandRequestCacheTest","VideoFreeAiChatPolicyTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift PlayerSurface.swift Transport.swift": ["SponsorBlockPlaybackSessionTest","PlayerSponsorSegmentsPanelTest","PiliSponsorMenuSessionTest","VideoPlaybackViewModelSponsorBlockPolicyTest"],

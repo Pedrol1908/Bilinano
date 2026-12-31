@@ -2,6 +2,40 @@
 // VideoDetailScrollCoordinator, VideoDetailTransitionPolicy and PlayerCollapseAutoPausePolicy.
 import Foundation
 
+// Insets can change without a change in the window bounds (keyboard, split
+// view and floating composer). Such a change must not be consumed as drag.
+struct InlineScrollFrame:Equatable,Sendable {
+    let width,height,top,bottom:Double
+    init?(width:Double,height:Double,top:Double,bottom:Double) {
+        guard width.isFinite,height.isFinite,top.isFinite,bottom.isFinite,width > 0,height > 0 else { return nil }
+        self.width = width
+        self.height = height
+        self.top = top
+        self.bottom = bottom
+    }
+    func accepts(_ next:Self?) -> Bool {
+        guard let next else { return false }
+        return abs(width-next.width) < 0.75 && abs(height-next.height) < 0.75 &&
+            abs(top-next.top) < 0.75 && abs(bottom-next.bottom) < 0.75
+    }
+}
+
+// Retain only the list distance. The next real window may have a different
+// amount of player travel and a retired pane cannot restore a new owner.
+struct InlineScrollBookmark:Equatable,Sendable {
+    let owner:UUID
+    let offset:Double
+    init?(owner:UUID?,offset:Double) {
+        guard let owner,offset.isFinite else { return nil }
+        self.owner = owner
+        self.offset = max(0,offset)
+    }
+    func target(_ id:UUID?,travel:Double) -> Double? {
+        guard id == owner,travel.isFinite,travel >= 0,(offset+travel).isFinite else { return nil }
+        return offset+travel
+    }
+}
+
 struct InlineViewport:Hashable {
     let key:String
     let width,height,expanded:Double
@@ -89,7 +123,10 @@ struct InlineTravel {
                 // Moving up first shrinks the player. Moving down reveals the
                 // player only after the current list has reached its own top.
                 let delta = dy > 0 ? -dy : max(0,travel-next)
-                if delta != 0,state.consume(delta) != 0 { moved = true }
+                // VideoDetailScrollCoordinator checks the clamped movement
+                // as well as the incoming delta before tracking a gesture.
+                let consumed = min(travel,max(travel-viewport.range,delta))
+                if abs(consumed) >= 0.75,state.consume(consumed) != 0 { moved = true }
             }
         }
         return max(0,next-travel)

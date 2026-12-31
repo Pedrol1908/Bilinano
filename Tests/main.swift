@@ -29683,5 +29683,71 @@ private func checkNote710d() {
 }
 checkNote710d()
 
+private func checkCollapse710d() {
+    var back = DetailBackFreeze()
+    let first = UUID(),second = UUID()
+    back.begin(first,interactive:false)
+    check(!back.frozen && !back.deferExit(),"ordinary navigation does not latch predictive return")
+    back.begin(first,interactive:true)
+    check(back.frozen && back.deferExit() && back.frozen,
+          "interactive return keeps the seat while waiting for navigation settlement")
+    let cancelled = back.complete(first,cancelled:true)
+    check(cancelled == .cancelled && !back.frozen && !back.deferExit(),
+          "cancel spring releases the list without performing the deferred exit")
+    back.begin(first,interactive:true)
+    _ = back.deferExit()
+    back.begin(second,interactive:true)
+    let old = back.complete(first,cancelled:false)
+    check(old == .ignore && back.frozen && back.transition == second,
+          "late navigation completion cannot unfreeze a newer interaction")
+    let committed = back.complete(second,cancelled:false)
+    check(committed == .committed && !back.frozen && !back.deferExit(),
+          "commit before disappearance leaves normal teardown in charge")
+    back.begin(first,interactive:true)
+    _ = back.deferExit()
+    let leave = back.complete(first,cancelled:false)
+    let duplicate = back.complete(first,cancelled:false)
+    check(leave == .leave && duplicate == .ignore,"deferred teardown is consumed once")
+    let view = InlineScrollFrame(width:390,height:520,top:8,bottom:34)!
+    check(view.accepts(.init(width:390.4,height:519.5,top:8,bottom:34)) &&
+          !view.accepts(.init(width:390,height:520,top:8,bottom:320)),
+          "small layout jitter is tolerated but keyboard insets retire a drag")
+    check(!view.accepts(.init(width:520,height:390,top:8,bottom:34)) &&
+          !view.accepts(.init(width:354,height:520,top:8,bottom:34)) &&
+          !view.accepts(.init(width:390,height:0,top:0,bottom:0)) &&
+          !view.accepts(.init(width:390,height:520,top:8,bottom:.nan)),
+          "rotation, split columns, zero bounds and invalid geometry cannot settle a stale gesture")
+    let cursor = InlineScrollBookmark(owner:first,offset:115.5)
+    check(cursor?.target(first,travel:90) == 205.5 && cursor?.target(first,travel:180) == 295.5 &&
+          cursor?.target(second,travel:180) == nil && cursor?.target(nil,travel:30) == nil,
+          "resume restores the same list distance with the new player height and same owner only")
+    check(InlineScrollBookmark(owner:nil,offset:1) == nil && InlineScrollBookmark(owner:first,offset:.infinity) == nil &&
+          InlineScrollBookmark(owner:first,offset:-15)?.target(first,travel:80) == 80 &&
+          cursor?.target(first,travel:.nan) == nil,
+          "never replay pull-to-refresh overscroll or non-finite travel")
+    func pane(_ width:Double,_ height:Double,_ expanded:Double,visible:Bool = true) -> InlineViewport {
+        InlineViewport(key:"same-CID",width:width,height:height,expanded:expanded,enabled:true,
+                       visible:visible,compact:60,snapOnRelease:false)
+    }
+    var travel = InlineTravel()
+    travel.attach(pane(390,844,240))
+    let drag = travel.begin(at:0)
+    _ = travel.follow(drag,y:90)
+    travel.release(drag,speed:900)
+    travel.interrupt()
+    let late = travel.finish(drag,y:185)
+    check(late == nil && travel.travel == 90,"cancelled predictive back drops fling and auto-pause")
+    travel.attach(pane(700,810,0,visible:false))
+    travel.attach(pane(600,790,420))
+    check(travel.travel == 180,"a transient side pane retains the half-collapsed fraction")
+    let slide = travel.begin(at:180)
+    _ = travel.follow(slide,y:359.5)
+    _ = travel.follow(slide,y:365)
+    let partial = travel.finish(slide,y:365)
+    check(partial?.collapsed == nil && partial?.travel == 359.5 && partial?.listOffset == 5.5,
+          "subpoint residual collapse is left to the list and cannot pause in continuous mode")
+}
+checkCollapse710d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
