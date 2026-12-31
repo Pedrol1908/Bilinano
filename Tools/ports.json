@@ -5799,5 +5799,15 @@
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentThreadLocationTest.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentTargetRecoveryTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/SubReplyThreadRowsTest.kt"
+  ],
+  "VideoPartSwitchPolicy.swift Recovery.swift Transport.swift PlaybackIssueNotice.swift FullscreenTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailSessionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackRequest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/state/PlayerErrorRecoveryPolicyTest.kt"
   ]
 }

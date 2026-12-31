@@ -4302,6 +4302,7 @@ private final class StereoTap {
         return offline ? offlineRetry : loadIssue?.retryable != false
     }
     var retryLabel:String {
+        if let interrupted = partRecoveryChoices { return "重试 " + interrupted.previousTitle }
         if let loadHold,loadHold.remaining(ProcessInfo.processInfo.systemUptime) > 0 {
             return loadHold.global ? "清除本机等待并重试" : "立即重试"
         }
@@ -5747,7 +5748,40 @@ private final class StereoTap {
         return .init(item:source,scope:scope,quality:quality,mode:effectiveVideoMode,
             language:prior?.previous.language ?? language,position:requestedTime,play:resume)
     }
-    func retry() {
+    private var interruptedReturn:VideoPartSwitchPolicy.Interrupted?
+    var partRecoveryChoices:VideoPartSwitchPolicy.Interrupted? {
+        guard let choice = interruptedReturn,let source,let library,library.activeVideo === self,ownsMute(library),
+              canRetryPlayback,ordinaryLoad,!ready,!portraitPager,!controlsLocked,
+              !inPictureInPicture,!requestingPicture,!player.isExternalPlaybackActive,!usingProjection,
+              !dlna.active,!dlna.busy,!storySwitching,storyPrompt == nil,!compatible,
+              !interruption.active,displacedIntent == nil,audioHandoff == nil,partSelection == nil,
+              let retryPoint,retryPoint.matches(source,scope:library.historyScope),
+              choice.accepts(scope:library.historyScope,visit:iteration,item:source,
+                  parts:videoDetailSnapshot == nil ? [choice.previous,choice.requested] : parts,issue:loadIssue)
+        else { return nil }
+        return choice
+    }
+    func retryPartReturn(_ choice:VideoPartSwitchPolicy.Interrupted,requested:Bool,defaults:Bool = false) {
+        guard UIApplication.shared.applicationState == .active,choice == partRecoveryChoices,
+              let library,let source,let point = retryPoint else { return }
+        if !requested {
+            retryPlayback(defaults:defaults)
+            return
+        }
+        // Never resume the failed destination at the old part's clock.
+        var target = source
+        target.cid = choice.requested.id
+        target.duration = choice.requested.duration
+        target.progress = 0
+        target.viewedAt = 0
+        let resume = point.play && !queuedAudioPause && !sleepDeadlinePassed &&
+            sleepPausedPlayer != iteration && library.sleepFinished == nil
+        library.playbackCooldown.retry(source.bv,shown:loadHold)
+        beginPlayback(target,library:library,jump:choice.jump,part:target.cid,continuing:true,
+                      forcedPlay:resume,online:true,selectedEpisode:true)
+    }
+    func retry() { retryPlayback(defaults:false) }
+    private func retryPlayback(defaults:Bool) {
         guard canRetryPlayback,let library,let selected = source,owner == library.account?.id else { return }
         if error != nil,let retryPoint {
             guard retryPoint.matches(selected,scope:library.historyScope),historyScope == retryPoint.scope,
@@ -5758,11 +5792,12 @@ private final class StereoTap {
             }
             let position = retryPoint.position(duration:duration)
             let resume = retryPoint.play && !sleepDeadlinePassed && !queuedAudioPause &&
-                !interruption.active && audioHandoff == nil
+                !interruption.active && audioHandoff == nil && sleepPausedPlayer != iteration &&
+                library.sleepFinished == nil
             library.playbackCooldown.retry(selected.bv,shown:loadHold)
             beginPlayback(selected,library:library,jump:Int(position),part:retryPoint.cid,
                           continuing:true,forcedPlay:resume,online:true,selectedEpisode:true,
-                          reloadPosition:position,retry:retryPoint)
+                          reloadPosition:position,retry:defaults ? retryPoint.reselecting() : retryPoint)
             return
         }
         if offline {
@@ -6698,7 +6733,7 @@ private final class StereoTap {
         // ledger. The next resolve owns this immutable snapshot exclusively.
         let inherited:AdaptiveVideoPolicy.Part?
         if let retry {
-            inherited = retry.previous
+            inherited = retry.inherited
         } else if let preparedPart {
             // Even a nil preference is a decision made at the tap. Never
             // read a later quality commit off the outgoing AVPlayerItem.
@@ -6763,7 +6798,9 @@ private final class StereoTap {
             input.interactive != true && source?.interactive != true &&
             !library.privacy.locked && !library.showLogin
         let continuedCodecs = keepDecoderBlock ? codecs.nextLoad() : VideoCodecSession()
+        let retainedChoice = retry == nil ? nil : partRecoveryChoices
         resetPlayback(keepingPicture:keepPicture,keepingReceiver:keepReceiver)
+        interruptedReturn = retainedChoice?.renewing(visit:iteration)
         waitingForSwitchFrame = reusingSurface
         pendingPartReload = reload
         retryPoint = retry
@@ -6853,6 +6890,15 @@ private final class StereoTap {
                 try Task.checkCancellation()
             } catch {
                 if token == self.iteration && !Task.isCancelled {
+                    if let saved = preparedPart?.returning,let failed = self.returningRetry,
+                       let current = self.source,current.key == saved.item.key,self.library === library,
+                       self.historyScope == loadScope,loadScope.accepts(library.historyScope,loggedIn:library.account?.id),
+                       !library.privacy.locked,!library.showLogin,library.activeVideo === self {
+                        self.retryPoint = PlayerRestart.Retry(item:current,scope:loadScope,quality:saved.track.id,
+                            mode:saved.mode,language:saved.streams.language,position:saved.position,play:self.requestedPlay)
+                        self.interruptedReturn = .init(scope:loadScope,visit:token,bv:current.bv,prior:current.cid,
+                            target:failed.page.id,jump:failed.jump,parts:self.parts)
+                    }
                     self.retryPoint?.play = self.requestedPlay && !self.queuedAudioPause && !self.sleepDeadlinePassed
                     let issue = self.ordinaryLoad ? PlaybackLoadIssue.load(error) : nil
                     let now = ProcessInfo.processInfo.systemUptime
@@ -6865,7 +6911,9 @@ private final class StereoTap {
                         library.playbackCooldown.failed(chosen.bv,now:now)
                         hold = library.playbackCooldown.pending(chosen.bv,now:now)
                     }
-                    self.error = hold?.errorDescription ?? issue?.message ?? error.localizedDescription
+                    let missingDub = self.interruptedReturn != nil && error is AdaptiveVideoPolicy.MissingVoice
+                    self.error = missingDub ? "原分 P 的配音已不可用，可改用默认配音或重新选择分 P。" :
+                        (hold?.errorDescription ?? issue?.message ?? error.localizedDescription)
                     self.loadIssue = issue
                     self.loadHold = hold
                     self.errorCode = error is PlaybackCooldown.Hold ? 0 : ((error as? Failure)?.code ?? (error as NSError).code)
@@ -9471,6 +9519,7 @@ private final class StereoTap {
     }
     // Preserve AVKit's surface and the video decoder when only sound failed.
     private func replaceAudio(_ url:URL,main:AVPlayerItem,prepared:AVPlayerItem? = nil) {
+        interruptedReturn = nil
         retryPoint = nil
         suspendWeakPlayback()
         resetStallNotice()
@@ -9977,6 +10026,7 @@ private final class StereoTap {
                          temporary:PlaybackSourceEdit.Links? = nil) {
         editedSource = temporary
         pendingPartReload = nil
+        interruptedReturn = nil
         retryPoint = nil
         vibration.pause()
         #if DEBUG && targetEnvironment(simulator)
@@ -13123,6 +13173,7 @@ private final class StereoTap {
         obsoleteQueuePart = nil
         failedPart = nil
         returningRetry = nil
+        interruptedReturn = nil
         resumeNotices = PlaybackResumeNoticePolicy()
         hasHDPlaybackAccess = false
         source = nil; original = nil; streams = nil; resumeSuggestion = nil

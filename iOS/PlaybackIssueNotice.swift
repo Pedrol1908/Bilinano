@@ -82,7 +82,16 @@ struct PlaybackFailureNotice:View {
         if let signIn,engine.loadIssue == .login || engine.loadIssue == .vip {
             Button("登录",action:signIn).accessibilityIdentifier("player-error-login")
         }
-        if engine.canRetryPlayback {
+        if let choice = engine.partRecoveryChoices {
+            Button(engine.retryLabel) { engine.retryPartReturn(choice,requested:false) }
+                .accessibilityIdentifier(information == nil ? "full-screen-retry" : "player-retry")
+            Button(choice.previousTitle + " · 按当前设置和默认配音播放") {
+                engine.retryPartReturn(choice,requested:false,defaults:true)
+            }.accessibilityIdentifier("player-part-reselect")
+            Button("重新打开 " + choice.requestedTitle) {
+                engine.retryPartReturn(choice,requested:true)
+            }.accessibilityIdentifier("player-part-reopen")
+        } else if engine.canRetryPlayback {
             Button(engine.retryLabel) { engine.retry() }
                 .accessibilityIdentifier(information == nil ? "full-screen-retry" : "player-retry")
         }

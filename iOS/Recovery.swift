@@ -1057,6 +1057,15 @@ enum PlayerRestart {
         let previous:AdaptiveVideoPolicy.Part
         private(set) var seconds:Double
         var play:Bool
+        // A one-off reset is explicit. It keeps the same CID, pause and
+        // sub-second position without changing any saved playback setting.
+        private(set) var useCurrentSettings = false
+        var inherited:AdaptiveVideoPolicy.Part? { useCurrentSettings ? nil : previous }
+        func reselecting() -> Self {
+            var fresh = self
+            fresh.useCurrentSettings = true
+            return fresh
+        }
         init?(item:Media,scope:HistoryScope,quality:Int,mode:AdaptiveVideoPolicy.Mode,
               language:String,position:Double,play:Bool) {
             guard item.kind == .video,item.bv.hasPrefix("BV"),item.cid > 0,

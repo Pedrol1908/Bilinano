@@ -539,7 +539,19 @@ private extension FullscreenMenu.Selection {
             }
         }
         var result:[UIMenuElement] = []
-        if engine.canRetryPlayback { result.append(action(engine.retryLabel) { $0.retry() }) }
+        if let choice = engine.partRecoveryChoices {
+            result.append(action(engine.retryLabel) {
+                $0.retryPartReturn(choice,requested:false)
+            })
+            result.append(action(choice.previousTitle + " · 按当前设置和默认配音播放") {
+                $0.retryPartReturn(choice,requested:false,defaults:true)
+            })
+            result.append(action("重新打开 " + choice.requestedTitle) {
+                $0.retryPartReturn(choice,requested:true)
+            })
+        } else if engine.canRetryPlayback {
+            result.append(action(engine.retryLabel) { $0.retry() })
+        }
         if let prompt = engine.audioContinueAction {
             result.append(action("用" + prompt.label + "继续播放") { $0.answerAudioContinue(prompt,resume:true) })
             result.append(action("保持暂停") { $0.answerAudioContinue(prompt,resume:false) })

@@ -31041,5 +31041,47 @@ private func checkCaptionDirectory711c() {
 }
 checkCaptionDirectory711c()
 
+private func checkInterruptedPart711d() {
+    let scope = HistoryScope(primary:23),visit = UUID()
+    let old = Part(id:47,title:"原",duration:120,number:1)
+    let next = Part(id:48,title:"目标",duration:60,number:2)
+    let parts = [old,next]
+    guard let item = Media(Wire(["bvid":"BV1234567890","cid":47] as [String:Any])),
+          let point = PlayerRestart.Retry(item:item,scope:scope,quality:80,mode:.manual(80),
+                                          language:"en-US",position:21.75,play:false) else {
+        check(false,"构造分 P 恢复样本"); return
+    }
+    func ticket(_ rows:[Part],_ jump:Int?) -> VideoPartSwitchPolicy.Interrupted? {
+        .init(scope:scope,visit:visit,bv:item.bv,prior:old.id,target:next.id,jump:jump,parts:rows)
+    }
+    guard let choice = ticket(parts,0) else { check(false,"新分 P 可以从零开始"); return }
+    check(choice.jump == 0 && choice.accepts(scope:scope,visit:visit,item:item,parts:parts,issue:.network),
+          "保留目标零秒定位与原分 P 的独立时钟")
+    let fresh = point.reselecting()
+    check(fresh.inherited == nil && fresh.seconds == 21.75 && !fresh.play &&
+          point.inherited?.language == "en-US" && point.inherited?.effectiveRequest(saving:true).request == 80,
+          "显式重选只影响本次取流，不修改暂停、时间或原选择")
+    var wrong = item
+    wrong.cid = next.id
+    check(!choice.accepts(scope:HistoryScope(primary:23),visit:visit,item:item,parts:parts,issue:nil) &&
+          !choice.accepts(scope:scope,visit:UUID(),item:item,parts:parts,issue:nil) &&
+          !choice.accepts(scope:scope,visit:visit,item:wrong,parts:parts,issue:nil),
+          "重新登录、换访问或换分 P 后废弃旧按钮")
+    let duplicate = Part(id:49,title:"另一条",duration:50,number:2)
+    check(ticket(parts+[duplicate],nil) == nil && ticket(parts+[old],nil) == nil &&
+          ticket(parts,60) == nil && ticket([old],0) == nil &&
+          !choice.accepts(scope:scope,visit:visit,item:item,parts:[old],issue:.timeout),
+          "新列表不能缺少目标、重复 CID 或序号，时间不可越界")
+    for issue:PlaybackLoadIssue in [.login,.challenge,.limited,.restricted,.vip,.takenDown,.parameters] {
+        check(!choice.accepts(scope:scope,visit:visit,item:item,parts:parts,issue:issue),
+              "平台拒绝或要求认证时不显示额外分 P 重试入口")
+    }
+    let another = UUID()
+    let renewed = choice.renewing(visit:another)
+    check(renewed?.id != choice.id && renewed?.accepts(scope:scope,visit:another,item:item,
+          parts:parts,issue:.timeout) == true,"再次超时可重选目标，旧菜单不再生效")
+}
+checkInterruptedPart711d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

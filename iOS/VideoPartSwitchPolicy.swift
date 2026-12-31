@@ -34,6 +34,49 @@ enum VideoPartSwitchPolicy {
         let cid:Int
         let seek:UInt
     }
+    // Once the failed return has replaced the player, neither part owns a
+    // usable AVPlayerItem. Retain the two distinct actions, never their URLs.
+    struct Interrupted:Equatable,Sendable {
+        let id = UUID()
+        let scope:HistoryScope
+        let visit:UUID
+        let bv:String
+        let previous,requested:Part
+        let jump:Int?
+        var previousTitle:String { "P" + String(previous.number) }
+        var requestedTitle:String {
+            "P" + String(requested.number) + (jump.map { " · " + Format.clock($0) } ?? "")
+        }
+        init?(scope:HistoryScope,visit:UUID,bv:String,prior:Int,target:Int,jump:Int?,parts:[Part]) {
+            guard bv.hasPrefix("BV"),prior > 0,target > 0,prior != target,
+                  let old = parts.first(where:{ $0.id == prior }),let next = parts.first(where:{ $0.id == target }),
+                  old.number > 0,next.number > 0,old.number != next.number,
+                  parts.filter({ $0.id == prior || $0.number == old.number }).count == 1,
+                  parts.filter({ $0.id == target || $0.number == next.number }).count == 1,
+                  VideoPartSwitchPolicy.fits(jump,duration:Double(next.duration)) else { return nil }
+            self.scope = scope
+            self.visit = visit
+            self.bv = bv
+            self.previous = old
+            self.requested = next
+            self.jump = jump
+        }
+        func accepts(scope:HistoryScope,visit:UUID,item:Media,parts:[Part],issue:PlaybackLoadIssue?) -> Bool {
+            switch issue {
+            case nil,.network,.timeout,.emptyStream,.service,.unknown:break
+            default:return false
+            }
+            guard self.scope == scope,self.visit == visit,item.bv == bv,item.cid == previous.id,
+                  item.kind == .video,item.episode == 0,item.interactive != true,item.episodeRestriction == nil,
+                  let latest = Self(scope:scope,visit:visit,bv:bv,prior:previous.id,target:requested.id,
+                                    jump:jump,parts:parts) else { return false }
+            return latest.previous == previous && latest.requested == requested
+        }
+        func renewing(visit:UUID) -> Self? {
+            Self(scope:scope,visit:visit,bv:bv,prior:previous.id,target:requested.id,
+                 jump:jump,parts:[previous,requested])
+        }
+    }
     // Keep only the failed intent, never an address or a prepared player.
     // Re-selecting a note timestamp must not turn into a history resume.
     struct Retry:Identifiable,Sendable,Equatable {
