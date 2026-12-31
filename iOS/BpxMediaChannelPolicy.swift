@@ -102,7 +102,9 @@ enum BpxMediaChannelPolicy {
     struct Saved:Equatable {
         let favorites,recent:[String]
         let keys:Set<String>
+        let provider:String
         init(shelf:ExternalMediaPolicy.Shelf,provider:String,remember:Bool) {
+            self.provider = provider
             let owner = ExternalMediaPolicy.key(provider,"")
             var seen = Set<String>()
             favorites = shelf.favorites.filter { $0.provider == owner && seen.insert($0.key).inserted }
@@ -259,6 +261,7 @@ enum BpxMediaChannelPolicy {
             rows.removeAll()
             categories.removeAll()
         }
+        fileprivate mutating func releaseRows() { rows.removeAll() }
         @discardableResult mutating func accept(_ raw:Wire,for request:Request) -> Bool {
             guard next == request,raw["items"].isList else { return false }
             if let style = Layout(rawValue:raw["layout"].text.trimmed.lowercased()) { layout = style }
@@ -290,6 +293,136 @@ enum BpxMediaChannelPolicy {
             // Page-number feeds can advance without a cursor.
             more = raw["hasMore"].yes && (cursor.isEmpty ? rows.count > before : seenCursors.insert(cursor).inserted)
             return true
+        }
+    }
+
+    // BpxChannelScreen.launchFavoriteItem / launchResumeRecord (711).
+    // Scope the search to one installed source. A mount title or position
+    // is never part of the identity. A result lives only on its source page.
+    struct Recovery {
+        struct Result:Identifiable {
+            let id = UUID()
+            let entry:ExternalMediaEntry
+            let folder:Item?
+            let queue:[ExternalMediaEntry]
+            let index:Int
+            let group:String
+        }
+        let mount:BpxMediaSource.Mount
+        let saved:Saved
+        private(set) var feed:Feed
+        private(set) var cards = [Result]()
+        private(set) var details = [Item]()
+        private(set) var selected:Item?
+        private(set) var episodes = [Result]()
+        private(set) var ambiguous = false
+        init?(mount:BpxMediaSource.Mount,source:BpxMediaSource,saved:Saved) {
+            guard mount.slot == "channel.feed",source.mounts.contains(mount),
+                  saved.provider == source.provider,!saved.keys.isEmpty else { return nil }
+            self.mount = mount
+            self.saved = saved
+            feed = Feed(channel:mount.id)
+        }
+        func refreshing(filter:String? = nil) -> Self? {
+            guard filter == nil || feed.categories.contains(where:{ $0.id == filter }) else { return nil }
+            var copy = self
+            copy.feed = feed.refreshing(filter:filter)
+            copy.clearPage()
+            return copy
+        }
+        private mutating func clearPage() {
+            cards.removeAll()
+            details.removeAll()
+            selected = nil
+            episodes.removeAll()
+            ambiguous = false
+        }
+        private func wanted(_ entry:ExternalMediaEntry,folder:Bool = false) -> Bool {
+            let key = entry.identity
+            return entry.provider == saved.provider && saved.keys.contains(key) &&
+                ((!folder && !entry.live) || saved.favorites.contains(key))
+        }
+        mutating func receive(_ raw:Wire,for request:Request,source:BpxMediaSource) -> Bool {
+            guard source.provider == saved.provider,source.mounts.contains(mount),
+                  request.channel == mount.id,feed.accept(raw,for:request) else { return false }
+            clearPage()
+            feed.releaseRows()
+            // Count before Feed's list de-duplication. A duplicated detail
+            // cannot safely provide a seed, even if the card titles differ.
+            let items = raw["items"].list.compactMap(Item.init)
+            var counts = [String:Int]()
+            var identified = [(Item,ExternalMediaEntry)]()
+            for item in items where item.videoID == nil {
+                let id = item.detailID.isEmpty ? item.raw.first("mediaId","id").trimmed : item.detailID
+                guard !id.isEmpty else { continue }
+                let key = ExternalMediaPolicy.key(source.provider,id)
+                counts[key,default:0] += 1
+                guard let entry = item.favoriteEntry(source),entry.identity == key else { continue }
+                identified.append((item,entry))
+            }
+            var direct = [ExternalMediaEntry]()
+            for (item,entry) in identified {
+                guard counts[entry.identity] == 1 else { ambiguous = true; continue }
+                if item.detailID.isEmpty { direct.append(entry) }
+                else {
+                    details.append(item)
+                    if wanted(entry,folder:true) {
+                        cards.append(Result(entry:entry,folder:item,queue:[],index:0,group:"详情收藏"))
+                    }
+                }
+            }
+            for (index,entry) in direct.enumerated() where wanted(entry) {
+                cards.append(Result(entry:entry,folder:nil,queue:direct,index:index,group:entry.live ? "直播" : "单片"))
+            }
+            return true
+        }
+        mutating func receive(_ raw:Wire,detail seed:Item,source:BpxMediaSource) -> Bool {
+            guard source.provider == saved.provider,source.mounts.contains(mount),details.contains(seed),
+                  !seed.detailID.isEmpty,raw.valueMap != nil,
+                  raw["detailId"].text.trimmed.or(seed.detailID) == seed.detailID else { return false }
+            selected = seed
+            episodes.removeAll()
+            let groups = BpxMediaRoutePolicy.groups(raw,source:source)
+            var positions = BpxMediaChannelPolicy.locations(raw,groups:groups,provider:source.provider)
+            // Exclude ambiguous group or episode identifiers even when a
+            // second copy lacks a playable route and groups() omitted it.
+            let parent = raw.first("id","detailId","mediaId")
+            let sourceGroups = raw["groups"].list
+            let groupCounts = Dictionary(grouping:sourceGroups,by:{ $0["id"].text })
+            for group in sourceGroups {
+                let id = group["id"].text
+                let prefix = ExternalMediaPolicy.key(parent,id)
+                var seen = Set<String>()
+                for episode in group["episodes"].list {
+                    let child = episode.first("id","mediaId")
+                    guard groupCounts[id]?.count == 1,seen.insert(child).inserted else {
+                        let key = ExternalMediaPolicy.key(source.provider,ExternalMediaPolicy.key(prefix,child))
+                        positions[key] = nil
+                        continue
+                    }
+                }
+            }
+            let folderKey = ExternalMediaPolicy.key(source.provider,seed.detailID)
+            for (groupIndex,group) in groups.enumerated() {
+                var queue = [ExternalMediaEntry]()
+                for (index,entry) in group.episodes.enumerated() {
+                    let key = entry.identity
+                    // A favorite for the folder alone is not a saved episode.
+                    guard positions[key] == Location(group:groupIndex,index:index) else {
+                        if saved.keys.contains(key) { ambiguous = true }
+                        continue
+                    }
+                    if key != folderKey || saved.recent.contains(key) { queue.append(entry) }
+                }
+                for (index,entry) in queue.enumerated() where wanted(entry) {
+                    episodes.append(Result(entry:entry,folder:nil,queue:queue,index:index,group:group.title))
+                }
+            }
+            return true
+        }
+        func result(_ id:UUID,saved:Saved) -> Result? {
+            guard saved == self.saved else { return nil }
+            return cards.first { $0.id == id } ?? episodes.first { $0.id == id }
         }
     }
 

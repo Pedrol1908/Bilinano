@@ -530,6 +530,15 @@ struct BpxMediaChannel:View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let lookupMessage { Text(lookupMessage).font(.footnote).foregroundStyle(.secondary) }
+                if access.source.mounts.contains(where:{ $0.slot == "channel.feed" && $0 != mount }) {
+                    NavigationLink {
+                        BpxChannelRecovery(access:access)
+                    } label: {
+                        Label(remember ? "跨频道查找收藏和进度" : "跨频道查找收藏",systemImage:"rectangle.stack")
+                    }
+                    .disabled(active != nil || locating != nil)
+                    .accessibilityIdentifier("bpx-channel-search-saved")
+                }
             }.privacySensitive()
         }
     }
@@ -673,6 +682,234 @@ struct BpxMediaChannel:View {
         .onDisappear { locating = nil }
         .task(id:work?.id) { if let work { await perform(work) } }
         .task(id:job?.id) { if let job { await load(job) } }
+    }
+}
+
+// Opening the picker only reads the local shelf and declared mounts.
+// Each page and each detail is requested separately by the user.
+private struct BpxChannelRecovery:View {
+    private typealias Scan = Channel.Recovery
+    private struct Job:Identifiable {
+        let id = UUID()
+        let scan:Scan
+        let detail:Channel.Item?
+    }
+    let access:BpxMediaAccess
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var hidden = false
+    @AppStorage("remember") private var remember = true
+    @AppStorage(BpxMediaStore.revisionKey) private var revision = ""
+    @State private var shelf = ExternalMediaPolicy.Shelf()
+    @State private var scan:Scan?
+    @State private var job:Job?
+    @State private var confirmed:UUID?
+    @State private var route = ChannelNavigation()
+    @State private var message:String?
+
+    private var allowed:Bool {
+        _ = revision
+        return !hidden && access.current(library)
+    }
+    private var saved:Channel.Saved {
+        .init(shelf:shelf,provider:access.source.provider,remember:remember)
+    }
+    private var channels:[BpxMediaSource.Mount] {
+        access.source.mounts.filter { $0.slot == "channel.feed" }
+    }
+    private func label(_ channel:BpxMediaSource.Mount) -> String {
+        let list = channels
+        guard let index = list.firstIndex(of:channel) else { return channel.title }
+        return "\(index+1) · " + channel.title
+    }
+    private func reload() {
+        guard allowed else {
+            shelf = .init()
+            route = .init()
+            scan = nil
+            confirmed = nil
+            job = nil
+            message = nil
+            return
+        }
+        shelf = ExternalMediaLibrary.read(library.historyScope)
+        if let scan,scan.saved != saved {
+            self.scan = nil
+            confirmed = nil
+            message = "本机记录已有变动，请重新选择频道。"
+        }
+        if let job,job.scan.saved != saved { self.job = nil }
+    }
+    private func start(_ value:Scan?,detail:Channel.Item? = nil) {
+        guard allowed,phase == .active,job == nil,let value,channels.contains(value.mount) else { return }
+        reload()
+        guard value.saved == saved else { return }
+        if let detail {
+            guard scan?.mount == value.mount,scan?.details.contains(detail) == true else { return }
+        } else if value.feed.next == nil { return }
+        confirmed = nil
+        message = nil
+        job = Job(scan:value,detail:detail)
+    }
+    private func current(_ pending:Job) -> Bool {
+        !Task.isCancelled && phase == .active && allowed && job?.id == pending.id &&
+            saved == pending.scan.saved && channels.contains(pending.scan.mount)
+    }
+    private func fetch(_ pending:Job) async {
+        defer { if job?.id == pending.id { job = nil } }
+        guard current(pending) else { return }
+        do {
+            var next = pending.scan
+            let accepted:Bool
+            if let seed = pending.detail {
+                guard next.details.contains(seed) else { return }
+                let raw = try await access.detail(seed,library:library)
+                guard current(pending) else { return }
+                reload()
+                guard current(pending) else { return }
+                accepted = next.receive(raw,detail:seed,source:access.source)
+            } else {
+                guard let request = next.feed.next else { return }
+                let raw = try await access.call(next.mount,input:request.input,library:library)
+                guard current(pending) else { return }
+                reload()
+                guard current(pending) else { return }
+                accepted = next.receive(raw,for:request,source:access.source)
+            }
+            guard accepted else { message = "内容已变化，请重新读取。"; return }
+            scan = next
+        } catch {
+            if current(pending) { message = "本次读取失败，已保留上次的结果。可以点击原入口重试。" }
+        }
+    }
+    private func open(_ id:UUID) {
+        guard allowed,phase == .active,job == nil,confirmed == id else { return }
+        reload()
+        guard let scan,channels.contains(scan.mount),let result = scan.result(id,saved:saved),
+              shelf.favorite(result.entry) || (remember && shelf.resume(result.entry) != nil) else { return }
+        confirmed = nil
+        if let seed = result.folder {
+            guard scan.details.contains(seed),shelf.favorite(result.entry) else { return }
+            route.open(seed,among:[seed],access:access)
+        } else {
+            guard result.queue.indices.contains(result.index),
+                  result.queue[result.index].identity == result.entry.identity else { return }
+            route.queue = .init(items:result.queue,start:result.index)
+        }
+    }
+    private func choices(_ rows:[Scan.Result]) -> some View {
+        ForEach(rows) { row in
+            VStack(alignment:.leading,spacing:6) {
+                Button {
+                    confirmed = confirmed == row.id ? nil : row.id
+                } label: {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(verbatim:row.entry.title).font(.headline)
+                        if !row.entry.subtitle.isEmpty { Text(verbatim:row.entry.subtitle) }
+                        Text(verbatim:row.group + (shelf.favorite(row.entry) ? " · 已收藏" : ""))
+                        if remember,row.folder == nil,let value = shelf.resume(row.entry),
+                           let seconds = Int(exactly:value.rounded(.down)) {
+                            Text("上次看到 " + Format.clock(seconds))
+                        }
+                    }.font(.subheadline).frame(maxWidth:.infinity,alignment:.leading)
+                }.buttonStyle(.borderless)
+                if confirmed == row.id,let scan {
+                    Text(verbatim:"来源频道 · " + label(scan.mount) + " · 第 \(scan.feed.page) 页")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button(row.folder == nil ? "确认打开播放器" : "确认读取详情") { open(row.id) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+    @ViewBuilder private func page(_ value:Scan) -> some View {
+        Section {
+            Button("重新读取本分类首页") { start(value.refreshing()) }
+            ForEach(value.feed.categories) { choice in
+                Button {
+                    start(value.refreshing(filter:choice.id))
+                } label: {
+                    HStack {
+                        Text(verbatim:choice.title)
+                        if choice.id == value.feed.filter { Image(systemName:"checkmark") }
+                    }
+                }
+            }
+            if value.ambiguous {
+                Text("已跳过重复或缺少稳定标识的记录，请到原频道手动选择。").foregroundStyle(.secondary)
+            }
+        } header: { Text(verbatim:label(value.mount) + " · 第 \(value.feed.page) 页") }
+        Section("本页匹配") {
+            if value.cards.isEmpty { Text("本页没有匹配的单片或详情收藏。").foregroundStyle(.secondary) }
+            choices(value.cards)
+        }
+        if let seed = value.selected {
+            Section {
+                if value.episodes.isEmpty { Text("未找到可恢复的分集。").foregroundStyle(.secondary) }
+                choices(value.episodes)
+            } header: { Text(verbatim:"已读取分集 · " + seed.title) }
+        }
+        if !value.details.isEmpty {
+            Section("选择一条详情查找分集") {
+                ForEach(value.details) { item in
+                    Button {
+                        start(value,detail:item)
+                    } label: {
+                        VStack(alignment:.leading) {
+                            Text(verbatim:item.title)
+                            if !item.subtitle.isEmpty { Text(verbatim:item.subtitle).font(.footnote) }
+                        }
+                    }
+                }
+            }
+        }
+        if value.feed.next != nil {
+            Button("读取下一页") { start(value) }.accessibilityIdentifier("bpx-channel-recovery-next")
+        }
+    }
+    var body:some View {
+        let available = allowed
+        let pending = job
+        return Group {
+            if !available { ContentUnavailableView("来源已停用或授权已变化",systemImage:"lock") }
+            else if saved.keys.isEmpty { ContentUnavailableView("没有可查找的本机记录",systemImage:"star") }
+            else {
+                List {
+                    if let pending {
+                        HStack {
+                            ProgressView(pending.detail == nil ? "正在读取一页内容" : "正在读取详情")
+                            Spacer()
+                            Button("停止") { job = nil }
+                        }
+                    }
+                    if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+                    Group {
+                        Section {
+                            ForEach(channels) { channel in
+                                Button {
+                                    start(Scan(mount:channel,source:access.source,saved:saved))
+                                } label: { Text(verbatim:"读取首页 · " + label(channel)) }
+                            }
+                        } header: { Text(verbatim:access.source.title) }
+                        footer: {
+                            Text("每次仅读取所选页面或详情。只在本机按媒体标识匹配，切换页面会替换上次结果。请确认频道和分集后再打开。")
+                        }
+                        if let scan { page(scan) }
+                    }.disabled(pending != nil || phase != .active)
+                }.privacySensitive()
+            }
+        }
+        .navigationTitle("跨频道查找").navigationBarTitleDisplayMode(.inline)
+        .modifier(ChannelDestinations(access:access,route:$route,allowed:available,returned:reload))
+        .onAppear(perform:reload)
+        .onChange(of:available) { reload() }
+        .onChange(of:remember) { job = nil; confirmed = nil; reload() }
+        .onChange(of:phase) {
+            if phase == .active { reload() }
+            else { job = nil; confirmed = nil }
+        }
+        .onDisappear { job = nil; confirmed = nil }
+        .task(id:pending?.id) { if let pending { await fetch(pending) } }
     }
 }
 

@@ -31367,5 +31367,71 @@ private func checkSponsorReceipt711d() {
 }
 checkSponsorReceipt711d()
 
+private func checkBpx711e() {
+    typealias C = BpxMediaChannelPolicy
+    let script = """
+    globalThis.BPX = {
+      manifest:{bpxVersion:2,id:"test.channel",name:"片库",author:{name:"作者"},permissions:{externalPlayback:true},
+        mounts:[{slot:"channel.feed",id:"new",title:"同名"},{slot:"channel.feed",id:"old",title:"同名"},
+                {slot:"media.detail"},{slot:"media.resolve"},{slot:"search.source"}]},
+      handlers:{loadChannelFeed(ctx){return {items:[]}},loadMediaDetail(ctx){return {title:"片库"}},
+                resolveMedia(ctx){return {}},search(ctx){return {items:[]}}}
+    };
+    """
+    func page(_ rows:[[String:String]],more:Bool = false) -> Wire {
+        Wire(["items":rows,"hasMore":more,"nextCursor":more ? "p2" : "",
+              "categories":[["id":"a","title":"正片"],["id":"b","title":"其他"]]] as [String:Any])
+    }
+    let movie = ["mediaId":"movie","title":"旧片名"]
+    let moved = ["mediaId":"movie","title":"新片名"]
+    let other = ["mediaId":"other","title":"旧片名"]
+    let series = ["detailId":"series","title":"剧集"]
+    let target = ["id":"two","title":"第二集"]
+    let first = ["id":"one","title":"第一集"]
+    func detail(_ episodes:[[String:String]],group:String = "season",id:String = "series") -> Wire {
+        let season:[String:Any] = ["id":group,"episodes":episodes]
+        return Wire(["detailId":id,"title":"重命名","groups":[season]] as [String:Any])
+    }
+    guard let source = try? BpxMediaSource(script),let changed = try? BpxMediaSource(script + "\n"),
+          let channel = source.mounts.first,let search = source.searches.first,
+          let favorite = C.Item(Wire(movie))?.favoriteEntry(source),
+          let folder = C.Item(Wire(series))?.favoriteEntry(source),
+          let episode = BpxMediaRoutePolicy.groups(detail([first,target]),source:source).last?.episodes.last
+    else { check(false,"711 跨频道查找数据"); return }
+    var shelf = ExternalMediaPolicy.Shelf()
+    shelf.toggle(favorite)
+    shelf.toggle(folder)
+    shelf.remember(episode,seconds:40,duration:150)
+    let saved = C.Saved(shelf:shelf,provider:source.provider,remember:true)
+    let off = C.Saved(shelf:shelf,provider:source.provider,remember:false)
+    check(C.Recovery(mount:channel,source:changed,saved:saved) == nil &&
+          C.Recovery(mount:search,source:source,saved:saved) == nil,"同名插件更换源码和非频道入口不能沿用收藏授权")
+    guard var scan = C.Recovery(mount:channel,source:source,saved:saved),
+          let request = scan.feed.next,let old = C.Feed(channel:"old").next,
+          !scan.receive(page([movie]),for:old,source:source),
+          !scan.receive(page([movie]),for:request,source:changed),
+          scan.receive(page([other,moved,series],more:true),for:request,source:source),
+          let seed = scan.details.first,let hit = scan.cards.first(where:{ $0.folder == nil }),
+          let second = scan.feed.next else { check(false,"711 频道挂载和来源限定"); return }
+    check(scan.cards.count == 2 && hit.entry.title == "新片名" && hit.index == 1 &&
+          scan.cards.contains(where:{ $0.folder == seed && $0.queue.isEmpty }),
+          "同名且标识不同的媒体不认领收藏，详情收藏不会直接播放")
+    check(request.input.count == 3 && second.cursor == "p2" && second.filter == "a" &&
+          scan.refreshing(filter:"b")?.feed.next?.page == 1 && scan.refreshing(filter:"unknown") == nil,
+          "频道请求只携带所选页的频道、分页和分类信息")
+    check(scan.receive(detail([target,first]),detail:seed,source:source) &&
+          scan.episodes.first?.entry.identity == episode.identity && scan.episodes.first?.index == 0 &&
+          scan.episodes.first?.queue.count == 2,"按剧、季、分集标识重建新顺序和续播位置")
+    check(scan.result(hit.id,saved:off) == nil && !scan.receive(detail([target],id:"different"),detail:seed,source:source),
+          "关闭记录或详情来源变化时不能沿用结果")
+    check(scan.receive(detail([target,target]),detail:seed,source:source) && scan.episodes.isEmpty && scan.ambiguous &&
+          scan.receive(detail([target],group:""),detail:seed,source:source) && scan.episodes.isEmpty,
+          "跳过重复分集和缺少明确分组标识的分集")
+    check(scan.receive(page([moved,movie,series,series]),for:second,source:source) &&
+          scan.ambiguous && scan.cards.isEmpty && scan.details.isEmpty && scan.result(hit.id,saved:saved) == nil &&
+          !scan.receive(detail([target]),detail:seed,source:source),"原始页重复标识不可按首项认领，上一页请求和选中项失效")
+}
+checkBpx711e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
