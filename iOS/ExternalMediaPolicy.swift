@@ -142,6 +142,25 @@ enum ExternalMediaPolicy {
         guard !live,count > 1,current >= 0,current < count-1 else { return nil }
         return current+1
     }
+    // ExternalNativePlayerOverlay. Like the inline list, the full-window
+    // menu never offers a second favorite store to IPTV or private playback.
+    struct Window:Equatable {
+        let visit:UUID
+        let identity:String
+        let live:Bool
+        let count:Int
+        let canFavorite:Bool
+        init(visit:UUID,entry:ExternalMediaEntry,live:Bool,count:Int,hidden:Bool) {
+            self.visit = visit
+            identity = entry.identity
+            self.live = live
+            self.count = count
+            canFavorite = !hidden && !entry.provider.hasPrefix("IPTV · ")
+        }
+        func accepts(_ current:Self?,active:Bool,choosing:Bool) -> Bool {
+            self == current && active && !choosing
+        }
+    }
     static func kept(_ seconds:Double,duration:Double,live:Bool) -> Double? {
         guard !live,seconds.isFinite,seconds >= 5,
               !duration.isFinite || duration <= 0 || seconds/duration < 0.95 else { return nil }

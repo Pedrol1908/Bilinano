@@ -59,6 +59,7 @@ struct ExternalMediaScene:View {
     @State private var lastSaved:Double?
     @State private var didStart = false
     @State private var advance = true
+    @State private var expanded = false
 
     private struct Alternatives {
         let index:Int
@@ -295,6 +296,8 @@ struct ExternalMediaScene:View {
         engine.open(action.route,live:live,at:handoff.seconds,autoplay:handoff.autoplay,rate:speed,muted:muted)
     }
     private func retire() {
+        expanded = false
+        list = false
         cancelResolution()
         playingItem = nil
         chosen = nil
@@ -329,20 +332,96 @@ struct ExternalMediaScene:View {
             }
         }
     }
-    @ViewBuilder private var screen:some View {
-        if stream != nil {
+    private var window:ExternalMediaPolicy.Window? {
+        guard valid,let current,stream != nil,engine.error == nil,alternatives == nil,recovery == nil else { return nil }
+        return .init(visit:visit,entry:current,live:isLive,count:items.count,hidden:hidden)
+    }
+    private func accepts(_ shown:ExternalMediaPolicy.Window) -> Bool {
+        shown.accepts(window,active:phase == .active,choosing:list || confirm != nil || resolving != nil)
+    }
+    // Keep one VideoPlayer mounted through window changes. AVKit owns the
+    // overlay too, so its native controls stay above subtitles and bullets.
+    private var video:some View {
+        VideoPlayer(player:engine.player) {
             ZStack {
-                VideoPlayer(player:engine.player)
                 if !tracks.empty {
                     TimelineView(.animation(minimumInterval:1.0/30,paused:!engine.playing || phase != .active)) { _ in
                         let seconds = engine.player.currentTime().seconds
                         ExternalMediaTrackOverlay(tracks:tracks,clock:seconds.isFinite ? seconds : engine.clock,
                                                   showBullets:bullets,caption:captions)
-                    }.allowsHitTesting(false)
+                            .environment(trackSession)
+                    }
                 }
-                if engine.buffering { ProgressView().tint(.white).allowsHitTesting(false) }
-            }.aspectRatio(16/9,contentMode:.fit).background(.black)
+                if engine.buffering { ProgressView().tint(.white) }
+            }.allowsHitTesting(false)
         }
+    }
+    @ViewBuilder private var screen:some View {
+        if stream != nil {
+            ZStack {
+                if expanded { Color.black }
+                else { Color.black.aspectRatio(16/9,contentMode:.fit) }
+            }.overlay { video }
+        }
+    }
+    private func expandedBar(_ media:ExternalMediaEntry,_ shown:ExternalMediaPolicy.Window) -> some View {
+        HStack(spacing:8) {
+            Button { expanded = false } label: {
+                Image(systemName:"arrow.down.right.and.arrow.up.left").frame(width:44,height:44)
+            }
+            .accessibilityLabel("退出窗口全屏")
+            .accessibilityIdentifier("external-window-exit")
+            .keyboardShortcut(.cancelAction)
+            if shown.live { Text("直播").font(.caption.bold()).foregroundStyle(.red) }
+            Text(verbatim:media.title).font(.subheadline.bold()).lineLimit(1)
+                .frame(maxWidth:.infinity,alignment:.leading)
+            if resolving != nil {
+                Button("取消解析") { if visit == shown.visit { cancelResolution() } }
+            } else {
+                if shown.canFavorite {
+                    let saved = shelf.favorite(media)
+                    Button {
+                        guard expanded,accepts(shown),shown.canFavorite,saved == shelf.favorite(media) else { return }
+                        commit { $0.toggle(media) }
+                    } label: {
+                        Image(systemName:saved ? "star.fill" : "star")
+                            .foregroundStyle(saved ? Color.yellow : Color.white).frame(width:44,height:44)
+                    }
+                    .accessibilityLabel(saved ? "取消本机收藏" : "本机收藏")
+                }
+                if shown.count > 1 {
+                    Button(shown.live ? "换台" : "选集") {
+                        guard expanded,accepts(shown) else { return }
+                        list = true
+                    }.fixedSize().frame(minWidth:44,minHeight:44)
+                }
+                Menu {
+                    if !tracks.bullets.isEmpty {
+                        Button(bullets ? "隐藏弹幕" : "显示弹幕",systemImage:"text.bubble") {
+                            guard expanded,accepts(shown) else { return }
+                            bullets.toggle()
+                        }
+                    }
+                    if shown.live {
+                        Button("回到直播",systemImage:"dot.radiowaves.left.and.right") {
+                            guard expanded,accepts(shown) else { return }
+                            engine.jumpToLiveEdge()
+                        }
+                    } else {
+                        ForEach(ExternalMediaPolicy.speeds,id:\.self) { rate in
+                            Button(String(format:"%g×",rate),systemImage:engine.rate == rate ? "checkmark" : "speedometer") {
+                                guard expanded,accepts(shown) else { return }
+                                engine.speed(rate)
+                            }
+                        }
+                    }
+                    Button("线路与轨道设置",systemImage:"slider.horizontal.3") { expanded = false }
+                } label: {
+                    Image(systemName:"ellipsis.circle").frame(width:44,height:44)
+                }.accessibilityLabel("更多播放选项")
+            }
+        }
+        .padding(.horizontal,8).foregroundStyle(.white).tint(.white).background(.black)
     }
     private func selectReplacement(_ candidate:Alternatives,route:Int) {
         guard valid,phase == .active,requestID == candidate.request,visit == candidate.visit,
@@ -514,8 +593,11 @@ struct ExternalMediaScene:View {
                 if !isLive { Toggle("自动播放下一集",isOn:$advance) }
             }
             if !media.provider.hasPrefix("IPTV · "),!hidden {
+                let displayed = visit
                 let saved = shelf.favorite(media)
                 Button(saved ? "取消本机收藏" : "本机收藏",systemImage:saved ? "star.fill" : "star") {
+                    guard displayed == visit,phase == .active,current?.identity == media.identity,
+                          saved == shelf.favorite(media) else { return }
                     commit { $0.toggle(media) }
                 }
             }
@@ -583,15 +665,35 @@ struct ExternalMediaScene:View {
     var body:some View {
         VStack(spacing:0) {
             if let current,!library.privacy.locked {
+                if expanded,let window { expandedBar(current,window) }
                 screen
-                List {
-                    if !current.subtitle.isEmpty { Text(current.subtitle).lineLimit(5) }
-                    controls(current)
+                if !expanded {
+                    List {
+                        if !current.subtitle.isEmpty { Text(current.subtitle).lineLimit(5) }
+                        controls(current)
+                    }
                 }
             } else { ContentUnavailableView("暂无可播放内容",systemImage:"play.slash") }
         }
         .navigationTitle(current?.title ?? "外部媒体")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !expanded,let shown = window {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button("窗口全屏",systemImage:"arrow.up.left.and.arrow.down.right") {
+                        guard accepts(shown) else { return }
+                        expanded = true
+                    }.disabled(resolving != nil).accessibilityIdentifier("external-window-expand")
+                }
+            }
+        }
+        .toolbar(expanded ? .hidden : .automatic,for:.navigationBar,.tabBar)
+        .statusBarHidden(expanded)
+        .persistentSystemOverlays(expanded ? .hidden : .automatic)
+        .background { if expanded { Color.black.ignoresSafeArea() } }
+        .onChange(of:window == nil) { _,unavailable in
+            if unavailable { expanded = false }
+        }
         .sheet(isPresented:$list,onDismiss:{
             guard let next = selectedEpisode else { return }
             selectedEpisode = nil

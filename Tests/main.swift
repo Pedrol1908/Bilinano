@@ -31940,6 +31940,20 @@ private func checkExternalSwitches711h() {
         ExternalMediaEntry(provider:provider,id:id,title:"第七集",subtitle:"",live:false,streams:routes)
     }
     let original = media([first,expired,bad,alias,second])
+    typealias Window = ExternalMediaPolicy.Window
+    let visit = UUID()
+    let window = Window(visit:visit,entry:original,live:false,count:2,hidden:false)
+    let next = Window(visit:UUID(),entry:original,live:false,count:2,hidden:false)
+    let other = Window(visit:visit,entry:media([first],id:"8"),live:false,count:2,hidden:false)
+    let hidden = Window(visit:visit,entry:original,live:false,count:2,hidden:true)
+    let live = Window(visit:visit,entry:media([second],provider:"IPTV · 示例"),live:true,count:1,hidden:false)
+    check(window.canFavorite && !hidden.canFavorite && !live.canFavorite && live.live,
+          "窗口全屏的本机收藏遵照无痕和 IPTV 边界")
+    check(window.accepts(window,active:true,choosing:false) &&
+          !window.accepts(other,active:true,choosing:false) && !window.accepts(next,active:true,choosing:false) &&
+          !window.accepts(hidden,active:true,choosing:false) && !window.accepts(nil,active:true,choosing:false) &&
+          !window.accepts(window,active:false,choosing:false) && !window.accepts(window,active:true,choosing:true),
+          "切集、重开、切换无痕、失焦、授权或选集时停用过期全屏菜单")
     check(P.alternate(original,from:0,now:now) == 4 && P.alternate(original,from:4,now:now) == 0,
           "711 一键换线跳过过期、不可用、同一音画地址，末尾回到首条")
     check(P.alternate(original,from:-1,now:now) == nil && P.alternate(original,from:5,now:now) == nil &&
