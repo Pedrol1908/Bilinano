@@ -689,6 +689,13 @@ struct FullscreenMenu:Equatable,Sendable {
 }
 
 enum FullscreenBulletPool {
+    // DanmakuPoolSheet compares the source progress with the playhead in
+    // milliseconds, independently of the user's visual danmaku delay.
+    static func near(_ start:Double,position:Double) -> Bool {
+        guard start.isFinite,position.isFinite,start >= 0,position >= 0,
+              start <= Double(Int32.max),position <= Double(Int32.max) else { return false }
+        return abs((start*1000).rounded() - (position*1000).rounded()) < 3000
+    }
     // DanmakuManager.bindUpOwnerMid. Only compare the public creator's MID
     // with a wire label. This display badge never grants a recall or block.
     static func ownerHash(_ mid:Int) -> String? {

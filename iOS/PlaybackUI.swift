@@ -1216,6 +1216,27 @@ struct FullscreenPoolView:View {
     @State private var rows:[Bullet] = []
     @State private var votes:[String:DanmakuVote] = [:]
     @State private var completed:Search?
+    @State private var jump:Jump?
+    private struct Jump {
+        let revision:UInt
+        let stamp:String
+    }
+    // Only visible timestamps observe the playback clock. A tick must not
+    // recreate the search or cancel a pending filter pass on a large pool.
+    private struct PoolTime:View {
+        let engine:Transport
+        let start:Double
+        let stamp:String
+        var body:some View {
+            let near = FullscreenBulletPool.near(start,position:engine.clock)
+            Text(stamp).monospacedDigit().font(.caption)
+                .fontWeight(near ? .bold : .regular)
+                .foregroundStyle(near ? Color.accentColor : Color.secondary)
+                .padding(.horizontal,4).padding(.vertical,3)
+                .background(Color.accentColor.opacity(near ? 0.14 : 0),in:.rect(cornerRadius:5))
+                .accessibilityLabel(Text(near ? "当前播放附近，\(stamp)" : stamp))
+        }
+    }
     private struct Search:Equatable,Sendable {
         let query:String
         let hot:Bool
@@ -1230,22 +1251,35 @@ struct FullscreenPoolView:View {
         phase == .active && poolEnabled && selection == nil && result == completed &&
             result == search && result.page != nil && tool.current(engine,library)
     }
-    private func open(_ bullet:Bullet,_ result:Search) {
-        guard current(result),let page = result.page else { return }
-        selection = engine.focusPoolRow(bullet,page:page,native:tool.native)
+    private func open(_ bullet:Bullet,_ result:Search,like:Bool = false) {
+        guard current(result),let page = result.page,
+              let focus = engine.focusPoolRow(bullet,page:page,native:tool.native) else { return }
+        if like {
+            guard !privateMode,engine.danmakuTarget(focus) != nil else { engine.clearPoolFocus(focus); return }
+            focus.shortcut = .like
+        }
+        jump = nil
+        selection = focus
     }
     private func row(_ bullet:Bullet,_ result:Search,ownerHash:String?,ownerID:Int) -> some View {
         let stamp = Format.clock(Int(bullet.start))
         let liked = votes[bullet.id]?.liked == true
+        let canVote = !privateMode && result.page.flatMap {
+            DanmakuActionTarget(row:bullet,source:$0.source,scope:library.historyScope)
+        } != nil
         let mine = !engine.offline && library.account != nil && bullet.mine(library.account?.id ?? 0)
         return HStack(spacing:8) {
             Button {
-                guard current(result),bullet.start < engine.duration else { return }
+                guard current(result),engine.surfaceSeekable,bullet.start < engine.duration,
+                      result.page?.contains(bullet,in:engine.bullets) == true else { return }
+                let revision = engine.seekRevision
                 engine.surfaceSeek(bullet.start,session:engine.dlna.sessionID)
-                dismiss()
+                if engine.seekRevision != revision {
+                    jump = Jump(revision:engine.seekRevision,stamp:stamp)
+                }
             } label: {
                 HStack(alignment:.firstTextBaseline,spacing:6) {
-                    Text(stamp).monospacedDigit().font(.caption)
+                    PoolTime(engine:engine,start:bullet.start,stamp:stamp)
                     if FullscreenBulletPool.isCreator(bullet,hash:ownerHash,ownerID:ownerID) {
                         Text("UP").font(.caption2.bold()).foregroundStyle(.pink)
                             .padding(.horizontal,4).padding(.vertical,2)
@@ -1259,11 +1293,22 @@ struct FullscreenPoolView:View {
             }
             .accessibilityHint(Text("跳转至 \(stamp)"))
             .accessibilityAction(named:Text("弹幕详情与互动")) { open(bullet,result) }
+            if canVote {
+                Button { open(bullet,result,like:true) } label: {
+                    HStack(spacing:4) {
+                        Image(systemName:liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        if bullet.likes > 0 { Text(Format.count(bullet.likes)).font(.caption) }
+                    }.frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(liked ? "取消弹幕点赞" : "点赞弹幕")
+                .accessibilityValue(Text("\(bullet.likes) 赞"))
+                .accessibilityHint("读取最新状态后再次确认")
+            } else if bullet.likes > 0 {
+                Text(Format.count(bullet.likes)).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel(Text("\(bullet.likes) 赞"))
+            }
             Button { open(bullet,result) } label: {
-                HStack(spacing:4) {
-                    Image(systemName:liked ? "hand.thumbsup.fill" : "ellipsis.circle")
-                    if bullet.likes > 0 { Text(Format.count(bullet.likes)).font(.caption) }
-                }.frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                Image(systemName:"ellipsis.circle").frame(width:44,height:44).contentShape(Rectangle())
             }
             .accessibilityLabel("弹幕详情与互动")
             .accessibilityValue(Text((liked ? "已点赞，" : "") + "\(bullet.likes) 赞"))
@@ -1311,10 +1356,23 @@ struct FullscreenPoolView:View {
                         ForEach(resultRows.indices,id:\.self) { row(resultRows[$0],result,ownerHash:hash,ownerID:ownerID) }
                     }
                 } header: { Text("已加载片段 · \(resultRows.count) 条") } footer: {
-                    Text("点按弹幕跳转。点右侧按钮查看详情、点赞、举报或撤回自己的弹幕。")
+                    Text("点按弹幕可连续跳转，高亮时间表示距当前进度不足 3 秒。点更多查看详情与互动。")
                 }
             }
             .navigationTitle("弹幕列表").navigationBarTitleDisplayMode(.inline)
+            .overlay(alignment:.bottom) {
+                if let jump,jump.revision == engine.seekRevision {
+                    Label("定位至 \(jump.stamp)",systemImage:"play.circle")
+                        .font(.subheadline.monospacedDigit()).padding(.horizontal,14).padding(.vertical,8)
+                        .background(.regularMaterial,in:Capsule()).padding(.bottom,8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .task(id:jump?.revision) {
+                guard let revision = jump?.revision else { return }
+                do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                if jump?.revision == revision { jump = nil }
+            }
             .searchable(text:$query,prompt:"搜索已加载的弹幕")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("完成") { dismiss() } }

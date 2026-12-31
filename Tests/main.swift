@@ -32181,6 +32181,15 @@ private func checkSponsorReceipt711j() {
 }
 checkSponsorReceipt711j()
 
+do {
+    typealias Pool = FullscreenBulletPool
+    check(Pool.near(0,position:0) && Pool.near(5.001,position:8) && Pool.near(10.999,position:8),
+          "弹幕列表包含当前帧和前后不足三秒的弹幕")
+    check(!Pool.near(5,position:8) && !Pool.near(11,position:8) &&
+          !Pool.near(0.7,position:3.7) && !Pool.near(1,position:.nan) && !Pool.near(-0.1,position:0),
+          "弹幕池毫秒边界不含整三秒、无效时间或负进度")
+}
+
 // 711 · PlayerSubtitleSettingsPanel and SubtitleToolsStore. No defaults writes.
 private func checkCaptionStyle711j() {
     typealias F = CaptionPlacementPolicy.StyleField
