@@ -5750,5 +5750,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightPreview.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt"
+  ],
+  "PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlaylistManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitMainPlayerSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitProgressSyncPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/player/PlaylistManagerShufflePolicyTest.kt"
   ]
 }

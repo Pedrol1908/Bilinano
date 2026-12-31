@@ -13205,6 +13205,7 @@ private final class StereoTap {
     }
     let portraitCommand = PassthroughSubject<PortraitCommand,Never>()
     @ObservationIgnored private(set) var portraitRemotePause:UInt = 0
+    var portraitPlaybackID:UUID? { portraitPager ? iteration : nil }
     @ObservationIgnored private weak var portraitCommandVisit:PortraitMainPlayerSyncPolicy.Visit?
     @ObservationIgnored private var portraitCommandRoute:PortraitRemoteRoute?
     func bindPortraitCommands(_ visit:PortraitMainPlayerSyncPolicy.Visit,route:PortraitRemoteRoute) {

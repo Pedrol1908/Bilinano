@@ -56,6 +56,13 @@ enum PortraitMainPlayerSyncPolicy {
         let watchLater:Bool
         let cursor:ShuffleCursor
     }
+    // A picker can finish dismissing after a retry, an account switch or a
+    // lock-screen pause. Even a same-BV/CID retry is a new playback owner.
+    struct QueueAction:Equatable {
+        let visit,playback:UUID
+        let slot,source:String
+        let pause:UInt
+    }
     // One cursor per explicit presentation. Previewing or requesting a
     // destination does not record it as played; only an observed load does.
     final class Shuffle {
@@ -294,6 +301,9 @@ enum PortraitMainPlayerSyncPolicy {
         private(set) var snapshot:Snapshot
         let external:External?
         private var pendingRow:Snapshot?
+        private var pendingSlot:String?
+        private var pendingPause:UInt?
+        private var fallbackPlay = false
         var savedShuffle:SavedShuffle? {
             guard let external,let cursor = external.shuffle.confirmed else { return nil }
             return .init(scope:scope,seat:seat,watchLater:external.watchLater,cursor:cursor)
@@ -308,6 +318,24 @@ enum PortraitMainPlayerSyncPolicy {
             guard let external else { return list.isEmpty && !watchLater }
             return external.watchLater == watchLater && external.original == list &&
                 external.slot(for:snapshot.item) != nil
+        }
+        func queueAction(slot:String,source:Media,playback:UUID?,pause:UInt,scope current:HistoryScope,
+                         user:Int?,rows:[Media],watchLater:Bool) -> QueueAction? {
+            guard !finished,let external,let playback,accepts(current,user:user,seat:seat),
+                  external.watchLater == watchLater,external.original == rows,
+                  let target = external.rows.first(where:{ $0.key == slot }),
+                  source.kind == .video,source.episode == 0,source.interactive != true,
+                  source.episodeRestriction == nil,source.bv == target.bv,
+                  target.aid <= 0 || source.aid <= 0 || source.aid == target.aid,
+                  target.cid == 0 || target.cid == source.cid else { return nil }
+            return .init(visit:id,playback:playback,slot:slot,source:source.key,pause:pause)
+        }
+        @discardableResult func setShuffle(_ enabled:Bool,action:QueueAction,current:QueueAction?) -> Bool {
+            guard !finished,action.visit == id,action == current,pendingRow == nil,
+                  action.source == snapshot.item.key,let external,
+                  external.slot(for:snapshot.item)?.key == action.slot else { return false }
+            external.shuffle.set(enabled,at:action.slot)
+            return external.shuffle.enabled == enabled
         }
         private(set) var author:Media?
         private(set) var basVideo:(item:Media,seconds:Int)?
@@ -352,7 +380,7 @@ enum PortraitMainPlayerSyncPolicy {
         }
         // Only settled pages and explicit playback commands own activation.
         // A warmed neighbour never supplies its CID to the detail snapshot.
-        func select(_ item:Media,part:Int?,position:Double?,play:Bool,previous:Bool = false) {
+        func select(_ item:Media,part:Int?,position:Double?,play:Bool,previous:Bool = false,pause:UInt? = nil) {
             guard !finished else { return }
             var selected = item
             if let part,part > 0 {
@@ -366,9 +394,24 @@ enum PortraitMainPlayerSyncPolicy {
                 if let row = external.rows.first(where:{ $0.key == item.key }) ?? external.slot(for:selected),
                    row.bv == selected.bv,row.cid == 0 || row.cid == selected.cid {
                     pendingRow = next
+                    pendingSlot = row.key
+                    pendingPause = pause
+                    fallbackPlay = snapshot.play
                     external.shuffle.stage(row.key,previous:previous)
                 }
             } else { snapshot = next }
+        }
+        // A pause is authoritative before the next image arrives. Only veto
+        // the last confirmed item's resume; do not transfer the pending CID,
+        // its requested start offset or the automatic loading state to it.
+        func pendingIntent(slot:String,source:Media,play:Bool,pause:UInt,manual:Bool = false) {
+            guard !finished,let pendingRow,pendingSlot == slot,
+                  pendingRow.loading(source,position:0,play:play) != nil,
+                  manual || (pendingPause != nil && pendingPause != pause) else { return }
+            pendingPause = pause
+            if let updated = Snapshot(snapshot.item,position:snapshot.seconds,play:fallbackPlay && play) {
+                snapshot = updated
+            }
         }
         func observeLoading(_ source:Media,position:Double,play:Bool) {
             // Loading alone cannot advance the playlist's confirmed row or
@@ -377,11 +420,13 @@ enum PortraitMainPlayerSyncPolicy {
                   let next = snapshot.loading(source,position:position,play:play) else { return }
             snapshot = next
         }
-        func observe(_ source:Media,position:Double,play:Bool,final:Bool = false,firstFrame:Bool = true) {
+        func observe(_ source:Media,position:Double,play:Bool,final:Bool = false,
+                     firstFrame:Bool = true,outputPlaying:Bool = false) {
             let selected = pendingRow ?? snapshot
             // An unresolved replacement in an explicit queue cannot take
             // ownership of a saved shuffle cursor with a placeholder zero.
-            guard !finished,selected.accepts(source),pendingRow == nil || firstFrame || position > 0,
+            guard !finished,selected.accepts(source),
+                  pendingRow == nil || firstFrame || (outputPlaying && position > 0),
                   let time = PortraitMainPlayerSyncPolicy.progress(sample:position,
                       previous:selected.item.cid == source.cid ? selected.seconds : nil,firstFrame:firstFrame),
                   let next = Snapshot(source,position:time,play:play),next.seconds != nil,
@@ -391,6 +436,8 @@ enum PortraitMainPlayerSyncPolicy {
                 external.shuffle.confirm()
             }
             pendingRow = nil
+            pendingSlot = nil
+            pendingPause = nil
             snapshot = next
         }
         private(set) var departure:Departure?

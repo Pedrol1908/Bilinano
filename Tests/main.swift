@@ -30727,5 +30727,78 @@ private func checkCompanionFilters711() throws {
 }
 try checkCompanionFilters711()
 
+// BiliPai 711 · PortraitVideoPager / PortraitMainPlayerSyncPolicy / external queue
+private func checkPortraitQueueExit711b() {
+    typealias Sync = PortraitMainPlayerSyncPolicy
+    let scope = HistoryScope(primary: 31)
+    var a = longClip
+    a.cid = 101
+    var b = a
+    b.cid = 102
+    var c = a
+    c.bv = "BV2222222222"
+    c.cid = 201
+    let rows = [a, b, c]
+    let load = UUID()
+    guard let visit = Sync.Visit(a, position: 17.625, play: true, scope: scope, seat: UUID(),
+                                 playlist: rows, watchLater: true) else {
+        check(false, "portrait external queue fixture")
+        return
+    }
+    func action(_ item: Media, _ player: UUID?, _ pause: UInt = 5) -> Sync.QueueAction? {
+        visit.queueAction(slot: item.key, source: item, playback: player, pause: pause, scope: scope,
+                          user: 31, rows: rows, watchLater: true)
+    }
+    guard let initial = action(a, load) else { check(false, "portrait queue menu fixture"); return }
+    check(action(a, nil) == nil && action(a, UUID()) != initial, "same source reloaded by another player cannot reuse the picker")
+    check(action(a, load, 6) != initial, "a pending remote pause revokes the menu command")
+    check(visit.queueAction(slot: a.key, source: b, playback: load, pause: 5, scope: scope,
+                            user: 31, rows: rows, watchLater: true) == nil, "a sibling CID cannot claim this slot")
+    check(visit.queueAction(slot: a.key, source: a, playback: load, pause: 5, scope: HistoryScope(primary: 31),
+                            user: 31, rows: rows, watchLater: true) == nil, "a fresh login cannot commit a previous choice")
+    check(visit.queueAction(slot: a.key, source: a, playback: load, pause: 5, scope: scope,
+                            user: 31, rows: [a, c, b], watchLater: true) == nil, "stale ordering and watch-later contents invalidate the ticket")
+    check(visit.queueAction(slot: a.key, source: a, playback: load, pause: 5, scope: scope,
+                            user: 31, rows: rows, watchLater: false) == nil, "watch-later and external playlist do not share actions")
+    check(!visit.setShuffle(true, action: initial, current: action(a, UUID())), "stale shuffle toggle does not start a traversal")
+    check(visit.setShuffle(true, action: initial, current: action(a, load)), "confirmed slot enables shuffle")
+    visit.select(b, part: b.cid, position: 39.125, play: true, pause: 5)
+    let nextLoad = UUID()
+    guard let pending = action(b, nextLoad) else { check(false, "loading portrait queue fixture"); return }
+    check(!visit.setShuffle(false, action: pending, current: pending), "unconfirmed part cannot reset the saved shuffle history")
+    visit.observe(b, position: 39.125, play: true, final: true, firstFrame: false)
+    check(visit.snapshot.item.key == a.key && visit.snapshot.seconds == 17.625 && visit.savedShuffle?.cursor.current == a.key,
+          "a requested nonzero seek without output does not confirm a queued part")
+    visit.observeLoading(b, position: 0, play: false)
+    visit.pendingIntent(slot: b.key, source: b, play: false, pause: 5)
+    check(visit.snapshot.play, "a loading pause without a user action leaves the last real intent intact")
+    visit.pendingIntent(slot: a.key, source: a, play: false, pause: 6, manual: true)
+    visit.pendingIntent(slot: b.key, source: a, play: false, pause: 6, manual: true)
+    check(visit.snapshot.play, "old slot and wrong CID cannot pause the next request")
+    visit.pendingIntent(slot: b.key, source: b, play: false, pause: 5, manual: true)
+    check(!visit.snapshot.play && visit.snapshot.item.key == a.key && visit.snapshot.seconds == 17.625,
+          "explicit pause before first frame vetoes fallback autoplay without migrating the target offset")
+    visit.pendingIntent(slot: b.key, source: b, play: true, pause: 5, manual: true)
+    check(visit.snapshot.play, "an explicit play can undo the pause for an originally playing source")
+    visit.pendingIntent(slot: b.key, source: b, play: false, pause: 6)
+    check(!visit.snapshot.play && visit.savedShuffle?.cursor.current == a.key, "remote pause survives early return without recording the staged slot")
+    visit.finish()
+    visit.pendingIntent(slot: b.key, source: b, play: true, pause: 7, manual: true)
+    visit.observe(b, position: 40, play: true)
+    check(!visit.snapshot.play && action(a, load) == nil && visit.snapshot.item.key == a.key,
+          "late output and controls cannot rewrite a dismissed queue")
+    guard let paused = Sync.Visit(a, position: 4.125, play: false, scope: scope, seat: UUID(), playlist: rows)
+    else { check(false, "paused portrait queue fixture"); return }
+    paused.select(b, part: b.cid, position: 10, play: true, pause: 0)
+    paused.pendingIntent(slot: b.key, source: b, play: true, pause: 0, manual: true)
+    check(!paused.snapshot.play, "play on an unconfirmed replacement never starts a previously paused fallback")
+    paused.observe(b, position: 10.75, play: true, firstFrame: false, outputPlaying: true)
+    check(paused.snapshot.item.key == b.key && paused.snapshot.seconds == 10.75 && paused.snapshot.play,
+          "actual audio output with progress commits a background target before rendering")
+    paused.pendingIntent(slot: b.key, source: b, play: false, pause: 8, manual: true)
+    check(paused.snapshot.play, "a completed handoff rejects its old pending controls")
+}
+checkPortraitQueueExit711b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
