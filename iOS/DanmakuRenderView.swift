@@ -402,7 +402,8 @@ private struct DanmakuCanvas:View {
             hotVotes:engine.portraitPager || state.release || state.scrubbing ? nil : engine.hotDanmakuVotes,
             hotVoteRevision:engine.hotVoteRevision,
             hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,
-            paint:!hidden && !state.scrubbing,renderProbe:probe,playback:clock,specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light)
+            paint:!hidden && !state.release && !state.scrubbing,renderProbe:probe,playback:clock,
+            specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light)
             .task(id:sample) { await sampleContrast(sample) }
             .environment(\.specialDanmakuTimes,times)
             .onChange(of:state.motion) { pulse = SpecialDanmakuSchedule() }

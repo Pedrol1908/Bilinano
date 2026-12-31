@@ -28661,5 +28661,87 @@ private func checkPlaybackReports710(_ item:Media) {
 }
 checkPlaybackReports710(historyItem)
 
+private func checkBulletReceipts710() {
+    let scope = HistoryScope(primary:77,history:33)
+    let owner = BulletWindow.Source(session:UUID(),key:"video",cid:99,offline:false,scope:scope)
+    var window = BulletWindow()
+    window.move(to:owner,time:362.25,duration:1800,offset:-2)
+    let sent = Bullet.confirmed(Wire(),text:"相同内容",time:359.999,mode:5,size:25,color:0x123456,uid:77)
+    check(window.add(sent,for:owner,displayTime:362.25) && !window.add(sent,for:owner,displayTime:362.25),
+          "一次发送回执只插入一次，跨段按当前带偏移时钟显示")
+    guard let current = window.next(now:0),current.segment == 2,window.accept(current,rows:[],now:0),
+          let prior = window.next(now:1),prior.segment == 1 else { check(false,"预热投稿所在的前段");return }
+    func copy(_ id:String,own:Bool = true,at:Double = 359.999,mode:Int = 5) -> Bullet {
+        Bullet(start:at,mode:mode,size:25,color:0x123456,text:"相同内容",userID:"77",id:id,isSelf:own)
+    }
+    let rows = [copy("11",own:false),copy("12"),copy("12"),copy("13"),copy("14",at:359.998),copy("15",mode:1)]
+    window.accept(prior,rows:rows,now:1)
+    let visible = window.rows
+    check(visible.map(\.id) == ["14","11","13","15",sent.id] && visible.last?.start == 362.25,
+          "不可靠回执仅消耗一条 field 29 本人同毫秒同样式行，旁人、相邻毫秒、不同位置和独立发送保留")
+    check(sent.id.hasPrefix("local-") && visible.last.flatMap { DanmakuActionTarget(row:$0,source:owner,scope:scope) } == nil,
+          "临时回执不会从近似匹配继承可写 DMID")
+    check(window.move(to:owner,time:359.999,duration:1800,seekRevision:1,offset:-2) &&
+          window.rows.first(where:{ $0.id == sent.id })?.start == 359.999,
+          "跨段回看恢复原始投稿毫秒，不把延迟应用两次")
+    let sentAgain = Bullet.confirmed(Wire(),text:"相同内容",time:359.999,mode:5,size:25,color:0x123456,uid:77)
+    check(window.add(sentAgain,for:owner) && window.rows.filter { $0.localMID == 77 }.count == 2 &&
+          !window.rows.contains { $0.id == "13" },"同毫秒两次真实发送与两条本人服务器行一一对应")
+    let restrictive = BulletOptions(top:true,bottom:true,scroll:true,color:true,merge:false,weight:11)
+    check(restrictive.visible(window.rows).count == 4 &&
+          !restrictive.visible(window.rows).contains { $0.id == "11" } &&
+          BulletOptions(words:"相同内容",top:true).visible(window.rows).isEmpty,"本人豁免类型和颜色，不豁免文本规则")
+    let unsupported = [Bullet(mode:7,text:"raw"),Bullet(mode:8,text:"script"),Bullet(mode:9,text:"unparsed")]
+    check(BulletOptions().visible(unsupported).isEmpty,"高阶脚本解析失败时不降级为普通文字")
+    let data = Data([10,10,8,1,24,1,58,1,65,224,1,3])
+    guard let parsed = try? Danmaku.parse(data),let item = parsed.first else { check(false,"field 28 测试行");return }
+    check(item.text == "A x3" && item.rawText == "A" && item.duplicateCount == 3 &&
+          BulletOptions(merge:false).visible(parsed).first == item &&
+          BulletOptions(words:"x3").visible(parsed).isEmpty,
+          "服务器计数独立于本地合并，既保留原文，也允许按显示文本过滤")
+    var source = BulletWindow()
+    let code = DanmakuColorPolicy.gradientCode
+    guard let plain = DanmakuColorPolicy.GradientStyle(#"{"fill_color":["#123456","#345678"]}"#),
+          let cloud = DanmakuColorPolicy.GradientStyle(#"{"fill_color":["#ABCDEF","#ABC123"]}"#) else {
+        check(false,"渐变测试色");return
+    }
+    source.move(to:owner,time:1,duration:720)
+    let first = Bullet(start:1,text:"首段",id:"41",vipGradient:true,colorfulType:code)
+    let second = Bullet(start:362,text:"次段",id:"42",vipGradient:true,colorfulType:code)
+    guard let one = source.next(now:0),source.accept(one,rows:[first],now:1,styles:[code:plain]),
+          let two = source.next(now:1),source.accept(two,rows:[second],now:2),
+          let old = source.snapshot(replacing:BulletSnapshot()) else { check(false,"普通分段调色板");return }
+    check(old.rows.map(\.gradientStyle) == [plain,plain],"同一来源跨段继承最早调色板")
+    source.move(to:owner,time:1,duration:720,requireWeights:true)
+    guard let refresh = source.next(now:2),source.accept(refresh,rows:[first],now:3,weighted:true,styles:[code:cloud]),
+          let pending = source.next(now:3) else { check(false,"加权分段测试数据");return }
+    check(source.snapshot(replacing:old) == nil,"连续播放时等邻段完成再换层")
+    check(source.move(to:owner,time:50,duration:720,requireWeights:true,seekRevision:1) &&
+          source.snapshot(replacing:old)?.rows.first?.gradientStyle == cloud && source.pending == pending,
+          "显式跳转立即释放权重切换等待，不重复请求仍在目标窗口的分段")
+    source.accept(pending,rows:[second],now:4,weighted:false)
+    check(source.rows.map(\.gradientStyle) == [cloud,plain],"云端加权数据与普通回退各自沿用对应的渐变样式")
+    var own = Bullet.confirmed(Wire(["dmid":"41"]),text:"首段",time:1,mode:1,size:25,color:0xffffff,uid:77)
+    own.vipGradient = true
+    check(source.add(own,for:owner,displayTime:2) && source.rows.count == 2 &&
+          source.rows.first?.gradientStyle == cloud && source.rows.first?.localMID == 77,
+          "已知 DMID 的本地渐变回执与服务器同一条，沿用服务器调色板")
+    let map = BulletHitMap(),token = map.replaceWindow(),revision = UUID()
+    let point = CGPoint(x:12,y:11),size = CGSize(width:320,height:180)
+    let hit = BulletHitMap.Hit(rect:CGRect(x:0,y:0,width:80,height:22),row:first)
+    func paint(_ time:Double,_ order:UInt64) {
+        map.publish([hit],at:time,revision:revision,size:size,owner:token,issued:order)
+    }
+    paint(10,1)
+    guard let captured = map.capture(point,at:10,revision:revision,size:size) else { check(false,"冻结行触点");return }
+    paint(5,2)
+    check(map.confirm(captured,revision:revision,size:size) == nil,"同一时间线回拖，先于跳转通知的画面不能沿用旧冻结行")
+    guard let fresh = map.capture(point,at:5,revision:revision,size:size) else { check(false,"重定位后重新点选");return }
+    paint(.nan,3)
+    paint(5,4)
+    check(map.confirm(fresh,revision:revision,size:size) == nil,"时钟失效的瞬时帧使旧触点永久失效")
+}
+checkBulletReceipts710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

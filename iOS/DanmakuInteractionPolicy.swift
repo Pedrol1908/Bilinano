@@ -331,6 +331,26 @@ final class BulletHitMap:@unchecked Sendable {
             // segment. Use draw order, not media time, so rewinds still work.
             guard self.owner == owner,issued >= lastIssued else { return }
             lastIssued = issued
+            // AVKit can publish the destination frame before timeJumped.
+            // Do not carry a frozen tap through a rewind, or let a missing
+            // clock/viewport leave an old actionable row on the new frame.
+            guard time.isFinite,size.width.isFinite,size.height.isFinite,size.width > 0,size.height > 0 else {
+                hits.removeAll()
+                selection = nil
+                hotContact = nil
+                buttonContact = nil
+                hotFrame = nil
+                buttons = nil
+                self.revision = nil
+                return
+            }
+            if self.time-time >= DanmakuInteractionPolicy.frameTolerance {
+                selection = nil
+                hotContact = nil
+                buttonContact = nil
+                if (hotFrame?.issued ?? 0) < issued { hotFrame = nil }
+                if (buttons?.issued ?? 0) < issued { buttons = nil }
+            }
             let canvas = CGRect(origin:.zero,size:size)
             let viewport = area.map { $0.intersection(canvas) } ?? canvas
             let allowed = DanmakuInteractionPolicy.shouldPerformHitTest(drawn.count)
@@ -370,7 +390,7 @@ final class BulletHitMap:@unchecked Sendable {
                     buttonSurfaceLocked(point,at:overlayTime,revision:revision,size:size) != nil ||
                     hotLocked(point,at:overlayTime,revision:revision,size:size) != nil
             }
-            guard self.revision == revision,self.size == size,abs(self.time-time) < 0.4,
+            guard self.revision == revision,self.size == size,abs(self.time-time) < DanmakuInteractionPolicy.frameTolerance,
                   touchArea.contains(point),!covered(point),visibility?.allows(point) != false,
                   captionCover?.covers(point) != true else { return nil }
             // Later rows paint above earlier rows. Preserve that order for
@@ -444,6 +464,7 @@ final class BulletHitMap:@unchecked Sendable {
 }
 
 enum DanmakuInteractionPolicy {
+    static let frameTolerance = 0.4
     static func acceptsAction(origin:CGPoint,point:CGPoint,size:CGSize,
                               captions:CaptionPlacementPolicy.Hit?) -> Bool {
         guard size.width.isFinite,size.height.isFinite,size.width > 0,size.height > 0 else { return false }

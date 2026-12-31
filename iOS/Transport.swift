@@ -10601,9 +10601,14 @@ private final class StereoTap {
     }
 
     func echoBullet(_ row:Bullet,target:BulletWindow.Source) {
-        guard target == bulletSource,!target.offline else { return }
+        guard target == activeBulletSource,!target.offline,let scope = target.scope,
+              row.localMID == scope.primary,row.mine(scope.primary),let library,
+              library.activeVideo === self,!library.privacy.locked,!library.showLogin,!storySwitching else { return }
         updateBulletWindow(target)
-        if bulletWindow.add(row,for:target) { publishBullets(echo:true) }
+        // Match DanmakuManager.addLocalDanmaku's immediate offset timestamp.
+        // A seek in progress keeps the original sent position for replay.
+        let displayTime = pendingSeek == nil && !bulletScrubbing ? bulletClock.standard : nil
+        if bulletWindow.add(row,for:target,displayTime:displayTime) { publishBullets(echo:true) }
     }
 
     private var bulletDuration:Double {

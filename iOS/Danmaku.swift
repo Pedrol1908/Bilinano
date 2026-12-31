@@ -153,6 +153,13 @@ private struct Reader {
         guard content.count <= 65_536,let value = String(data:content,encoding:.utf8),
               b.decodeContent(value) else { return nil }
         if b.special { b.colorfulType = 0 }
+        else if b.duplicateCount > 1 {
+            // DanmakuParser.formatDanmakuTextWithCount. Server counts already
+            // describe this row, independently of the local merge preference.
+            // Copying, repeating and author checks still use the plain text.
+            b.originalText = b.text
+            b.text += " x\(b.duplicateCount)"
+        }
         return b
     }
     mutating func colorfulSource() throws -> (type:Int,src:String)? {
@@ -465,7 +472,10 @@ struct BulletWindow {
         // A quick on/off/on transition may still have a valid cloud copy.
         // Never replace that copy with an HTTP fallback or a stale response.
         if enabled {
-            for (index,rows) in cloud { loaded[index] = rows }
+            for (index,rows) in cloud {
+                loaded[index] = rows
+                weightedSegments.insert(index)
+            }
         }
         return true
     }
@@ -485,12 +495,36 @@ struct BulletWindow {
             }
         }
         loaded[segment] = requireWeights ? (cloud[segment] ?? rows) : rows
+        if weighted || (requireWeights && cloud[segment] != nil) { weightedSegments.insert(segment) }
+        else { weightedSegments.remove(segment) }
     }
     private var loaded:[Int:[Bullet]] = [:]
     // The player fetches the current segment first. Resolve palettes in
     // segment order even if a predecessor arrives after preheating a neighbor.
     // Keep a bounded set of colors for the current CID, never media payloads.
-    private var colorfulStyles:[Int:(segment:Int,style:DanmakuColorPolicy.GradientStyle)] = [:]
+    private struct Palette {
+        var styles:[Int:(segment:Int,style:DanmakuColorPolicy.GradientStyle)] = [:]
+        mutating func accept(_ values:[Int:DanmakuColorPolicy.GradientStyle],segment:Int) {
+            for (type,style) in values where type != 0 {
+                if let first = styles[type] {
+                    guard first.segment >= segment else { continue }
+                } else if styles.count >= DanmakuColorPolicy.GradientStyle.maxTypes { continue }
+                styles[type] = (segment,style)
+            }
+        }
+        func lookup(_ type:Int,segment:Int) -> DanmakuColorPolicy.GradientStyle? {
+            guard let first = styles[type],first.segment <= segment else { return nil }
+            return first.style
+        }
+    }
+    // HTTP fallbacks and trusted weighted replies are distinct source
+    // timelines. Returning to a cached cloud segment restores its own palette.
+    private var weightedSegments = Set<Int>()
+    private var plainPalette = Palette()
+    private var weightedPalette = Palette()
+    private func palette(_ segment:Int) -> Palette {
+        weightedSegments.contains(segment) ? weightedPalette : plainPalette
+    }
     // PortraitPageSupplement uses the same segment as the playing timeline.
     // Read only server/cache rows. Do not include local echoes or extensions,
     // take ownership of pending requests, or treat a loaded [] as a miss.
@@ -519,7 +553,37 @@ struct BulletWindow {
         return cache
     }
     private var retryAt:[Int:Double] = [:]
-    private var local:[Bullet] = []
+    // addLocalDanmaku renders on the current offset clock after a successful
+    // post. Keep the actual submitted millisecond for later seeks and for
+    // matching a server echo when the submit endpoint gave no usable DMID.
+    private struct Echo {
+        let posted:Bullet
+        var visible:Bullet
+    }
+    private struct EchoKey:Hashable {
+        let progress,mode,size,rgb:Int
+        let gradient:Bool
+        let content:Data
+        init?(_ row:Bullet) {
+            guard row.isSelf,!row.special,(1...6).contains(row.mode),!row.rawText.isEmpty,
+                  let ms = Int(exactly:(row.start*1000).rounded()),ms >= 0 else { return nil }
+            progress = ms
+            mode = row.mode
+            size = row.size
+            rgb = row.color & 0xFFFFFF
+            gradient = row.vipGradient
+            content = Data(row.rawText.utf8)
+        }
+    }
+    private var local:[Echo] = []
+    private var retimed = false
+    @discardableResult private mutating func restorePostTimes() -> Bool {
+        guard retimed else { return false }
+        for index in local.indices { local[index].visible = local[index].posted }
+        local.sort { $0.visible.start < $1.visible.start }
+        retimed = false
+        return true
+    }
     private var supplemental:[Bullet] = []
     private var supplementChanged = false
     mutating func supplement(_ incoming:[Bullet],for identity:Source) -> Bool {
@@ -581,8 +645,11 @@ struct BulletWindow {
         temporary.removeAll()
         switching = false
         loaded.removeAll()
-        colorfulStyles.removeAll()
+        weightedSegments.removeAll()
+        plainPalette = Palette()
+        weightedPalette = Palette()
         local.removeAll()
+        retimed = false
         supplemental.removeAll()
         supplementChanged = false
         retryAt.removeAll()
@@ -618,6 +685,13 @@ struct BulletWindow {
         // An explicit seek can land inside the very segment we were
         // prefetching. Release the old displayed window at once.
         let interrupted = !continuous && roll != nil
+        let jumped = discontinuity || lastOffset != offset || lastSeek != seekRevision
+        let restore = jumped && restorePostTimes()
+        // A weight switch may be holding the old timeline for an adjacent
+        // prefetch. An explicit seek must release that hold as well as roll.
+        // Keep the segment refresh requests; only the paint handoff changes.
+        let releaseSwitch = jumped && switching
+        if releaseSwitch { switching = false }
         lastSeek = seekRevision
         lastOffset = offset
         if !continuous { roll = nil }
@@ -628,7 +702,9 @@ struct BulletWindow {
         let previous = anchor
         anchor = min(current,total)
         let window = DanmakuSegmentWindow.window(positionMs:time * 1000,totalSegments:total)
-        guard segments != window || previous != anchor else { return changed || switched || interrupted }
+        guard segments != window || previous != anchor else {
+            return changed || switched || interrupted || restore || releaseSwitch
+        }
         roll = nil
         if continuous,anchor > previous,anchor - previous == 1,displayed == segments,
            displayed.contains(anchor),loaded[anchor] != nil,let displayedRevision {
@@ -637,6 +713,7 @@ struct BulletWindow {
         segments = window
         loaded = loaded.filter { window.contains($0.key) }
         cloud = cloud.filter { window.contains($0.key) }
+        weightedSegments.formIntersection(window)
         refresh.formIntersection(window)
         // Discard temporary HTTP rows on eviction, not the backoff for actual failures.
         for index in temporary where !window.contains(index) { retryAt[index] = nil }
@@ -660,7 +737,10 @@ struct BulletWindow {
         // DanmakuManager.repeat_loop: a loop can land in the very same
         // segment. Rebuild the timeline even if its rows compare equal.
         if replay || echo || switching || stopped { roll = nil }
-        if replay,!stopped,source != nil { displayed.removeAll() }
+        if replay,!stopped,source != nil {
+            restorePostTimes()
+            displayed.removeAll()
+        }
         let filling = roll != nil && displayed != segments && displayed.contains(anchor) &&
             loaded[anchor] != nil && segments.contains(where:{ loaded[$0] == nil && retryAt[$0] == nil })
         if filling && !supplementChanged { return nil }
@@ -723,11 +803,9 @@ struct BulletWindow {
             retryAt[request.segment] = request.source.offline ? .infinity : now + 15
             return false
         }
-        for (type,style) in styles where type != 0 {
-            if let first = colorfulStyles[type] {
-                guard first.segment > request.segment else { continue }
-            } else if colorfulStyles.count >= DanmakuColorPolicy.GradientStyle.maxTypes { continue }
-            colorfulStyles[type] = (request.segment,style)
+        if weighted { weightedPalette.accept(styles,segment:request.segment) }
+        else if !requireWeights || cloud[request.segment] == nil {
+            plainPalette.accept(styles,segment:request.segment)
         }
         if wholeVideo {
             for index in segments where loaded[index] == nil {
@@ -739,11 +817,23 @@ struct BulletWindow {
         }
         return true
     }
-    @discardableResult mutating func add(_ entry:Bullet,for identity:Source) -> Bool {
+    @discardableResult mutating func add(_ entry:Bullet,for identity:Source,displayTime:Double? = nil) -> Bool {
         if let scope = identity.scope,entry.localMID != nil,!entry.mine(scope.primary) { return false }
         guard source == identity,!stopped,!identity.offline,entry.isSelf,!entry.id.isEmpty,
-              !recalled.contains(entry.id),!local.contains(where:{ $0.id == entry.id }) else { return false }
-        local.append(entry)
+              entry.start.isFinite,entry.start >= 0,!entry.special,(1...6).contains(entry.mode),
+              !recalled.contains(entry.id),!local.contains(where:{ $0.posted.id == entry.id }) else { return false }
+        var visible = entry
+        if let time = displayTime,entry.localMID != nil,let ms = Danmaku.postProgress(time) {
+            visible.start = Double(ms)/1000
+            if visible.start != entry.start { retimed = true }
+        }
+        // Upper bound, so distinct sends at the same position stay in order.
+        var low = 0,high = local.count
+        while low < high {
+            let mid = low+(high-low)/2
+            if local[mid].visible.start <= visible.start { low = mid+1 } else { high = mid }
+        }
+        local.insert(Echo(posted:entry,visible:visible),at:low)
         return true
     }
     // A late XML/segment response must not resurrect a confirmed recall.
@@ -767,24 +857,52 @@ struct BulletWindow {
             guard target.mine else { return false }
             recalled.insert(id)
             votes[id] = nil
-            local.removeAll { $0.id == id }
+            local.removeAll { $0.posted.id == id }
         case .blocked: break
         }
         return true
     }
     var rows:[Bullet] {
         var ids = recalled
-        var output = local.filter { !recalled.contains($0.id) && segments.contains(DanmakuSegmentWindow.index(positionMs:($0.start * 1000).rounded())) }
-        for row in output { ids.insert(row.id) }
+        var output = [Bullet]()
+        var confirmed = [String:Int]()
+        var provisional = [EchoKey:[Int]]()
+        for echo in local {
+            var row = echo.visible
+            let segment = DanmakuSegmentWindow.index(positionMs:(row.start*1000).rounded())
+            guard !recalled.contains(row.id),segments.contains(segment) else { continue }
+            if row.vipGradient,let style = palette(segment).lookup(DanmakuColorPolicy.gradientCode,segment:segment) {
+                row.applyGradient(style)
+            }
+            if row.id.hasPrefix("local-") {
+                if let mid = source?.scope?.primary,mid > 0,row.localMID == mid,let key = EchoKey(echo.posted) {
+                    provisional[key,default:[]].append(output.count)
+                }
+            } else { confirmed[row.id] = output.count }
+            output.append(row)
+        }
         for segment in segments {
-            for row in loaded[segment] ?? [] where row.id.isEmpty || ids.insert(row.id).inserted {
-                if row.colorfulType != 0,let first = colorfulStyles[row.colorfulType],first.segment <= segment {
-                    var styled = row
-                    styled.applyGradient(first.style)
-                    output.append(styled)
+            let colors = palette(segment)
+            for var row in loaded[segment] ?? [] where row.id.isEmpty || ids.insert(row.id).inserted {
+                if row.colorfulType != 0,let style = colors.lookup(row.colorfulType,segment:segment) {
+                    row.applyGradient(style)
+                }
+                var matched = confirmed[row.id]
+                if matched == nil,!provisional.isEmpty,row.localMID == nil,row.isSelf,
+                   !row.id.isEmpty,Bullet.validID(row.id) == row.id,let key = EchoKey(row) {
+                    // One self-marked row consumes at most one provisional
+                    // receipt. Never infer identity from an author's hash or
+                    // transfer the matched DMID into a writable local target.
+                    matched = provisional[key]?.popLast()
+                }
+                if let index = matched {
+                    if output[index].vipGradient,let style = row.gradientStyle {
+                        output[index].applyGradient(style)
+                    }
                 } else { output.append(row) }
             }
         }
+        ids.formUnion(confirmed.keys)
         for row in supplemental where row.id.isEmpty || ids.insert(row.id).inserted {
             output.append(row)
         }
@@ -823,14 +941,35 @@ struct BulletOptions:Equatable,Sendable {
     var advanced = true
     var weight = 0
 
+    // DanmakuManager filters the original layer before static-to-scroll
+    // projection. Only ordinary comments have the self type/color exemption.
+    // Mode 7 has no cloud weight. BAS checks weight, style and its own text.
+    private func allows(_ row:Bullet,filter:BulletFilter,minimum:Int) -> Bool {
+        switch row.mode {
+        case 1...6:guard !row.special else { return false }
+        case 7:guard advanced,row.advanced != nil,row.bas == nil else { return false }
+        case 9:guard advanced,row.bas != nil,row.advanced == nil else { return false }
+        default:return false
+        }
+        if row.mode != 7,!row.isSelf,let cloud = row.weight,cloud < minimum { return false }
+        guard filter.allows(row) else { return false }
+        // The manager tests the actual label, including xN and 『 』. Keep
+        // original-text filters effective for repeat, block and local posts.
+        if !words.isEmpty,let raw = row.originalText,raw != row.text {
+            var label = row
+            label.originalText = nil
+            return filter.allows(label)
+        }
+        return true
+    }
     private func projected(_ rows:[Bullet]) -> [Bullet] {
         let filter = BulletFilter(words,top:top,bottom:bottom,scroll:scroll,color:color)
+        let minimum = min(11,max(0,weight))
         var source:[Bullet] = []
         source.reserveCapacity(rows.count)
         for row in rows {
             if Task.isCancelled { return [] }
-            if row.mode != 7,!row.isSelf,let cloud = row.weight,cloud < min(11,max(0,weight)) { continue }
-            if (advanced || (row.mode != 7 && row.mode != 9)) && filter.allows(row) { source.append(row) }
+            if allows(row,filter:filter,minimum:minimum) { source.append(row) }
         }
         return source
     }

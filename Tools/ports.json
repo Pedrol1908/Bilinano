@@ -5406,5 +5406,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlayerHistorySessions.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackHistorySessionTest.kt",
     "app/src/test/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicyTest.kt"
+  ],
+  "Danmaku.swift DanmakuInteractionPolicy.swift DanmakuRenderView.swift Transport.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuParser.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoDanmakuRenderSurface.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicyTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuVisibilityTest.kt"
   ]
 }
