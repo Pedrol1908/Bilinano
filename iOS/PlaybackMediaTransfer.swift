@@ -21,7 +21,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     private typealias Policy = PlaybackBandwidthPolicy
     struct Snapshot:Sendable {
         let limit,speed,used,capacity,network,cached,ignored:Int
-        let parallelWidth,parallelActive,parallelHedges:Int
+        let parallelWidth,parallelActive,parallelHedges,parallelRaces:Int
         let parallelReason:String
         let tracks:PlaybackParallelPolicy.Tracks
         var hitRate:Int? {
@@ -306,6 +306,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                                      network:network,cached:cached,ignored:ignored,
                                      parallelWidth:permitsParallel ? controller.width : 1,
                                      parallelActive:parallel.count,parallelHedges:parallel.hedges,
+                                     parallelRaces:parallel.startupRaces,
                                      parallelReason:parallelReason,tracks:hidden ? .init() : trackEvents)
                 reply.resume(returning:value)
             }
@@ -527,6 +528,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         let windowGeneration = generation
         return parallel.open(id:job.id,urls:urls,primary:job.source.address,entity:entity,
                              ranges:pieces,request:request,session:session,originalOrder:config.pool == .signed,
+                             enhanced:config.enhanced,
                              current:{ [weak self,weak job] in
             guard let self,let job,self.jobs[job.id] === job,!job.resource.isCancelled,!job.resource.isFinished,
                   self.permitsParallel,self.visiblePair == pair,self.installedIDs.contains(job.source.assetID),
@@ -545,13 +547,14 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             guard let self,let job,self.jobs[job.id] === job else { return }
             guard !job.resource.isCancelled,!job.resource.isFinished else { self.finish(job,cancelled:true); return }
             switch result {
-            case .piece(let start,let data,let last):
+            case .piece(let start,let data,let last,let resumed):
                 guard job.position == start,job.source.entity == entity,
                       start + Int64(data.count) <= end else { self.rejectEntity(job); return }
                 if job.access.permits(self.generation,hidden:self.hidden),let key = job.source.key {
                     job.source.cacheGeneration = self.generation
                     self.disk.store(data,key:key,offset:start,limit:self.capacity)
                 }
+                job.resumedPrefix = resumed
                 self.deliver(data,to:job,moreInWindow:!last)
             case .serial(let reason):
                 if self.visiblePair == pair,self.reportable(job) {

@@ -31577,5 +31577,43 @@ private func checkCacheTransfer711f() {
 }
 checkCacheTransfer711f()
 
+private func checkParallelWindow711g() {
+    typealias Policy = PlaybackParallelPolicy
+    typealias Entity = PlaybackBandwidthPolicy.Entity
+    let strong = Entity(length:88,etag:"\"asset\"",modified:nil)
+    let weak = Entity(length:88,etag:"W/\"asset\"",modified:nil)
+    guard let a = URL(string:"https://one.invalid/video.m4s"),
+          let b = URL(string:"https://two.invalid/video.m4s") else { check(false,"构造分片地址"); return }
+    func start(_ at:Double,slots:Int = 1,other:URL? = nil,enabled:Bool = true) -> Bool {
+        Policy.startupRace(enhanced:enabled,buffer:at,spare:slots,primary:a,other:other ?? b,entity:strong)
+    }
+    check(start(4.99) && !start(5) && !start(.nan) && !start(1,slots:0) &&
+          !start(0,other:a) && !start(2,enabled:false),"低缓冲增强模式仅在有多余连接和不同主机时并行请求首片")
+    check(!Policy.startupRace(enhanced:true,buffer:0,spare:1,primary:a,other:b,entity:weak),
+          "弱标识不能跨线路合并分片")
+    var prefix = Policy.Prefix()
+    prefix.offer(Data([1,2]),accepted:false,length:8,entity:strong)
+    prefix.offer(Data([1,2]),accepted:true,length:8,entity:weak)
+    check(prefix.data.isEmpty,"未确认范围或资源版本不能保留断点")
+    prefix.offer(Data([1,2,3,4]),accepted:true,length:8,entity:strong)
+    prefix.offer(Data([9,9]),accepted:true,length:8,entity:strong)
+    prefix.offer(Data(repeating:8,count:8),accepted:true,length:8,entity:strong)
+    check(prefix.remaining(80..<88) == (84..<88) && prefix.data == Data([1,2,3,4]) &&
+          prefix.remaining(80..<84) == nil,"仅保留最长有效前缀，失败整片不视为完整")
+    var rounds = Policy.Rounds(started:20)
+    check(!rounds.schedule(enhanced:false,now:20.5),"普通模式用尽候选后直接回退")
+    check(rounds.schedule(enhanced:true,now:21) && !rounds.take(now:21.4,spare:1) &&
+          !rounds.take(now:21.5,spare:0) && rounds.take(now:21.5,spare:1) &&
+          !rounds.take(now:21.6,spare:1),"半秒退避后仅在有连接名额时启动一次")
+    check(rounds.schedule(enhanced:true,now:22) && !rounds.take(now:22.99,spare:2) &&
+          rounds.take(now:23,spare:2) && !rounds.schedule(enhanced:true,now:24),
+          "下一轮等一秒，最多三个轮次")
+    var late = Policy.Rounds(started:0)
+    check(!late.schedule(enhanced:true,now:24.5) && !late.live(.nan) && !late.live(25) &&
+          !Policy.transient(.cancelled) && !Policy.transient(.userAuthenticationRequired) &&
+          Policy.transient(.networkConnectionLost),"超时、取消和身份错误不得再次启动请求")
+}
+checkParallelWindow711g()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -191,6 +191,57 @@ enum PlaybackParallelPolicy {
         }
     }
 
+    // CdnPlaybackDataSource.PieceSlot. Hold one contiguous, validated
+    // prefix. Never concatenate prefixes from independent attempts.
+    struct Prefix:Sendable {
+        private(set) var data = Data()
+        mutating func offer(_ bytes:Data,accepted:Bool,length:Int,entity:PlaybackBandwidthPolicy.Entity) {
+            guard accepted,entity.ifRange != nil,bytes.count > data.count,
+                  bytes.count < length,length <= ChunkRange.size else { return }
+            data = bytes
+        }
+        func remaining(_ range:Range<Int64>) -> Range<Int64>? {
+            guard range.lowerBound >= 0,range.upperBound <= CachedMediaBoundary.maximum,
+                  range.count <= ChunkRange.size,data.count < range.count else { return nil }
+            return (range.lowerBound + Int64(data.count))..<range.upperBound
+        }
+    }
+    // The three rounds share the slot's original 25 second budget.
+    // A different mirror in the same round consumes no additional round.
+    struct Rounds:Sendable {
+        let started:Double
+        private(set) var index = 0
+        private(set) var resumeAt:Double?
+        init(started:Double) { self.started = started }
+        func live(_ now:Double) -> Bool {
+            now.isFinite && started.isFinite && now >= started && now-started < 25
+        }
+        mutating func schedule(enhanced:Bool,now:Double) -> Bool {
+            guard enhanced,index < 2,resumeAt == nil,live(now) else { return false }
+            let next = now + (index == 0 ? 0.5 : 1)
+            guard live(next) else { return false }
+            index += 1
+            resumeAt = next
+            return true
+        }
+        mutating func take(now:Double,spare:Int) -> Bool {
+            guard let resumeAt,live(now),now >= resumeAt,spare > 0 else { return false }
+            self.resumeAt = nil
+            return true
+        }
+    }
+    static func transient(_ error:URLError.Code) -> Bool {
+        switch error {
+        case .networkConnectionLost,.timedOut,.cannotConnectToHost,.cannotFindHost,.dnsLookupFailed:return true
+        default:return false
+        }
+    }
+    static func startupRace(enhanced:Bool,buffer:Double,spare:Int,primary:URL,other:URL,
+                            entity:PlaybackBandwidthPolicy.Entity) -> Bool {
+        guard enhanced,buffer.isFinite,buffer >= 0,buffer < 5,spare > 0,entity.ifRange != nil,
+              let first = primary.host?.lowercased(),let second = other.host?.lowercased() else { return false }
+        return !first.isEmpty && !second.isEmpty && first != second
+    }
     static func hedge(elapsed:Double,idle:Double,received:Int,length:Int,buffer:Double,
                       typical:Int,alternative:Int,firstByte:Double) -> Bool {
         guard elapsed.isFinite,elapsed > 0,idle >= 0,received >= 0,received < length else { return false }

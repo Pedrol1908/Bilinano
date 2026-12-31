@@ -121,6 +121,8 @@ struct PlaybackNetworkSettings:View {
             .monospacedDigit().accessibilityIdentifier("playback-parallel-width")
         LabeledContent("正在并行读取",value:"\(value.parallelActive) 个请求")
             .monospacedDigit().accessibilityIdentifier("playback-parallel-active")
+        LabeledContent("低缓冲首片并行请求",value:"\(value.parallelRaces) 次")
+            .monospacedDigit().accessibilityIdentifier("playback-parallel-startup")
         LabeledContent("本次慢速补片",value:"\(value.parallelHedges) 次")
             .monospacedDigit().accessibilityIdentifier("playback-parallel-hedges")
         PlaybackTrackMetrics(tracks:value.tracks)
