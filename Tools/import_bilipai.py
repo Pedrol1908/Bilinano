@@ -677,12 +677,14 @@ ports["VideoNoteSheet.swift VideoNoteEditor.swift VideoNotePolicy.swift"] = "Vid
 ports["BpxMediaSourcePolicy.swift BpxMediaSettings.swift BpxMediaStore.swift BpxLocalTrackPolicy.swift ScriptModule.swift PluginSettings.swift"] = "BpxOfflineCodec BpxCompatibility BpxModels BpxPolicy BpxNetworkGuard BpxInstaller BpxSandboxRuntime BpxWorkshopComponents BpxInstallAuditSheet BpxSourceAuditSheet BpxBuiltinCatalog"
 ports["BpxMediaRoutePolicy.swift ExternalMediaPolicy.swift ExternalMediaScene.swift"] = "BpxMediaNavigation ExternalMediaLaunchStore ExternalMediaPlaybackPolicy ExternalMediaPlayerScreen BpxExternalMediaStore BpxSandboxRuntime"
 ports["BpxMediaChannelPolicy.swift BpxMediaChannel.swift"] = "BpxModels BpxChannelScreen BpxMediaDetailSheet BpxSourceSheets BpxMediaNavigation BpxSandboxRuntime"
+ports["Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase PlaybackQualityMode"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift": ["VideoLoadRequestPolicyTest","VideoPlaybackUseCaseQualitySwitchTest","PlaybackQualityModeTest"],
     "BpxMediaSourcePolicy.swift BpxMediaSettings.swift BpxMediaStore.swift BpxLocalTrackPolicy.swift ScriptModule.swift PluginSettings.swift": ["BpxUniversalExternalMediaPolicyTest","BpxCompatibilityTest"],
     "BpxMediaRoutePolicy.swift ExternalMediaPolicy.swift ExternalMediaScene.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "BpxMediaChannelPolicy.swift BpxMediaChannel.swift": ["BpxUniversalExternalMediaPolicyTest"],

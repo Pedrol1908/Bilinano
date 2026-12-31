@@ -118,18 +118,30 @@ enum VideoPartSwitchPolicy {
         private(set) var last:PlaybackQualityMode.Connection?
         private(set) var queriedSaver = false
         init(began:TimeInterval) { self.began = began }
-        mutating func update(_ next:PlaybackQualityMode.Connection?,now:TimeInterval) -> Action {
+        mutating func update(_ next:PlaybackQualityMode.Connection?,now:TimeInterval,
+                             samePath:Bool = true) -> Action {
             let elapsed = now - began
             guard elapsed.isFinite,elapsed >= 0,elapsed < 10 else { return .expired }
             guard let next else { last = nil; return .wait }
             defer { last = next }
-            return last == next ? .prepare : .restart
+            // NWPath can change even when both routes are unmetered Wi-Fi.
+            // A previously prepared pair must not cross that change.
+            return samePath && last == next ? .prepare : .restart
         }
         // A DASH selector may return its lowest tier even if that tier
         // exceeds a newly active data saver. Stop before fetching media.
         static func allows(_ quality:Int,dash:Bool,policy:PlaybackQualityMode) -> Bool {
             guard dash,policy.saving else { return true }
             return quality > 0 && quality <= min(32,policy.request)
+        }
+        // Returning is another media request. Apply the same saver rule as
+        // AdaptiveVideoPolicy.Part, including its explicit manual override.
+        static func allowsReturn(_ quality:Int,dash:Bool,mode:AdaptiveVideoPolicy.Mode,
+                                 network:PlaybackQualityMode.Connection?,saver:PlaybackQualityMode.Saver) -> Bool {
+            guard let network else { return false }
+            let policy = PlaybackQualityMode(preferred:quality,automatic:false,
+                saving:mode.locked == nil && network.saving(saver),continuingPart:true)
+            return allows(quality,dash:dash,policy:policy)
         }
         mutating func needsSaver(initial:Int,policy:PlaybackQualityMode,tiers:[Int]) -> Bool {
             guard !queriedSaver,initial > 32,policy.saving,policy.request <= 32,
@@ -224,6 +236,11 @@ enum VideoPartSwitchPolicy {
         mutating func retire(_ url:URL,audio:Bool) {
             attempted.stalled(url,audio:audio)
         }
+        // A refreshed DASH response for the same CID may still advertise
+        // the voice but omit its audio list. It cannot replace a known pair.
+        static func keepsSound(required:Bool,dash:Bool,hasSounds:Bool) -> Bool {
+            !required || !dash || hasSounds
+        }
         // Distinguish a genuine deadline from a forbidden host, malformed
         // signature, or a server refusing an otherwise current request.
         mutating func renewIfExpired(_ urls:[URL],now:TimeInterval) -> Bool {
@@ -300,9 +317,14 @@ enum VideoPartSwitchPolicy {
                 position >= 0 && abs(position-target) <= 0.35
         }
         func reusable(video:URL,sound:URL?,at:Int,speed:Float,now:TimeInterval) -> Bool {
-            guard picture == video,audio == sound,position == at,self.speed == speed,
-                  PlaybackCDN.allowed(video,now:now) else { return false }
-            return sound.map { PlaybackCDN.allowed($0,now:now) } ?? true
+            picture == video && audio == sound && position == at && self.speed == speed && active(at:now)
+        }
+        func canCommit(output:UUID,speed:Float,offset:Int,now:TimeInterval) -> Bool {
+            self.output == output && self.speed == speed && (audio == nil || self.offset == offset) && active(at:now)
+        }
+        private func active(at now:TimeInterval) -> Bool {
+            guard PlaybackCDN.allowed(picture,now:now) else { return false }
+            return audio.map { PlaybackCDN.allowed($0,now:now) } ?? true
         }
     }
     // Bound to the new pair only after AVKit has taken both items. An old

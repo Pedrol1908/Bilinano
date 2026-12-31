@@ -5467,5 +5467,13 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceSheets.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
+  ],
+  "Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "core-player/src/main/java/com/android/purebilibili/core/player/policy/PlaybackQualityMode.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/policy/PlaybackQualityModeTest.kt"
   ]
 }

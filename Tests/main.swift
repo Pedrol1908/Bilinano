@@ -29019,5 +29019,52 @@ private func checkBpxMediaChannel710() {
 }
 checkBpxMediaChannel710()
 
+private func checkPartNetworkReturn710b() {
+    typealias P = VideoPartSwitchPolicy
+    let wifi = PlaybackQualityMode.Connection(wifi:true,cellular:false)
+    let mobile = PlaybackQualityMode.Connection(wifi:false,cellular:true,expensive:true)
+    let limited = PlaybackQualityMode.Connection(wifi:true,cellular:false,constrained:true)
+    let auto = AdaptiveVideoPolicy.Mode.automatic(cap:120,explicit:true)
+    var path = P.Path(began:10)
+    check(path.update(wifi,now:10) == .restart && path.update(wifi,now:11) == .prepare &&
+          path.update(wifi,now:12,samePath:false) == .restart && path.update(wifi,now:13) == .prepare,
+          "710 分 P 预热遇到不同 Wi-Fi 路径须丢弃旧双轨")
+    check(path.update(nil,now:16) == .wait && path.update(mobile,now:19) == .restart &&
+          path.update(wifi,now:20,samePath:false) == .expired,
+          "710 重新联网和同类型换网都不能延长分 P 准备时间")
+    check(P.Path.allowsReturn(80,dash:true,mode:auto,network:wifi,saver:.mobile) &&
+          !P.Path.allowsReturn(80,dash:true,mode:auto,network:mobile,saver:.mobile) &&
+          !P.Path.allowsReturn(80,dash:true,mode:.preset,network:limited,saver:.off) &&
+          !P.Path.allowsReturn(80,dash:true,mode:auto,network:wifi,saver:.always),
+          "710 回退按当前路径限制省流画质，不能沿用打开时的 Wi-Fi")
+    check(P.Path.allowsReturn(80,dash:true,mode:.manual(80),network:mobile,saver:.mobile) &&
+          P.Path.allowsReturn(32,dash:true,mode:auto,network:mobile,saver:.mobile) &&
+          P.Path.allowsReturn(80,dash:false,mode:.preset,network:limited,saver:.always) &&
+          !P.Path.allowsReturn(80,dash:true,mode:.manual(80),network:nil,saver:.off),
+          "710 手动档位、低档位及合并流保留原规则，断网不能发起分 P 回退")
+    check(!P.Routes.keepsSound(required:true,dash:true,hasSounds:false) &&
+          P.Routes.keepsSound(required:true,dash:false,hasSounds:false) &&
+          P.Routes.keepsSound(required:true,dash:true,hasSounds:true) &&
+          P.Routes.keepsSound(required:false,dash:true,hasSounds:false),
+          "710 刷新分 P 地址不把原双轨替换成缺音轨的 DASH")
+    guard let v = URL(string:"https://v.bilivideo.com/2.m4s?deadline=1100"),
+          let a = URL(string:"https://a.bilivideo.com/2.m4s?deadline=1050") else {
+        check(false,"710 分 P 网络交接样本"); return
+    }
+    let output = UUID()
+    let pair = P.Preroll(picture:v,audio:a,position:18,offset:20,speed:1.5,output:output)
+    let mux = P.Preroll(picture:v,audio:nil,position:18,offset:20,speed:1.5,output:output)
+    check(pair.canCommit(output:output,speed:1.5,offset:20,now:1000) &&
+          !pair.canCommit(output:output,speed:1.5,offset:20,now:1050) &&
+          !pair.canCommit(output:UUID(),speed:1.5,offset:20,now:1000),
+          "710 交出旧播放器之前先拒绝过期音轨和旧设备的预热结果")
+    check(!pair.canCommit(output:output,speed:1,offset:20,now:1000) &&
+          !pair.canCommit(output:output,speed:1.5,offset:0,now:1000) &&
+          mux.canCommit(output:output,speed:1.5,offset:0,now:1050) &&
+          !mux.canCommit(output:output,speed:1.5,offset:0,now:1100),
+          "710 双轨的倍速和音画校准必须仍然匹配，合并流不受单独音轨校准影响")
+}
+checkPartNetworkReturn710b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
