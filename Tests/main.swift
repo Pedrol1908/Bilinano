@@ -29860,5 +29860,75 @@ private func bpxSearchEntry710e() {
 }
 bpxSearchEntry710e()
 
+private func checkCover710e() {
+    typealias P = BpxMediaCoverPolicy
+    let first = "https://cdn.example.com/images/cover.png?w=128"
+    let backdrop = "https://other.example.com/backdrop.jpg"
+    let raw = Wire(["coverUrl":" \(first) ","backdropUrl":backdrop])
+    let fallback = Wire(["coverUrl":" ","backdropUrl":backdrop])
+    check(P.address(raw,detail:false) == first && P.address(raw,detail:true) == first &&
+          P.address(fallback,detail:false).isEmpty && P.address(fallback,detail:true) == backdrop,
+          "710 仅详情允许在空封面时使用背景图")
+    let rejected = Wire(["coverUrl":"file:///tmp/p","backdropUrl":backdrop])
+    check(P.Target(P.address(rejected,detail:true)) == nil,"710 无效封面不能暗中切换到其他域名")
+    let row = P.Size(list:true,poster:false,detail:false,series:false,related:false)
+    let series = P.Size(list:false,poster:false,detail:true,series:true,related:false)
+    let grid = P.Size(list:false,poster:true,detail:false,series:false,related:false)
+    let related = P.Size(list:true,poster:false,detail:false,series:false,related:true)
+    check(row.width == 112 && row.ratio == 1.6 && series.width == 92 && series.ratio == 2.0/3.0 &&
+          grid.width == nil && grid.ratio == series.ratio && related.width == 88,
+          "710 列表、海报、剧集详情和相关内容的占位尺寸")
+    guard let image = P.Target(first),let second = P.Target(backdrop),
+          let sameSite = P.Target("https://cdn.example.com/images/cover.png?w=96") else {
+        check(false,"710 封面候选网址"); return
+    }
+    check(image.origin == "cdn.example.com" && image.url.absoluteString == first &&
+          P.Target("https://CDN.Example.com:8443/p")?.origin == "cdn.example.com:8443" &&
+          image != sameSite,"710 授权确认显示精确域名和端口，地址参数不同不可复用")
+    let denied = ["","http://cdn.example.com/p","file:///tmp/p","https://localhost/p","https://secure.local/p",
+                  "https://10.2.3.4/p","https://[::1]/p","https://192.168.1.2/p","https://user:pw@cdn.example.com/p",
+                  "https://cdn.example.com//p","https://cdn.example.com/a#fragment","https://cdn.example.com/a?token=demo",
+                  "https://cdn.example.com/?x-amz-signature=test","https://cdn.example.com/p?%61pi_key=demo",
+                  "https://cdn.example.com/p?%2574oken=demo","https://cdn.example.com/p%0Aheader"]
+    check(denied.allSatisfy { P.Target($0) == nil },"710 拒绝非 HTTPS、私有地址、凭据和含转义歧义的封面")
+    let scope = HistoryScope(primary:23),installation = UUID(),card = UUID(),visit = UUID()
+    func owner(_ target:P.Target,login:HistoryScope? = nil,provider:String = "fixture",revision:String = "a",
+               install:UUID? = nil,item:UUID? = nil,appearance:UUID? = nil) -> P.Owner {
+        .init(scope:login ?? scope,provider:provider,installation:install ?? installation,
+              revision:revision,card:item ?? card,visit:appearance ?? visit,target:target)
+    }
+    let original = owner(image)
+    var access = P.Permission.idle
+    check(access.ask(nil) == nil && access == .idle,"710 非活动页、无痕、锁屏和撤权时不能请求授权")
+    guard let prompt = access.ask(original) else { check(false,"710 首次授权弹窗"); return }
+    check(access.ask(original) == nil && !access.finish(prompt,current:original,success:true),
+          "710 弹窗期间不重复申请，确认前禁止接收任何图片")
+    access.decline(prompt)
+    check(!access.confirm(prompt,current:original) && access == .idle,"710 用户取消后不能启动加载")
+    let others:[P.Owner?] = [nil,owner(second),owner(sameSite),owner(image,login:HistoryScope(primary:23)),
+                             owner(image,provider:"other"),owner(image,revision:"b"),owner(image,install:UUID()),
+                             owner(image,item:UUID()),owner(image,appearance:UUID())]
+    for other in others {
+        guard let tap = access.ask(original) else { check(false,"710 授权状态应为空闲"); return }
+        check(!access.confirm(tap,current:other) && access == .idle,"710 点击后上下文变化不发送请求")
+        guard let next = access.ask(original) else { check(false,"710 重新点按申请"); return }
+        check(access.confirm(next,current:original) && !access.confirm(next,current:original) &&
+              !access.finish(next,current:other,success:true) && access == .idle,
+              "710 一次确认只发一个请求，加载时切账号、替换来源或卡片复用均不显示旧结果")
+    }
+    guard let failed = access.ask(original),access.confirm(failed,current:original),
+          access.finish(failed,current:original,success:false),let next = access.ask(original) else {
+        check(false,"710 请求失败后允许手动重新授权"); return
+    }
+    check(next.id != failed.id && !access.confirm(failed,current:original) &&
+          access.confirm(next,current:original) && !access.finish(failed,current:original,success:true) &&
+          access.finish(next,current:original,success:true) && access == .shown(next) &&
+          access.ask(original) == nil,"710 失败重试必须新授权，迟到的结果不能覆盖当前封面")
+    access = .idle
+    check(!access.finish(next,current:original,success:true) && !access.confirm(next,current:original),
+          "710 离开页面或切到后台立即撤销本次许可")
+}
+checkCover710e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

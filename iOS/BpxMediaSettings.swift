@@ -105,7 +105,7 @@ private struct BpxMediaAudit:View {
             if item.declaresUserDomains {
                 Label("userDomains · 已声明，未授权",systemImage:"network.slash")
             }
-            Text("脚本只在本机离线运行，不能访问站内账号、网络或持久存储。播放第三方媒体前会另行询问。")
+            Text("脚本只在本机离线运行，不能访问站内账号、网络或持久存储。加载外部封面需逐张确认，播放第三方媒体前会另行询问。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         Section("提供的功能") {

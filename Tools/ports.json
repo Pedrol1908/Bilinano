@@ -5613,5 +5613,13 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceSheets.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt"
+  ],
+  "BpxMediaCover.swift BpxMediaCoverPolicy.swift BpxMediaChannel.swift BpxMediaSettings.swift BpxImageRow.swift BpxImagePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxNetworkGuard.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
   ]
 }

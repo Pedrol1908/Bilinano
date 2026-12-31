@@ -81,12 +81,27 @@ private struct ChannelDestinations:ViewModifier {
 }
 
 private struct ChannelCard:View {
+    let access:BpxMediaAccess
     let item:Channel.Item
     let layout:Channel.Layout
+    var related = false
     let favorite:Bool
     let resume:Double?
     let open:() -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
     var body:some View {
+        let side = layout == .list && !textSize.isAccessibilitySize
+        let arrangement = side ? AnyLayout(HStackLayout(alignment:.top,spacing:10)) :
+            AnyLayout(VStackLayout(alignment:.leading,spacing:10))
+        return arrangement {
+            BpxMediaCover(access:access,card:item.id,raw:item.raw,layout:layout,related:related)
+            details
+        }
+        .padding(12)
+        .frame(maxWidth:.infinity,minHeight:layout == .poster ? 170 : 0,alignment:.topLeading)
+        .background(.background,in:.rect(cornerRadius:16))
+    }
+    private var details:some View {
         let raw = item.raw
         let more = !item.detailID.isEmpty
         let subtitle = item.subtitle
@@ -117,8 +132,7 @@ private struct ChannelCard:View {
                 }
                 if item.videoID == nil,!more,!item.playable { Text("无站内播放入口").font(.caption).foregroundStyle(.secondary) }
             }
-            .padding(14).frame(maxWidth:.infinity,minHeight:layout == .poster ? 170 : 0,alignment:.topLeading)
-            .background(.background,in:.rect(cornerRadius:16)).contentShape(Rectangle())
+            .frame(maxWidth:.infinity,alignment:.topLeading).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(item.videoID == nil && !more && !item.playable)
     }
 }
@@ -474,7 +488,7 @@ struct BpxMediaChannel:View {
             LazyVGrid(columns:columns,spacing:12) {
                 ForEach(selection) { row in
                     let entry = row.favoriteEntry(access.source)
-                    ChannelCard(item:row,layout:style,favorite:entry.map { shelf.favorite($0) } ?? false,
+                    ChannelCard(access:access,item:row,layout:style,favorite:entry.map { shelf.favorite($0) } ?? false,
                         resume:remember && row.detailID.isEmpty ? entry.flatMap { shelf.resume($0) } : nil,open:{ choose(row) })
                         .contextMenu {
                             if let entry {
@@ -629,7 +643,11 @@ private struct BpxChannelDetail:View {
         let meta = [info["authorName"].text,info["statusText"].text] + tags
         return Section {
             VStack(alignment:.leading,spacing:8) {
-                Text(verbatim:info["title"].text.trimmed.or(seed.title)).font(.title2.bold())
+                HStack(alignment:.top,spacing:10) {
+                    BpxMediaCover(access:access,card:detail.id,raw:info,layout:.grid,detail:true)
+                    Text(verbatim:info["title"].text.trimmed.or(seed.title)).font(.title2.bold())
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                }
                 if let entry = seed.favoriteEntry(access.source) {
                     let saved = shelf.favorite(entry)
                     Button(saved ? "取消本机收藏" : "收藏此详情",systemImage:saved ? "star.fill" : "star") {
@@ -711,7 +729,7 @@ private struct BpxChannelDetail:View {
             Section("相关内容") {
                 ForEach(detail.related) { row in
                     let direct = ChannelNavigation.direct(row,access:access)
-                    ChannelCard(item:row,layout:.list,favorite:direct.map { shelf.favorite($0) } ?? false,
+                    ChannelCard(access:access,item:row,layout:.list,related:true,favorite:direct.map { shelf.favorite($0) } ?? false,
                         resume:remember ? direct.flatMap { shelf.resume($0) } : nil) {
                             guard allowed,phase == .active,model?.id == detail.id else { return }
                             route.open(row,among:detail.related,access:access)
