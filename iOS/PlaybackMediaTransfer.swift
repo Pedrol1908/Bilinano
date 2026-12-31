@@ -21,6 +21,8 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     private typealias Policy = PlaybackBandwidthPolicy
     struct Snapshot:Sendable {
         let limit,speed,used,capacity,network,cached,ignored:Int
+        let parallelWidth,parallelActive,parallelHedges:Int
+        let parallelReason:String
         var hitRate:Int? {
             guard network > 0 || cached > 0 else { return nil }
             return Int(Double(cached)*100/(Double(network)+Double(cached)))
@@ -33,6 +35,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         let wifiOnly:Bool
         let privateMode:Bool
         let assetID = UUID()
+        var routes = [URL]()
         var prohibitCache = false
         var invalidated = false
         var direct = false
@@ -81,6 +84,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         var attempts = 0
         var started:Double = 0
         var retryAt:Double?
+        var serialUntil:Int64 = 0
         init?(_ resource:AVAssetResourceLoadingRequest,source:Source,access:Policy.CacheAccess) {
             self.resource = resource
             self.source = source
@@ -101,8 +105,16 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         var id:ObjectIdentifier { ObjectIdentifier(resource) }
     }
     private let queue = DispatchQueue(label:"BiliPai.media.read",qos:.userInitiated)
+    private lazy var parallel = PlaybackParallelReader(queue)
+    private var config = PlaybackParallelPolicy.Config.read()
+    private var controller = PlaybackParallelPolicy.Controller()
+    private var visiblePair:UUID?
+    private var installedIDs = Set<UUID>()
+    private var lastSample = -Double.infinity
+    private var lastPath:NWPath?
+    private var limitedUntil = -Double.infinity
     private let path = NWPathMonitor()
-    private var connection = PlaybackQualityMode.Connection(wifi:true,cellular:false)
+    private var connection = PlaybackQualityMode.Connection.unknown
     private var bitrate = 0
     private var lastLimit = 0
     private var account:UUID?
@@ -123,6 +135,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         options.requestCachePolicy = .reloadIgnoringLocalCacheData
         options.timeoutIntervalForRequest = 18
         options.timeoutIntervalForResource = 90
+        options.httpMaximumConnectionsPerHost = 32
         let callbacks = OperationQueue()
         callbacks.maxConcurrentOperationCount = 1
         callbacks.underlyingQueue = queue
@@ -130,11 +143,16 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     }()
     private override init() {
         super.init()
+        parallel.serialCount = { [weak self] in self?.calls.count ?? 0 }
         path.pathUpdateHandler = { [weak self] value in
-            guard value.status == .satisfied else { return }
-            self?.connection = .init(wifi:value.usesInterfaceType(.wifi),cellular:value.usesInterfaceType(.cellular),
-                constrained:value.isConstrained,expensive:value.isExpensive)
-            self?.refreshLimit()
+            guard let self else { return }
+            let changed = self.lastPath != value
+            self.lastPath = value
+            self.connection = value.status == .satisfied ?
+                .init(wifi:value.usesInterfaceType(.wifi),cellular:value.usesInterfaceType(.cellular),
+                      constrained:value.isConstrained,expensive:value.isExpensive) : .unknown
+            self.refreshLimit()
+            if changed { self.resetParallel(clearStats:true) }
         }
         path.start(queue:queue)
         NotificationCenter.default.addObserver(self,selector:#selector(settingsChanged(_:)),
@@ -145,6 +163,11 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         queue.async { [self] in
             if privateRead { for job in jobs.values { job.access.hide() } }
             refreshLimit()
+            let updated = PlaybackParallelPolicy.Config.read()
+            if config != updated || privateRead {
+                config = updated
+                resetParallel(clearStats:privateRead)
+            }
         }
     }
     // A setting, path or track change can make scheduled waits obsolete.
@@ -155,6 +178,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         guard current != lastLimit else { return }
         lastLimit = current
         bucket = .init()
+        if current > 0 { resetParallel(clearStats:false) }
         for job in Array(jobs.values) where job.wake != nil {
             job.cancelWake()
             job.deadline = 0
@@ -172,6 +196,76 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             wifi:connection.wifi,saving:connection.saving(PlaybackQualityMode.saver(prefs)),bitrate:bitrate)
     }
     private var now:Double { ProcessInfo.processInfo.systemUptime }
+    private var permitsParallel:Bool {
+        config.permits(connection,limited:lastLimit > 0,hidden:hidden) &&
+            !connection.saving(PlaybackQualityMode.saver(.standard)) && now >= limitedUntil &&
+            visiblePair != nil && now-lastSample <= 2.5
+    }
+    private func resetParallel(clearStats:Bool) {
+        controller = .init()
+        lastSample = -Double.infinity
+        parallel.capacity = 1
+        parallel.reset(clearStats:clearStats)
+    }
+    func retirePair(_ pair:UUID) {
+        queue.async { [self] in
+            guard visiblePair == pair else { return }
+            visiblePair = nil
+            installedIDs.removeAll()
+            resetParallel(clearStats:false)
+        }
+    }
+    // Only the AVPlayerItems actually installed in this pair are eligible.
+    // Preheats and standby requests cannot claim another player's routes.
+    func playback(pair:UUID,scope:UUID,main:AVURLAsset,video:[URL],audio:AVURLAsset?,sound:[URL],
+                  buffer:Double,stalled:Bool) {
+        queue.async { [self] in
+            guard !hidden,account == nil || account == scope,
+                  let picture = sources.object(forKey:main.resourceLoader),
+                  picture.account == scope,!picture.privateMode,!picture.invalidated,!picture.direct else {
+                if visiblePair == pair {
+                    visiblePair = nil
+                    installedIDs.removeAll()
+                    resetParallel(clearStats:hidden)
+                }
+                return
+            }
+            var ids = Set([picture.assetID])
+            var routesChanged = picture.routes != video
+            picture.routes = video
+            var speed = picture.meter.speed(now:now)
+            if let audio,let voice = sources.object(forKey:audio.resourceLoader),
+               voice.account == scope,!voice.privateMode,!voice.invalidated,!voice.direct {
+                ids.insert(voice.assetID)
+                routesChanged = routesChanged || voice.routes != sound
+                voice.routes = sound
+                speed += voice.meter.speed(now:now)
+            }
+            if visiblePair != pair || installedIDs != ids || routesChanged {
+                visiblePair = pair; installedIDs = ids
+                resetParallel(clearStats:false)
+            }
+            let stamp = now
+            guard stamp-lastSample >= 0.45 else { return }
+            lastSample = stamp
+            let saturated = parallel.count > 0 && parallel.count+calls.count >= parallel.capacity-1
+            controller.update(config,now:stamp,buffer:buffer,bitrate:bitrate,saturated:saturated,
+                              stalled:stalled,slowFirstByte:parallel.slowStart,instantSpeed:speed)
+            parallel.slowStart = false
+            parallel.buffer = controller.buffer
+            parallel.capacity = permitsParallel ? controller.width : 1
+            if parallel.capacity <= 1,parallel.count > 0 { parallel.reset(clearStats:false) }
+        }
+    }
+    private var parallelReason:String {
+        if hidden || config.mode == .off { return "已关闭" }
+        if lastLimit > 0 { return "播放限速生效中" }
+        if now < limitedUntil { return "服务器限流保护" }
+        if connection.saving(PlaybackQualityMode.saver(.standard)) { return "省流量模式" }
+        if !config.permits(connection,limited:false,hidden:false) { return "当前网络不参与多线路加速" }
+        if visiblePair == nil || now-lastSample > 2.5 { return "等待前台 DASH 播放" }
+        return controller.reason
+    }
     // Only the installed pair contributes to the on-screen speed. Other
     // players, standby quality changes and part preheats appear in Settings.
     func telemetry(main:AVURLAsset,audio:AVURLAsset?) async -> PlaybackNetworkSpeedPolicy.Telemetry? {
@@ -198,7 +292,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         await withCheckedContinuation { reply in
             queue.async { [self] in
                 let value = Snapshot(limit:limit,speed:meter.speed(now:now),used:disk.used,capacity:capacity,
-                                     network:network,cached:cached,ignored:ignored)
+                                     network:network,cached:cached,ignored:ignored,
+                                     parallelWidth:permitsParallel ? controller.width : 1,
+                                     parallelActive:parallel.count,parallelHedges:parallel.hedges,
+                                     parallelReason:parallelReason)
                 reply.resume(returning:value)
             }
         }
@@ -218,6 +315,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     }
     private func clearStorage() {
         generation &+= 1
+        resetParallel(clearStats:true)
         disk.clear()
         cached = 0; network = 0; ignored = 0
         meter = .init()
@@ -231,6 +329,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         queue.async { [self] in
             guard account != session else { return }
             account = session
+            visiblePair = nil; installedIDs.removeAll()
             for job in Array(jobs.values) where job.source.account != session {
                 finish(job,error:URLError(.cancelled))
             }
@@ -294,6 +393,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     private func finish(_ job:Job,error:Error? = nil,cancelled:Bool = false) {
         guard jobs[job.id] === job else { return }
         jobs[job.id] = nil
+        parallel.cancel(job.id)
         job.cancelWake()
         if let task = job.task {
             calls[task.taskIdentifier] = nil
@@ -327,7 +427,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         info.contentType = job.source.type
         info.isByteRangeAccessSupported = true
     }
-    private func deliver(_ data:Data,to job:Job) {
+    private func deliver(_ data:Data,to job:Job,moreInWindow:Bool = false) {
         guard let total = job.source.total else { finish(job,error:URLError(.badServerResponse)); return }
         describe(job)
         let end = min(total,job.upper ?? total)
@@ -336,10 +436,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         if !job.infoOnly { job.resource.dataRequest?.respond(with:Data(data.prefix(count))) }
         job.position += Int64(count)
         if job.infoOnly || job.position >= end { finish(job) }
-        else { queue.async { [weak self,weak job] in if let job { self?.advance(job) } } }
+        else if !moreInWindow { queue.async { [weak self,weak job] in if let job { self?.advance(job) } } }
     }
     private func advance(_ job:Job) {
-        guard jobs[job.id] === job else { return }
+        guard jobs[job.id] === job,job.task == nil,job.wake == nil,!parallel.running(job.id) else { return }
         guard !job.resource.isCancelled else { finish(job,cancelled:true); return }
         if job.source.direct { redirect(job); return }
         let key = job.access.permits(generation,hidden:hidden) ? job.source.key : nil
@@ -362,6 +462,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         if let key { maxEnd = disk.gapEnd(key:key,offset:start,upper:maxEnd) }
         guard start >= 0,start < maxEnd else { finish(job,error:URLError(.badURL)); return }
         refreshLimit()
+        if start >= job.serialUntil,beginParallel(job,window:start..<maxEnd) { return }
         guard let last = Policy.lastByte(window:start..<maxEnd,known:job.source.total != nil,rate:lastLimit)
         else { finish(job,error:URLError(.badURL)); return }
         job.last = last
@@ -369,6 +470,78 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         job.attempts = 0
         job.buffer = Data()
         submit(job)
+    }
+    private func beginParallel(_ job:Job,window:Range<Int64>) -> Bool {
+        guard !job.infoOnly,job.task == nil,permitsParallel,controller.width > 1,
+              let pair = visiblePair,installedIDs.contains(job.source.assetID),
+              !job.source.wifiOnly || connection.canReusePreheat,
+              let entity = job.source.entity,job.access.permits(generation,hidden:hidden),
+              !parallel.running(job.id) else { return false }
+        let available = controller.width-parallel.count-calls.count
+        guard available >= 2 else { return false }
+        let urls = PlaybackParallelPolicy.candidates(job.source.routes,primary:job.source.address,entity:entity,
+            pool:config.pool,wall:Date.now.timeIntervalSince1970)
+        guard !urls.isEmpty else { return false }
+        let reserve = available >= 3 && urls.count > 1 ? min(4,max(1,available/8)) : 0
+        let pieces = PlaybackParallelPolicy.pieces(window,width:available-reserve,
+            startup:controller.buffer < 5,enhanced:config.enhanced)
+        guard let end = pieces.last?.upperBound else { return false }
+        var request = baseRequest(job.source)
+        request.allowsConstrainedNetworkAccess = false
+        if !config.cellular {
+            request.allowsCellularAccess = false
+            request.allowsExpensiveNetworkAccess = false
+        }
+        return parallel.open(id:job.id,urls:urls,primary:job.source.address,entity:entity,
+                             ranges:pieces,request:request,session:session,originalOrder:config.pool == .signed,
+                             current:{ [weak self,weak job] in
+            guard let self,let job,self.jobs[job.id] === job,!job.resource.isCancelled,!job.resource.isFinished,
+                  self.permitsParallel,self.visiblePair == pair,self.installedIDs.contains(job.source.assetID),
+                  !job.source.invalidated,job.source.entity == entity else { return false }
+            return job.access.permits(self.generation,hidden:self.hidden)
+        },meter:{ [weak self,weak job] bytes in
+            guard let self,let job else { return }
+            self.receivedBytes(bytes,job:job,at:self.now)
+        },noStore:{ [weak self,weak job] in
+            if let job { self?.discard(job.source) }
+        },outcome:{ [weak self,weak job] result in
+            guard let self,let job,self.jobs[job.id] === job else { return }
+            guard !job.resource.isCancelled,!job.resource.isFinished else { self.finish(job,cancelled:true); return }
+            switch result {
+            case .piece(let start,let data,let last):
+                guard job.position == start,job.source.entity == entity,
+                      start + Int64(data.count) <= end else { self.rejectEntity(job); return }
+                if job.access.permits(self.generation,hidden:self.hidden),let key = job.source.key {
+                    self.disk.store(data,key:key,offset:start,limit:self.capacity)
+                }
+                self.deliver(data,to:job,moreInWindow:!last)
+            case .serial:
+                // Resume at the first missing byte. Do not restart a failed
+                // race for every subsequent fragment in the same window.
+                job.serialUntil = end
+                self.queue.async { [weak self,weak job] in if let job { self?.advance(job) } }
+            case .changed:self.rejectEntity(job)
+            case .refused(let code,let url):
+                job.source.failure = .init(code:code,uri:url.absoluteString)
+                self.finish(job,error:URLError(code == 401 ? .userAuthenticationRequired : .badServerResponse))
+                self.pushback(code)
+            }
+        })
+    }
+    private func pushback(_ status:Int) {
+        guard status == 412 || status == 429 else { return }
+        controller.pushback(now:now)
+        limitedUntil = controller.protectedUntil
+        parallel.capacity = 1
+        parallel.reset(clearStats:false)
+    }
+    private func receivedBytes(_ count:Int,job:Job,at stamp:Double) {
+        guard job.access.permits(generation,hidden:hidden) else { return }
+        meter.add(count,now:stamp)
+        network += count
+        job.source.meter.add(count,now:stamp)
+        job.source.network += count
+        if installedIDs.contains(job.source.assetID) { controller.record(count,now:stamp) }
     }
     private func submit(_ job:Job) {
         guard jobs[job.id] === job,job.task == nil else { return }
@@ -412,6 +585,8 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     func urlSession(_ session:URLSession,task:URLSessionTask,
                     willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,
                     completionHandler:@escaping (URLRequest?) -> Void) {
+        // Parallel pieces are eligible only at their exact authorized URLs.
+        if parallel.owns(task) { completionHandler(nil); return }
         guard let job = calls[task.taskIdentifier],job.task === task,!job.resource.isCancelled,
               !job.resource.isFinished,let url = request.url,
               PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970,trackRetry:true) else {
@@ -431,6 +606,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     }
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive response:URLResponse,
                     completionHandler:@escaping (URLSession.ResponseDisposition) -> Void) {
+        if parallel.owns(dataTask) {
+            completionHandler(parallel.accept(dataTask,response:response) ? .allow : .cancel)
+            return
+        }
         guard let job = calls[dataTask.taskIdentifier],job.task === dataTask,
               let http = response as? HTTPURLResponse else {
             completionHandler(.cancel)
@@ -450,6 +629,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 // No native redirect can safely continue an existing entity.
                 rejectEntity(job)
             } else if code >= 400 {
+                pushback(code)
                 source.failure = .init(code:code,uri:http.url?.absoluteString)
                 finish(job,error:URLError(code == 401 ? .userAuthenticationRequired : .badServerResponse))
             } else {
@@ -494,17 +674,13 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     }
 
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data) {
+        if parallel.owns(dataTask) { parallel.received(data,for:dataTask); return }
         guard let job = calls[dataTask.taskIdentifier],job.task === dataTask,!data.isEmpty else { return }
         guard !job.resource.isCancelled else { finish(job,cancelled:true); return }
         guard data.count <= job.expected-job.buffer.count else { finish(job,error:URLError(.dataLengthExceedsMaximum)); return }
         job.buffer.append(data)
         let stamp = now
-        if job.access.permits(generation,hidden:hidden) {
-            meter.add(data.count,now:stamp)
-            network += data.count
-            job.source.meter.add(data.count,now:stamp)
-            job.source.network += data.count
-        }
+        receivedBytes(data.count,job:job,at:stamp)
         var remaining = data.count
         refreshLimit()
         let ceiling = lastLimit
@@ -530,6 +706,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         queue.asyncAfter(deadline:.now()+delay,execute:wake)
     }
     func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?) {
+        if parallel.owns(task) { parallel.completed(task,error:error); return }
         guard let job = calls.removeValue(forKey:task.taskIdentifier),job.task === task else { return }
         job.cancelWake()
         job.task = nil

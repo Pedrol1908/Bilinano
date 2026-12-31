@@ -29215,5 +29215,120 @@ private func checkComments710b() {
 }
 checkComments710b()
 
+private func parallelRanges710() {
+    typealias P = PlaybackParallelPolicy
+    let base = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/01/a.m4s"
+    let main = URL(string:base+"?deadline=301")!
+    let hk = URL(string:"https://cn-hk-eq-bcache-01.bilivideo.com/upgcxcode/01/a.m4s?deadline=350")!
+    let extra = URL(string:"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/01/a.m4s")!
+    let expired = URL(string:"https://expired.bilivideo.com/upgcxcode/01/a.m4s?deadline=300")!
+    let wrong = URL(string:"https://test.bilivideo.com/upgcxcode/01/b.m4s")!
+    let weak = PlaybackBandwidthPolicy.Entity(length:590000,etag:"W/\"a\"",modified:nil)
+    let strong = PlaybackBandwidthPolicy.Entity(length:590000,etag:"\"a\"",modified:nil)
+    let rows = [main,main,hk,expired,wrong]
+    check(P.candidates(rows,primary:main,entity:strong,pool:.adaptive,wall:300) == [hk,main],
+          "710 相同轨道的有效地址按区域排列，忽略过期、重复、其他文件")
+    check(P.candidates(rows,primary:main,entity:weak,pool:.adaptive,wall:300) == [main] &&
+          P.candidates(rows,primary:extra,entity:strong,pool:.adaptive,wall:300).isEmpty,
+          "710 弱标识只读主地址，不能使用本轨未返回的地址")
+    check(P.candidates(rows,primary:main,entity:strong,pool:.overseas,wall:300) == [hk] &&
+          P.candidates(rows,primary:main,entity:strong,pool:.mainland,wall:300) == [main] &&
+          P.candidates(rows,primary:main,entity:strong,pool:.signed,wall:300) == [main,hk] &&
+          P.candidates([main],primary:main,entity:strong,pool:.overseas,wall:300) == [main],
+          "710 区域优先、原始顺序与无对应地区时的回退")
+    let measured:[String:P.Measurement] = [main.host!:.init(rate:3000,stamp:1),hk.host!:.init(rate:1000,stamp:1)]
+    let plan = P.assign([hk,main],count:8,measurements:measured,now:91,cursor:0)
+    check(plan.routes == [main,hk,main,hk,main,main,main,main],"710 3:1 比例先交错分配，90 秒边界仍有效")
+    check(P.assign([hk,main],count:3,measurements:measured,now:91.1,cursor:0).routes == [hk,main,hk],
+          "710 过期记录不再决定首片")
+    let partial = [main.host!:P.Measurement(rate:1000,stamp:9)]
+    let first = P.assign([main,hk,extra],count:4,measurements:partial,now:10,cursor:0)
+    let second = P.assign([main,hk,extra],count:4,measurements:partial,now:11,cursor:first.next)
+    check(first.routes == [main,hk,main,main] && second.routes == [main,extra,main,main],
+          "710 未测节点轮转试一片且不抢首片")
+    let narrow = P.pieces(30..<590000,width:4,startup:true,enhanced:true)
+    let rest = P.pieces(30..<590000,width:4,startup:false,enhanced:true)
+    check(narrow.count == 4 && narrow.last?.upperBound == 524318 && rest.first?.lowerBound == 30 &&
+          rest.last?.upperBound == 590000 && zip(rest,rest.dropFirst()).allSatisfy { $0.0.upperBound == $0.1.lowerBound },
+          "710 起播窗口限制 512 KiB，余数归末片，范围连续")
+    check(P.pieces(0..<262143,width:4,startup:false,enhanced:true).isEmpty &&
+          P.pieces(0..<262144,width:32,startup:false,enhanced:true).count == 2,
+          "710 256 KiB 起允许并行，小窗口不强制用满档位")
+    func rescue(_ age:Double,_ idle:Double,_ buffer:Double) -> Bool {
+        P.hedge(elapsed:age,idle:idle,received:10,length:1000,buffer:buffer,typical:200,alternative:400,firstByte:0)
+    }
+    check(!rescue(0.89,0.89,1) && rescue(0.9,0.9,15) && !rescue(1.19,0,1) &&
+          rescue(1.2,0,1) && !rescue(1.2,0,15),"710 断流补片和低速补片分别按停顿、低缓冲和耗时判断")
+    let normal = P.Config(mode:.demand,preset:4,cellular:false,pool:.adaptive)
+    let auto = P.Config(mode:.always,preset:0,cellular:true,pool:.adaptive)
+    let wifi = PlaybackQualityMode.Connection(wifi:true,cellular:false)
+    let cell = PlaybackQualityMode.Connection(wifi:false,cellular:true,expensive:true)
+    check(normal.permits(wifi,limited:false,hidden:false) && !normal.permits(cell,limited:false,hidden:false) &&
+          auto.permits(cell,limited:false,hidden:false) && !auto.permits(.unknown,limited:false,hidden:false) &&
+          !auto.permits(wifi,limited:true,hidden:false) && !auto.permits(wifi,limited:false,hidden:true),
+          "710 蜂窝需授权，未知网络、限速或无痕禁并行")
+    var state = P.Controller()
+    func step(_ time:Double,_ seconds:Double,_ config:P.Config,_ stalled:Bool = false) -> Int {
+        state.update(config,now:time,buffer:seconds,bitrate:8000,saturated:false,stalled:stalled,instantSpeed:1000)
+        return state.width
+    }
+    check(step(1,5,normal) == 1 && step(2,5,normal) == 4 && step(3,20,normal) == 1 &&
+          step(4,2,normal,true) == 4,"710 缓冲不足连续两次启用，20 秒恢复，真实卡顿立即触发")
+    state.pushback(now:5)
+    check(step(184.9,2,normal,true) == 1 && step(185,2,normal,true) == 4,"710 412 或 429 保护 180 秒")
+    state = .init()
+    check(step(1,2,auto) == 16 && step(2,15,auto) == 8 && step(4.5,4,auto) == 12 &&
+          step(14.5,4,auto) == 8 && step(18,4,auto) == 8,"710 自动档起播回落，试探 10 秒无收益回退冷却")
+}
+parallelRanges710()
+
+private func checkParallelProfile710b() throws {
+    typealias P = PlaybackParallelPolicy
+    let suite = "bilipai.parallel.710." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName:suite) else { throw Failure("无法创建并行读取设置样本") }
+    defer { defaults.removePersistentDomain(forName:suite) }
+    let initial = P.Config.read(defaults)
+    check(initial == P.Config(mode:.demand,preset:4,cellular:false,pool:.adaptive),
+          "710 新安装默认按需、智能匹配、4 连接且蜂窝关闭")
+    let backup = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+    check(backup[P.modeKey] as? String == "on_demand" && backup[P.poolKey] as? String == "auto_adaptive" &&
+          backup[P.capKey] as? Int == 4 && backup[P.cellularKey] as? Bool == false,
+          "710 未修改过的默认值也须进入备份，恢复后能撤销旧蜂窝许可")
+    let keys = Set([P.modeKey,P.poolKey,P.capKey,P.cellularKey])
+    check(keys.isSubset(of:ConfigProfile.allowed) && !ConfigProfile.allowed.contains("cdn_parallel_custom_hosts"),
+          "710 并行设置仅保存受支持的策略，不接收自定义主机")
+    for (i,cap) in P.caps.enumerated() {
+        let mode = P.Mode.allCases[i % P.Mode.allCases.count]
+        let pool = P.Pool.allCases[i % P.Pool.allCases.count]
+        let cell = i % 2 == 0
+        defaults.set(mode.rawValue,forKey:P.modeKey)
+        defaults.set(pool.rawValue,forKey:P.poolKey)
+        defaults.set(cap,forKey:P.capKey)
+        defaults.set(cell,forKey:P.cellularKey)
+        let restored = try ConfigProfile.inspect(ConfigProfile.make(defaults))
+        check(restored[P.modeKey] as? String == mode.rawValue && restored[P.poolKey] as? String == pool.rawValue &&
+              restored[P.capKey] as? Int == cap && restored[P.cellularKey] as? Bool == cell,
+              "710 各线路优先级和并发上限保留真实类型并可恢复")
+    }
+    func parse(_ row:[String:Any]) throws -> [String:Any] {
+        let group = row.merging(["playerHeat":true]) { current,_ in current }
+        let root:[String:Any] = ["app":"BiliPai","schemaVersion":1,"sections":["playback":group]]
+        return try ConfigProfile.inspect(JSONSerialization.data(withJSONObject:root))
+    }
+    let legacy = try parse([:])
+    check(keys.isDisjoint(with:legacy.keys),"710 旧备份不改现有的并行或蜂窝选择")
+    let invalid:[Any] = [false,"0",6,16.5,-4,128,[4]]
+    for cap in invalid {
+        let bad = try parse([P.modeKey:"enabled",P.poolKey:"custom_hosts",P.capKey:cap,
+                             P.cellularKey:"true","cdn_parallel_custom_hosts":["example.invalid"]])
+        check(keys.isDisjoint(with:bad.keys) && bad["cdn_parallel_custom_hosts"] == nil &&
+              bad["playerHeat"] as? Bool == true,"710 拒绝伪造加速模式、线路列表和无效并发档位，保留无关设置")
+    }
+    let numeric = try parse([P.capKey:0,P.cellularKey:1])
+    check(numeric[P.capKey] as? Int == 0 && numeric[P.cellularKey] == nil,
+          "710 允许数值零代表自动，不能把数值一当作蜂窝授权")
+}
+try checkParallelProfile710b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

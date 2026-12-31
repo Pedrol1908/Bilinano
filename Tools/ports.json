@@ -5490,5 +5490,30 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
     "core-data/src/test/java/com/android/purebilibili/data/repository/CommentRepositoryImagePayloadTest.kt"
+  ],
+  "PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift Transport.swift": [
+    "network-core/src/main/java/com/android/purebilibili/core/network/cdn/CdnUrlClassifier.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/state/VideoPlayerState.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackBandwidthLimiter.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRangeRequest.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSource.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnAutoConcurrencyController.kt",
+    "network-core/src/main/java/com/android/purebilibili/core/network/cdn/CdnNodeCatalog.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnTransferPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnAutoConcurrencyControllerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSourceTest.kt",
+    "network-core/src/test/java/com/android/purebilibili/core/network/cdn/CdnUrlClassifierTest.kt"
+  ],
+  "PlaybackParallelPolicy.swift PlaybackNetworkSettings.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferControls.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRegionPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackNetworkSettingsScreen.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicyTest.kt"
   ]
 }

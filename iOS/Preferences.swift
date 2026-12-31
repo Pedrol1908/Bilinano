@@ -27,6 +27,8 @@ enum ConfigProfile {
         "playback":["storyDirectPortrait","storyOnlyVertical","storyVerticalRatio","quality",PlaybackQualityMode.mobileKey,PlaybackQualityMode.autoKey,PlaybackQualityMode.segmentKey,PlaybackQualityMode.saverKey,PlaybackCDNPreference.key,"firstCodec","secondCodec","defaultAudio","autoplay",BluetoothPlaybackResume.key,MediaButtonMode.key,PlayerRouteAudioPolicy.key,StereoPCM.Mode.monoKey,StereoPCM.Mode.normalizeKey,PlaybackSoundPreset.key,PlayerEnhancement.key,PlayerEnhancement.pluginKey,"weakPlaybackPrompt",PlaybackIssuePolicy.key,QualitySwitchFailure.enabledKey,QualitySwitchFailure.onceKey,"listenVideoAutoResume",ListenOrderPolicy.rememberKey,"skipOpEd","completionChoice","continueParts","continueList","prefetchVideo","showOnlineCount","videoDetailShowOwnerFollow",VideoPreviewDrag.key,"videoInfoDefaultExpanded","videoDetailBGM","video_argue_msg_shown","playerGlass","videoAmbient","videoAmbientStrength","videoAmbientSaving",OfficialVibration.master,OfficialVibration.enabled,"screenDrags","collectionSwipeSwitchEnabled","centerSwipeToFullscreenEnabled","portraitSwipeToFullscreenEnabled","portraitSwipeDownMinimizeEnabled","fullscreenGestureReverse","videoPageStoryEnabled","holdToSpeed","holdRate","holdSlide","holdLock","holdFeedback",SpeedHint.hiddenKey,SpeedHint.scaleKey,SpeedHint.alphaKey,SpeedLockGuide.closeKey,SpeedLockGuide.shownKey,"initialRate","rememberRate","rateOptions","fixedSwipeSeconds","doubleTapSeek","fullFrame","rememberFrame","twoFingerChapter","remember",PlaybackResumeNoticePolicy.key,"keyboardControls","playerKeyboardOverrides","gamepad","jumpSeconds","doubleTapForwardSeconds","doubleTapBackwardSeconds","chapterPosition",ChapterBar.persistentKey,"speedGesture","pointerControl","wideSidePanel","tabletCommentPanelWidth","tabletCommentsFirst","videoFreeDragReturn","paiSurface","playerFineScrub","playerRelativeDrag","playerSnap","playerHeat","jumpSuggestion","playerShowShots","playerFilmstrip","phoneExpansion",PlayerRotation.enabledKey,PlayerRotation.holdKey,PlayerRotation.sensitivityKey,"landscapeBackShowsComments",FullscreenMenu.key,"hideCenterPlayback","bottomProgressBehavior","playerControlsTimeout","playerCollapseMode","pauseOnPlayerCollapse","miniPlayerMode","backgroundPlaybackEnabled","stopPlaybackOnExit",PlaybackAudioFocus.key,AudioBarPolicy.enabledKey,AudioBarPolicy.opensAudioKey,AudioBarPolicy.closeKey,BpxControl.Study.key,BpxControl.Study.skipKey,BpxControl.Study.rateKey,"nextVideoPrompt",RelatedVisibility.key,"playerDrawerHint","continueRelated"] + PlayerHeaderItem.allCases.map(\.rawValue)
             + FullscreenActionCountPolicy.allCases.map(\.rawValue)
             + [PlaybackBandwidthPolicy.presetKey,PlaybackBandwidthPolicy.scopeKey,PlaybackBandwidthPolicy.capacityKey,
+               PlaybackParallelPolicy.modeKey,PlaybackParallelPolicy.poolKey,
+               PlaybackParallelPolicy.capKey,PlaybackParallelPolicy.cellularKey,
                InlineTheater.buttonKey,InlineTheater.phoneKey,InlineTheater.tabletKey,PortraitMenu.key,SpeedHint.styleKey],
         "subtitles":[CaptionPlacementPolicy.lockKey,CaptionPlacementPolicy.normalKey,CaptionPlacementPolicy.portraitKey,"captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmFontWeight","dmDuration","dmArea",
@@ -47,6 +49,13 @@ enum ConfigProfile {
             for key in keys { values[key] = defaults.object(forKey:key) }
             if section == "playback" {
                 values.merge(PlaybackExitBehavior.read(defaults).settings) { _,fresh in fresh }
+                // Persist the actual defaults too. Restoring a fresh profile
+                // should turn off a prior device's metered-network grant.
+                let parallel = PlaybackParallelPolicy.Config.read(defaults)
+                values[PlaybackParallelPolicy.modeKey] = parallel.mode.rawValue
+                values[PlaybackParallelPolicy.poolKey] = parallel.pool.rawValue
+                values[PlaybackParallelPolicy.capKey] = parallel.preset
+                values[PlaybackParallelPolicy.cellularKey] = parallel.cellular
             }
             groups[section] = values
         }
@@ -136,6 +145,23 @@ enum ConfigProfile {
                     if let n = Int(raw.text),(0...2).contains(n) { values[key] = n }
                 } else if key == PlaybackBandwidthPolicy.capacityKey {
                     if let n = Int(raw.text),[128,256,512,1024].contains(n) { values[key] = n }
+                } else if key == PlaybackParallelPolicy.modeKey {
+                    if let text = group.valueMap?[key] as? String,let mode = PlaybackParallelPolicy.Mode(rawValue:text) {
+                        values[key] = mode.rawValue
+                    }
+                } else if key == PlaybackParallelPolicy.poolKey {
+                    // No custom host list or URL is portable between players.
+                    if let text = group.valueMap?[key] as? String,let pool = PlaybackParallelPolicy.Pool(rawValue:text) {
+                        values[key] = pool.rawValue
+                    }
+                } else if key == PlaybackParallelPolicy.capKey {
+                    // JSON false must never select the numeric auto preset (0).
+                    if let number = group.valueMap?[key] as? NSNumber,CFGetTypeID(number) != CFBooleanGetTypeID(),
+                       let n = Int(number.stringValue),PlaybackParallelPolicy.caps.contains(n) { values[key] = n }
+                } else if key == PlaybackParallelPolicy.cellularKey {
+                    if let flag = group.valueMap?[key] as? NSNumber,CFGetTypeID(flag) == CFBooleanGetTypeID() {
+                        values[key] = flag.boolValue
+                    }
                 } else if key == PlaybackQualityMode.saverKey {
                     if let n = Int(raw.text),PlaybackQualityMode.Saver(rawValue:n) != nil { values[key] = n }
                 } else if key == "quality" || key == PlaybackQualityMode.mobileKey {

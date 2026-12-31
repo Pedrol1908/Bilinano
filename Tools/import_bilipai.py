@@ -680,12 +680,16 @@ ports["BpxMediaChannelPolicy.swift BpxMediaChannel.swift"] = "BpxModels BpxChann
 ports["Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase PlaybackQualityMode"
 ports["ChapterPolicy.swift ChapterControls.swift PlayerViewport.swift PlayerSurface.swift FullscreenTools.swift"] = "VideoPlayerZoomGestureModifier TwoFingerSpeedGesturePolicy VideoPlayerSection VideoPlayerSectionPolicy VideoPlayerGestureFeedback"
 ports["CommentActionPolicy.swift ReplyThreadPolicy.swift Discussion.swift Network.swift"] = "VideoCommentViewModel VideoComposerDraftState CommentRepository"
+ports["PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift Transport.swift"] = "CdnPlaybackDataSource CdnTransferPolicy CdnTransferRuntime CdnMirrorPoolPolicy CdnAutoConcurrencyController CdnRangeRequest CdnUrlClassifier CdnNodeCatalog PlaybackBandwidthLimiter PlaybackMediaCache VideoPlayerState"
+ports["PlaybackParallelPolicy.swift PlaybackNetworkSettings.swift Preferences.swift"] = "PlaybackNetworkSettingsScreen CdnTransferControls CdnRegionPlugin CdnMirrorPoolPolicy"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift Transport.swift": ["CdnTransferPolicyTest","CdnMirrorPoolPolicyTest","CdnAutoConcurrencyControllerTest","CdnPlaybackDataSourceTest","CdnUrlClassifierTest"],
+    "PlaybackParallelPolicy.swift PlaybackNetworkSettings.swift Preferences.swift": ["CdnMirrorPoolPolicyTest"],
     "CommentActionPolicy.swift ReplyThreadPolicy.swift Discussion.swift Network.swift": ["CommentRepositoryImagePayloadTest"],
     "ChapterPolicy.swift ChapterControls.swift PlayerViewport.swift PlayerSurface.swift FullscreenTools.swift": ["TwoFingerSpeedGesturePolicyTest","VideoPlayerSectionPolicyTest"],
     "Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift": ["VideoLoadRequestPolicyTest","VideoPlaybackUseCaseQualitySwitchTest","PlaybackQualityModeTest"],

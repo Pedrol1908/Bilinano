@@ -2192,6 +2192,46 @@ private final class StereoTap {
             }
         }
     }
+    @ObservationIgnored private var parallelSampleAt:TimeInterval?
+    private func endParallelRead() {
+        guard parallelSampleAt != nil else { return }
+        parallelSampleAt = nil
+        PlaybackMediaTransfer.shared.retirePair(failurePair)
+    }
+    private func publishParallelRead(_ main:AVPlayerItem) {
+        guard ready,!audioOnly,!live,!offline,!compatible,!usingProjection,!usesEditedSource,
+              !dlna.active,!dlna.busy,!player.isExternalPlaybackActive,!requestingPicture,!inPictureInPicture,
+              !interruption.active,!storySwitching,storyPrompt == nil,displacedIntent == nil,error == nil,
+              !scrubbingTimeline,requestedPlay || player.timeControlStatus == .playing,
+              UIApplication.shared.applicationState == .active,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,let source,source.kind == .video,source.episode == 0,
+              source.interactive != true,streams?.isDash == true,let currentVideo,
+              let video = main.asset as? AVURLAsset,video.url.scheme == PlaybackMediaTransfer.scheme,
+              !UserDefaults.standard.bool(forKey:"privateMode") else { endParallelRead(); return }
+        let stamp = ProcessInfo.processInfo.systemUptime
+        if let last = parallelSampleAt,stamp-last < 0.45 { return }
+        let pinned = chosenMirrors != nil || PlaybackCDNPreference.saved().id != "auto"
+        func eligible(_ installed:AVURLAsset,_ candidates:[URL],authorized:[URL],voice:Bool) -> [URL] {
+            let primary = installed.playbackAddress
+            guard candidates.first == primary,authorized.contains(primary) else { return [] }
+            return missingMedia.remaining(candidates,audio:voice).filter { url in
+                (!pinned || url == primary) && authorized.contains(url) &&
+                    !cdnHealth.cooling(url,item:source.key,session:scope.session,now:stamp)
+            }
+        }
+        let pictures = eligible(video,videoHosts,authorized:currentVideo.urls,voice:false)
+        let soundAsset = sound.currentItem?.asset as? AVURLAsset
+        let voices = soundAsset.map { eligible($0,audioHosts,authorized:currentAudio?.track.urls ?? [],voice:true) } ?? []
+        guard !pictures.isEmpty || !voices.isEmpty else { endParallelRead(); return }
+        parallelSampleAt = stamp
+        let available = max(0,bufferedTo-clock)
+        let stalled = hasPlayed && requestedPlay && pendingSeek == nil && audioSeek == nil &&
+            player.timeControlStatus == .waitingToPlayAtSpecifiedRate && available < 1 && !busy
+        PlaybackMediaTransfer.shared.playback(pair:failurePair,scope:scope.session,main:video,video:pictures,
+            audio:soundAsset,sound:voices,buffer:available,stalled:stalled)
+    }
     var transferPair:UUID? {
         guard !live,!inPictureInPicture,!player.isExternalPlaybackActive,
               !UserDefaults.standard.bool(forKey:"privateMode"),
@@ -7488,6 +7528,7 @@ private final class StereoTap {
     }
 
     private func clearFailureObservers(retainingSound:Bool = false) {
+        endParallelRead()
         refreshControl = nil
         deferredLoopEnd = nil
         outgoingFailure = nil
@@ -9945,7 +9986,8 @@ private final class StereoTap {
     }
 
     private func tick() -> Bool {
-        guard let main = player.currentItem else { return false }
+        guard let main = player.currentItem else { endParallelRead(); return false }
+        publishParallelRead(main)
         sampleIssues()
         followTelevision(main)
         refreshTelevisionRemote()
@@ -11623,6 +11665,7 @@ private final class StereoTap {
         updateNowPlaying()
     }
     func pause() {
+        endParallelRead()
         deferredLoopEnd = nil
         retryPoint?.play = false
         manualAudio = nil
