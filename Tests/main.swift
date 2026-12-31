@@ -31555,5 +31555,27 @@ private func checkSurfaceTimelineViewport711f() {
 }
 checkSurfaceTimelineViewport711f()
 
+private func checkCacheTransfer711f() {
+    typealias P = PlaybackBandwidthPolicy
+    var prior = P.CacheAccess(generation:24,hidden:false)
+    var gate = P.ParallelGate()
+    gate.fallBack(until:1024,failed:false)
+    check(!gate.allows(offset:1023,access:prior,hidden:false) &&
+          gate.allows(offset:1024,access:prior,hidden:false) && !prior.permits(25,hidden:false),
+          "清理后旧长读在安全窗口重入并发，不能恢复缓存写入和统计")
+    check(!gate.allows(offset:2048,access:prior,hidden:true) &&
+          !gate.allows(offset:2048,access:P.CacheAccess(generation:25,hidden:true),hidden:false),
+          "开启无痕或无痕创建的任务均不得参与并发调度")
+    prior.hide()
+    check(!gate.allows(offset:2048,access:prior,hidden:false),"无痕期间失效的任务不能重新调度")
+    let fresh = P.CacheAccess(generation:25,hidden:false)
+    gate.fallBack(until:2048,failed:true)
+    gate.fallBack(until:4096,failed:false)
+    check(!gate.allows(offset:8192,access:fresh,hidden:false) &&
+          P.ParallelGate().allows(offset:8192,access:fresh,hidden:false) && fresh.permits(25,hidden:false),
+          "真实传输失败后同一请求维持单连接，下一次读取可重新选择并发")
+}
+checkCacheTransfer711f()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

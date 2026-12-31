@@ -117,8 +117,26 @@ enum PlaybackBandwidthPolicy {
             disabled = hidden
         }
         mutating func hide() { disabled = true }
+        // Clearing the on-disk cache permanently revokes publication by
+        // this request. A new network window can still be scheduled.
+        func allowsTransfer(hidden:Bool) -> Bool { !hidden && !disabled }
         func permits(_ current:UInt,hidden:Bool) -> Bool {
-            !hidden && !disabled && generation == current
+            allowsTransfer(hidden:hidden) && generation == current
+        }
+    }
+
+    // CdnPlaybackDataSource.tryUpgradeDelegateToParallel. A voluntary
+    // yield and a failed parallel read have different lifetimes. A failed
+    // request stays serial, a later AVFoundation request starts fresh.
+    struct ParallelGate:Sendable {
+        private var resumeAt:Int64 = 0
+        private var blocked = false
+        mutating func fallBack(until end:Int64,failed:Bool) {
+            resumeAt = max(resumeAt,end)
+            blocked = blocked || failed
+        }
+        func allows(offset:Int64,access:CacheAccess,hidden:Bool) -> Bool {
+            !blocked && offset >= resumeAt && access.allowsTransfer(hidden:hidden)
         }
     }
 

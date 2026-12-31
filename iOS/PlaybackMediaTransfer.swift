@@ -44,6 +44,9 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         var meter = Policy.Meter()
         var network = 0
         var cached = 0
+        // Only a representation actually consumed from or written to this
+        // generation can evict another asset's spans after a decoder error.
+        var cacheGeneration:UInt?
         var entity:Policy.Entity?
         var total:Int64? { entity?.length }
         var type:String
@@ -88,7 +91,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         var resumedPrefix = false
         var started:Double = 0
         var retryAt:Double?
-        var serialUntil:Int64 = 0
+        var parallelGate = Policy.ParallelGate()
         init?(_ resource:AVAssetResourceLoadingRequest,source:Source,access:Policy.CacheAccess) {
             self.resource = resource
             self.source = source
@@ -378,7 +381,8 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 let source = sources.object(forKey:asset.resourceLoader)
                 // Both streams are inspected by recovery. Remove only an
                 // actually failed item's spans, not its healthy companion.
-                if failed,let source { discard(source) }
+                if failed,let source,source.cacheGeneration == generation,!hidden,
+                   account == nil || account == source.account { discard(source) }
                 reply.resume(returning:source?.failure)
             }
         }
@@ -464,7 +468,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     }
     private func advance(_ job:Job) {
         guard jobs[job.id] === job,job.task == nil,job.wake == nil,!parallel.running(job.id) else { return }
-        guard !job.resource.isCancelled else { finish(job,cancelled:true); return }
+        guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return }
         if job.source.direct { redirect(job); return }
         let key = job.access.permits(generation,hidden:hidden) ? job.source.key : nil
         if let total = job.source.total {
@@ -473,6 +477,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             if job.infoOnly || job.position >= end { finish(job); return }
             if let key,let data = disk.read(key:key,offset:job.position),!data.isEmpty {
                 let count = min(data.count,Int(end-job.position))
+                job.source.cacheGeneration = generation
                 cached += count
                 job.source.cached += count
                 deliver(data,to:job,cached:true)
@@ -486,7 +491,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         if let key { maxEnd = disk.gapEnd(key:key,offset:start,upper:maxEnd) }
         guard start >= 0,start < maxEnd else { finish(job,error:URLError(.badURL)); return }
         refreshLimit()
-        if start >= job.serialUntil,beginParallel(job,window:start..<maxEnd) { return }
+        if beginParallel(job,window:start..<maxEnd) { return }
         guard let last = Policy.lastByte(window:start..<maxEnd,known:job.source.total != nil,rate:lastLimit)
         else { finish(job,error:URLError(.badURL)); return }
         job.last = last
@@ -500,7 +505,9 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         guard !job.infoOnly,job.task == nil,permitsParallel,controller.width > 1,
               let pair = visiblePair,installedIDs.contains(job.source.assetID),
               !job.source.wifiOnly || connection.canReusePreheat,
-              let entity = job.source.entity,job.access.permits(generation,hidden:hidden),
+              let entity = job.source.entity,account == nil || account == job.source.account,
+              !job.source.privateMode,!job.source.invalidated,
+              job.parallelGate.allows(offset:window.lowerBound,access:job.access,hidden:hidden),
               !parallel.running(job.id) else { return false }
         let available = controller.width-parallel.count-calls.count
         guard available >= 2 else { return false }
@@ -517,18 +524,23 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             request.allowsCellularAccess = false
             request.allowsExpensiveNetworkAccess = false
         }
+        let windowGeneration = generation
         return parallel.open(id:job.id,urls:urls,primary:job.source.address,entity:entity,
                              ranges:pieces,request:request,session:session,originalOrder:config.pool == .signed,
                              current:{ [weak self,weak job] in
             guard let self,let job,self.jobs[job.id] === job,!job.resource.isCancelled,!job.resource.isFinished,
                   self.permitsParallel,self.visiblePair == pair,self.installedIDs.contains(job.source.assetID),
-                  !job.source.invalidated,job.source.entity == entity else { return false }
-            return job.access.permits(self.generation,hidden:self.hidden)
+                  !job.source.invalidated,job.source.entity == entity,
+                  self.generation == windowGeneration,
+                  self.account == nil || self.account == job.source.account else { return false }
+            return job.access.allowsTransfer(hidden:self.hidden)
         },meter:{ [weak self,weak job] bytes in
             guard let self,let job else { return }
             self.receivedBytes(bytes,job:job,at:self.now)
         },noStore:{ [weak self,weak job] in
-            if let job { self?.discard(job.source) }
+            guard let self,let job,self.jobs[job.id] === job else { return }
+            if job.access.permits(self.generation,hidden:self.hidden) { self.discard(job.source) }
+            else { job.source.prohibitCache = true }
         },outcome:{ [weak self,weak job] result in
             guard let self,let job,self.jobs[job.id] === job else { return }
             guard !job.resource.isCancelled,!job.resource.isFinished else { self.finish(job,cancelled:true); return }
@@ -537,6 +549,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 guard job.position == start,job.source.entity == entity,
                       start + Int64(data.count) <= end else { self.rejectEntity(job); return }
                 if job.access.permits(self.generation,hidden:self.hidden),let key = job.source.key {
+                    job.source.cacheGeneration = self.generation
                     self.disk.store(data,key:key,offset:start,limit:self.capacity)
                 }
                 self.deliver(data,to:job,moreInWindow:!last)
@@ -544,9 +557,9 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 if self.visiblePair == pair,self.reportable(job) {
                     self.trackEvents[voice:job.source.voice].fallback(reason)
                 }
-                // Resume at the first missing byte. Do not restart a failed
-                // race for every subsequent fragment in the same window.
-                job.serialUntil = end
+                // A settings/path yield can recover after this window.
+                // An exhausted race stays serial for the rest of this read.
+                job.parallelGate.fallBack(until:end,failed:reason != nil)
                 self.queue.async { [weak self,weak job] in if let job { self?.advance(job) } }
             case .changed:self.rejectEntity(job)
             case .refused(let code,let url):
@@ -785,6 +798,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             return
         }
         if job.access.permits(generation,hidden:hidden),let key = job.source.key,job.buffer.count > 2 {
+            job.source.cacheGeneration = generation
             disk.store(job.buffer,key:key,offset:job.position,limit:capacity)
         }
         deliver(job.buffer,to:job)
