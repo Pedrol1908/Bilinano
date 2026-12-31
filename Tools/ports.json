@@ -5990,5 +5990,48 @@
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxIptvPlaylistImporterTest.kt",
     "plugins/bpx-cookbook/iptv-live-template.bpx.js"
+  ],
+  "PlayerRouteAudioPolicy.swift AdaptiveVideoPolicy.swift Transport.swift VideoPartSwitchPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCase.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/loader/PlaybackLoadPreferences.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/audio/AudioStreamSelectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/audio/BluetoothAudioExperiencePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/usecase/VideoPlaybackUseCaseQualitySwitchTest.kt"
+  ],
+  "LargeScreenDetailPolicy.swift Transport.swift PlaybackUI.swift PlayerViewport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPlayerTransitionHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/LargeScreenInWindowFullscreenMotion.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoReturnPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/TabletPortraitFullscreenStructureTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt"
+  ],
+  "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift DanmakuPluginPolicy.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/DanmakuParser.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/AdvancedDanmakuData.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/AdvancedDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/AdvancedDanmakuParserTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPluginPipelineTest.kt"
+  ],
+  "ReplyThreadPolicy.swift Discussion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialogLayoutPolicyTest.kt"
+  ],
+  "SponsorBlockSettings.swift SponsorLibraryPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/model/response/SponsorBlockModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanel.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanelTest.kt"
   ]
 }

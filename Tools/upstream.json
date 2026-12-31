@@ -1206,6 +1206,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/DetailRelatedVisibilityTest.kt": "de7d3968bbd79fe44f3563b93453f60e6e89c563f11d0d32962f1119b8602d11",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/FullscreenPlaybackPositionPolicyTest.kt": "27ca2ddae76896a215e20c65785c10f5c4342ae14a68db905d4d35fc01b27a2d",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoLayoutPolicyTest.kt": "05079ae9cbafe919313cbe4a80ca74b3d6e4fa4dc7eada139513770a280eabc7",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/LargeScreenVideoReturnPolicyTest.kt": "24dbe63553e049a767eae417794b3bfb472af7cd06ea9bc20957836289baf269",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerCollapseAutoPausePolicyTest.kt": "f7bd4666df45e22b2dce5159acd37bd5248ee3f47bc8bb40e4da5693594e08ad",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSensitivityTest.kt": "f90115700e7b707d0aebbb12d708fa5e2190bd70e2e54a94c8bcb8973dad8c25",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSequenceTest.kt": "a61a04196e0cdf5d61b353997a20a15a6fa57df09cd61fc95a36be50a4962008",
