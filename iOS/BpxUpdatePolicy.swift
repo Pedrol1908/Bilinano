@@ -66,6 +66,7 @@ struct BpxUpdatePolicy:Sendable {
         if script.storage { grants.insert("本机扩展存储") }
         for event in script.lifecycleEvents { grants.insert("扩展事件 " + event) }
         for host in script.imageDomains { grants.insert("图片主机 " + host) }
+        for host in script.httpDomains { grants.insert("详情脚本 HTTPS GET · " + host) }
         if let subscription = script.subscription {
             if subscription.position { grants.insert("事件读取进度、倍速与播放状态") }
             if subscription.canControl { grants.insert("控制播放") }

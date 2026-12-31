@@ -219,11 +219,17 @@ struct BpxDetailPanel:View {
         }
     }
     private func invoke(_ input:[String:Any],ticket:BpxCallbackPolicy.Ticket? = nil) async throws -> Wire {
-        try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:visit.mount,input:input,
-            budget:visit.mount.timeout,callback:ticket,menu:invocation,owner:{
-                guard current,ticket.map({ callbacks.isCurrent($0,owner:visit.id) }) ?? true else { return nil }
-                return visit.scope
-            })
+        let token = outputID
+        let owner:@MainActor () -> HistoryScope? = {
+            guard current,ticket.map({ callbacks.isCurrent($0,owner:visit.id) }) ?? true else { return nil }
+            if !visit.script.httpDomains.isEmpty {
+                guard visit.mount == .detail,visit.video != nil,phase == .active,
+                      token == outputID,UIApplication.shared.applicationState == .active else { return nil }
+            }
+            return visit.scope
+        }
+        return try await ScriptRuntime.offlinePlayerTrack(visit.script,mount:visit.mount,input:input,
+            budget:visit.mount.timeout,callback:ticket,menu:invocation,httpOwner:owner,owner:owner)
     }
     private func present(_ map:[String:Any]) throws {
         if visit.menu != nil {
@@ -546,6 +552,11 @@ struct BpxDetailPanel:View {
                 if current {
                     Section {
                         Label(visit.script.title,systemImage:"puzzlepiece.extension")
+                        if !visit.script.httpDomains.isEmpty,
+                           let access = try? BpxLocalTrackStore.httpAccess(for:visit.script,mount:visit.mount) {
+                            Text("已允许只读查询。以下主机可以看到你的网络地址和查询内容。").font(.footnote)
+                            Text(verbatim:access.domains.sorted().joined(separator:"、")).font(.footnote.monospaced())
+                        }
                         if missingCaptions { Text("没有读取到可用的公开视频字幕。").font(.footnote) }
                         Button("停用此扩展",role:.destructive) {
                             guard current,phase == .active else { return }
@@ -620,6 +631,7 @@ struct BpxDetailPanel:View {
         .onChange(of:current,initial:true) { if !current { close() } }
         .onChange(of:phase) { _,next in
             if next != .active { confirmingDisable = false }
+            if next != .active,!visit.script.httpDomains.isEmpty { close(); return }
             if next == .background,BpxMenuNotes.edition(visit.script) == .bundled { close() }
         }
         .onDisappear { if !closed { clearPanel() } }

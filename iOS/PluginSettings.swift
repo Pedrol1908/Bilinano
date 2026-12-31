@@ -100,7 +100,15 @@ struct PluginSettings: View {
                 NavigationLink("智能倍速与学习模式") { BpxStudySettings() }
                 NavigationLink("视频书签与笔记") { VideoBookmarkSettings() }
                 BpxCommentFormatterSetting()
-                NavigationLink("本机播放器扩展") { BpxLocalTrackSettings() }
+                NavigationLink {
+                    BpxLocalTrackSettings()
+                } label: {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("本机播放器扩展")
+                        Text("随手摘录、番剧资料百科与 BPX 查询授权")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 NavigationLink("BPX 视频来源") {
                     BpxMediaSettings().id(aiLibrary.historyScope)
                 }.disabled(aiLibrary.privacy.locked)
@@ -203,7 +211,7 @@ struct PluginSettings: View {
                 }.swipeActions(allowsFullSwipe:false) { Button("移除",role:.destructive) { deleting = item } }
             }
         } header: { Text("本地安装") } footer: {
-            Text("仅支持本地规则和 BiliPaiPlugin 内容模块。脚本无法直接请求网络或获取登录信息。可按清单授权插件独立存储、弹幕和外部媒体播放。")
+            Text("此处导入本地规则和 BiliPaiPlugin 内容模块。内容模块不能直接联网或读取登录信息，可按清单授权独立存储、弹幕和外部媒体播放。请在「本机播放器扩展」中安装 BPX 脚本，并单独管理详情面板的 HTTPS 查询授权。")
         }
     }
     private func save(_ next:[PaiScript]) {

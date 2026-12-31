@@ -201,6 +201,7 @@ out("LICENSE", original("LICENSE"))
 samples = ["plugins/samples/" + name + ".json" for name in ("keyword_filter","short_video_filter","advanced_filter","danmaku_cleaner")]
 samples += ["plugins/bpx-cookbook/" + name for name in ("declickbait.bpx.json","three-material-skin.bpx.json","hidden-gems-lens.bpx.js","comment-rep.bpx.js","desc-chapters.bpx.js","smart-player-control.bpx.js","video-bookmarks.bpx.js","menu-notes.bpx.js","comment-formatter.bpx.js")]
 samples.append("plugins/bpx-cookbook/external-vod-template.bpx.js")
+samples.append("plugins/bpx-cookbook/bangumi-wiki.bpx.js")
 rows.append("    static let samples: [String:String] = [")
 for path in samples:
     body = original(path).decode("utf8")
@@ -725,12 +726,14 @@ ports["PlayerPadSettingsPolicy.swift PlayerPadSettings.swift PlayerPadPolicy.swi
 ports["CompanionHistoryPolicy.swift CompanionHistory.swift VideoCompanion.swift"] = "SettingsAssistantHistoryStore VideoFreeAiChatController VideoFreeAiChatSheet"
 ports["CompanionCardPolicy.swift CompanionCardView.swift CompanionChatPolicy.swift VideoCompanion.swift"] = "AssistantIntelligentUi AssistantMarkdownComponents VideoFreeAiChatController VideoFreeAiChatSheet"
 ports["ExternalPlaybackPolicy.swift ExternalMediaPicture.swift ExternalMediaChrome.swift ExternalMediaGesturePolicy.swift ExternalMediaGestures.swift ExternalMediaEngine.swift ExternalMediaScene.swift"] = "ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy VideoProgressBar VideoProgressBarLayoutPolicy VideoProgressScrubbingPolicy VideoPlayerGestureFeedback GestureLevelOverlayPolicy"
+ports["BpxHTTPPolicy.swift BpxHTTP.swift BpxHTTPBridge.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxStorage.swift BpxDetailPanel.swift PluginSettings.swift"] = "BpxQuickJsEngine BpxNetworkGuard BpxSandboxRuntime BpxVideoDetailSlots BpxPolicy BpxOfflineCodec BpxCompatibility BpxInstaller BpxInstallAuditSheet BpxSheetBlocks"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxHTTPPolicy.swift BpxHTTP.swift BpxHTTPBridge.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxStorage.swift BpxDetailPanel.swift PluginSettings.swift": ["BpxV2CorePolicyTest","BpxQuickJsEngineTest","BpxCompatibilityTest"],
     "ExternalPlaybackPolicy.swift ExternalMediaPicture.swift ExternalMediaChrome.swift ExternalMediaGesturePolicy.swift ExternalMediaGestures.swift ExternalMediaEngine.swift ExternalMediaScene.swift": ["BpxUniversalExternalMediaPolicyTest","VideoProgressBarPolicyTest","VideoProgressScrubbingPolicyTest","GestureLevelOverlayPolicyTest"],
     "CompanionCardPolicy.swift CompanionCardView.swift CompanionChatPolicy.swift VideoCompanion.swift": ["AiReasoningAndIntelligentUiTest","VideoFreeAiChatPolicyTest"],
     "CompanionHistoryPolicy.swift CompanionHistory.swift VideoCompanion.swift": ["VideoFreeAiChatPolicyTest"],
@@ -1214,6 +1217,7 @@ vertical_sample = "app/src/debug/assets/player_portrait.mp4"
 original(vertical_sample)
 mapping["PlayerViewport.swift"].append(vertical_sample)
 mapping["PluginRules.swift PluginSettings.swift"].extend(samples)
+mapping["BpxHTTPPolicy.swift BpxHTTP.swift BpxHTTPBridge.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxStorage.swift BpxDetailPanel.swift PluginSettings.swift"].append("plugins/bpx-cookbook/bangumi-wiki.bpx.js")
 mapping["BpxControlPolicy.swift PluginSettings.swift ChapterControls.swift Transport.swift Preferences.swift"].append("plugins/bpx-cookbook/smart-player-control.bpx.js")
 mapping["BpxPlayerTrackPolicy.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift ScriptModule.swift PluginSettings.swift Transport.swift SubtitleUI.swift CaptionSessionPolicy.swift PlaybackUI.swift PortraitChrome.swift Danmaku.swift"].append("plugins/bpx-cookbook/desc-chapters.bpx.js")
 mapping["VideoBookmarkPolicy.swift VideoBookmarkStore.swift VideoBookmarkSyncPolicy.swift VideoBookmarkSync.swift VideoBookmarkSheet.swift PlaybackUI.swift PluginSettings.swift BpxImageRow.swift"].append("plugins/bpx-cookbook/video-bookmarks.bpx.js")

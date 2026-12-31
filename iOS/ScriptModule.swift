@@ -78,10 +78,11 @@ struct PaiScript: Codable, Identifiable, Hashable {
 #if canImport(UIKit)
 import WebKit
 
-// Each evaluation runs in a new non-persistent web process, with a network-denying
-// document policy, no account data, no script message handlers and a wall-clock limit.
+// Each evaluation uses a non-persistent document with a network-denying CSP
+// and a wall-clock limit. Only an authorized detail visit has a native GET bridge.
 @MainActor final class ScriptRuntime: NSObject, WKNavigationDelegate {
     private var browser: WKWebView?
+    private var http:BpxHTTPBridge?
     private var continuation: CheckedContinuation<Data,Error>?
     private var limit: Task<Void,Never>?
     private var body = ""
@@ -92,6 +93,8 @@ import WebKit
         guard let active = continuation else { return }
         continuation = nil
         limit?.cancel(); limit = nil
+        http?.close()
+        http = nil
         browser?.navigationDelegate = nil
         browser?.stopLoading()
         browser = nil
@@ -159,6 +162,7 @@ import WebKit
                                    callback:BpxCallbackPolicy.Ticket? = nil,menu:BpxMenuInvocation? = nil,
                                    composer:BpxComposerPolicy.Invocation? = nil,
                                    event:(name:String,sequence:Int)? = nil,
+                                    httpOwner:(@MainActor () -> HistoryScope?)? = nil,
                                    owner:@MainActor () -> HistoryScope?) async throws -> Wire {
         guard (event != nil) == (mount == .lifecycle),
               (composer != nil) == (mount == .composer),
@@ -170,6 +174,7 @@ import WebKit
         guard let initial = owner(),let row = try BpxLocalTrackStore.installed().first(where:{
             $0.enabled && $0.script.id == script.id && $0.script.digest == script.digest
         }) else { throw CancellationError() }
+        let access = try BpxLocalTrackStore.httpAccess(for:script,mount:mount)
         let session:BpxStorage.Session?
         // Composer workers never receive a persistent store, even if another
         // mount on the same package has been granted that permission.
@@ -179,6 +184,17 @@ import WebKit
         } else { session = nil }
         let runner = ScriptRuntime()
         runner.offlineLimit = min(mount.timeout,budget)
+        if let access {
+            guard mount == .detail,script.protocolVersion == 2,!script.httpDomains.isEmpty,
+                  script.panel?.subtitles == false,!script.managedSummary,session == nil,!script.storage,
+                  script.actions.isEmpty,script.composer == nil,script.subscription == nil,
+                  script.lifecycleEvents.isEmpty,script.trackEntry == nil,
+                  let httpOwner,httpOwner() == initial else { throw CancellationError() }
+            runner.http = BpxHTTPBridge(access:access) {
+                revision == BpxLocalTrackStore.revision && httpOwner() == initial &&
+                    (try? BpxLocalTrackStore.httpAccess(for:script,mount:mount)) == access
+            }
+        } else if !script.httpDomains.isEmpty { throw CancellationError() }
         let context:[String:Any]
         if let event { context = try script.event(name:event.name,sequence:event.sequence) }
         else if let composer { context = try composer.fields(for:script) }
@@ -189,12 +205,16 @@ import WebKit
                             "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
                             "bpxSeed":session?.seed as Any? ?? NSNull(),
                             "video":callback?.merging(into:context) ?? context,
-                            "defaults":settings]
+                            "defaults":settings,"allowDetailGet":access != nil]
         runner.body = offlineWorker
         let envelope = try await runner.runDocument()
         try Task.checkCancellation()
         guard let active = owner(),active == initial,revision == BpxLocalTrackStore.revision,
               !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        if let access {
+            guard httpOwner?() == initial,(try? BpxLocalTrackStore.httpAccess(for:script,mount:mount)) == access
+            else { throw CancellationError() }
+        }
         let result = try BpxStorage.result(envelope,session:session)
         guard let payload = result.valueMap else { throw Failure("扩展未返回有效内容。") }
         switch mount {
@@ -224,8 +244,8 @@ import WebKit
         }
         return result
     }
-    // Use the exact same inert document, worker and denial policy as local
-    // playback tracks. The worker never receives a persistent storage seed.
+    // Only the inert host page sees WebKit. An authorized worker receives a
+    // private port for GET replies, separate from its final result channel.
     private static let offlineWorker = #"""
         const prefix = [
           '"use strict";',
@@ -236,16 +256,33 @@ import WebKit
         ].join("\n");
         const suffix = bpxSuffix;
         const url=URL.createObjectURL(new Blob([prefix,"\n",scriptSource,"\n",suffix],{type:"text/javascript"}));
-        let worker;
+        let worker,channel;
         try {
           worker=new Worker(url);
           return await new Promise((resolve,reject)=>{
             worker.onerror=()=>reject(Error("Track failure"));
             worker.onmessageerror=()=>reject(Error("Track failure"));
             worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
-            worker.postMessage({entry,video,defaults,bpxSeed,lifecycle});
+            const input={entry,video,defaults,bpxSeed,lifecycle};
+            if (!allowDetailGet) { worker.postMessage(input); return; }
+            const bridge=window.webkit.messageHandlers.bpxDetailGet;
+            channel=new MessageChannel();
+            let busy=false,count=0;
+            channel.port1.onmessageerror=()=>reject(Error("Invalid GET"));
+            channel.port1.onmessage=async event=>{
+              const value=event.data;
+              if (busy || ++count>3 || typeof value!=="string" || value.length>8192) {
+                reject(Error("Invalid GET")); return;
+              }
+              busy=true;
+              try { channel.port1.postMessage(await bridge.postMessage(value)); }
+              catch { channel.port1.postMessage(null); }
+              finally { busy=false; }
+            };
+            worker.postMessage(input,[channel.port2]);
           });
         } finally {
+          channel?.port1.close();
           worker?.terminate();
           URL.revokeObjectURL(url);
         }
@@ -259,7 +296,7 @@ import WebKit
         runner.offlineLimit = 12
         runner.arguments = ["scriptSource":script.source,"entry":mount.entry,"lifecycle":false,
                             "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
-                            "bpxSeed":NSNull(),"video":fields,"defaults":script.settings]
+                            "bpxSeed":NSNull(),"video":fields,"defaults":script.settings,"allowDetailGet":false]
         runner.body = offlineWorker
         let envelope = try await runner.runDocument()
         try Task.checkCancellation()
@@ -276,6 +313,7 @@ import WebKit
         config.mediaTypesRequiringUserActionForPlayback = .all
         let view = WKWebView(frame:.zero,configuration:config)
         browser = view
+        http?.attach(to:view)
         view.navigationDelegate = self
         let data:Data = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

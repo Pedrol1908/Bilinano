@@ -138,7 +138,7 @@ import Foundation
 
     // Append after the host's network and browser API denials. The package is
     // the argument of the closure, never in the lexical scope of the snapshot.
-    // No script-message handlers, native objects, storage paths or grant IDs.
+    // Native objects, storage paths and grant IDs never enter the worker.
     static let workerPrefix = #"""
     (function (runPackage) {
       "use strict";
@@ -197,20 +197,51 @@ import Foundation
         }
         return rows;
       }
+      // Keep the reply port and pending promise in this closure. It is only
+      // supplied for a reviewed detail handler, never to a storage worker.
+      let executing = false;
+      function detailHTTP(port) {
+        const send = port.postMessage.bind(port);
+        const Result = Promise;
+        let pending = null;
+        port.onmessage = event => {
+          const call = pending;
+          pending = null;
+          if (!call) return;
+          if (event.data === null) call.reject(Error("BPX GET failed"));
+          else call.resolve(event.data);
+        };
+        return Object.freeze({
+          get: (url,headers) => new Result((resolve,reject) => {
+            if (!executing || pending) throw Error("BPX GET unavailable");
+            const raw = stringify({url:stringifyInput(url),headers:headers || {}});
+            if (raw.length > 8192 || encode(raw).length > 8192) throw Error("BPX GET too large");
+            pending = {resolve,reject};
+            try { send(raw); } catch (error) { pending = null; reject(error); }
+          })
+        });
+      }
       Object.defineProperty(self,"postMessage",{value:undefined,writable:false,configurable:false});
-      Object.defineProperty(self,"BiliPai",{value:Object.freeze({log:()=>{},storage}),writable:false,configurable:false});
       self.addEventListener("message",async event => {
         event.stopImmediatePropagation();
         try {
           const {entry,video,defaults,bpxSeed,lifecycle} = event.data;
           active = Array.isArray(bpxSeed);
+          const api = {log:()=>{},storage};
+          if (event.ports.length) {
+            if (active || lifecycle || event.ports.length !== 1) throw Error("Invalid port");
+            api.http = detailHTTP(event.ports[0]);
+          }
+          Object.defineProperty(self,"BiliPai",{value:Object.freeze(api),writable:false,configurable:false});
           if (active) {
             for (const row of bpxSeed) original[row[0]] = values[row[0]] = row[1];
           }
           runPackage();
           const handlers = globalThis.BPX?.handlers;
           if (!handlers || !has(handlers,entry) || typeof handlers[entry] !== "function") throw Error();
+          executing = true;
           const response = await handlers[entry](video,defaults);
+          executing = false;
           const result = lifecycle ? {} : response;
           if (!result || typeof result !== "object" || Array.isArray(result)) throw Error();
           active = false;
@@ -218,7 +249,7 @@ import Foundation
           if (encode(text).length > \#(BpxStoragePolicy.maxResultBytes)) throw Error();
           const resultText = '{"value":' + text + ',"changes":' + stringify(updates()) + '}';
           post(resultText.length <= \#(BpxStoragePolicy.envelopeLimit) ? resultText : null);
-        } catch { active = false; post(null); }
+        } catch { executing = false; active = false; post(null); }
       },{once:true});
     })(function () {
     """#

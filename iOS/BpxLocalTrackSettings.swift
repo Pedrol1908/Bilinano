@@ -14,6 +14,8 @@ import UniformTypeIdentifiers
         // Older records have no pending notification. Never infer an install
         // from a missing field, including after a disable/enable cycle.
         var pending:BpxLocalTrack.FirstActivation?
+        // Legacy image permissions are not consent to script requests.
+        var authorizedHTTPDomains:[String]?
     }
     struct Installed:Identifiable {
         let script:BpxLocalTrack
@@ -21,6 +23,7 @@ import UniformTypeIdentifiers
         var values:[String:String] = [:]
         var installation = UUID()
         var pending:BpxLocalTrack.FirstActivation?
+        var authorizedHTTPDomains:Set<String> = []
         var id:String { script.id }
     }
     private static var cache:(revision:String,rows:[Installed])?
@@ -39,8 +42,11 @@ import UniformTypeIdentifiers
             let values = script.form.resolved(record.values ?? [:])
             let space = record.installation ?? UUID()
             guard namespaces.insert(space).inserted else { throw Failure("本机扩展的数据目录冲突。") }
-            return Installed(script:script,enabled:record.enabled && script.form.issue(values) == nil,
-                             values:values,installation:space,pending:record.enabled ? nil : record.pending)
+            let active = record.enabled && script.form.issue(values) == nil
+            let grants = script.restoredHTTPDomains(record.authorizedHTTPDomains,enabled:active,
+                                                     installation:record.installation)
+            return Installed(script:script,enabled:active,values:values,installation:space,
+                             pending:record.enabled ? nil : record.pending,authorizedHTTPDomains:grants)
         }
         cache = (revision,rows)
         return rows
@@ -74,10 +80,44 @@ import UniformTypeIdentifiers
     }
     static var hasEnabled:Bool { enabled.contains { $0.trackEntry != nil } }
     static var controllers:[BpxLocalTrack] { enabled.filter { $0.subscription != nil } }
+    static func httpAccess(for script:BpxLocalTrack,mount:BpxLocalTrack.Mount) throws -> BpxHTTPPolicy.Access? {
+        guard !script.httpDomains.isEmpty else { return nil }
+        guard mount == .detail,script.panel != nil,!UserDefaults.standard.bool(forKey:"privateMode"),
+              let row = try installed().first(where:{
+                  $0.enabled && $0.id == script.id && $0.script.digest == script.digest
+              }) else { throw CancellationError() }
+        guard !row.authorizedHTTPDomains.isEmpty else {
+            throw Failure("请先在「本机播放器扩展」中为此面板授权查询主机，再重新打开。")
+        }
+        return try BpxHTTPPolicy.Access(declared:row.script.httpDomains,authorized:row.authorizedHTTPDomains)
+    }
+    static func changeHTTP(_ approved:Installed,domain:String,grant:Bool,revision expected:String) throws {
+        var rows = try installed()
+        guard revision == expected,let index = rows.firstIndex(where:{ $0.installation == approved.installation }),
+              approved.enabled,rows[index].enabled,rows[index].id == approved.id,
+              rows[index].script.digest == approved.script.digest,rows[index].values == approved.values,
+              rows[index].authorizedHTTPDomains == approved.authorizedHTTPDomains,
+              rows[index].script.httpDomains.contains(domain) else {
+            throw Failure("扩展或授权已变化，请重新查看主机列表。")
+        }
+        if grant {
+            guard !UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+            let allowed = try BpxHTTPPolicy.Access(declared:rows[index].script.httpDomains,
+                                                   authorized:approved.authorizedHTTPDomains.union([domain]))
+            rows[index].authorizedHTTPDomains = allowed.domains
+        } else {
+            rows[index].authorizedHTTPDomains.remove(domain)
+        }
+        // Invalidate all in-flight invocations, including a revoke/regrant
+        // of the same domain. Never launch a handler on a permission change.
+        try save(rows)
+    }
     private static func save(_ rows:[Installed]) throws {
         let persisted = rows.map {
             Record(source:$0.script.source,digest:$0.script.digest,enabled:$0.enabled,
-                   values:$0.values,installation:$0.installation,pending:$0.pending)
+                   values:$0.values,installation:$0.installation,pending:$0.pending,
+                   authorizedHTTPDomains:$0.enabled && !$0.authorizedHTTPDomains.isEmpty
+                       ? $0.authorizedHTTPDomains.sorted() : nil)
         }
         try LibraryFiles.write(persisted,name:file)
         let next = UUID().uuidString
@@ -96,6 +136,7 @@ import UniformTypeIdentifiers
         guard let index = rows.firstIndex(where:{ $0.installation == approved.installation && $0.id == approved.id }),
               rows[index].script.digest == approved.script.digest,
               rows[index].values == approved.values,rows[index].enabled == approved.enabled,
+              rows[index].authorizedHTTPDomains == approved.authorizedHTTPDomains,
               rows[index].pending == approved.pending
         else { throw Failure("扩展已变化，请重新查看清单。") }
         let row = rows[index]
@@ -104,6 +145,7 @@ import UniformTypeIdentifiers
             guard enabled != row.enabled else { return nil }
             if enabled,let message = row.script.form.issue(row.values) { throw Failure(message) }
             rows[index].enabled = enabled
+            rows[index].authorizedHTTPDomains = []
             if enabled {
                 events = row.script.activationEvents(row.pending)
                 // Consume together with the user-approved state change. Never
@@ -121,6 +163,7 @@ import UniformTypeIdentifiers
         guard revision == expected,let index = rows.firstIndex(where:{ $0.id == script.id }),
               rows[index].installation == old.installation,rows[index].script.digest == old.script.digest,
               rows[index].values == old.values,rows[index].enabled == old.enabled,
+              rows[index].authorizedHTTPDomains == old.authorizedHTTPDomains,
               let update = BpxUpdatePolicy(previous:old.script,incoming:script,saved:old.values) else {
             throw Failure("扩展或设置已变化，请重新导入并确认更新。")
         }
@@ -138,6 +181,7 @@ import UniformTypeIdentifiers
         var rows = try installed()
         guard let index = rows.firstIndex(where:{ $0.script.digest == original.script.digest && $0.id == original.id }),
               rows[index].installation == original.installation,rows[index].values == original.values,
+              rows[index].authorizedHTTPDomains == original.authorizedHTTPDomains,
               rows[index].enabled == original.enabled else { throw Failure("配置已变化，请重新打开设置。") }
         let form = rows[index].script.form
         if let message = form.issue(values) { throw Failure(message) }
@@ -243,6 +287,9 @@ private struct BpxPlayerOptions:View {
                 Text(verbatim:row.script.title)
             } footer: {
                 Text("配置保存在本机，运行时只传入可见字段。请勿填写密码、密钥或账号信息。保存后，播放轨道在下次打开视频时生效。")
+                if !row.script.httpDomains.isEmpty {
+                    Text("详情面板查询时可以把这些设置发送给已授权的主机。")
+                }
             }
             Section {
                 Button("恢复默认值") { values = form.resolved() }
@@ -263,6 +310,79 @@ private struct BpxPlayerOptions:View {
                 }.disabled(form.issue(values) != nil || row.values == values)
             }
         }.problem($error)
+    }
+}
+
+private struct BpxHTTPGrantRow:View {
+    let row:BpxLocalTrackStore.Installed
+    let domain:String
+    @Binding var issue:String?
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(BpxLocalTrackStore.revisionKey) private var revision = ""
+    @AppStorage("privateMode") private var privateMode = false
+    private struct Approval {
+        let row:BpxLocalTrackStore.Installed
+        let domain,revision:String
+        let owner:HistoryScope
+        var message:String {
+            let fields = row.script.metadata
+                ? "视频标题、简介、编号、时长、公开链接、UP 主信息和脚本设置" : "脚本设置"
+            return "主机 \(domain)\n扩展 \(row.id)\n点开面板后，脚本可通过 HTTPS GET 发送\(fields)。主机可见你的网络地址和查询内容。请求不附带 B 站登录凭据。\n授权适用于本机所有账号，直到撤销、停用、替换或移除扩展。"
+        }
+    }
+    @State private var pending:Approval?
+    private var canGrant:Bool {
+        row.enabled && phase == .active && !privateMode && BpxLifecycleHost.canEnable(library:library)
+    }
+    private func apply(_ approval:Approval,grant:Bool) {
+        guard phase == .active,approval.domain == domain,
+              !grant || (canGrant && approval.owner == library.historyScope) else { return }
+        do {
+            try BpxLocalTrackStore.changeHTTP(approval.row,domain:approval.domain,grant:grant,
+                                              revision:approval.revision)
+        } catch { issue = error.localizedDescription }
+    }
+    var body:some View {
+        let allowed = row.authorizedHTTPDomains.contains(domain)
+        VStack(alignment:.leading,spacing:6) {
+            Text(verbatim:domain).font(.callout.monospaced()).fixedSize(horizontal:false,vertical:true)
+            Button(allowed ? "已授权查询 · 撤销" : "授权 HTTPS 查询",role:allowed ? .destructive : nil) {
+                let approval = Approval(row:row,domain:domain,revision:revision,owner:library.historyScope)
+                if allowed { apply(approval,grant:false) }
+                else if canGrant { pending = approval }
+            }
+            .disabled(allowed ? phase != .active : !canGrant)
+            .accessibilityIdentifier("bpx-http-" + row.id + "-" + domain)
+        }
+        .confirmationDialog("允许详情脚本向此主机发送查询？",isPresented:Binding(
+            get:{ pending != nil },set:{ if !$0 { pending = nil } }
+        ),titleVisibility:.visible,presenting:pending) { approval in
+            Button("允许查询 \(approval.domain)") { apply(approval,grant:true) }
+            Button("取消",role:.cancel) {}
+        } message: { approval in
+            Text(verbatim:approval.message)
+        }
+        .onChange(of:revision) { pending = nil }
+        .onChange(of:canGrant) { if !canGrant { pending = nil } }
+        .onChange(of:library.historyScope) { pending = nil }
+    }
+}
+
+// Android/plugins/bpx-cookbook/bangumi-wiki.bpx.js. Source identity is
+// independent of the author and id supplied by an imported file.
+private enum BpxBangumiWiki {
+    static let id = "official.acg.bangumi_wiki"
+    static let host = "api.bgm.tv"
+    static let bundled:BpxLocalTrack? = {
+        guard let source = Pai.samples["bangumi-wiki.bpx.js"],
+              let script = try? BpxLocalTrack(source),script.id == id,
+              script.panel?.entry == "onOpenSheet",script.metadata,
+              script.httpDomains == [host] else { return nil }
+        return script
+    }()
+    static func matches(_ script:BpxLocalTrack) -> Bool {
+        script.id == id && script.digest == bundled?.digest
     }
 }
 
@@ -323,16 +443,40 @@ struct BpxLocalTrackSettings:View {
             try previewSource(source)
         } catch { issue = error.localizedDescription }
     }
-    private func selectNotes(replacing row:BpxLocalTrackStore.Installed? = nil) {
+    private func selectSample(_ sample:BpxLocalTrack?,replacing row:BpxLocalTrackStore.Installed? = nil) {
         guard phase == .active,preview == nil,!importing else { return }
         updateSelection = row
         defer { updateSelection = nil }
         do {
-            guard let source = BpxMenuNotes.bundled?.source else {
-                throw Failure("未找到内置的随手摘录示例。")
-            }
-            try previewSource(source)
+            guard let sample else { throw Failure("此版本未包含可用的内置示例。") }
+            try previewSource(sample.source)
         } catch { issue = error.localizedDescription }
+    }
+    @ViewBuilder private func wikiStatus(_ row:BpxLocalTrackStore.Installed) -> some View {
+        if row.id == BpxBangumiWiki.id,let sample = BpxBangumiWiki.bundled {
+            if BpxBangumiWiki.matches(row.script) {
+                LabeledContent("番剧资料百科 · 内置版",value:row.script.version)
+                if !row.enabled {
+                    Text("先启用扩展，再单独授权 api.bgm.tv。启用时不会发出查询。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if !row.authorizedHTTPDomains.contains(BpxBangumiWiki.host) {
+                    Label("请在下方授权 api.bgm.tv 后使用",systemImage:"lock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if let panel = row.script.panel {
+                    Text("在视频详情页点「\(panel.name)」，用标题关键词查找评分、排名和简介。可在「扩展设置」选择动画、游戏、书籍或全部。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else if BpxUpdatePolicy.isNewer(sample.version,than:row.script.version) {
+                Button("查看内置新版番剧资料百科 \(sample.version)",systemImage:"arrow.triangle.2.circlepath") {
+                    selectSample(sample,replacing:row)
+                }.accessibilityIdentifier("bpx-bangumi-wiki-update")
+                Text("本机同 ID 文件与内置版内容不同。替换前请核对文件摘要和查询权限。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("本机文件与内置番剧资料百科内容不同，已保留本机版本 \(row.script.version)。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
     @ViewBuilder private func notesStatus(_ row:BpxLocalTrackStore.Installed) -> some View {
         if let edition = BpxMenuNotes.edition(row.script) {
@@ -348,7 +492,7 @@ struct BpxLocalTrackSettings:View {
                 }
             case .available(let version):
                 Button("查看内置新版随手摘录 \(version)",systemImage:"arrow.triangle.2.circlepath") {
-                    selectNotes(replacing:row)
+                    selectSample(BpxMenuNotes.bundled,replacing:row)
                 }.accessibilityIdentifier("bpx-menu-notes-update")
                 Text("已安装的同 ID 文件和内置版内容不同。替换前可查看权限差异和两份文件的摘要。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -412,6 +556,10 @@ struct BpxLocalTrackSettings:View {
             }
             lines.append(script.imageDomains.sorted().joined(separator:"、"))
         }
+        if !script.httpDomains.isEmpty {
+            lines.append("详情面板还申请 HTTPS GET 查询。安装和启用都不会授予查询权限，请在启用后逐一授权。脚本可将设置和已允许读取的信息发给授权主机。")
+            lines.append(script.httpDomains.sorted().joined(separator:"、"))
+        }
         if script.clipboardWrite { lines.append("可提出复制内容，需你点按确认。") }
         if script.openExternalLink { lines.append("可提出打开外部 HTTPS 地址，需你点按确认。") }
         if let panel = script.panel {
@@ -456,7 +604,7 @@ struct BpxLocalTrackSettings:View {
                 DisclosureGroup("原文件摘要 · SHA-256") {
                     Text(verbatim:old.script.digest).font(.caption.monospaced()).textSelection(.enabled)
                 }
-                Text("本机脚本未签名，无法确认两份文件来自同一发布者。更新后扩展将关闭，旧版设置及本机扩展数据将被移除。请核对来源后决定是否替换。")
+                Text("本机脚本未签名，无法确认两份文件来自同一发布者。更新后扩展将关闭，旧版设置、查询授权及本机扩展数据将被移除。请核对来源后决定是否替换。")
                     .foregroundStyle(.red)
             }
             Section("权限和入口变化") {
@@ -484,11 +632,17 @@ struct BpxLocalTrackSettings:View {
         }
     }
     private func audit(_ script:BpxLocalTrack,previous:BpxLocalTrackStore.Installed? = nil) -> some View {
-        List {
+        let wiki = BpxBangumiWiki.matches(script)
+        return List {
             if let previous { updateSummary(previous,script) }
-            Section("本机脚本 · 来源未经验证") {
+            Section(wiki ? "BiliPai 内置示例 · 番剧资料百科" : "本机脚本 · 来源未经验证") {
                 Text(verbatim:script.title).font(.headline)
                 if !script.summary.isEmpty { Text(verbatim:script.summary) }
+                if wiki {
+                    LabeledContent("上游文件",value:"bangumi-wiki.bpx.js")
+                    Text("安装后默认关闭。启用并授权 api.bgm.tv 后，点开「Bangumi 百科」才会发送标题关键词。打开 bgm.tv 条目或复制评分时还会单独询问。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 LabeledContent("作者",value:script.author)
                 LabeledContent("标识",value:script.id)
                 LabeledContent("版本",value:script.version)
@@ -504,7 +658,11 @@ struct BpxLocalTrackSettings:View {
             }
             Section("运行权限") {
                 Text(capabilities(script))
-                Text("脚本仅在本机执行，不能直接联网或读取账号。图片由应用按上方授权单独获取，不携带登录信息。")
+                if script.httpDomains.isEmpty {
+                    Text("脚本仅在本机执行，不能直接联网或读取账号。图片由应用按上方授权单独获取，不携带登录信息。")
+                } else {
+                    Text("查询和图片由应用分别获取，均不附带 B 站登录信息。撤销查询授权不改变图片权限，停用扩展将同时停止两者。")
+                }
             }
             Section("文件摘要 · SHA-256") {
                 Text(verbatim:script.digest).font(.caption.monospaced()).textSelection(.enabled)
@@ -540,12 +698,19 @@ struct BpxLocalTrackSettings:View {
                 Button("导入本机 .bpx.js 文件") { updateSelection = nil; importing = true }
                     .accessibilityIdentifier("bpx-track-import")
                 if !rows.contains(where:{ $0.id == BpxMenuNotes.id }) {
-                    Button("查看内置示例「随手摘录」",systemImage:"text.quote") { selectNotes() }
+                    Button("查看内置示例「随手摘录」",systemImage:"text.quote") { selectSample(BpxMenuNotes.bundled) }
                         .accessibilityIdentifier("bpx-menu-notes")
+                }
+                if !rows.contains(where:{ $0.id == BpxBangumiWiki.id }) {
+                    Button("查看内置示例「番剧资料百科」",systemImage:"books.vertical") {
+                        selectSample(BpxBangumiWiki.bundled)
+                    }.accessibilityIdentifier("bpx-bangumi-wiki")
+                    Text("授权后可在视频详情页用标题关键词向 api.bgm.tv 查询 Bangumi 评分、排名和简介。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if privateMode { Label("无痕模式下暂停运行扩展",systemImage:"eye.slash") }
             } footer: {
-                Text("支持本机菜单、详情面板、播放轨道、评论输入扩展和 BPX 2 播放事件。查看和安装不会运行脚本。启用评论扩展后，在视频评论或回复框点按排版按钮使用。图片 ZIP 和含固定按键的贴纸 JSON 请在「评论贴纸包」导入。网络图片需逐张授权，预览确认后只会加入当前草稿。暂不支持评论按键存储。")
+                Text("支持菜单、详情面板、播放轨道、评论输入和 BPX 2 播放事件。查看和安装不会运行脚本。详情查询需按主机授权。启用评论扩展后，在视频评论或回复框点按排版按钮使用。图片 ZIP 和含固定按键的贴纸 JSON 请在「评论贴纸包」导入。评论贴纸的网络图片需逐张授权，预览确认后只会加入当前草稿。暂不支持评论按键存储。")
             }
             ForEach(rows) { row in
                 Section {
@@ -566,6 +731,7 @@ struct BpxLocalTrackSettings:View {
                         }
                     }
                     notesStatus(row)
+                    wikiStatus(row)
                     if row.script.managedSummary,!privateMode,!library.privacy.locked {
                         NavigationLink("字幕摘要记录") {
                             BpxSummaryHistory(installation:row.installation,scope:library.historyScope)
@@ -575,6 +741,13 @@ struct BpxLocalTrackSettings:View {
                         NavigationLink("扩展设置") { BpxPlayerOptions(row:row) }
                     }
                     Toggle("允许此扩展运行",isOn:toggle(row))
+                    if !row.script.httpDomains.isEmpty {
+                        Text("详情查询需单独授权。启用后可按主机授权，停用会清除全部查询授权。撤销查询不影响图片加载。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        ForEach(row.script.httpDomains.sorted(),id:\.self) { domain in
+                            BpxHTTPGrantRow(row:row,domain:domain,issue:$issue)
+                        }
+                    }
                     Button("从本机文件更新",systemImage:"arrow.triangle.2.circlepath") {
                         guard phase == .active,!importing,preview == nil else { return }
                         updateSelection = row
@@ -605,13 +778,13 @@ struct BpxLocalTrackSettings:View {
                     }
                     Button("取消",role:.cancel) {}
                 } message: {
-                    Text(verbatim:review.script.id + " · " + review.script.version + "\n请确认已查看权限变化。替换会移除旧设置和扩展存储，无法撤销。")
+                    Text(verbatim:review.script.id + " · " + review.script.version + "\n请确认已查看权限变化。替换会移除旧设置、查询授权和扩展存储，无法撤销。")
                 }
             }
         }
         .confirmationDialog("允许此脚本在本机运行？",isPresented:Binding(get:{ enabling != nil },
             set:{ if !$0 { enabling = nil } }),titleVisibility:.visible,presenting:enabling) { row in
-            Button(row.script.subscription?.canControl == true ? "允许控制播放" : "允许离线运行") { if phase == .active { change(row,true) } }
+            Button(row.script.subscription?.canControl == true ? "允许控制播放" : "允许本机运行") { if phase == .active { change(row,true) } }
             Button("取消",role:.cancel) {}
         } message: { row in
             let events = row.script.activationEvents(row.pending)

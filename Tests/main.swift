@@ -12040,7 +12040,8 @@ func checkBpxOfflineManifest() {
     check((try? BpxLocalTrack(source().replacingOccurrences(of:"player.track",with:"player.control"))) == nil &&
           (try? BpxLocalTrack(source().replacingOccurrences(of:"bpxVersion: 2",with:"bpxVersion: 3"))) == nil &&
           (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 703"))) != nil &&
-          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 704"))) == nil,
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 711"))) != nil &&
+          (try? BpxLocalTrack(source().replacingOccurrences(of:"minAppVersionCode: 700",with:"minAppVersionCode: 712"))) == nil,
           "only an offline player.track on a compatible protocol and host can be installed")
     check((try? BpxLocalTrack(source().replacingOccurrences(of:"type:\"text\"",with:"type:\"secret\""))) == nil,
           "local tracks cannot collect secrets")
@@ -32615,6 +32616,166 @@ do {
           P.buffered(position:3,ranges:[0...25],duration:20) == 20,
           "buffered progress follows contiguous ranges and stops at gaps and the duration")
 }
+
+// BPX 711 · bangumi-wiki detail permission boundary. No script execution.
+private func checkBpxAccess711m() {
+    let example = #"""
+    globalThis.BPX = {
+      manifest:{bpxVersion:2,minAppVersionCode:711,id:"test.acg.bangumi_wiki",name:"百科",version:"1.1.0",
+        author:{name:"测试"},mounts:[{slot:"detail.companion",entry:"onOpenSheet"}],
+        permissions:{clipboardWrite:true,openExternalLink:true,videoContext:["metadata"],networkDomains:["api.bgm.tv"]}},
+      handlers:{async onOpenSheet(ctx){return await BiliPai.http.get("https://api.bgm.tv/search/subject/",{Accept:"application/json"});}}
+    };
+    """#
+    func replacing(_ before:String,_ after:String) -> String {
+        example.replacingOccurrences(of:before,with:after)
+    }
+    func rejected(_ before:String,_ after:String) -> Bool {
+        (try? BpxLocalTrack(replacing(before,after))) == nil
+    }
+    let previous = replacing("BiliPai.http.get","localOnly").replacingOccurrences(of:"1.1.0",with:"1.0.0")
+    guard let script = try? BpxLocalTrack(example),let images = try? BpxLocalTrack(previous),
+          let update = BpxUpdatePolicy(previous:images,incoming:script,saved:[:]) else {
+        check(false,"BPX 2 详情查询和仅展示图片的脚本应可分别导入")
+        return
+    }
+    let installation = UUID()
+    check(script.httpDomains == ["api.bgm.tv"] && script.metadata && script.clipboardWrite && script.openExternalLink &&
+          images.httpDomains.isEmpty && images.imageDomains == script.imageDomains,
+          "脚本直接调用 GET 时才申请查询能力，图片授权不会授予脚本联网")
+    check(update.added == ["详情脚本 HTTPS GET · api.bgm.tv"] && update.removed.isEmpty && !update.canInherit,
+          "相同的 networkDomains 从图片变更为可查询时仍要单列权限变化")
+    check(script.restoredHTTPDomains(nil,enabled:true,installation:installation).isEmpty &&
+          script.restoredHTTPDomains(["api.bgm.tv"],enabled:true,installation:nil).isEmpty &&
+          script.restoredHTTPDomains(["api.bgm.tv"],enabled:false,installation:installation).isEmpty &&
+          images.restoredHTTPDomains(["api.bgm.tv"],enabled:true,installation:installation).isEmpty,
+          "旧记录、失去安装标识、停用或只申请图片均无查询授权")
+    check(script.restoredHTTPDomains(["api.bgm.tv","api.bgm.tv","bgm.tv"],enabled:true,installation:installation) == ["api.bgm.tv"],
+          "仅恢复本次安装已授权且仍在清单中的精确主机")
+    check(rejected(#",networkDomains:["api.bgm.tv"]"#,"") && rejected(#"["api.bgm.tv"]"#,"[]") &&
+          ["*.bgm.tv","localhost","api.local","192.168.1.1","user@api.bgm.tv","api.bgm.tv:443"].allSatisfy {
+              rejected("api.bgm.tv",$0)
+          },"查询必须声明非空公开主机，拒绝 IP、端口、通配和本地域")
+    check(rejected("bpxVersion:2","bpxVersion:1") && rejected("detail.companion","action.menu") &&
+          rejected("detail.companion","player.track") &&
+          rejected("mounts:[",#"mounts:[{slot:"action.menu"},"#) &&
+          rejected("metadata",#"metadata","subtitles"#) &&
+          ["storage:true",#"events:["enabled"]"#,#"managedAi:["video.summary"]"#].allSatisfy {
+              rejected("permissions:{","permissions:{" + $0 + ",")
+          },"仅单独的详情面板可发起查询，不接受字幕、存储、生命周期事件和托管 AI")
+    check(["fetch","XMLHttpRequest","WebSocket","document.querySelector","BiliPai.ws.open","BiliPai.http.post",
+           "BiliPai.http.request","BiliPai.http","BiliPai.http.get.bind"].allSatisfy {
+        rejected("BiliPai.http.get",$0)
+    } && rejected("return await","BiliPai.http.post(); return await"),
+          "允许 GET 不放宽其他网络、浏览器及混合调用的限制")
+    var offlineReader = TrackManifestReader(example)
+    check((try? offlineReader.manifest()) == nil && (try? BpxLocalTrack(replacing("BiliPai.http.get","BiliPai . http . get ")))?.httpDomains == ["api.bgm.tv"],
+          "离线源读取器仍拒绝 HTTP，详情清单允许有空白的显式调用")
+}
+checkBpxAccess711m()
+
+private func checkBpxHTTP711m() {
+    typealias P = BpxHTTPPolicy
+    let host = "api.bgm.tv"
+    let raw = "https://api.bgm.tv/search/subject/%E7%95%AA%E5%89%A7?responseGroup=large&max_results=3&type=2"
+    guard let access = try? P.Access(declared:["API.BGM.TV.","declared.example.org"],authorized:[host,"other.example.org"]),
+          let url = try? access.target(raw) else {
+        check(false,"BPX 授权域名交集及番剧百科地址")
+        return
+    }
+    check(access.domains == [host] && (try? P.Access(declared:[host],authorized:[])) == nil &&
+          (try? P.Access(declared:[],authorized:[host])) == nil &&
+          (try? P.Access(declared:[host],authorized:["other.example.org"])) == nil,
+          "BPX 脚本网络须同时声明和授权，不沿用图片授权")
+    for invalid in ["*.bgm.tv","*.com.cn","localhost","api.local","api.home.arpa","127.0.0.1","8.8.8.8","::1","bad.0x7f"] {
+        check((try? P.Access(declared:[invalid],authorized:[invalid])) == nil,"BPX 只允许精确的公网主机名")
+    }
+    let forbidden = ["http://api.bgm.tv/path","https://api.bgm.tv:444/","https://other.example.org/",
+                     "https://declared.example.org/","https://sub.api.bgm.tv/","https://api.bgm.tv.fake.example/",
+                     "https://user:pass@api.bgm.tv/","https://api%2ebgm.tv/","https://api.bgm.tv/path#x",
+                     "https://api.bgm.tv//else","https://api.bgm.tv/?sessdata=abc","https://api.bgm.tv/?%2574oken=s",
+                     "https://api.bgm.tv/?secret=s","https://api.bgm.tv/path%0d%0aHost:evil","https://api.bgm.tv/\\test"]
+    check(forbidden.allSatisfy { (try? access.target($0)) == nil },"BPX 拦截私有凭据、歧义地址和越权请求")
+    let agent = "BiliPai/BPX-BangumiWiki (https://github.com/jay3-yy/BiliPai)"
+    let headers = ["User-Agent":agent,"Accept":"application/json"]
+    let wire = (try? P.request(url,headers:headers,access:access)).flatMap { String(data:$0,encoding:.utf8) }
+    check(wire?.hasPrefix("GET /search/subject/%E7%95%AA%E5%89%A7?responseGroup=large&max_results=3&type=2 HTTP/1.1\r\nHost: api.bgm.tv\r\n") == true &&
+          wire?.contains("User-Agent: " + agent + "\r\n") == true && wire?.contains("Accept: application/json\r\n") == true &&
+          wire?.hasSuffix("Connection: close\r\n\r\n") == true,"BPX 711 番剧百科 GET 保留原始查询和 User-Agent")
+    let badHeaders = [["Cookie":"secret"],["Authorization":"Bearer secret"],["Host":"example.org"],["Connection":"keep-alive"],
+                      ["Accept":"*/*","accept":"application/json"],["user-agent":"ok\r\nX: injected"],["User-Agent":"Bearer private"],
+                      ["Content-Length":"123"],["Accept":"text/plain\r\n"],["X-Token":"hidden"]]
+    check(badHeaders.allSatisfy { (try? P.request(url,headers:$0,access:access)) == nil },"BPX 拦截凭据、主机伪造、重复与换行请求头")
+    func read(_ wire:String,follow:Bool = false) -> P.Reply? {
+        try? P.reply(Data(wire.utf8),from:url,access:access,followRedirects:follow)
+    }
+    let success = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nSet-Cookie: hidden=1\r\n\r\n{}"
+    if case let .response(response)? = read(success) {
+        check(response.status == 200 && response.ok && response.body == "{}" && response.finalUrl == raw &&
+              response.headers == ["content-type":"application/json","content-length":"2"] &&
+              response.fields["ok"] as? Bool == true,"BPX 正常响应只把允许的头部送回脚本")
+    } else { check(false,"BPX GET 能读取 JSON") }
+    if case let .response(response)? = read("HTTP/1.1 404 Missing\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n") {
+        check(!response.ok && response.status == 404 && response.body == "{}","BPX 保留非成功状态及分块文本")
+    } else { check(false,"BPX 分块响应") }
+    let redirect = "HTTP/1.1 302 Found\r\nLocation: /new\r\nContent-Length: 0\r\n\r\n"
+    if case let .response(response)? = read(redirect) {
+        check(!response.ok && response.status == 302 && response.headers["location"] == nil,"BPX 默认不跟随重定向")
+    } else { check(false,"BPX 默认返回 302") }
+    if case let .redirect(next)? = read(redirect,follow:true) {
+        check(next.absoluteString == "https://api.bgm.tv/new" && P.maxRedirects == 5,"BPX 手动跳转解析相对路径")
+    } else { check(false,"BPX 授权跳转") }
+    let badHops = ["//other.example.org/new","https://declared.example.org/","//127.0.0.1/", "http://api.bgm.tv/",
+                   "https://user@api.bgm.tv/", "https://api.bgm.tv:8080/new", "/next?api_key=hidden"]
+    check(badHops.allSatisfy { read(redirect.replacingOccurrences(of:"/new",with:$0),follow:true) == nil },
+          "BPX 每一跳均检查授权、HTTPS、凭据和端口")
+    let broken = ["Content-Length: 4\r\n\r\n{}","Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+                  "Transfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n0\r\n\r\n",
+                  "Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n","Content-Encoding: gzip\r\n\r\n{}"]
+    check(broken.allSatisfy { read("HTTP/1.1 200 OK\r\n" + $0) == nil },"BPX 拒绝截断、冲突及不支持的压缩响应")
+    check(read("HTTP/1.1 200 OK\r\n\r\n" + String(repeating:"x",count:P.maxBytes + 1)) == nil,
+          "BPX 普通响应最大 6 MiB")
+}
+checkBpxHTTP711m()
+
+private func checkBpxHTTPDetail711m() {
+    let sample = Pai.samples["bangumi-wiki.bpx.js"] ??
+        (try? String(contentsOfFile:"Android/plugins/bpx-cookbook/bangumi-wiki.bpx.js",encoding:.utf8))
+    guard let sample,let script = try? BpxLocalTrack(sample),
+          let access = try? BpxHTTPPolicy.Access(declared:script.httpDomains,authorized:["api.bgm.tv"]) else {
+        check(false,"BPX 番剧百科原始脚本可静态读取并单独授权")
+        return
+    }
+    check(script.protocolVersion == 2 && script.handler(.detail) == "onOpenSheet" && script.actions.isEmpty &&
+          script.trackEntry == nil && script.subscription == nil && script.composer == nil &&
+          script.lifecycleEvents.isEmpty && !script.storage && script.panel?.subtitles == false &&
+          !script.managedSummary && access.domains == ["api.bgm.tv"],"BPX 只读 GET 仅绑定番剧详情，无持久存储和字幕")
+    let input:[String:Any] = ["bvid":"BV1xx411c7mD","cid":42,"title":"番剧","page":2,"subtitles":[],
+                               "credential":"private","cookie":"private","mid":7,"account":"private"]
+    let context = try? script.context(input,for:.detail)
+    check(context?["title"] as? String == "番剧" && script.settings["subjectType"] as? String == "2" &&
+          context?["subtitles"] == nil && context?["credential"] == nil && context?["cookie"] == nil &&
+          context?["mid"] == nil && context?["account"] == nil,"BPX 番剧详情只提供已授权的视频上下文和设置")
+    let body = #"{"list":[{"id":1,"name":"示例"}]}"#
+    let reply = BpxHTTPPolicy.Response(status:200,body:body,headers:["content-type":"application/json"],
+        finalUrl:"https://api.bgm.tv/search/subject/example")
+    check(JSONSerialization.isValidJSONObject(reply.fields) && reply.fields["body"] as? String == body &&
+          reply.fields["status"] as? Int == 200 && reply.fields["ok"] as? Bool == true &&
+          reply.fields["finalUrl"] as? String == reply.finalUrl,"BPX 异步 GET 回传可序列化的 HTTP 字段，不拼接脚本")
+    let destination = "https://bgm.tv/subject/1"
+    let blocks:[[String:Any]] = [
+        ["type":"markdown","content":"### 示例"],
+        ["type":"kv","rows":[["label":"Bangumi 评分","value":"8.5"]]],
+        ["type":"actions","buttons":[["id":"open_bgm","label":"前往 Bangumi 条目页","openUri":destination],
+                                     ["id":"copy_info","label":"复制评分信息","copyText":"示例 · Bangumi 8.5"]]]
+    ]
+    let panel = try? BpxDocumentPolicy.decode(["blocks":blocks],imageDomains:script.imageDomains,
+        clipboardWrite:script.clipboardWrite,openExternalLink:script.openExternalLink)
+    check(panel?.blocks.first?.content == "示例" && panel?.blocks.last?.rows.first?.openUri == destination &&
+          panel?.blocks.last?.rows.last?.copyText == "示例 · Bangumi 8.5" &&
+          (try? access.target(destination)) == nil,"BPX 番剧外部打开与复制保留确认，条目页主机不继承脚本 GET 权限")
+}
+checkBpxHTTPDetail711m()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

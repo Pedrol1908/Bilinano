@@ -1599,6 +1599,7 @@
     "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/CastPluginApi.kt": "30a0a66c3c5788a4c877c0087666d23bfeac564f382775e80f0fb84f51734d24",
     "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/PlaybackCdnPlugin.kt": "7b8ad80c1264b64b216e7d8c223dacfcbebb92bf075d81077b68a69158756108",
     "plugin-sdk/src/main/java/com/android/purebilibili/plugin/sdk/VideoEnhancementPluginApi.kt": "a5319a9eac62255713d31cc5e797e8da1fccaae9100d9c5ab5f36f75265fbe9d",
+    "plugins/bpx-cookbook/bangumi-wiki.bpx.js": "b4afb3778a53c827e63df92de15cdfb5694908dbc9e57584cd05ad88b555920c",
     "plugins/bpx-cookbook/comment-formatter.bpx.js": "47eee9125f6db93b23bf24f549f42914c93e15d5b99fec1c31c50b434365e79a",
     "plugins/bpx-cookbook/comment-rep.bpx.js": "6379f62df2c18ce9cd45486c249bd448df9ea7f629bfee58b0e00ccf777b7129",
     "plugins/bpx-cookbook/declickbait.bpx.json": "4a8e550e21dc395b0fb0d762253f6bd2b1d3ddcf0565ff45d416932796af1517",

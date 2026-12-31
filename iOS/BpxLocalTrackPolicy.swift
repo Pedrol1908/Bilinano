@@ -7,6 +7,7 @@ import CryptoKit
 struct TrackManifestReader {
     private let bytes:[UInt8]
     private var i = 0
+    private(set) var usesHTTP = false
     // After manifest(), the next byte is inside the handlers object.
     var remainingBytes:ArraySlice<UInt8> { bytes[i...] }
     private let problem = Failure("需要静态声明 globalThis.BPX 的 manifest 和 handlers，清单中请使用字面量。")
@@ -108,7 +109,7 @@ struct TrackManifestReader {
         guard value is NSNull || (value as? NSNumber)?.doubleValue.isFinite == true else { throw problem }
         return value
     }
-    mutating func manifest() throws -> [String:Any] {
+    mutating func manifest(allowDetailHTTP:Bool = false) throws -> [String:Any] {
         guard try name() == "globalThis" else { throw problem }
         try require(46)
         guard try name() == "BPX" else { throw problem }
@@ -122,11 +123,20 @@ struct TrackManifestReader {
         try require(58)
         try require(123)
         // Match the upstream forbidden-global preflight. The actual capability
-        // boundary is the isolated worker with no host APIs and a denying CSP.
+        // boundary is the isolated worker, its CSP and the host's per-call
+        // authorization. A declaration alone never creates an HTTP bridge.
         let handlers = String(decoding:bytes[i...],as:UTF8.self)
-        let blocked = #"\b(eval|XMLHttpRequest|localStorage|sessionStorage|WebSocket|WebTransport|RTCPeerConnection|fetch|importScripts|indexedDB|postMessage|document|window|navigator)\b|\bBiliPai\s*\.\s*(http|ws)\b"#
+        let blocked = #"\b(eval|XMLHttpRequest|localStorage|sessionStorage|WebSocket|WebTransport|RTCPeerConnection|fetch|importScripts|indexedDB|postMessage|document|window|navigator)\b|\bBiliPai\s*\.\s*ws\b"#
         guard handlers.range(of:blocked,options:.regularExpression) == nil else {
-            throw Failure("脚本引用了离线轨道不允许的全局接口。")
+            throw Failure("脚本引用了不允许的全局接口。")
+        }
+        let http = #"\bBiliPai\s*\.\s*http\b"#
+        usesHTTP = handlers.range(of:http,options:.regularExpression) != nil
+        if usesHTTP {
+            guard allowDetailHTTP,
+                  handlers.range(of:http + #"(?!\s*\.\s*get\s*\()"#,options:.regularExpression) == nil else {
+                throw Failure("仅支持经授权的 BPX 2 详情面板调用 BiliPai.http.get。")
+            }
         }
         if handlers.range(of:#"\bBiliPai\s*\.\s*storage\b"#,options:.regularExpression) != nil {
             guard let grants = result["permissions"] as? [String:Any],
@@ -138,7 +148,7 @@ struct TrackManifestReader {
 }
 
 struct BpxLocalTrack:Identifiable,Sendable {
-    static let hostBuild = 703
+    static let hostBuild = 711
     static let maxSource = 192 * 1024
     let source,id,title,author,version,summary,license:String
     let entry,digest:String
@@ -177,6 +187,12 @@ struct BpxLocalTrack:Identifiable,Sendable {
     let draftRead:Bool
     let managedSummary:Bool
     let imageDomains:Set<String>
+    // A manifest sets the ceiling. Only the installation record can grant access.
+    let httpDomains:Set<String>
+    func restoredHTTPDomains(_ saved:[String]?,enabled:Bool,installation:UUID?) -> Set<String> {
+        guard enabled,installation != nil,let saved else { return [] }
+        return httpDomains.intersection(saved)
+    }
     let storage:Bool
     static let supportedEvents:Set<String> = ["installed","updated","enabled","settingsChanged","restored","accountChanged","resumed"]
     let lifecycleEvents:Set<String>
@@ -289,7 +305,7 @@ struct BpxLocalTrack:Identifiable,Sendable {
     init(_ source:String) throws {
         guard !source.isEmpty,source.utf8.count <= Self.maxSource else { throw Failure("扩展必须是 192 KB 以内的 UTF-8 文件。") }
         var reader = TrackManifestReader(source)
-        let manifest = try reader.manifest()
+        let manifest = try reader.manifest(allowDetailHTTP:true)
         guard let level = Self.integer(manifest["bpxVersion"],default:2),(1...2).contains(level),
               let minimum = Self.integer(manifest["minAppVersionCode"],default:1),(1...Self.hostBuild).contains(minimum)
         else { throw Failure("仅支持 BPX 1 和 2，兼容上游构建 \(Self.hostBuild)。") }
@@ -442,6 +458,17 @@ struct BpxLocalTrack:Identifiable,Sendable {
             permissions = grants
         }
         imageDomains = domains
+        if reader.usesHTTP {
+            guard level == 2,mounts.count == 1,companion != nil,!domains.isEmpty,
+                  lifecycle.isEmpty,!localStorage,!managedSummary,
+                  let grants = permissions as? [String:Any],
+                  let fields = (grants["videoContext"] ?? [String]()) as? [String],
+                  fields.isEmpty || fields == ["metadata"],
+                  domains.allSatisfy({ BpxMenuPolicy.externalURL("https://" + $0) != nil }) else {
+                throw Failure("HTTPS 查询只支持单独的 BPX 2 详情面板。请声明公开域名，仅申请视频元数据，不可订阅事件、读字幕或使用存储。")
+            }
+            httpDomains = domains
+        } else { httpDomains = [] }
         clipboardWrite = copy
         openExternalLink = links
         comments = canReadComments
