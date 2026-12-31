@@ -10,6 +10,7 @@ struct IPTVSource:Identifiable,Codable,Sendable {
     var updated:Date
     var channels,groups:Int
     var favorites:Set<String>
+    var preferredRoutes:[String:String]?
     var summary:String { "\(subscription == nil ? "本地" : "订阅") · \(channels) 个频道 · \(groups) 个分组" }
     var fresh:Bool { subscription?.fresh(updated) ?? true }
 }
@@ -149,7 +150,8 @@ struct IPTVPreview:Sendable {
     func source(_ id:UUID) -> IPTVSource? { sources.first { $0.id == id } }
     private func matching(_ old:IPTVSource) throws -> Int {
         try reload()
-        guard let index = sources.firstIndex(where:{ $0.id == old.id && $0.revision == old.revision })
+        guard let index = sources.firstIndex(where:{ $0.id == old.id && $0.revision == old.revision }),
+              sources[index].subscription == old.subscription,sources[index].agent == old.agent
         else { throw Failure("直播源已变更，请重新打开。") }
         return index
     }
@@ -161,6 +163,7 @@ struct IPTVPreview:Sendable {
             guard row.id == old.id,let i = rows.firstIndex(where:{ $0.id == old.id && $0.revision == old.revision })
             else { throw Failure("原直播源已变更，请重新预览。") }
             row.favorites = rows[i].favorites
+            row.preferredRoutes = rows[i].preferredRoutes
             rows[i] = row
         } else {
             guard source(row.id) == nil else { throw Failure("这次预览已保存。") }
@@ -190,22 +193,65 @@ struct IPTVPreview:Sendable {
         if enabled { rows[index].favorites.insert(key) } else { rows[index].favorites.remove(key) }
         try write(rows)
     }
-    func playlist(_ old:IPTVSource,refresh:Bool = false) async throws -> IPTVPolicy.Playlist {
-        _ = try matching(old)
-        if (!refresh || old.subscription == nil) && old.fresh {
-            if let cached = memory[old.revision] { return cached }
-            if let data = try? Self.bytes(file(old)),
-               let list = try? await Self.decode(data),list.channels.count == old.channels {
-                _ = try matching(old)
-                memory = [old.revision:list]
-                return list
+    func prefer(_ route:IPTVPolicy.Route?,channel:IPTVPolicy.Channel,source old:IPTVSource) throws {
+        let index = try matching(old)
+        var rows = sources
+        var choices = rows[index].preferredRoutes ?? [:]
+        if let route {
+            guard channel.streams.contains(route),IPTVPolicy.media(route.url.absoluteString) == route.url else {
+                throw Failure("所选线路已失效，请刷新频道列表。")
             }
+            choices[channel.id] = route.fingerprint
+        } else { choices.removeValue(forKey:channel.id) }
+        rows[index].preferredRoutes = choices.isEmpty ? nil : choices
+        try write(rows)
+    }
+    struct Opened {
+        let revision:UUID
+        let list:IPTVPolicy.Playlist
+        var warning:String?
+        var partial:IPTVPolicy.Playlist?
+        var usingSaved = false
+    }
+    private func cached(_ old:IPTVSource) async throws -> IPTVPolicy.Playlist? {
+        guard old.subscription?.permitsFallback(old.updated) ?? true else { return nil }
+        if let cached = memory[old.revision] { return cached }
+        guard let data = try? Self.bytes(file(old)),
+              let list = try? await Self.decode(data),list.channels.count == old.channels,
+              !list.channels.isEmpty else { return nil }
+        _ = try matching(old)
+        memory = [old.revision:list]
+        return list
+    }
+    func playlist(_ old:IPTVSource,refresh:Bool = false) async throws -> Opened {
+        _ = try matching(old)
+        if (!refresh || old.subscription == nil) && old.fresh,let saved = try await cached(old) {
+            return Opened(revision:old.revision,list:saved)
         }
         try allow()
         guard let plan = old.subscription else { throw Failure("本地直播源无法读取，请重新选择文件导入。") }
-        let draft = try await IPTVPreview.online(plan,name:old.name,agent:old.agent,old:old)
-        try install(draft,replacing:old)
-        return draft.list
+        do {
+            let draft = try await IPTVPreview.online(plan,name:old.name,agent:old.agent,old:old)
+            _ = try matching(old)
+            if !draft.list.canAutoReplace {
+                let saved = try await cached(old)
+                try allow()
+                guard let saved else {
+                    return Opened(revision:old.revision,list:draft.list,warning:"本次仅部分订阅可用，未替换已保存的版本。")
+                }
+                return Opened(revision:old.revision,list:saved,warning:draft.list.warnings.joined(separator:"\n"),
+                              partial:draft.list,usingSaved:true)
+            }
+            try install(draft,replacing:old)
+            return Opened(revision:draft.source.revision,list:draft.list)
+        } catch {
+            if error is CancellationError { throw error }
+            _ = try matching(old)
+            guard let saved = try await cached(old) else { throw error }
+            try allow()
+            return Opened(revision:old.revision,list:saved,
+                warning:(error as? Failure)?.message ?? "更新订阅失败，稍后可重试。",usingSaved:true)
+        }
     }
     private nonisolated static func decode(_ data:Data) async throws -> IPTVPolicy.Playlist {
         let list = try JSONDecoder().decode(IPTVPolicy.Playlist.self,from:data)

@@ -44,7 +44,7 @@ struct IPTVLibraryView:View {
                 Button("从文件导入",systemImage:"doc.badge.plus") { edit = Edit(old:nil,online:false) }
                 Button("添加 HTTPS 订阅",systemImage:"link.badge.plus") { edit = Edit(old:nil,online:true) }
             } footer: {
-                Text("支持 UTF-8 编码的 M3U、M3U8 和 TXT 频道列表。直播源与收藏仅保存在此设备和当前账号。")
+                Text("支持 UTF-8 编码的 M3U、M3U8 和 TXT 频道列表。直播源、收藏和首选线路仅保存在此设备和当前账号。")
             }
             Section("我的直播源") {
                 if session.sources.isEmpty { Text("尚未导入直播源").foregroundStyle(.secondary) }
@@ -186,7 +186,7 @@ private struct IPTVImportView:View {
                 Button("允许访问并读取预览") { preview() }
             } else { Button("选择频道列表并预览") { picking = true } }
         } footer: {
-            Text(online ? "预览仅联系列出的订阅域名。确认保存后，打开频道页时可按缓存时长自动更新。" :
+            Text(online ? "预览仅联系列出的订阅域名。打开频道页时按缓存时长更新，失败后可使用上次保存的列表。选择不缓存时不会保存频道列表。" :
                 "最大 6 MiB。仅在本机读取，按上游 148 KiB 紧凑列表容量导入，超出部分会在预览中说明。")
         }
     }
@@ -205,6 +205,14 @@ private struct IPTVImportView:View {
             if value.list.excess > 0 { Text("已略过超出每台 12 条上限的 \(value.list.excess) 条线路") }
             if value.list.truncated > 0 { Text("已因容量限制截断末尾 \(value.list.truncated) 个频道").foregroundStyle(.orange) }
             ForEach(value.list.warnings,id:\.self) { notice in Text(verbatim:notice).foregroundStyle(.orange) }
+            if let old {
+                let missing = value.list.absentFavorites(old.favorites)
+                if missing > 0 { Text("原有 \(missing) 个收藏在本次预览中暂缺，仍会保留收藏记录。") }
+                if !value.list.canAutoReplace {
+                    Text("只有部分订阅可用。确认替换将移除旧列表，保留同组同名的收藏和首选线路。")
+                        .foregroundStyle(.orange)
+                }
+            }
         }
         Section {
             Button(old == nil ? "确认添加直播源" : "确认替换原直播源") {

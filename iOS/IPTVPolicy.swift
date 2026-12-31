@@ -1,4 +1,4 @@
-// GPL-3.0 · BpxIptvPlaylistImporter.kt (710). Native data only, never scripts.
+// GPL-3.0 · BpxIptvPlaylistImporter.kt (711). Native data only, never scripts.
 import Foundation
 
 enum IPTVPolicy {
@@ -41,7 +41,11 @@ enum IPTVPolicy {
         }
         func fresh(_ updated:Date,now:Date = Date()) -> Bool {
             let age = now.timeIntervalSince(updated)
-            return minutes > 0 && IPTVPolicy.durations.contains(minutes) && age >= 0 && age <= Double(minutes * 60)
+            return permitsFallback(updated,now:now) && age <= Double(minutes * 60)
+        }
+        // A stale list can be offered after a failed update, never used to skip an update.
+        func permitsFallback(_ updated:Date,now:Date = Date()) -> Bool {
+            minutes > 0 && IPTVPolicy.durations.contains(minutes) && now >= updated
         }
         var suggestedName:String {
             let stem = primary.deletingPathExtension().lastPathComponent.trimmed
@@ -86,6 +90,9 @@ enum IPTVPolicy {
         let url:URL
         let tag:String
         func title(_ index:Int) -> String { "线路 \(index+1)" + (tag.isEmpty ? "" : " · " + tag) }
+        // Neither a mutable label nor a position is a route identifier. Keep
+        // addresses out of the catalog, including when list caching is off.
+        var fingerprint:String { ExternalMediaPolicy.key("IPTV",url.absoluteString) }
     }
     struct Channel:Codable,Identifiable,Sendable,Equatable {
         let group,name:String
@@ -95,6 +102,18 @@ enum IPTVPolicy {
         // contain punctuation, including the Android "::" separator.
         var id:String { "\(group.utf8.count):" + group + name }
         var subtitle:String { "\(group) · \(streams.count) 条线路" }
+        func preferred(_ choices:[String:String]?) -> Int? {
+            guard let saved = choices?[id] else { return nil }
+            return streams.firstIndex { $0.fingerprint == saved }
+        }
+        func entry(source:UUID,provider:String,agent:String,choices:[String:String]?) -> ExternalMediaEntry {
+            let routes = streams.enumerated().map { offset,stream in
+                ExternalMediaRoute(title:stream.title(offset),url:stream.url,userAgent:agent,
+                                   live:true,sourceTitle:stream.tag)
+            }
+            return ExternalMediaEntry(provider:provider,id:source.uuidString + ":" + id,title:name,
+                subtitle:subtitle,live:true,streams:routes,preferred:preferred(choices) ?? 0)
+        }
         func matches(_ query:String,group:String?,favorites:Set<String>?) -> Bool {
             (group == nil || group == self.group) && (favorites?.contains(id) ?? true) &&
             (query.isEmpty || name.localizedCaseInsensitiveContains(query) || self.group.localizedCaseInsensitiveContains(query))
@@ -112,6 +131,13 @@ enum IPTVPolicy {
             return channels.compactMap { seen.insert($0.group).inserted ? $0.group : nil }
         }
         var count:Int { channels.reduce(0) { $0 + $1.streams.count } }
+        func absentFavorites(_ favorites:Set<String>) -> Int {
+            guard !favorites.isEmpty else { return 0 }
+            return channels.reduce(favorites.count) { $0 - (favorites.contains($1.id) ? 1 : 0) }
+        }
+        // When one of the feeds failed, the subset is useful for this visit
+        // but must not replace the last complete version on disk.
+        var canAutoReplace:Bool { !channels.isEmpty && warnings.isEmpty }
         // Android packs each [groupIndex,name,logo,[URL | [URL,tag]]]
         // with one byte for the comma. Stop at the first over-budget row.
         mutating func fitLocalBudget(_ limit:Int = IPTVPolicy.localBudget) throws {

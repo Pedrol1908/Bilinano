@@ -31462,5 +31462,61 @@ private func checkSponsorReturn711e() {
 }
 checkSponsorReturn711e()
 
+// BpxIptvPlaylistImporter 711, merged source refresh and explicit route selection.
+private func checkIPTV711d() {
+    typealias TV = IPTVPolicy
+    do {
+        let primary = """
+        全国,#genre#
+        新闻,https://one.example.org/news$线路甲#https://two.example.org/news$线路乙
+        城市,#genre#
+        新闻,https://two.example.org/news$线路乙
+        """
+        var first = TV.Builder()
+        try first.append(Data(primary.utf8))
+        let original = try first.finish(local:false)
+        guard original.channels.count == 2,let news = original.channels.first,news.streams.count == 2 else {
+            check(false,"IPTV 711 分组或线路丢失"); return
+        }
+        let stored = [news.id:news.streams[1].fingerprint]
+        check(news.preferred(stored) == 1 && news.preferred(nil) == nil,"IPTV 手选次线路与自动选择")
+        check(original.channels.last?.preferred(stored) == nil,"IPTV 同名不同组即使使用相同地址也不继承选路")
+        check(stored[news.id]?.count == 64 && stored[news.id]?.contains("example") == false,"IPTV 首选记录不重复写入媒体地址")
+        let updated = """
+        #EXTM3U
+        #EXTINF:-1 group-title="全国" tvg-name="新闻",
+        https://two.example.org/news$新标签
+        #EXTINF:-1 group-title="全国" tvg-logo="https://img.example.org/news.png",新闻
+        https://one.example.org/news$线路甲
+        """
+        var replacement = TV.Builder()
+        try replacement.append(Data(updated.utf8))
+        try replacement.append(Data("全国,#genre#\n新闻,https://one.example.org/news$新别名#https://three.example.org/news".utf8))
+        var merged = try replacement.finish(local:false)
+        guard let row = merged.channels.first else { check(false,"IPTV 711 M3U/TXT 合并失败"); return }
+        check(merged.channels.count == 1 && merged.count == 3 && row.logo?.host == "img.example.org","IPTV 跨格式去重并采用首个可用台标")
+        check(row.id == news.id && row.preferred(stored) == 0,"IPTV 线路重排、标签改名按原地址找回")
+        check(merged.absentFavorites(Set(original.channels.map(\.id))) == 1,"IPTV 暂缺收藏独立统计")
+        check(merged.canAutoReplace,"IPTV 完整列表可自动替换")
+        merged.warnings = ["附加订阅不可用"]
+        check(!merged.canAutoReplace && !TV.Playlist().canAutoReplace,"IPTV 部分与空更新不覆盖原列表")
+        let item = news.entry(source:UUID(),provider:"IPTV",agent:"Test",choices:stored)
+        check(item.initialRoute() == 1 && item.live && item.streams.allSatisfy { $0.live && $0.userAgent == "Test" },"IPTV 队列从首选直播线路开始")
+        check(item.streams.last?.sourceTitle == "线路乙","IPTV 传递线路标签")
+        var removed = TV.Builder()
+        try removed.append(Data("全国,#genre#\n新闻,https://else.example.org/news$线路乙".utf8))
+        let remaining = try removed.finish(local:false)
+        guard let other = remaining.channels.first else { check(false,"IPTV 711 缺少备用线路"); return }
+        check(other.preferred(stored) == nil && other.entry(source:UUID(),provider:"IPTV",agent:"",choices:stored).initialRoute() == 0,"IPTV 不按同名标签跨站恢复")
+        let now = Date(timeIntervalSince1970:10000)
+        let ago = now.addingTimeInterval(-901)
+        let cached = try TV.Subscription(primary:"https://list.example.org/tv")
+        let disabled = try TV.Subscription(primary:"https://list.example.org/tv",minutes:0)
+        check(!cached.fresh(ago,now:now) && cached.permitsFallback(ago,now:now),"IPTV 过期缓存仅用于更新失败回退")
+        check(!disabled.permitsFallback(ago,now:now) && !cached.permitsFallback(now,now:ago),"IPTV 禁止复用关闭缓存或时间回退的版本")
+    } catch { check(false,"IPTV 711 读取失败 \(error)") }
+}
+checkIPTV711d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
