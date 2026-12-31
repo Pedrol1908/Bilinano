@@ -32812,5 +32812,59 @@ private func checkCaptionExport711m() {
 }
 checkCaptionExport711m()
 
+// VideoNoteEditorStatePolicy + VideoPlaybackViewModel.loadVideoNote after a timeout.
+private func checkVideoNoteReceipt711m() throws {
+    let raw = #"[{"insert":"已有文字","attributes":{"color":"red"}},{"insert":{"tag":{"seconds":30,"title":"00:30","cid":101,"index":0,"cidCount":2}}}]"#
+    let base = try FrameNotePolicy.Baseline.read(Wire(["title":"原题","content":raw]),id:"61",aid:8)
+    guard let initial = base.saved else { throw Failure("未取得待保存的笔记") }
+    var edits = VideoNoteDraftState(initial,savedCount:initial.blocks.count)
+    let first = UUID(),second = UUID()
+    let original:[VideoNoteBlock] = [.quote(.init(text:"已提交的回答"))]
+    guard let sent = edits.append(original,token:first,to:initial,title:"视频",fromSummary:false) else {
+        throw Failure("缺少已提交草稿")
+    }
+    let encoded = try base.encode(sent,origins:edits.origins)
+    let saved = VideoNoteCodec.decode(title:sent.title,content:encoded.content)
+    let remote = FrameNotePolicy.Baseline(id:"61",saved:saved,raw:encoded.content)
+    edits.submitted = saved
+    guard let exact = edits.afterVerifiedSave(baseline:base,remote:remote,editor:sent) else {
+        throw Failure("已确认的笔记无法重开")
+    }
+    var reopened = exact.state
+    let duplicate = reopened.append(original,token:first,to:exact.document,title:"视频",fromSummary:false)
+    check(exact.document == saved && !reopened.awaitingReceipt && duplicate == nil && reopened.undo == nil,
+          "reopening after a verified save cannot duplicate or undo the already saved append")
+    let secondStamp = VideoNoteStamp(seconds:30,cid:202,index:1,cidCount:2,label:"00:30")
+    let extra:[VideoNoteBlock] = [.stamp(secondStamp),.quote(.init(text:"追加后尚未保存"))]
+    guard var later = edits.append(extra,token:second,to:sent,title:"视频",fromSummary:true) else {
+        throw Failure("缺少超时之后的追加内容")
+    }
+    later.title = "稍后修改的标题"
+    guard let changed = edits.afterVerifiedSave(baseline:base,remote:remote,editor:later) else {
+        throw Failure("超时后新增段落未得到保留")
+    }
+    var restored = changed.state
+    check(changed.document.title == later.title && changed.document.blocks == saved.blocks + extra &&
+          restored.origins == [0,1,2,nil,nil] && restored.tokens == Set([first,second]),
+          "rebase retains both append tokens, later title, unencoded quote and the second CID at the same time")
+    let duplicateTail = restored.append(extra,token:second,to:changed.document,title:"视频",fromSummary:true)
+    check(duplicateTail == nil && !restored.awaitingReceipt,"a reopened frame or companion input is idempotent")
+    let payload = try remote.encode(changed.document,origins:restored.origins)
+    let rows = try Wire(data:Data(payload.content.utf8)).list
+    check(rows.count == 5 && rows[0]["attributes"]["color"].text == "red" &&
+          rows[1]["insert"]["tag"]["cid"].text == "101" && rows[3]["insert"]["tag"]["cid"].text == "202",
+          "the original row attributes and both parts survive the next explicit save")
+    let undone = restored.restore(changed.document)
+    check(undone?.document.blocks == saved.blocks && undone?.document.title == later.title && restored.origins == [0,1,2],
+          "undo removes just the new tail while keeping the verified prefix and a later title edit")
+    var rewrite = later
+    rewrite.blocks[0] = .text(.init(text:"已重写"))
+    let other = FrameNotePolicy.Baseline(id:"62",saved:saved,raw:encoded.content)
+    check(edits.afterVerifiedSave(baseline:base,remote:remote,editor:rewrite) == nil &&
+          edits.afterVerifiedSave(baseline:base,remote:other,editor:later) == nil && edits.awaitingReceipt,
+          "a rewritten prefix or a different remote note never consumes the local draft")
+}
+try checkVideoNoteReceipt711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

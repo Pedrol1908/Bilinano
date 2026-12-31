@@ -110,6 +110,44 @@ struct VideoNoteDraftState:Sendable {
         origins.removeLast(count)
         return (current,record.fromSummary)
     }
+    // VideoPlaybackViewModel.loadVideoNote keeps appliedAppendTokens and
+    // pendingAppendUndo while refreshing an editor. A verified request owns
+    // the submitted prefix only. The remaining rows are still local edits.
+    func afterVerifiedSave(baseline:FrameNotePolicy.Baseline,remote:FrameNotePolicy.Baseline,
+                           editor:VideoNoteDocument) -> (document:VideoNoteDocument,state:Self)? {
+        guard removalID == nil,let saved = remote.saved,submitted == saved,!saved.blocks.isEmpty,
+              remote.id != nil,baseline.id == nil || baseline.id == remote.id,
+              let clean = try? normalized(editor) else { return nil }
+        // One styled text row can expand to several server operations. Do
+        // not split a local row across the receipt boundary or guess which
+        // original row owns a link, a timestamp or an unknown attribute.
+        let sources = clean.document.operations.source
+        let count = saved.blocks.count
+        guard sources.count >= count else { return nil }
+        let boundary = sources[count-1]+1
+        guard count == sources.count || sources[count] == boundary else { return nil }
+        let prefix = VideoNoteDocument(title:saved.title,blocks:Array(clean.document.blocks.prefix(boundary)))
+        guard let encoded = try? baseline.encode(prefix,origins:Array(clean.origins.prefix(boundary))),
+              VideoNoteCodec.decode(title:saved.title,content:encoded.content) == saved,
+              clean.origins.dropFirst(boundary).allSatisfy({ $0 == nil }) else { return nil }
+        let tail = Array(clean.document.blocks.dropFirst(boundary))
+        for case .text(let row) in tail where row.continuedSource != nil { return nil }
+        // Keep the *unencoded* tail. Encoding it on refresh would add list
+        // and quote newlines, flatten local styles and break exact undo.
+        let local = VideoNoteDocument(title:editor.title,blocks:saved.blocks + tail)
+        var next = Self(local,savedCount:count)
+        next.inheritTokens(self)
+        if let undo,!undo.tail.isEmpty,tail.count >= undo.tail.count,
+           tail.suffix(undo.tail.count).elementsEqual(undo.tail),
+           editor.blocks.suffix(undo.tail.count).elementsEqual(undo.tail) {
+            var previous = local
+            previous.blocks.removeLast(undo.tail.count)
+            if editor == undo.merged { previous.title = undo.previous.title }
+            next.undo = Undo(previous:previous,origins:Array(next.origins.prefix(previous.blocks.count)),
+                             fromSummary:undo.fromSummary,tail:undo.tail,merged:local)
+        }
+        return (local,next)
+    }
     func normalized(_ source:VideoNoteDocument) throws -> (document:VideoNoteDocument,origins:[Int?]) {
         guard source.blocks.count == origins.count else { throw Failure("笔记段落发生变化，请重新打开草稿") }
         var document = VideoNoteDocument(title:source.title,blocks:[])

@@ -1250,25 +1250,16 @@ struct VideoNoteSheet: View {
         requiresRefresh = false
         if let submitted = edits.submitted,let saved = remote.saved,
            (baseline.id == nil || baseline.id == remote.id),
-           submitted == saved,let clean = try? edits.normalized(editor) {
-            // The server sees one operation per inline run. Compare that
-            // representation so a timed-out save is never appended twice.
-            var local = clean.document.operations.document
-            if let encoded = try? baseline.encode(clean.document,origins:clean.origins) {
-                local = VideoNoteCodec.decode(title:clean.document.title,content:encoded.content)
-            }
-            if local == submitted {
+           submitted == saved {
+            if let verified = edits.afterVerifiedSave(baseline:baseline,remote:remote,editor:editor) {
+                let ai = fromSummary,frame = lastFrame
                 adopt(remote)
-                issue = "已核对，云端已保存这份笔记。"
-            } else if local.blocks.starts(with:submitted.blocks) {
-                // A successful timed-out save can be followed by new edits.
-                // Rebase only the still local tail, never append it twice.
-                let ai = fromSummary
-                adopt(remote)
-                editor = local
-                edits = VideoNoteDraftState(local,savedCount:saved.blocks.count)
-                fromSummary = ai
-                issue = "已确认上次保存成功。之后的本机修改仍未提交。"
+                editor = verified.document
+                edits = verified.state
+                lastFrame = frame
+                fromSummary = ai && editor != saved
+                issue = editor == saved ? "已核对，云端已保存这份笔记。" :
+                    "已确认上次保存成功。之后的本机修改仍未提交。"
             } else {
                 // The submitted rows themselves were edited. Keep the local
                 // version for comparison and prohibit an automatic merge.
