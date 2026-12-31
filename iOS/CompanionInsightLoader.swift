@@ -8,6 +8,7 @@ enum CompanionInsightLoader {
     typealias Policy = CompanionInsightPolicy
     typealias Sample = Policy.Sample
     typealias Authorization = @MainActor @Sendable () -> Bool
+    typealias Progress = @MainActor @Sendable (Policy.Batch) -> Void
     struct Request:Identifiable,Sendable {
         let id = UUID()
         let visit:VideoSummaryPolicy.Visit
@@ -18,6 +19,7 @@ enum CompanionInsightLoader {
         let filters:Policy.Filters
         let unified:ContentFilterPolicy
         let bulletSource:BulletWindow.Source?
+        var resuming = false
         var key:Policy.ReadKey {
             .init(scope:visit.scope,bv:visit.item.bv,cid:visit.item.cid,aid:visit.item.aid,author:visit.item.mid,
                   kind:kind,durationMS:durationMS,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe,
@@ -25,6 +27,16 @@ enum CompanionInsightLoader {
         }
         var source:Policy.Source {
             .init(request:id,visit:visit,kind:kind,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe,filters:filters)
+        }
+        var sharingKey:Policy.ReadKey {
+            var value = key
+            if resuming { value.continuation = id }
+            return value
+        }
+        func continuation() -> Self {
+            Self(visit:visit,kind:kind,durationMS:durationMS,anchorMS:anchorMS,
+                 spoilerSafe:spoilerSafe,privacy:privacy,filters:filters,unified:unified,
+                 bulletSource:bulletSource,resuming:true)
         }
         var empty:Sample { Sample(kind:kind,anchorMS:anchorMS) }
 
@@ -50,18 +62,23 @@ enum CompanionInsightLoader {
         private struct Reader {
             let selection:UUID
             let authorized:Authorization
+            let progress:Progress
             let reply:CheckedContinuation<Sample,Error>
         }
         private var pending = Policy.InFlight<Reader>()
         private var jobs:[UUID:Task<Void,Never>] = [:]
+        private var latest:[UUID:Policy.Batch] = [:]
 
         private func leave(_ key:Policy.ReadKey,id:UUID) {
             guard let removed = pending.leave(key,id:id) else { return }
-            if let last = removed.stop { jobs.removeValue(forKey:last)?.cancel() }
+            if let last = removed.stop {
+                latest[last] = nil
+                jobs.removeValue(forKey:last)?.cancel()
+            }
             removed.reader.reply.resume(throwing:CancellationError())
         }
         func revoke(_ request:Request) {
-            let key = request.key
+            let key = request.sharingKey
             for (id,reader) in pending.readers(key) where reader.selection == request.id {
                 leave(key,id:id)
             }
@@ -75,17 +92,24 @@ enum CompanionInsightLoader {
             }
             return pending.generation(key) == generation
         }
+        private func publish(_ value:Policy.Batch,key:Policy.ReadKey,generation:UUID) {
+            guard prune(key,generation:generation) else { return }
+            latest[generation] = value
+            for reader in pending.readers(key).values where reader.authorized() { reader.progress(value) }
+        }
         private func finish(_ key:Policy.ReadKey,generation:UUID,result:Result<Sample,Error>) {
             jobs[generation] = nil
+            latest[generation] = nil
             let waiting = pending.finish(key,generation:generation)
             for reader in waiting {
                 if reader.authorized() { reader.reply.resume(with:result) }
                 else { reader.reply.resume(throwing:CancellationError()) }
             }
         }
-        func get(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
+        func get(_ request:Request,batch:Policy.Batch,progress:@escaping Progress,
+                 authorized:@escaping Authorization) async throws -> Sample {
             try Task.checkCancellation()
-            let key = request.key
+            let key = request.sharingKey
             let id = UUID()
             return try await withTaskCancellationHandler(operation:{
                 try await withCheckedThrowingContinuation { (reply:CheckedContinuation<Sample,Error>) in
@@ -94,13 +118,18 @@ enum CompanionInsightLoader {
                         return
                     }
                     if let owner = pending.generation(key) { prune(key,generation:owner) }
-                    let reader = Reader(selection:request.id,authorized:authorized,reply:reply)
+                    let reader = Reader(selection:request.id,authorized:authorized,progress:progress,reply:reply)
                     let (generation,starts) = pending.join(key,id:id,reader:reader)
-                    guard starts else { return }
+                    guard starts else {
+                        if let value = latest[generation],authorized() { progress(value) }
+                        return
+                    }
                     jobs[generation] = Task { @MainActor [self] in
                         let result:Result<Sample,Error>
                         do {
-                            let sample = try await CompanionInsightLoader.fetch(request) { [self] in
+                            let sample = try await CompanionInsightLoader.fetch(request,batch:batch,progress:{ [self] value in
+                                self.publish(value,key:key,generation:generation)
+                            }) { [self] in
                                 self.prune(key,generation:generation)
                             }
                             try Task.checkCancellation()
@@ -115,11 +144,17 @@ enum CompanionInsightLoader {
         }
     }
     @MainActor static func revoke(_ request:Request) { SharedReads.shared.revoke(request) }
-    static func load(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
+    static func load(_ request:Request,continuing:Policy.Batch? = nil,progress:@escaping Progress = { _ in },
+                     authorized:@escaping Authorization) async throws -> Sample {
         try await request.check(authorized)
+        let batch:Policy.Batch
+        if request.resuming {
+            guard let next = continuing?.continuing(request.key) else { throw CancellationError() }
+            batch = next
+        } else { batch = Policy.Batch(request.key) }
         var sample:Sample
         do {
-            sample = try await SharedReads.shared.get(request,authorized:authorized)
+            sample = try await SharedReads.shared.get(request,batch:batch,progress:progress,authorized:authorized)
         } catch {
             // A late failure must not record a refusal on a replacement CID.
             try await request.check(authorized)
@@ -131,14 +166,13 @@ enum CompanionInsightLoader {
         sample.source = request.source
         return sample
     }
-    private static func fetch(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
+    private static func fetch(_ request:Request,batch:Policy.Batch,progress:@escaping Progress,
+                              authorized:@escaping Authorization) async throws -> Sample {
         try await request.check(authorized)
         var sample = request.empty
         do {
-            switch request.kind {
-            case .comments,.compare:sample = try await comments(request,authorized:authorized)
-            case .memes,.peaks:sample = try await danmaku(request,authorized:authorized)
-            }
+            let result = try await read(request,batch:batch,progress:progress,authorized:authorized)
+            sample = result.sample()
         } catch {
             try await request.check(authorized)
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
@@ -155,12 +189,9 @@ enum CompanionInsightLoader {
         return sample
     }
 
-    private struct Page:Sendable {
-        let empty:Bool
-        let lines:[String]
-    }
-    private static func page(_ request:Request,recent:Bool,authorized:@escaping Authorization) async throws -> Page? {
-        if recent,request.kind != .compare { return nil }
+    // A refusal or a cancellation invalidates the whole sample. A recoverable
+    // failure only marks that page/segment missing; it contributes no bytes.
+    private static func page(_ request:Request,recent:Bool,authorized:@escaping Authorization) async throws -> Policy.Portion {
         try await request.check(authorized)
         let visit = request.visit
         let aid = visit.item.aid
@@ -169,7 +200,7 @@ enum CompanionInsightLoader {
                 root:nil,sort:recent ? 0 : 1,cursor:[:],scope:visit.scope,followGoods:false,locations:false)
             try await request.check(authorized)
             if batch.header?.disabled == true { throw Failure("评论区已关闭",12002) }
-            guard !recent || batch.replyIDs != nil else { return nil }
+            guard !recent || batch.replyIDs != nil else { return .failed(.unavailable) }
             let rows = batch.items.compactMap { row -> CommentContent? in
                 if recent,batch.replyIDs?.contains(row.id) != true { return nil }
                 return row.content
@@ -177,49 +208,27 @@ enum CompanionInsightLoader {
             let excerpts = Policy.excerpts(rows,aid:aid,rules:.read(request.filters.rules),
                                             creator:visit.item.mid,viewer:visit.scope.primary,unified:request.unified)
             try await request.check(authorized)
-            return Page(empty:rows.isEmpty,lines:excerpts)
+            return .comments(empty:rows.isEmpty,lines:excerpts)
         } catch {
             try await request.check(authorized)
-            guard recent,!(error is CancellationError),(error as? URLError)?.code != .cancelled,
+            guard !(error is CancellationError),(error as? URLError)?.code != .cancelled,
                   Policy.commentRestriction(error) == nil else { throw error }
-            return nil
+            return .failed(.classify(error))
         }
     }
-    private static func comments(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
-        var result = request.empty
-        guard request.visit.item.aid > 0 else {
-            result.notice = "当前视频没有可用的评论区。"
-            return result
-        }
-        async let hot = page(request,recent:false,authorized:authorized)
-        async let latest = page(request,recent:true,authorized:authorized)
-        guard let first = try await hot else { throw Failure("热评获取失败") }
-        let second = try await latest
-        if request.kind == .compare {
-            result = Policy.comparison(first.lines,recent:second?.lines)
-        } else { result.comments = first.lines }
-        if !result.ready,result.notice == nil {
-            result.notice = first.empty && (second?.empty ?? true) ? "暂时没有可读取的评论。" : "过滤后没有可供总结的文字评论。"
-        }
-        return result
-    }
-
-    private struct Segment:Sendable {
-        let number:Int
-        let coveredMS:Int
-        var counts = [Int:Int]()
-        var lines = [String]()
-    }
-    private static func segment(_ request:Request,number:Int,end:Int,authorized:@escaping Authorization) async throws -> Segment? {
+    private static func segment(_ request:Request,number:Int,end:Int,
+                                authorized:@escaping Authorization) async throws -> Policy.Portion {
         try await request.check(authorized)
         let start = (number-1)*Policy.segmentMS
         let stop = min(start+Policy.segmentMS,end)
+        var parsing = false
         do {
             let raw = try await Service.shared.segmentPayload(cid:request.visit.item.cid,number:number,
                 scope:request.visit.scope,requireWeights:false)
             try await request.check(authorized)
+            parsing = true
             let bullets = try Danmaku.parseOnline(raw.bytes)
-            var result = Segment(number:number,coveredMS:max(0,stop-start))
+            var counts = [Int:Int](),lines = [String]()
             let memes = request.kind == .memes
             let filter = BulletFilter(String(decoding:request.filters.words,as:UTF8.self),
                                       top:false,bottom:false,scroll:false,color:false)
@@ -230,78 +239,45 @@ enum CompanionInsightLoader {
                       let ms = Int(exactly:(row.start*1000).rounded()),ms >= lower,ms < start+Policy.segmentMS else { continue }
                 if memes {
                     guard ms <= end,let text = Policy.memeExcerpt(row,local:filter,unified:request.unified) else { continue }
-                    result.lines.append(text)
-                } else if ms < stop { result.counts[ms/1000,default:0] += 1 }
+                    lines.append(text)
+                } else if ms < stop { counts[ms/1000,default:0] += 1 }
             }
             try await request.check(authorized)
-            return result
+            return .segment(coveredMS:max(0,stop-start),counts:counts,lines:lines)
         } catch {
             try await request.check(authorized)
             if Danmaku.stopRequests(error) { throw error }
-            return nil
+            return .failed(.classify(error,parsing:parsing))
         }
     }
-    private static func danmaku(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
-        var result = request.empty
-        let memes = request.kind == .memes
-        let end:Int
-        let indices:[Int]
-        if memes {
-            end = request.anchorMS ?? 0
-            indices = Policy.memeIndices(end)
-            result.total = indices.count
-        } else {
-            guard request.durationMS > 0 else {
-                result.notice = "尚未获取当前分 P 时长，请在播放就绪后重试。"
-                return result
+    private static func read(_ request:Request,batch:Policy.Batch,progress:@escaping Progress,
+                             authorized:@escaping Authorization) async throws -> Policy.Batch {
+        let pending = batch.outstanding
+        let end = batch.end
+        let readOne:@Sendable (Int) async throws -> Policy.Portion = { number in
+            if request.kind.needsDanmaku {
+                return try await segment(request,number:number,end:end,authorized:authorized)
             }
-            end = min(request.durationMS,request.anchorMS ?? request.durationMS)
-            result.total = end > 0 ? (end-1)/Policy.segmentMS+1 : 0
-            indices = Policy.indices(result.total)
+            return try await page(request,recent:number == 2,authorized:authorized)
         }
-        guard end > 0,!indices.isEmpty else {
-            result.notice = memes ? "请先播放一段，再解读当前片段的弹幕梗。" : "请先播放一段，再分析已看部分的弹幕。"
-            return result
-        }
-        let segments = try await withThrowingTaskGroup(of:Segment?.self) { group in
-            var output = [Segment]()
-            var next = min(4,indices.count)
-            // Replenish one slot at a time. A closed or denied response
-            // terminates all siblings instead of keeping a partial sample.
-            for number in indices.prefix(next) {
-                group.addTask { try await segment(request,number:number,end:end,authorized:authorized) }
+        return try await withThrowingTaskGroup(of:(Int,Policy.Portion).self) { group in
+            var output = batch
+            var next = min(4,pending.count)
+            for number in pending.prefix(next) {
+                group.addTask { (number,try await readOne(number)) }
             }
-            while let reply = try await group.next() {
-                if let reply { output.append(reply) }
-                if next < indices.count {
+            while let (number,value) = try await group.next() {
+                try await request.check(authorized)
+                output.record(value,number:number)
+                await progress(output)
+                if next < pending.count {
                     try await request.check(authorized)
-                    let number = indices[next]
-                    group.addTask { try await segment(request,number:number,end:end,authorized:authorized) }
+                    let number = pending[next]
+                    group.addTask { (number,try await readOne(number)) }
                     next += 1
                 }
             }
-            return output.sorted { $0.number < $1.number }
+            return output
         }
-        try await request.check(authorized)
-        result.loaded = segments.count
-        let fetched = Set(segments.map(\.number))
-        result.missingSegments = indices.filter { !fetched.contains($0) }
-        if segments.isEmpty {
-            result.notice = memes ? "未能读取当前片段的弹幕，请重试。" : "弹幕分段读取失败，请稍后重试。"
-        } else if memes {
-            result.sayings = Policy.sayings(segments.flatMap(\.lines))
-            if result.sayings.isEmpty { result.notice = "这段时间没有可用弹幕。可播放到出现弹幕的位置再试。" }
-        } else {
-            var counts = [Int:Int]()
-            var covered = 0
-            for segment in segments {
-                covered += segment.coveredMS
-                counts.merge(segment.counts,uniquingKeysWith:+)
-            }
-            result.peaks = Policy.peaks(counts,coveredSeconds:(covered+999)/1000)
-            if counts.isEmpty { result.notice = "未发现普通弹幕。" }
-            else if result.peaks.isEmpty { result.notice = "未发现明显的弹幕高峰。" }
-        }
-        return result
     }
 }

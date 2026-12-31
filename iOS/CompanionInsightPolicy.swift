@@ -71,6 +71,9 @@ enum CompanionInsightPolicy {
         let rules,words:Data
         let bulletSession:UUID?
         var contentFilter:Data = Data()
+        // Shared requests only. A continuation must never supply an earlier
+        // sheet's retained pages to someone requesting a fresh read.
+        var continuation:UUID? = nil
     }
     // OnDemandRequestCache(maxEntries = 2, maxAgeMs = 0). The size limit
     // applies to completed entries, of which this consumer retains none.

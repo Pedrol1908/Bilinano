@@ -24,9 +24,43 @@ struct CompanionInsightPreview:View {
     let kind:Policy.Kind
     let sample:Policy.Sample?
     let host:String?
+    let batch:Policy.Batch?
+    let paused:Bool
+    let pause,resume:() -> Void
     let select:(Policy.Kind?) -> Void
     let seek:(Int) -> Void
     @State private var expanded = false
+
+    @ViewBuilder private func progress(_ batch:Policy.Batch) -> some View {
+        let total = batch.numbers.count
+        let missing = batch.outstanding.count
+        let loaded = batch.loaded
+        let title = paused ? "已暂停" : "正在读取"
+        Text(batch.scope).foregroundStyle(.secondary)
+        ProgressView(value:Double(batch.done),total:Double(total)) {
+            Text("\(title) · \(kind.rawValue)")
+        } currentValueLabel: {
+            Text("已处理 \(batch.done)/\(total) \(batch.unit)").monospacedDigit()
+        }
+        .accessibilityIdentifier("companion-sampling-progress")
+        Text("成功 \(loaded) \(batch.unit) · 失败 \(batch.failed.count) \(batch.unit) · 待处理 \(total-batch.done) \(batch.unit)")
+            .monospacedDigit().foregroundStyle(.secondary)
+        problems(batch)
+        if paused {
+            Text("仅在本页保留已读部分。切换视频、退到后台或关闭伴读后将清除。")
+                .foregroundStyle(.secondary)
+            Button("继续读取 \(missing) \(batch.unit)",systemImage:"play.fill",action:resume)
+                .accessibilityIdentifier("companion-sampling-resume")
+        } else if batch.done < total {
+            Button("暂停读取",systemImage:"pause.fill",action:pause)
+                .accessibilityIdentifier("companion-sampling-pause")
+        }
+    }
+    @ViewBuilder private func problems(_ batch:Policy.Batch) -> some View {
+        ForEach(batch.issues,id:\.self) { issue in
+            Label(issue,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+        }
+    }
 
     private func detail(_ value:Policy.Sample) -> String {
         let scope:String
@@ -62,15 +96,19 @@ struct CompanionInsightPreview:View {
                     Label(coverage,systemImage:"info.circle").foregroundStyle(.secondary)
                 }
                 if let notice = sample.notice { Text(notice) }
+                if let batch,!batch.failed.isEmpty {
+                    problems(batch)
+                    Button("仅补读失败的 \(batch.failed.count) \(batch.unit)",systemImage:"arrow.triangle.2.circlepath",action:resume)
+                        .accessibilityIdentifier("companion-sampling-retry-missing")
+                }
                 if sample.ready { excerpts(sample) }
-                Button("重新读取",systemImage:"arrow.clockwise") { select(kind) }
+                Button("全部重新读取",systemImage:"arrow.clockwise") { select(kind) }
                 Button("返回对话，不附带样本") { select(nil) }
             } else {
-                HStack {
-                    ProgressView("正在准备\(kind.rawValue)…")
-                    Spacer()
-                    Button("取消读取") { select(nil) }
-                }
+                if let batch,!batch.numbers.isEmpty { progress(batch) }
+                else { ProgressView("正在准备\(kind.rawValue)…") }
+                Button("取消读取",systemImage:"xmark") { select(nil) }
+                    .accessibilityIdentifier("companion-sampling-cancel")
             }
         }.buttonStyle(.borderless).font(.footnote).privacySensitive()
     }

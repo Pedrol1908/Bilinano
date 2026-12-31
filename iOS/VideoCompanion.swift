@@ -275,6 +275,8 @@ struct VideoCompanionSheet:View {
     @State private var insight:CompanionInsightLoader.Request?
     @State private var reread:Insight.Kind?
     @State private var sample:Insight.Sample?
+    @State private var sampling:Insight.Batch?
+    @State private var samplingPaused = false
     @State private var skipped:Insight.Kind?
     @State private var sheet:Panel?
     @State private var askReset = false
@@ -369,6 +371,8 @@ struct VideoCompanionSheet:View {
         reread = nil
         skipped = skip ? insight?.kind : nil
         sample = nil
+        sampling = nil
+        samplingPaused = false
         insight = nil
     }
     private func invalidateSample() {
@@ -408,23 +412,59 @@ struct VideoCompanionSheet:View {
             chat.message = "过滤设置已更改或暂时无法读取，请检查后重试。"
             return
         }
-        insight = .init(visit:visit,kind:kind,durationMS:durationMS,anchorMS:anchor,
+        let request = CompanionInsightLoader.Request(visit:visit,kind:kind,durationMS:durationMS,anchorMS:anchor,
                         spoilerSafe:chat.spoilerSafe,privacy:privateMode,
                         filters:filters,unified:unified,
                         bulletSource:bulletSource)
+        sampling = Insight.Batch(request.key)
+        insight = request
+    }
+    private func pauseSampling(_ request:CompanionInsightLoader.Request) {
+        guard current,contextValid,phase == .active,sheet == nil,chat.currentTurn == nil,
+              request.id == insight?.id,sample == nil,!samplingPaused,
+              let sampling,sampling.key == request.key,sampling.done < sampling.numbers.count else { return }
+        guard request.filters.current() else { invalidateSample(); return }
+        samplingPaused = true
+        CompanionInsightLoader.revoke(request)
+    }
+    private func continueSampling(_ request:CompanionInsightLoader.Request) {
+        guard current,phase == .active,sheet == nil,chat.currentTurn == nil,request.id == insight?.id,
+              samplingPaused || sample != nil,let sampling else { return }
+        guard contextValid,request.filters.current(),let remaining = sampling.continuing(request.key) else {
+            invalidateSample()
+            return
+        }
+        // Keep the original time range. A new read and preview are needed
+        // even when only one failed segment or the latest page was missing.
+        CompanionInsightLoader.revoke(request)
+        sample = nil
+        self.sampling = remaining
+        samplingPaused = false
+        chat.message = nil
+        insight = request.continuation()
     }
     private func loadInsight(_ request:CompanionInsightLoader.Request?) async {
-        guard let request,request.id == insight?.id,sample == nil,current,contextValid,!Task.isCancelled else { return }
+        guard let request,request.id == insight?.id,sample == nil,!samplingPaused,current,contextValid,!Task.isCancelled else { return }
         do {
-            let value = try await CompanionInsightLoader.load(request) {
-                request.id == insight?.id && current && contextValid && phase != .background
+            let value = try await CompanionInsightLoader.load(request,continuing:request.resuming ? sampling : nil,
+                progress:{ value in
+                    guard request.id == insight?.id,!samplingPaused,current,contextValid,phase != .background,
+                          value.key == request.key,request.filters.current() else { return }
+                    sampling = value
+                }) {
+                request.id == insight?.id && !samplingPaused && current && contextValid && phase != .background
             }
-            guard !Task.isCancelled,request.id == insight?.id,current,contextValid,phase != .background,
+            guard !Task.isCancelled,!samplingPaused,request.id == insight?.id,current,contextValid,phase != .background,
                   value.source == request.source else { return }
             guard request.filters.current() else { invalidateSample(); return }
+            // Only recoverable missing portions may survive. A terminal
+            // restriction must discard any sibling replies already received.
+            if let progress = sampling,progress.failed.isEmpty || progress.done != progress.numbers.count {
+                sampling = nil
+            }
             sample = value
         } catch {
-            guard !Task.isCancelled,request.id == insight?.id,current else { return }
+            guard !Task.isCancelled,!samplingPaused,request.id == insight?.id,current,phase != .background else { return }
             guard contextValid,request.filters.current() else { invalidateSample(); return }
             if let target = request.bulletSource,target == engine.companionBulletSource,
                let refusal = Danmaku.restriction(error) {
@@ -434,6 +474,7 @@ struct VideoCompanionSheet:View {
                 return
             }
             clearInsight()
+            reread = request.kind
             chat.message = "本次读取已取消，请按当前位置重新选择。"
         }
     }
@@ -603,6 +644,8 @@ struct VideoCompanionSheet:View {
             if let insight,contextValid {
                 let session = engine.dlna.sessionID
                 CompanionInsightPreview(kind:insight.kind,sample:sample,host:chat.destination?.host,
+                    batch:sampling,paused:samplingPaused,
+                    pause:{ pauseSampling(insight) },resume:{ continueSampling(insight) },
                     select:{ kind in
                         guard self.insight?.id == insight.id else { return }
                         selectInsight(kind)
@@ -1021,7 +1064,12 @@ struct VideoCompanionSheet:View {
         }
         .onChange(of:phase) {
             if phase == .background {
+                let interrupted = sample == nil && chat.currentTurn == nil ? insight?.kind : nil
                 clearInsight()
+                if let interrupted,current {
+                    reread = interrupted
+                    chat.message = "已停止后台取样并移除本轮内容。返回后可按当前播放位置重新读取。"
+                }
                 if case .review? = sheet { sheet = nil }
                 if chat.visit?.id == visit.id { chat.stop() }
                 clearImages()

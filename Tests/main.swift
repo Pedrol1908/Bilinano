@@ -31665,5 +31665,73 @@ private func checkBas711g() {
 }
 checkBas711g()
 
+// 711 · CompanionInsightLoader and CompanionInsights. Pure, offline sample planning.
+private func checkCompanionSampling711g() {
+    typealias I = CompanionInsightPolicy
+    let account = HistoryScope(primary:51,history:84)
+    let player = UUID()
+    func key(_ kind:I.Kind,cid:Int = 23,anchor:Int? = nil,scope:HistoryScope? = nil,
+             privacy:Bool = false,session:UUID? = nil,words:String = "",spoiler:Bool = false) -> I.ReadKey {
+        .init(scope:scope ?? account,bv:"BV1234567890",cid:cid,aid:32,author:107,kind:kind,
+              durationMS:41*I.segmentMS,anchorMS:anchor,privacy:privacy,spoilerSafe:spoiler,
+              rules:Data(),words:Data(words.utf8),bulletSession:session ?? player)
+    }
+    let target = key(.peaks)
+    var batch = I.Batch(target)
+    check(batch.numbers.count == 12 && batch.total == 41 && batch.numbers.first == 1 && batch.numbers.last == 41,
+          "711 伴读进度分母采用计划的十二段，保留完整视频段数")
+    batch.record(.segment(coveredMS:I.segmentMS,counts:[14_404:4],lines:[]),number:41)
+    batch.record(.failed(.timeout),number:1)
+    batch.record(.failed(.offline),number:41)
+    batch.record(.failed(.offline),number:2)
+    batch.record(.comments(empty:false,lines:["不属于弹幕"]),number:batch.numbers[1])
+    check(batch.done == 2 && batch.loaded == 1 && batch.failed == [1] && batch.outstanding.count == 11,
+          "711 乱序返回、重复响应、非抽样段和错误类别不改写已成功结果")
+    check(!batch.sample().ready && batch.sample().context.isEmpty && batch.issues == ["第 1 段 · 请求超时"],
+          "711 中间进度不能成为模型样本，只保留可公开的错误类别")
+    var isolated = target
+    isolated.continuation = UUID()
+    let changed = [key(.peaks,cid:24),key(.peaks,anchor:400_000),key(.peaks,privacy:true),
+        key(.peaks,scope:HistoryScope(primary:51,history:84)),key(.peaks,session:UUID()),
+        key(.peaks,words:"变更"),key(.peaks,spoiler:true),key(.memes),isolated]
+    check(changed.allSatisfy { batch.continuing($0) == nil },"711 取样授权或目标改变后不能继承此前取样")
+    guard var resumed = batch.continuing(target) else { check(false,"711 无法继续读取"); return }
+    check(resumed.done == 1 && resumed.loaded == 1 && resumed.issues.isEmpty &&
+          resumed.outstanding == Array(batch.numbers.dropLast()),"711 继续时只取失败与尚未完成的分段")
+    for number in resumed.outstanding {
+        resumed.record(.segment(coveredMS:I.segmentMS,counts:[:],lines:[]),number:number)
+    }
+    let peaks = resumed.sample()
+    check(peaks.ready && peaks.loaded == 12 && peaks.total == 41 && peaks.missingSegments.isEmpty &&
+          peaks.peaks.map(\.second) == [14_404] && peaks.source == nil && resumed.continuing(target) == nil,
+          "711 继续后按原段合并成功结果，完成后不得重复沿用，发送仍需单独绑定")
+    let moment = key(.memes,anchor:360_002)
+    var scene = I.Batch(moment)
+    scene.record(.segment(coveredMS:2,counts:[:],lines:["乙","甲"]),number:2)
+    scene.record(.failed(.interrupted),number:1)
+    check(scene.sample().ready && scene.sample().missingSegments == [1] &&
+          scene.sample().context.contains("第 1 段未能读取"),"711 跨段弹幕梗只披露成功部分")
+    guard var fixed = scene.continuing(moment) else { check(false,"711 无法补读弹幕梗"); return }
+    fixed.record(.segment(coveredMS:360_000,counts:[:],lines:["甲"]),number:1)
+    check(fixed.sample().sayings == ["2 次 · 甲","1 次 · 乙"] && fixed.sample().anchorMS == 360_002,
+          "711 补读保留三十秒取样终点并重新计算频次")
+    let compare = key(.compare)
+    var pages = I.Batch(compare)
+    pages.record(.comments(empty:false,lines:["甲"]),number:1)
+    pages.record(.failed(.malformed),number:2)
+    check(pages.sample().comments == ["热评 · 甲"] && pages.issues == ["最新 · 数据格式异常"] &&
+          !pages.sample().context.contains("数据格式异常"),"711 单页失败与技术原因只在本地显示")
+    guard var retry = pages.continuing(compare) else { check(false,"711 无法补读最新"); return }
+    retry.record(.comments(empty:false,lines:["乙","甲"]),number:2)
+    check(retry.sample().comments == ["热评 · 甲","最新 · 乙"] && retry.outstanding.isEmpty,
+          "711 补读最新一页后与已读热评去重")
+    check(I.ReadIssue.classify(URLError(.notConnectedToInternet)) == .offline &&
+          I.ReadIssue.classify(URLError(.networkConnectionLost)) == .interrupted &&
+          I.ReadIssue.classify(URLError(.timedOut)) == .timeout &&
+          I.ReadIssue.classify(Failure("private"),parsing:true) == .malformed,
+          "711 取样区分断网、中断、超时和解析失败，不暴露原始报错")
+}
+checkCompanionSampling711g()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
