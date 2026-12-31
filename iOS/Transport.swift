@@ -11199,6 +11199,90 @@ private final class StereoTap {
             publishBullets(echo:true)
         }
     }
+    // OfflineVideoPlayerScreen / DownloadManager.refreshTaskSubtitle. Only
+    // the explicit button in CaptionPanel may enter this network path.
+    func refreshCachedCaptions(for media:Media,session:UUID) async throws -> Int {
+        guard offline,!audioOnly,!live,subtitles.initialized,!subtitles.loadingDirectory,
+              let library,let scope = historyScope,let cached = localCopy,
+              OfflineCaptionPolicy.eligible(media),media.key == cached.id,media.bv == cached.item.bv,
+              let disk = CacheTransfer.CaptionOwner(cached) else {
+            throw Failure("缓存不完整或缺少视频标识，无法更新字幕")
+        }
+        let visit = iteration,voice = subtitles.voiceRevision
+        let wifi = UserDefaults.standard.bool(forKey:"cacheWifi")
+        let hidden = UserDefaults.standard.bool(forKey:"privateMode")
+        let ticket = subtitles.startDirectoryLoad()
+        defer { subtitles.endDirectoryLoad(ticket) }
+        @MainActor func currentIndex() throws -> Int {
+            guard !Task.isCancelled,iteration == visit,session == subtitles.identity,
+                  subtitles.voiceRevision == voice,subtitles.ownsDirectory(ticket),
+                  source?.key == media.key,source?.bv == media.bv,source?.cid == media.cid,
+                  offline,!audioOnly,!live,!storySwitching,historyScope == scope,
+                  owner == library.account?.id,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                  !library.privacy.locked,!library.showLogin,library.activeVideo === self,
+                  hidden == UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+            guard wifi == UserDefaults.standard.bool(forKey:"cacheWifi") else {
+                throw Failure("下载网络设置已更改，请重新更新字幕")
+            }
+            guard let active = localCopy,OfflineCaptionPolicy.matches(cached,active),
+                  let i = library.stored.firstIndex(where:{ $0.id == cached.id }),
+                  OfflineCaptionPolicy.matches(cached,library.stored[i]),
+                  CacheTransfer.CaptionOwner(library.stored[i]) == disk else {
+                throw Failure("视频缓存已删除或替换，未更新字幕")
+            }
+            return i
+        }
+        _ = try currentIndex()
+        let info:Wire
+        do {
+            info = try await Service.shared.offlineCaptionInfo(bv:media.bv,cid:media.cid,scope:scope,wifi:wifi)
+        } catch {
+            _ = try currentIndex()
+            if error is CancellationError { throw CancellationError() }
+            throw Failure(wifi ? "无法获取字幕列表，请检查 Wi-Fi 连接和账号权限" : "无法获取字幕列表，请检查网络和账号权限")
+        }
+        _ = try currentIndex()
+        guard CaptionLoadPolicy.belongs(info,bv:media.bv,cid:media.cid) else {
+            throw Failure("字幕列表与当前缓存分 P 不符，已保留本地字幕")
+        }
+        let tracks = CaptionTrack.read(info["subtitle"]["subtitles"].list)
+        guard !tracks.isEmpty else { throw Failure("平台暂无可用字幕，已保留本地字幕") }
+        let batch:CacheTransfer.CaptionBatch
+        do {
+            batch = try await CacheTransfer.stageCaptions(tracks,for:cached,owner:disk,wifi:wifi) { index in
+                _ = try currentIndex()
+                self.subtitles.reportOfflineProgress(ticket,index:index,count:tracks.count)
+            }
+        } catch {
+            _ = try currentIndex()
+            if error is CancellationError { throw CancellationError() }
+            throw Failure("部分字幕未能下载或保存，请检查网络和可用空间。已保留本地字幕。")
+        }
+        var installed = false
+        defer { if !installed { batch.discard() } }
+        let index = try currentIndex()
+        guard let choice = subtitles.refreshedOfflineSelection(batch.tracks,muted:mutedByUser || volume == 0) else {
+            throw Failure("所选字幕已更改，请重新更新")
+        }
+        let saved:SavedVideo
+        do {
+            saved = try CacheTransfer.installCaptions(batch,for:cached,current:library.stored[index],
+                owner:disk,expected:tracks.count) { updated in
+                    var next = library.stored
+                    next[index] = updated
+                    try LibraryFiles.write(next,name:"offline.json")
+                    library.stored = next
+                }
+        } catch {
+            try Task.checkCancellation()
+            throw Failure("无法更新字幕缓存记录，已保留本地字幕")
+        }
+        installed = true
+        localCopy = saved
+        subtitles.replaceOffline(saved,selection:choice)
+        return batch.tracks.count
+    }
+
     // A manual list refresh must not repeat interaction graph setup, alter
     // the current chapter list or consume a prepared cloud history response.
     func refreshCaptionDirectory(for media:Media,session:UUID) async throws {

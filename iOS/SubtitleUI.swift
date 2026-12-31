@@ -95,6 +95,12 @@ enum SubtitleFontRegistry {
     private(set) var tracks:[CaptionTrack] = []
     var lacksDirectory:Bool { copy == nil && CaptionLoadPolicy.lacksDirectory(tracks) }
     private var directoryLoad:UUID?
+    private(set) var offlineProgress:String?
+    var offlineCaptionRevision:UUID? { copy?.resources?.captionRevision }
+    func reportOfflineProgress(_ id:UUID,index:Int,count:Int) {
+        guard ownsDirectory(id),copy != nil else { return }
+        offlineProgress = "正在缓存字幕 · \(index+1)/\(count)"
+    }
     private(set) var awaitingVoiceDirectory = false
     private(set) var directoryNotice:String?
     var loadingDirectory:Bool { directoryLoad != nil }
@@ -107,6 +113,7 @@ enum SubtitleFontRegistry {
     func endDirectoryLoad(_ token:UUID) {
         if directoryLoad == token {
             directoryLoad = nil
+            offlineProgress = nil
             if !Task.isCancelled { awaitingVoiceDirectory = false }
         }
     }
@@ -226,6 +233,7 @@ enum SubtitleFontRegistry {
         spaceOwner = nil
         paintedLines = nil
         directoryLoad = nil
+        offlineProgress = nil
         awaitingVoiceDirectory = false
         directoryNotice = nil
         identity = UUID()
@@ -282,6 +290,29 @@ enum SubtitleFontRegistry {
         apply(auto.mode(first,second,muted:muted),explicit:false)
     }
 
+    func refreshedOfflineSelection(_ files:[CaptionTrack],muted:Bool) -> CaptionLoadPolicy.OfflineSelection? {
+        guard copy != nil,initialized else { return nil }
+        let automatic = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
+        return .init(previous:tracks,files:files,primary:primary,secondary:secondary,
+                     wanted:requestedMode,explicit:explicitSelection,automatic:automatic,muted:muted)
+    }
+    func replaceOffline(_ saved:SavedVideo,selection next:CaptionLoadPolicy.OfflineSelection) {
+        // Retire the old disk reader before any new file can be requested.
+        // Keep imports and per-part style and timing. A matching track ID
+        // can now refer to different cue text, so retire all native bodies.
+        work?.cancel()
+        selection = UUID()
+        let imports = Set(next.tracks.filter { $0.file == nil && $0.url == nil }.map(\.id))
+        lines = lines.filter { imports.contains($0.key) }
+        copy = saved
+        tracks = next.tracks
+        primary = next.first
+        secondary = next.second
+        waitingForChoice = nil
+        paintedLines = nil
+        failures = []
+        apply(next.display,explicit:explicitSelection)
+    }
     func refreshDirectory(_ options:[CaptionTrack],preferred:String,muted:Bool) {
         guard initialized,copy == nil else { return }
         let auto = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
@@ -339,11 +370,12 @@ enum SubtitleFontRegistry {
     // tracks. A list preview uses the same path and never changes playback.
     struct DocumentRequest:Equatable,Sendable {
         let session,voice:UUID
+        let revision:UUID?
         let track:CaptionTrack
     }
     func acceptsDocument(_ request:DocumentRequest) -> Bool {
         guard identity == request.session,voiceRevision == request.voice,tracks.contains(request.track),
-              sourceLibrary?.privacy.locked != true else { return false }
+              request.revision == offlineCaptionRevision,sourceLibrary?.privacy.locked != true else { return false }
         if let scope = loadScope {
             guard let library = sourceLibrary else { return false }
             return scope.accepts(library.historyScope,loggedIn:library.account?.id)
@@ -1163,6 +1195,9 @@ struct CaptionPanel:View {
     let item:Media
     let retry:() -> Void
     @Environment(\.dismiss) private var close
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("cacheWifi") private var cacheWiFi = false
+    @State private var cacheNotice:String?
     @State private var importing = false
     @State private var exporting = false
     @State private var file:CaptionFile?
@@ -1218,7 +1253,9 @@ struct CaptionPanel:View {
                     } else if !session.loadingDirectory {
                         Text(engine.offline ? "本集没有缓存字幕" : "本集没有平台字幕").foregroundStyle(.secondary)
                     }
-                    if !engine.offline,!item.bv.isEmpty,item.cid > 0 {
+                    if engine.offline,!engine.audioOnly,!engine.live {
+                        offlineUpdate(token)
+                    } else if !engine.offline,!item.bv.isEmpty,item.cid > 0 {
                         if session.loadingDirectory { ProgressView("获取平台字幕列表") }
                         else if session.lacksDirectory {
                             Button("重新获取平台字幕列表") {
@@ -1253,10 +1290,10 @@ struct CaptionPanel:View {
                 } footer: { Text("正数让字幕延后，负数让字幕提前。每个分 P 单独调整，最近的设置仅在本次使用期间保留。") }
                 Section {
                     Button("从文件导入字幕") {
-                        guard current(token),!reading else { return }
+                        guard current(token),!reading,!engine.offline || !session.loadingDirectory else { return }
                         sessionID = token
                         importing = true
-                    }.disabled(reading)
+                    }.disabled(reading || (engine.offline && session.loadingDirectory))
                     if reading { ProgressView(progress) }
                     exporter(token)
                 } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
@@ -1287,12 +1324,67 @@ struct CaptionPanel:View {
         }
         .onAppear { if presentedSession == nil { presentedSession = token } }
         .onChange(of:session.identity) { directoryTask?.cancel(); task?.cancel(); close() }
+        .onChange(of:phase) { _,next in
+            if next == .background,engine.offline { directoryTask?.cancel() }
+        }
+        .onChange(of:session.offlineCaptionRevision) {
+            task?.cancel()
+            preview = nil
+            reading = false
+        }
         .onChange(of:session.voiceRevision) {
             task?.cancel()
             reading = false
             preview = nil
         }
         .onDisappear { directoryTask?.cancel(); task?.cancel() }
+    }
+
+    // OfflineSubtitleControlSheet. Opening this section is strictly local.
+    @ViewBuilder private func offlineUpdate(_ token:UUID) -> some View {
+        if OfflineCaptionPolicy.eligible(item) {
+            if session.loadingDirectory {
+                HStack {
+                    ProgressView(session.offlineProgress ?? "获取平台字幕列表")
+                    Spacer()
+                    Button("取消",role:.cancel) {
+                        guard current(token),session.loadingDirectory else { return }
+                        directoryTask?.cancel()
+                        cacheNotice = "已取消更新，保留原字幕。"
+                    }.buttonStyle(.borderless)
+                }
+                .accessibilityIdentifier("caption-cache-updating")
+            } else {
+                Button("联网更新字幕",systemImage:"arrow.clockwise") {
+                    guard current(token),engine.offline,phase == .active,!session.loadingDirectory,
+                          !reading,!importing,!exporting else { return }
+                    directoryTask?.cancel()
+                    cacheNotice = nil
+                    directoryTask = Task {
+                        guard !Task.isCancelled,current(token),engine.offline else { return }
+                        do {
+                            let count = try await engine.refreshCachedCaptions(for:item,session:token)
+                            guard !Task.isCancelled,current(token) else { return }
+                            cacheNotice = "已缓存 \(count) 条字幕轨道"
+                        } catch {
+                            guard !Task.isCancelled,current(token),!(error is CancellationError) else { return }
+                            failure = error.localizedDescription
+                        }
+                    }
+                }
+                .disabled(reading || importing || exporting || phase != .active)
+                .accessibilityIdentifier("caption-cache-refresh")
+            }
+            if let cacheNotice {
+                Text(cacheNotice).font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text(cacheWiFi ? "仅通过 Wi-Fi 下载本集可用字幕。更新成功后替换缓存中的平台字幕。" :
+                        "下载本集可用字幕，可能使用蜂窝数据。更新成功后替换缓存中的平台字幕。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        } else {
+            Text("缓存缺少视频标识，无法联网更新字幕。").font(.footnote).foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder private func trackStatus(_ token:UUID) -> some View {
@@ -1373,13 +1465,13 @@ struct CaptionPanel:View {
                 } label: {
                     LabeledContent("浏览字幕轨道",value:track?.label ?? "选择轨道")
                 }
-                .disabled(reading)
+                .disabled(reading || (engine.offline && session.loadingDirectory))
                 .accessibilityIdentifier("caption-transcript-track")
                 if !cues.isEmpty {
                     CaptionCueLocator(active:highlighted,count:cues.count,proxy:proxy)
                 } else if let track {
                     Button("读取本轨字幕") { prepare(track,sessionID:token,voice:voice,style:nil) }
-                        .disabled(reading || session.readingTracks.contains(track))
+                        .disabled(reading || session.readingTracks.contains(track) || (engine.offline && session.loadingDirectory))
                 }
             } header: { Text("字幕列表") } footer: {
                 Text("浏览其他轨道不会切换画面上的字幕。列表时间已计入本集偏移。")
@@ -1451,13 +1543,15 @@ struct CaptionPanel:View {
                     }
                 }
             }
-            .disabled(reading || exporting)
+            .disabled(reading || exporting || (engine.offline && session.loadingDirectory))
             .accessibilityIdentifier("caption-export-tracks")
         }
     }
     private func prepare(_ track:CaptionTrack,sessionID:UUID,voice:UUID,style:CaptionDocument.Format?) {
-        let request = CaptionSession.DocumentRequest(session:sessionID,voice:voice,track:track)
-        guard current(sessionID),!reading,!exporting,session.acceptsDocument(request) else { return }
+        let request = CaptionSession.DocumentRequest(session:sessionID,voice:voice,
+            revision:session.offlineCaptionRevision,track:track)
+        guard current(sessionID),!reading,!exporting,!engine.offline || !session.loadingDirectory,
+              session.acceptsDocument(request) else { return }
         task?.cancel()
         reading = true
         progress = (style == nil ? "读取字幕 · " : "准备导出 · ") + track.label

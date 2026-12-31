@@ -2049,6 +2049,15 @@ actor Service {
         return response
     }
 
+    // An offline subtitle update is a user-initiated cache operation. Both
+    // the WBI key lookup and the directory request inherit the download rule.
+    func offlineCaptionInfo(bv:String,cid:Int,scope:HistoryScope,wifi:Bool) async throws -> Wire {
+        let revision = generation
+        try validateSession(scope,version:revision)
+        let info = try await request(.getPlayerInfo,["bvid":bv,"cid":String(cid)],signed:true,wifi:wifi)
+        try validateSession(scope,version:revision)
+        return info
+    }
     func scopedRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope,signed:Bool = false) async throws -> Wire {
         let requestGeneration = generation
         try validateSession(scope,version:requestGeneration,writing:api.post)

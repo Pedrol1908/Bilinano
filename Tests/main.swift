@@ -29930,5 +29930,83 @@ private func checkCover710e() {
 }
 checkCover710e()
 
+private func checkCacheCaption710e() {
+    typealias Policy = OfflineCaptionPolicy
+    typealias Selection = CaptionLoadPolicy.OfflineSelection
+    var media = Media()
+    media.bv = "BV1234567890"
+    media.cid = 7
+    let fresh = [CaptionTrack(id:"en",language:"en-US",label:"英语",ai:false,file:0),
+                 CaptionTrack(id:"zh",language:"zh-Hans",label:"中文",ai:false,file:1)]
+    let local = CaptionTrack(id:"local",language:"",label:"导入字幕",ai:false)
+    let old = [fresh[1].offline(0),fresh[0].offline(1)]
+    var resources = CacheInventory(requested:CacheOptions(captions:true,danmaku:true))
+    resources.captions = true
+    resources.captionTracks = old
+    resources.size = 300
+    resources.segments = [1,3]
+    resources.hasSponsorSnapshot = true
+    resources.sponsorBytes = 50
+    resources.sponsorRevision = UUID()
+    resources.videoTrackBytes = 800
+    resources.audioTrackBytes = 100
+    let copy = SavedVideo(item:media,separateAudio:true,bytes:1200,resources:resources,createdAt:1000)
+    let id = UUID()
+    func refresh(_ current:SavedVideo,tracks:[CaptionTrack]? = nil,length:Int64 = 75,
+                 previous:Int64 = 100,revision:UUID? = nil) -> SavedVideo? {
+        Policy.replacing(copy,current:current,tracks:tracks ?? fresh,expected:2,
+                         length:length,previous:previous,revision:revision ?? id)
+    }
+    guard let updated = refresh(copy),let info = updated.resources else {
+        check(false,"cache subtitle refresh did not produce a replacement inventory")
+        return
+    }
+    check(updated.bytes == 1175 && updated.createdAt == copy.createdAt && updated.separateAudio &&
+          info.size == 275 && info.captionRevision == id && info.captionBytes == 75 &&
+          info.availableCaptions == fresh && info.expectedCaptions == 2,
+          "a legacy cache replaces only the previous subtitle byte count and keeps its creation identity")
+    check(info.hasSponsorSnapshot == true && info.sponsorRevision == resources.sponsorRevision &&
+          info.segments == [1,3] && info.videoTrackBytes == 800 && info.audioTrackBytes == 100 &&
+          info.requested.danmaku && info.requested.captions,
+          "subtitle refresh preserves video, audio, sponsor and danmaku assets")
+    check(Policy.directory(id) != Policy.directory(UUID()) && !Policy.directory(id).contains("/") &&
+          !Policy.matches(copy,updated) && refresh(updated) == nil,
+          "each published subtitle directory retires the older install ticket")
+    var newer = copy
+    newer.createdAt = 1001
+    check(refresh(newer) == nil,"deletion and re-download of the same CID invalidates pending tracks")
+    var other = media
+    other.cid = 8
+    let replaced = SavedVideo(item:other,separateAudio:true,bytes:1200,resources:resources,createdAt:1000)
+    check(refresh(replaced) == nil && !Policy.eligible(Media()),
+          "reject partial or mismatched video identity")
+    var signed = fresh[0]
+    signed.url = URL(string:"https://i0.hdslb.com/subtitle/test.json?t=1")
+    check(refresh(copy,tracks:[fresh[0]]) == nil &&
+          refresh(copy,tracks:[signed,fresh[1]]) == nil &&
+          refresh(copy,tracks:[fresh[1],fresh[0]]) == nil &&
+          refresh(copy,tracks:[fresh[0],fresh[0].offline(1)]) == nil,
+          "do not publish partial batches, signed URLs, wrong file slots or duplicate track IDs")
+    check(refresh(copy,length:0) == nil && refresh(copy,previous:301) == nil &&
+          refresh(copy,length:Int64.max) == nil,"reject an empty batch, invalid old size and overflow")
+    let first = SavedVideo(item:media,separateAudio:false,bytes:900)
+    let installed = Policy.replacing(first,current:first,tracks:fresh,expected:2,
+                                    length:75,previous:0,revision:id)
+    check(installed?.resources?.requested.captions == true && installed?.bytes == 975,
+          "explicitly adding captions works for a completed download without an old manifest")
+    let mixed = Selection(previous:[local]+old,files:fresh,primary:local,secondary:old[1],
+                          wanted:.bilingual,explicit:true,automatic:.off,muted:false)
+    check(mixed?.first == local && mixed?.second == fresh[0] && mixed?.display == .bilingual &&
+          mixed?.tracks == [local]+fresh,"reordered files keep imported and downloaded tracks separate")
+    let hidden = Selection(previous:old,files:fresh,primary:old[0],secondary:old[1],
+                           wanted:.off,explicit:true,automatic:.off,muted:true)
+    check(hidden?.first == fresh[1] && hidden?.second == fresh[0] && hidden?.display == .off,
+          "an explicitly hidden track remains hidden after offline text replacement")
+    check(Selection(previous:old,files:[],primary:old[0],secondary:old[1],wanted:.primary,
+                    explicit:true,automatic:.off,muted:false) == nil,
+          "an empty refresh cannot replace usable offline captions")
+}
+checkCacheCaption710e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

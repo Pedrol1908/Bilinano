@@ -14,6 +14,42 @@ struct CaptionCDNFailure:LocalizedError,Sendable {
 // resolveSubtitleTrackBindingMismatchReason. A renewed URL may change
 // during one load, but its key, language and slot must remain identical.
 enum CaptionLoadPolicy {
+    // PiliSubtitleTools replaces the downloaded part but keeps imported
+    // documents, the current language keys and an explicit off choice.
+    struct OfflineSelection {
+        let tracks:[CaptionTrack]
+        let first:CaptionTrack
+        let second:CaptionTrack?
+        let display:CaptionMode
+        init?(previous:[CaptionTrack],files:[CaptionTrack],primary:CaptionTrack?,secondary:CaptionTrack?,
+              wanted:CaptionMode,explicit:Bool,automatic:CaptionAuto,muted:Bool) {
+            guard !files.isEmpty,files.allSatisfy({ $0.file != nil && $0.url == nil }) else { return nil }
+            let imports = previous.filter { $0.file == nil && $0.url == nil }
+            let available = imports + files
+            guard Set(available.map(\.id)).count == available.count else { return nil }
+            func retained(_ track:CaptionTrack?) -> CaptionTrack? {
+                guard let track else { return nil }
+                return available.first { $0.id == track.id && $0.language == track.language }
+            }
+            let companion = retained(secondary)
+            let choices = CaptionTrack.defaults(files)
+            let fallback = [choices.0,choices.1].compactMap { $0 }.first { $0.id != companion?.id }
+            guard let selected = retained(primary) ?? fallback ?? companion ?? files.first else { return nil }
+            let candidates = [companion,choices.1,choices.0].compactMap { $0 } + files
+            let other = candidates.first { $0.id != selected.id }
+            tracks = available
+            first = selected
+            second = other
+            if !explicit,previous.isEmpty {
+                display = automatic.mode(selected,other,muted:muted)
+            } else if wanted == .secondary,companion?.id == selected.id {
+                display = .primary
+            } else {
+                display = wanted.available(primary:true,secondary:other != nil)
+            }
+        }
+    }
+
     // shouldApplyPlayerInfoResult: a visit can return to the same part or
     // original voice while the first response is still in flight.
     struct InfoRequest:Equatable,Sendable {

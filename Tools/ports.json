@@ -5621,5 +5621,14 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaDetailSheet.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
+  ],
+  "CachePolicy.swift CacheTransfer.swift CaptionSessionPolicy.swift SubtitleUI.swift Transport.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadSubtitleAssetService.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
+    "app/src/test/java/com/android/purebilibili/feature/download/DownloadAssetPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt"
   ]
 }

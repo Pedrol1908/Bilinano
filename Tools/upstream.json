@@ -1043,6 +1043,7 @@
     "app/src/test/java/com/android/purebilibili/feature/cast/SsdpLocalNetworkPolicyTest.kt": "011ce40111480aa7d6bb5e356935e9f8e697291931b4852549bc10aca31b413c",
     "app/src/test/java/com/android/purebilibili/feature/comment/CommentPagingSessionTest.kt": "65803a626b05dc36b5e7aa2be9e75477cc8effda5f6574f73f0b5973100a8cc4",
     "app/src/test/java/com/android/purebilibili/feature/comment/SubReplyPagingSourceTest.kt": "007bafc85a874704eda119208bd223f5fbdae65a53bab1424524b3f43836d335",
+    "app/src/test/java/com/android/purebilibili/feature/download/DownloadAssetPolicyTest.kt": "0b78801b9d26cbfccb59612d08ed99689e6b2e2d6a8e3a7ba008b5bbfa0238fb",
     "app/src/test/java/com/android/purebilibili/feature/download/DownloadPersistencePolicyTest.kt": "1bb11c8a627c885fd6507d2574e6245c1f56fd8baf844c3b194fe9b9cba32867",
     "app/src/test/java/com/android/purebilibili/feature/download/DownloadQueuePolicyTest.kt": "18bc2cc1fe51eaa2a841444563a8e15413c33e1e0847935f22be330ed9152edd",
     "app/src/test/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicyTest.kt": "16e109794ae5432fd4646d17bb35a7c6a4b68e5c3f3628395c2c671b88a3b4a8",

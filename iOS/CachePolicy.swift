@@ -220,7 +220,7 @@ struct CacheOptions: Codable,Sendable {
 }
 
 struct CacheInventory: Codable,Sendable {
-    let requested: CacheOptions
+    var requested: CacheOptions
     var captions = false
     var chapters:[Chapter]?
     var hasSponsorSnapshot:Bool?
@@ -228,6 +228,9 @@ struct CacheInventory: Codable,Sendable {
     var sponsorBytes:Int64?
     var captionTracks:[CaptionTrack]?
     var expectedCaptions:Int?
+    // Absent on legacy caches whose subtitle files sit next to the video.
+    var captionRevision:UUID?
+    var captionBytes:Int64?
     var audioLabel:String?
     var codecLabel:String?
     var videoQuality:Int?
@@ -271,6 +274,45 @@ struct CacheInventory: Codable,Sendable {
     static func filter(_ lines:[Subtitle]) -> [Subtitle] {
         lines.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 &&
             $0.end > $0.start && !$0.text.trimmed.isEmpty }.sorted { $0.start < $1.start }
+    }
+}
+
+// DownloadManager.refreshTaskSubtitle / installLocalSubtitles. Only replace
+// the subtitle asset, keeping media, chapters and every other asset intact.
+enum OfflineCaptionPolicy {
+    static func directory(_ id:UUID) -> String { "captions-" + id.uuidString }
+    static func eligible(_ media:Media) -> Bool {
+        CacheJob.valid(media) && CacheJob.validBV(media.bv)
+    }
+    static func matches(_ original:SavedVideo,_ current:SavedVideo) -> Bool {
+        eligible(original.item) && eligible(current.item) && original.id == current.id &&
+            original.item.bv == current.item.bv && original.item.cid == current.item.cid &&
+            original.createdAt == current.createdAt && original.bytes == current.bytes &&
+            original.separateAudio == current.separateAudio &&
+            original.resources?.captionRevision == current.resources?.captionRevision &&
+            original.resources?.captionBytes == current.resources?.captionBytes &&
+            original.resources?.availableCaptions == current.resources?.availableCaptions
+    }
+    static func replacing(_ original:SavedVideo,current:SavedVideo,tracks:[CaptionTrack],expected:Int,
+                          length:Int64,previous:Int64,revision:UUID) -> SavedVideo? {
+        guard matches(original,current),revision != current.resources?.captionRevision,
+              !tracks.isEmpty,tracks.count == expected,Set(tracks.map(\.id)).count == tracks.count,
+              tracks.enumerated().allSatisfy({ index,track in
+                  !track.id.isEmpty && track.file == index && track.url == nil
+              }),length > 0,previous >= 0 else { return nil }
+        var inventory = current.resources ?? CacheInventory(requested:CacheOptions())
+        let prior = inventory.captionBytes ?? previous
+        guard prior >= 0,prior <= inventory.size,inventory.size <= current.bytes,
+              current.bytes-prior <= Int64.max-length else { return nil }
+        inventory.requested.captions = true
+        inventory.captions = true
+        inventory.captionTracks = tracks
+        inventory.expectedCaptions = expected
+        inventory.captionRevision = revision
+        inventory.captionBytes = length
+        inventory.size = inventory.size-prior+length
+        return SavedVideo(item:current.item,separateAudio:current.separateAudio,
+                          bytes:current.bytes-prior+length,resources:inventory,createdAt:current.createdAt)
     }
 }
 

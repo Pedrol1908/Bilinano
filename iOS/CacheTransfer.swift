@@ -127,6 +127,7 @@ enum CacheTransfer {
                         let file = dir.appendingPathComponent(CacheInventory.subtitleFile(saved.count))
                         try data.write(to:file,options:.atomic)
                         saved.append(track.offline(saved.count))
+                        output.captionBytes = (output.captionBytes ?? 0) + Int64(data.count)
                         output.size += Int64(data.count)
                     } catch { try Task.checkCancellation() }
                 }
@@ -290,11 +291,130 @@ enum CacheTransfer {
         return OfflineSponsorPolicy.playback(copy.item,remote:remote,library:library,
                       chapters:copy.resources?.chapters ?? [],duration:duration,config:config,backup:backup)
     }
+    private static func captionRoot(_ copy:SavedVideo) -> URL {
+        guard let revision = copy.resources?.captionRevision else { return copy.folder }
+        return copy.folder.appendingPathComponent(OfflineCaptionPolicy.directory(revision),isDirectory:true)
+    }
+    // Match both the metadata and the actual files. In particular, a legacy
+    // cache may have no creation date and be re-downloaded under the same key.
+    struct CaptionOwner:Sendable,Equatable {
+        let folder,video:UInt64
+        let audio:UInt64?
+        init?(_ entry:SavedVideo) {
+            func inode(_ file:URL,_ type:FileAttributeType) -> UInt64? {
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath:file.path),
+                      attrs[.type] as? FileAttributeType == type else { return nil }
+                return (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
+            }
+            guard OfflineCaptionPolicy.eligible(entry.item),entry.playableFiles,
+                  let folder = inode(entry.folder,.typeDirectory),
+                  let video = inode(entry.video,.typeRegular) else { return nil }
+            self.folder = folder
+            self.video = video
+            audio = entry.audio.flatMap { inode($0,.typeRegular) }
+            if entry.separateAudio && audio == nil { return nil }
+        }
+    }
+
+    struct CaptionBatch:Sendable {
+        let folder:URL
+        let revision:UUID
+        let tracks:[CaptionTrack]
+        let lengths:[Int64]
+        let bytes:Int64
+        func discard() {
+            guard folder.lastPathComponent == OfflineCaptionPolicy.directory(revision) else { return }
+            try? FileManager.default.removeItem(at:folder)
+        }
+    }
+
+    // DownloadSubtitleAssetService.download(forceDownload = true). A failed
+    // track aborts this version. Never mix earlier files with a new manifest.
+    static func stageCaptions(_ tracks:[CaptionTrack],for entry:SavedVideo,owner:CaptionOwner,wifi:Bool,
+                              check:@MainActor @Sendable (Int) throws -> Void) async throws -> CaptionBatch {
+        try Task.checkCancellation()
+        guard !tracks.isEmpty,CaptionOwner(entry) == owner else { throw Failure("缓存文件已变化") }
+        let revision = UUID()
+        let folder = entry.folder.appendingPathComponent(OfflineCaptionPolicy.directory(revision),isDirectory:true)
+        let manager = FileManager.default
+        // Do not recreate the cache if it was removed during the request.
+        try manager.createDirectory(at:folder,withIntermediateDirectories:false)
+        var staged = false
+        defer { if !staged { try? manager.removeItem(at:folder) } }
+        var saved = [CaptionTrack]()
+        var lengths = [Int64]()
+        var bytes:Int64 = 0
+        for (index,track) in tracks.enumerated() {
+            try Task.checkCancellation()
+            try await check(index)
+            guard let url = track.url,CaptionTrack.trusted(url),track.file == nil,
+                  CaptionOwner(entry) == owner else { throw Failure("字幕轨道已失效") }
+            let rows = try await Service.shared.captionLines(track,wifi:wifi)
+            try Task.checkCancellation()
+            try await check(index)
+            let cues = CacheInventory.filter(rows)
+            guard !cues.isEmpty else { throw Failure("未取得有效字幕正文") }
+            let data = try JSONEncoder().encode(cues)
+            guard data.count <= CaptionDocument.limit,bytes <= Int64.max-Int64(data.count),
+                  CaptionOwner(entry) == owner else { throw Failure("字幕无法写入当前缓存") }
+            let file = folder.appendingPathComponent(CacheInventory.subtitleFile(index))
+            try Task.checkCancellation()
+            try data.write(to:file,options:[.withoutOverwriting,.completeFileProtectionUntilFirstUserAuthentication])
+            guard size(file) == Int64(data.count) else { throw Failure("字幕文件写入不完整") }
+            saved.append(track.offline(index))
+            lengths.append(Int64(data.count))
+            bytes += Int64(data.count)
+        }
+        try Task.checkCancellation()
+        staged = true
+        return CaptionBatch(folder:folder,revision:revision,tracks:saved,lengths:lengths,bytes:bytes)
+    }
+
+    @MainActor static func installCaptions(_ batch:CaptionBatch,for original:SavedVideo,current:SavedVideo,
+        owner:CaptionOwner,expected:Int,commit:(SavedVideo) throws -> Void) throws -> SavedVideo {
+        try Task.checkCancellation()
+        guard OfflineCaptionPolicy.matches(original,current),CaptionOwner(current) == owner,
+              batch.folder == current.folder.appendingPathComponent(OfflineCaptionPolicy.directory(batch.revision),isDirectory:true)
+        else { throw Failure("缓存已删除或替换，未更新字幕") }
+        let manager = FileManager.default
+        let old = captionRoot(current)
+        let oldDirectory = try? manager.attributesOfItem(atPath:old.path)
+        let safe = oldDirectory?[.type] as? FileAttributeType == .typeDirectory
+        var previous:Int64 = 0
+        var obsolete:[URL] = []
+        if safe {
+            for index in (current.resources?.availableCaptions ?? []).indices {
+                let file = old.appendingPathComponent(CacheInventory.subtitleFile(index))
+                guard let attrs = try? manager.attributesOfItem(atPath:file.path),
+                      attrs[.type] as? FileAttributeType == .typeRegular,
+                      let size = (attrs[.size] as? NSNumber)?.int64Value,size >= 0,size <= Int64.max-previous else { continue }
+                previous += size
+                obsolete.append(file)
+            }
+        }
+        guard let next = OfflineCaptionPolicy.replacing(original,current:current,tracks:batch.tracks,
+                    expected:expected,length:batch.bytes,previous:previous,revision:batch.revision),
+              batch.tracks.count == batch.lengths.count,
+              batch.tracks.indices.allSatisfy({ index in
+                  batch.lengths[index] > 0 &&
+                  size(batch.folder.appendingPathComponent(CacheInventory.subtitleFile(index))) == batch.lengths[index]
+              }) else { throw Failure("字幕文件不完整，已保留原缓存") }
+        try Task.checkCancellation()
+        // Atomic index publication is the commit point. The caller discards
+        // only this new directory on any error before publication.
+        try commit(next)
+        for file in obsolete { try? manager.removeItem(at:file) }
+        if safe,current.resources?.captionRevision != nil,
+           (try? manager.contentsOfDirectory(atPath:old.path).isEmpty) == true {
+            try? manager.removeItem(at:old)
+        }
+        return next
+    }
     static func captions(_ copy:SavedVideo,track:CaptionTrack? = nil) async throws -> [Subtitle] {
         let tracks = copy.resources?.availableCaptions ?? []
         guard let value = track ?? CaptionTrack.defaults(tracks).0, let index = value.file,
               tracks.indices.contains(index), tracks[index] == value else { throw Failure("本集没有对应的离线字幕") }
-        let url = copy.folder.appendingPathComponent(CacheInventory.subtitleFile(index))
+        let url = captionRoot(copy).appendingPathComponent(CacheInventory.subtitleFile(index))
         guard size(url) > 0, size(url) <= CaptionDocument.limit else { throw Failure("离线字幕异常") }
         let cues = CacheInventory.filter(try JSONDecoder().decode([Subtitle].self,from:Data(contentsOf:url)))
         guard !cues.isEmpty else { throw Failure("离线字幕内容为空") }
