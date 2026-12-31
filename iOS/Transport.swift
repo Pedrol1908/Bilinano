@@ -2521,7 +2521,7 @@ private final class StereoTap {
     // same-item seeks complete without a separate AVKit time-jump event.
     private var pendingSeek:UUID? {
         didSet {
-            if pendingSeek != oldValue { onlineSeek = nil; seekWaiting = false }
+            if pendingSeek != oldValue { onlineSeek = nil; seekWaiting = false; sponsorReturn = nil }
         }
     }
     @ObservationIgnored private var onlineSeek:PlaybackSeekPolicy?
@@ -2850,12 +2850,27 @@ private final class StereoTap {
             if voteSponsor(up,row:prompt.row,revision:revision),prompt.kind == .undo { dismissSponsorSkip() }
         }
     }
+    @ObservationIgnored private var sponsorReturn:SponsorUndoPolicy.Return?
     func undoSponsorSkip() {
-        guard let lastSponsorSkip,sponsorSegments.contains(lastSponsorSkip) else { return }
-        sponsorCursor.jumpBack(lastSponsorSkip,rows:sponsorSegments,config:sponsorPlaybackConfig)
-        movePlayhead(lastSponsorSkip.start,automatic:true)
-        dismissSponsorSkip()
-        showFeedback(.message("已撤销跳过，回到片段起点","arrow.uturn.backward"))
+        guard let row = lastSponsorSkip,sponsorSegments.contains(row),ready,!busy,!live,error == nil,
+              !interruption.active,displacedIntent == nil,!usingProjection,!dlna.active,!dlna.busy,
+              !player.isExternalPlaybackActive,!scrubbingTimeline,partSelection == nil,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              historyScope == library.historyScope,owner == library.account?.id else { return }
+        // Use the ordinary two-track seek path. It silences the old audio
+        // anchor until the picture reaches the user's requested location.
+        movePlayhead(row.start,automatic:false,undoing:row)
+    }
+    private func finishSponsorReturn(_ ticket:UUID,finished:Bool) {
+        guard let action = sponsorReturn,pendingSeek == ticket,
+              let arrived = action.arrival(ticket:ticket,revision:sponsorFeedback.revision,
+                  actual:player.currentTime().seconds,finished:finished),
+              sponsorSegments.contains(action.row),ready,error == nil,!usingProjection,
+              !inPictureInPicture,!requestingPicture,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
+              UIApplication.shared.applicationState == .active,let library,library.activeVideo === self,
+              !library.privacy.locked,!library.showLogin,historyScope == library.historyScope else { return }
+        showFeedback(.message(arrived ? "已撤销跳过，回到片段起点" : "已取消本段自动跳过，未确认是否回到起点",
+                              arrived ? "arrow.uturn.backward" : "exclamationmark.circle"))
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     @ObservationIgnored private var sponsorFetchPending = false
@@ -8562,6 +8577,7 @@ private final class StereoTap {
         case .expired,.reached:
             // Release our presentation lock only. AVFoundation still owns its
             // pending work. An old callback cannot clear a newer seek ticket.
+            finishSponsorReturn(id,finished:result == .reached || window.arrived(main.currentTime().seconds))
             pendingSeek = nil
             samplePosition()
             if result == .reached,requestedPlay { resumeAlignedSound() }
@@ -12693,7 +12709,8 @@ private final class StereoTap {
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
     private func movePlayhead(_ value:Double,automatic:Bool,resumingSource:Bool = false,replay:Bool = false,
-                              retainingSound:Bool = false,renewal:PlaybackReissue.Control? = nil,looping:Bool = false) {
+                              retainingSound:Bool = false,renewal:PlaybackReissue.Control? = nil,looping:Bool = false,
+                              undoing:SponsorSegment? = nil) {
         if let renewal {
             guard renewal == renewalControl else { return }
         } else if stage == "refresh",!ready {
@@ -12719,7 +12736,11 @@ private final class StereoTap {
         if preheated == nil || duration-value > 25 { cancelPreheat() }
         clearJumpSuggestion()
         deferredLoopEnd = nil
-        if looping {
+        if let undoing {
+            sponsorCursor.jumpBack(undoing,rows:sponsorSegments,config:sponsorPlaybackConfig)
+            dismissSponsorSkip()
+            _ = sponsorCursor.update(value,rows:sponsorSegments,config:sponsorPlaybackConfig,advancing:false)
+        } else if looping {
             // An automatic skip can land beyond B or right at the end.
             // Keep its existing undo timer while invalidating old presses.
             sponsorCursor.loop(to:value,rows:sponsorSegments,config:sponsorPlaybackConfig)
@@ -12757,6 +12778,9 @@ private final class StereoTap {
         bulletJump = explicitScrub ? DanmakuExplicitJump(revision:seekRevision,seconds:clock,
             now:ProcessInfo.processInfo.systemUptime,playing:player.timeControlStatus == .playing) : nil
         pendingSeek = ticket
+        if let undoing {
+            sponsorReturn = .init(seek:ticket,revision:sponsorFeedback.revision,row:undoing)
+        }
         // Keep the first-frame cover and displayed target together on a
         // resumed stream. The new AVPlayerItem may still be preparing and
         // reporting its previous time when the seek callback arrives.
@@ -12795,6 +12819,7 @@ private final class StereoTap {
                     if let item = self.player.currentItem { self.observeOnlineSeek(item) }
                     return
                 }
+                self.finishSponsorReturn(ticket,finished:finished)
                 self.pendingSeek = nil
                 self.samplePosition()
                 if explicitScrub && !finished { self.bulletJump = nil }

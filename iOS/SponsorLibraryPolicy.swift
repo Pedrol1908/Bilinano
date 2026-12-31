@@ -596,6 +596,19 @@ enum SponsorSeekPreview {
 // VideoPlaybackPolicies.buildSponsorUndoSkipUiState uses the resolved end
 // of the seek, which may be shorter than the original community interval.
 enum SponsorUndoPolicy {
+    // A rewind to A can still be outstanding when the user taps Undo.
+    // The banner belongs to the undo seek, never the previous lap's seek.
+    struct Return {
+        let seek:UUID
+        let revision:UUID
+        let row:SponsorSegment
+        func arrival(ticket:UUID,revision:UUID,actual:Double,finished:Bool) -> Bool? {
+            guard ticket == seek,self.revision == revision else { return nil }
+            guard finished,actual.isFinite,actual >= 0,row.start.isFinite,row.end > row.start,
+                  actual < row.end else { return false }
+            return abs(actual-row.start) <= 0.5
+        }
+    }
     static func savedSeconds(_ row:SponsorSegment,target:Double) -> Int? {
         guard !row.uuid.trimmed.isEmpty,row.start.isFinite,
               let start = SponsorBlockContribution.ms(max(0,row.start)),

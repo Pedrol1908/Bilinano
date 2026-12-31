@@ -31433,5 +31433,34 @@ private func checkBpx711e() {
 }
 checkBpx711e()
 
+private func checkSponsorReturn711e() {
+    let row = SponsorSegment(start:3,end:8,category:"sponsor",action:"skip",uuid:"loop-tail")
+    let seek = UUID(),version = UUID()
+    let undo = SponsorUndoPolicy.Return(seek:seek,revision:version,row:row)
+    check(undo.arrival(ticket:UUID(),revision:version,actual:1.5,finished:true) == nil &&
+          undo.arrival(ticket:seek,revision:UUID(),actual:3,finished:true) == nil,
+          "上一圈回 A 或旧片段目录的回调不能完成撤销")
+    check(undo.arrival(ticket:seek,revision:version,actual:3.2,finished:true) == true &&
+          undo.arrival(ticket:seek,revision:version,actual:1.5,finished:true) == false &&
+          undo.arrival(ticket:seek,revision:version,actual:3,finished:false) == false &&
+          undo.arrival(ticket:seek,revision:version,actual:.nan,finished:true) == false,
+          "撤销要以主轨实际位置为准，不能把取消和未到达误报为成功")
+    let loop = AbLoop(aMs:1500,bMs:5000)
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.minimumSeconds = 0
+    config.skipUndoBannerEnabled = true
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    var cursor = SponsorCursor()
+    check(cursor.update(3.1,rows:[row],config:config,loop:loop).skip == row,"先跳过覆盖 B 的片段")
+    cursor.loop(to:1.5,rows:[row],config:config)
+    cursor.jumpBack(row,rows:[row],config:config)
+    _ = cursor.update(3,rows:[row],config:config,advancing:false)
+    cursor.loop(to:1.5,rows:[row],config:config)
+    check(cursor.update(3.2,rows:[row],config:config,loop:loop).skip == nil,
+          "回 A 途中撤销，下一圈不再跳过原片段")
+}
+checkSponsorReturn711e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
