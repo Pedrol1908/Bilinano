@@ -463,20 +463,47 @@ enum SponsorBlockClient {
         return try? JSONSerialization.data(withJSONObject: payload)
     }
 
+    // A submission must decode the whole response. The tolerant read path
+    // drops malformed entries, which would turn an error page into success.
+    static func receipt(_ data:Data,base:String,bvid:String,cid:Int,
+                        drafts:[SponsorSegmentDraft]) throws -> [SponsorSegment] {
+        guard !drafts.isEmpty,cid > 0,!bvid.isEmpty,
+              let objects = (try? JSONSerialization.jsonObject(with:data)) as? [[String:Any]],
+              objects.count == drafts.count else { throw SponsorLoadError.invalid }
+        var remaining = Set(drafts)
+        var ids = Set<String>()
+        var rows = [SponsorSegment]()
+        for object in objects {
+            guard object["videoID"] == nil || object["videoID"] as? String == bvid,
+                  object["cid"] == nil || Wire(object)["cid"].actionCount.intValue == cid,
+                  (object["segment"] as? [Any])?.count == 2,
+                  object["actionType"] == nil || object["actionType"] is String,
+                  let row = SponsorBlockSegments.segment(object,cid:cid,server:base),
+                  !row.uuid.trimmed.isEmpty,ids.insert(row.uuid).inserted,
+                  remaining.remove(SponsorSegmentDraft(startMs:row.startMs,endMs:row.endMs,
+                        category:row.category,actionType:row.action)) != nil
+            else { throw SponsorLoadError.invalid }
+            rows.append(row)
+        }
+        guard remaining.isEmpty else { throw SponsorLoadError.invalid }
+        return rows.sorted { $0.start < $1.start }
+    }
+
     static func submit(base: String, bvid: String, cid: Int, userID: String,
-                       duration: Double, drafts: [SponsorSegmentDraft]) async -> [SponsorSegment]? {
+                       duration: Double, drafts: [SponsorSegmentDraft]) async throws -> [SponsorSegment] {
         guard let body = SponsorBlockContribution.body(bvid: bvid, cid: cid, userID: userID,
                                                        duration: duration, drafts: drafts),
               let value = SponsorBlock.normalizeServerURL(base),
-              let url = URL(string: value + "/skipSegments") else { return nil }
+              let url = URL(string: value + "/skipSegments") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = body
+        request.httpShouldHandleCookies = false
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         headers(&request)
-        guard let data = try? await SponsorSegmentLoader.shared.write(request,kind:.submission) else { return nil }
-        return SponsorBlockSegments.parse(data, cid:cid, server:value)
+        let data = try await SponsorSegmentLoader.shared.write(request,kind:.submission)
+        return try receipt(data,base:value,bvid:bvid,cid:cid,drafts:drafts)
     }
 
     static func feedbackRequest(_ action:SponsorFeedbackAction,row:SponsorSegment,
@@ -620,6 +647,25 @@ enum SponsorBlockSegments {
 
 // SponsorBlockContribution: local draft validation, time parsing and the submission body.
 enum SponsorBlockContribution {
+    static func failure(_ error:Error) -> String {
+        if SponsorFeedbackAction.unconfirmed(error) {
+            let reason:String
+            if (error as? URLError)?.code == .timedOut { reason = "等待回执超时" }
+            else if let issue = error as? SponsorLoadError,case .invalid = issue { reason = "回执与投稿片段不一致" }
+            else { reason = "未收到完整回执" }
+            return "社区投稿未确认，" + reason + "。请先查看本集片段，避免重复投稿。"
+        }
+        if let issue = error as? SponsorLoadError,case .status(let code) = issue {
+            switch code {
+            case 401,403:return "社区拒绝投稿，请检查用户 ID。"
+            case 409:return "社区提示投稿冲突，请先查看本集片段。"
+            case 429:return "社区请求过于频繁，请稍后再试。"
+            default:return "社区拒绝投稿（HTTP \(code)）。"
+            }
+        }
+        return "社区投稿未发出，请检查网络和服务器设置。"
+    }
+
     static func ms(_ seconds:Double) -> Int? {
         let value = seconds * 1000
         guard value.isFinite,value >= 0,value < Double(Int.max) else { return nil }

@@ -358,27 +358,34 @@ struct SponsorBlockCompose: View {
     @State private var confirming = false
     @State private var pending:SponsorSubmission?
     @State private var localReceipt:SponsorSubmission?
+    @State private var editorVisit:UUID?
+    @State private var unconfirmed = false
     private var drafts: [SponsorSegmentDraft]? {
         guard let duration = SponsorBlockContribution.ms(engine.duration),duration > 0,!entries.isEmpty else { return nil }
         let rows = entries.compactMap { $0.draft(defaultEnd:defaultEnd,duration:duration) }
         var seen = Set<SponsorSegmentDraft>()
         return rows.count == entries.count ? rows.filter { seen.insert($0).inserted } : nil
     }
-    private var remote: Bool { config.sends(offline:engine.offline) }
+    private var remote: Bool { !privateMode && config.sends(offline:engine.offline) }
     private var submitTitle: String {
         if busy { return "处理中…" }
         if remote { return config.localEnabled ? "保存到本地并提交社区" : "提交到社区" }
+        if privateMode && !config.localEnabled { return "无痕模式下不向社区投稿" }
         return config.localEnabled ? "保存到本地" : "请先启用本地标注或允许社区投稿"
     }
     private var submission:SponsorSubmission? {
         guard let target,target == engine.draftTarget,let drafts else { return nil }
         return SponsorSubmission(target:target,settings:config,duration:engine.duration,
-                                 drafts:drafts,offline:engine.offline)
+                                 drafts:drafts,offline:engine.offline,privateMode:privateMode)
+    }
+    private func accepts(_ plan:SponsorSubmission) -> Bool {
+        editorVisit == engine.sponsorEditorVisit &&
+        plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline,
+                     privateMode:UserDefaults.standard.bool(forKey:"privateMode"))
     }
     private func request(_ plan:SponsorSubmission) {
         guard !busy,phase == .active,preview == nil,supplement == nil,
-              plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline)
-        else { return }
+              accepts(plan) else { message = "播放或设置已变化，请重新确认"; return }
         if plan.sends { pending = plan; confirming = true }
         else { submit(plan) }
     }
@@ -386,7 +393,11 @@ struct SponsorBlockCompose: View {
         Section {
             Label("已保存到本地 · \(saved.drafts.count) 个片段",systemImage:"checkmark.circle")
             Text(message ?? "社区提交未确认").foregroundStyle(.secondary)
-            if saved.accepts(engine.draftTarget,settings:config,offline:engine.offline) {
+            if accepts(saved) {
+                if unconfirmed { refreshAfterSubmission }
+                if !engine.sponsorSegments.isEmpty {
+                    NavigationLink("查看本集片段") { segmentList }
+                }
                 Button(busy ? "提交中…" : "仅重试社区提交") { request(saved) }
                     .accessibilityIdentifier("sponsor-retry-remote")
             } else {
@@ -409,7 +420,8 @@ struct SponsorBlockCompose: View {
             .disabled(busy || preview != nil)
             .navigationTitle("空降助手").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }
-            .confirmationDialog("向 \(pending?.settings.activeServer ?? "") 提交本视频的标注？",
+            .confirmationDialog(unconfirmed ? "上次投稿可能已送达，仍向 \(pending?.settings.activeServer ?? "") 提交？" :
+                                "向 \(pending?.settings.activeServer ?? "") 提交本视频的标注？",
                                 isPresented:$confirming,titleVisibility:.visible,presenting:pending) { plan in
                 Button(localReceipt == nil ? "确认提交" : "确认仅重试社区提交") { submit(plan) }
                 Button("取消",role:.cancel) { pending = nil }
@@ -449,6 +461,7 @@ struct SponsorBlockCompose: View {
         .onAppear {
             guard entries.isEmpty else { return }
             target = engine.draftTarget
+            editorVisit = engine.sponsorEditorVisit
             let saved = target.flatMap { engine.restoreSponsor($0) }
             restored = saved != nil
             entries = saved ?? [SponsorFields()]
@@ -457,7 +470,10 @@ struct SponsorBlockCompose: View {
         }
         .onChange(of:engine.draftTarget) { if engine.draftTarget != target { dismiss() } }
         .onDisappear {
-            if !submitted,let target,restored || entries != original { engine.rememberSponsor(entries,target:target) }
+            if editorVisit == engine.sponsorEditorVisit,!submitted,let target,restored || entries != original {
+                engine.rememberSponsor(entries,target:target)
+            }
+            editorVisit = nil
         }
     }
 
@@ -525,6 +541,10 @@ struct SponsorBlockCompose: View {
         }
         Section {
             Button("添加片段") { entries.append(SponsorFields()) }
+            if unconfirmed,remote { refreshAfterSubmission }
+            if privateMode,config.localEnabled {
+                Text("无痕模式下只保存到本地，不向社区投稿。").font(.caption)
+            }
             if let message { Text(message).foregroundStyle(.secondary) }
             Button(submitTitle) {
                 if let submission { request(submission) }
@@ -534,6 +554,16 @@ struct SponsorBlockCompose: View {
         }
     }
 
+    private var refreshAfterSubmission:some View {
+        Button("重新读取本集片段",systemImage:"arrow.clockwise") {
+            guard phase == .active,!busy,editorVisit == engine.sponsorEditorVisit,
+                  target == engine.draftTarget,config == SponsorBlock.config(),
+                  !UserDefaults.standard.bool(forKey:"privateMode"),remote else { return }
+            engine.refreshSponsor(reloadRemote:true)
+        }
+        .disabled(privateMode || !remote)
+        .accessibilityHint("只刷新片段列表，不重新投稿")
+    }
     private struct Correction:Identifiable {
         let id = UUID()
         let row:SponsorSegment
@@ -629,7 +659,7 @@ struct SponsorBlockCompose: View {
               let operation = plan.operation(after:localReceipt),
               localReceipt != nil || submission == plan,
               let item = engine.source,
-              plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline)
+              accepts(plan)
         else { message = "播放或设置已变化，请重新确认"; return }
         pending = nil
         busy = true
@@ -637,7 +667,7 @@ struct SponsorBlockCompose: View {
         Task { @MainActor in
             defer { busy = false }
             func stillCurrent() -> Bool {
-                !Task.isCancelled && plan.accepts(engine.draftTarget,settings:SponsorBlock.config(),offline:engine.offline)
+                !Task.isCancelled && accepts(plan)
             }
             guard stillCurrent(),phase == .active else { return }
             if operation.local {
@@ -646,6 +676,7 @@ struct SponsorBlockCompose: View {
                         try value.save(plan.drafts,for:item,duration:plan.duration,now:now)
                     }
                 } catch { message = "本地保存失败，草稿已保留。 " + error.localizedDescription; return }
+                guard stillCurrent() else { message = "已保存到本地，播放或设置已变化，未向社区投稿"; return }
                 submitted = true
                 if operation.remote {
                     localReceipt = plan
@@ -656,15 +687,17 @@ struct SponsorBlockCompose: View {
             var posted:[SponsorSegment] = []
             if operation.remote {
                 guard phase == .active else { message = "应用已离开前台，未发起社区提交"; return }
-                let result = await SponsorBlockClient.submit(base:plan.settings.activeServer,
-                    bvid:plan.target.bv,cid:plan.target.cid,userID:plan.settings.userID,
-                    duration:plan.duration,drafts:plan.drafts)
-                guard stillCurrent() else { message = "播放或设置已变化，无法确认社区提交结果"; return }
-                guard let result else {
-                    message = localReceipt == nil ? "社区提交未确认，草稿已保留" : "社区提交未确认，可手动重试"
+                do {
+                    posted = try await SponsorBlockClient.submit(base:plan.settings.activeServer,
+                        bvid:plan.target.bv,cid:plan.target.cid,userID:plan.settings.userID,
+                        duration:plan.duration,drafts:plan.drafts)
+                } catch {
+                    guard stillCurrent() else { message = "播放或设置已变化，无法确认社区投稿结果"; return }
+                    unconfirmed = SponsorFeedbackAction.unconfirmed(error)
+                    message = SponsorBlockContribution.failure(error) + (localReceipt == nil ? "草稿已保留。" : "")
                     return
                 }
-                posted = result
+                guard stillCurrent() else { message = "播放或设置已变化，无法确认社区投稿结果"; return }
             }
             submitted = true
             engine.submittedSponsor(plan.target,posted:posted)

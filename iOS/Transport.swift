@@ -2726,6 +2726,9 @@ private final class StereoTap {
               !source.bv.isEmpty,source.cid > 0,!live else { return nil }
         return SponsorDraftTarget(session:historyScope.session,bv:source.bv,cid:source.cid)
     }
+    // Separate from the per-part draft key: leaving and returning to the same
+    // part can restore text, but must not accept the old editor's HTTP reply.
+    var sponsorEditorVisit:UUID { iteration }
     func restoreSponsor(_ target:SponsorDraftTarget) -> [SponsorFields]? {
         guard target == draftTarget else { return nil }
         return sponsorMemory.restore(for:target,now:ProcessInfo.processInfo.systemUptime)
@@ -12237,7 +12240,10 @@ private final class StereoTap {
         let readRemote = config.canReadServer(offline:offline) && !categories.isEmpty
         let fetch = readRemote && (reloadRemote || changed || sponsorFetchPending)
         sponsorFetchPending = fetch
-        if fetch || !readRemote { remoteSegments = [] }
+        // Restarting an interrupted first read must keep any submission
+        // acknowledged while that read was pending. A real reload resets it.
+        if reloadRemote || changed || !readRemote { remoteSegments = [] }
+        let postedDuringRead = fetch ? remoteSegments : []
         let token = iteration
         let cached = offline ? localCopy : nil
         let plan = postLoad
@@ -12251,7 +12257,8 @@ private final class StereoTap {
                 guard !Task.isCancelled,self?.iteration == token,self?.draftTarget == context,
                       self?.sponsorConfig == config else { return }
                 self?.sponsorFetchPending = false
-                self?.remoteSegments = rows
+                let fetched = Set(rows.map(\.identity))
+                self?.remoteSegments = rows + postedDuringRead.filter { !fetched.contains($0.identity) }
             }
             var library = LocalSponsorLibrary()
             if config.localEnabled || item.mid > 0 {

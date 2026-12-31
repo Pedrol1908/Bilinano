@@ -32147,5 +32147,39 @@ private func checkPlayerPad711i() {
 }
 checkPlayerPad711i()
 
+private func checkSponsorReceipt711j() {
+    let target = SponsorDraftTarget(session:UUID(),bv:"BV-demo",cid:7)
+    let drafts = [SponsorSegmentDraft(startMs:500,endMs:2500,category:"sponsor",actionType:"skip"),
+                  SponsorSegmentDraft(startMs:4000,endMs:5100,category:"sponsor",actionType:"skip")]
+    let first = #"{"segment":[0.5,2.5],"UUID":"one","category":"sponsor","cid":"7"}"#
+    let second = #"{"segment":[4,5.1],"UUID":"two","category":"sponsor","videoID":"BV-demo"}"#
+    func receipt(_ raw:String) -> [SponsorSegment]? {
+        try? SponsorBlockClient.receipt(Data(raw.utf8),base:"https://example.invalid",
+                                         bvid:target.bv,cid:target.cid,drafts:drafts)
+    }
+    check(receipt("[\(second),\(first)]")?.map(\.uuid) == ["one","two"],"投稿回执可乱序，按原分 P 和毫秒配对")
+    for raw in ["","[]","{}","[\(first)]","[\(first),\(first)]","[\(first),null]",
+                "[\(first),\(second)]".replacingOccurrences(of:"BV-demo",with:"BV-other"),
+                "[\(first),\(second)]".replacingOccurrences(of:"\"7\"",with:"\"8\""),
+                "[\(first),\(second)]".replacingOccurrences(of:"two",with:"one"),
+                "[\(first),\(second)]".replacingOccurrences(of:"5.1",with:"5.2")] {
+        check(receipt(raw) == nil,"错误、部分、跨稿、跨分 P、重复及错时回执不能视为投稿成功")
+    }
+    var settings = SponsorBlockConfig()
+    settings.dataSourceMode = .hybrid
+    settings.enabled = true
+    settings.contributionEnabled = true
+    settings.userID = String(repeating:"x",count:32)
+    var plan = SponsorSubmission(target:target,settings:settings,duration:80,drafts:drafts,offline:false)
+    check(!plan.accepts(target,settings:settings,offline:false,privateMode:true),"开启无痕撤回原投稿确认")
+    plan.privateMode = true
+    check(plan.operation(after:nil)?.local == true && plan.operation(after:nil)?.remote == false &&
+          plan.operation(after:plan) == nil,"无痕仅保存本地，禁止社区补发")
+    check(SponsorBlockContribution.failure(SponsorLoadError.status(403)).contains("拒绝") &&
+          SponsorBlockContribution.failure(SponsorLoadError.invalid).contains("未确认") &&
+          SponsorBlockContribution.failure(URLError(.timedOut)).contains("超时"),"分开标明拒绝、未知回执和超时")
+}
+checkSponsorReceipt711j()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

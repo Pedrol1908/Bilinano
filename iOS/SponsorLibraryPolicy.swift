@@ -759,9 +759,11 @@ struct SponsorSubmission:Equatable {
     let duration:Double
     let drafts:[SponsorSegmentDraft]
     let offline:Bool
-    var sends:Bool { settings.sends(offline:offline) }
-    func accepts(_ current:SponsorDraftTarget?,settings live:SponsorBlockConfig,offline local:Bool) -> Bool {
-        target == current && live == settings && offline == local
+    var privateMode = false
+    var sends:Bool { !privateMode && settings.sends(offline:offline) }
+    func accepts(_ current:SponsorDraftTarget?,settings live:SponsorBlockConfig,offline local:Bool,
+                 privateMode hidden:Bool = false) -> Bool {
+        target == current && live == settings && offline == local && privateMode == hidden
     }
     func operation(after saved:Self?) -> (local:Bool,remote:Bool)? {
         if let saved {
