@@ -619,7 +619,7 @@ ports["Discussion.swift LocatedDiscussion.swift ReplyThreadPolicy.swift VideoCom
 ports["VideoPartSwitchPolicy.swift Transport.swift EpisodePanel.swift FullscreenTools.swift"] = "VideoPlaybackViewModel MiniPlayerManager PlaybackCompletionPolicy VideoPlayerSection EpisodeSelectionSheet CollectionRow"
 ports["VideoPartSwitchPolicy.swift Transport.swift Network.swift"] = "VideoPlaybackViewModel VideoRepository VideoPlaybackPolicies PlaybackQualityMode NetworkUtils VideoPlaybackUseCase"
 ports["CaptionSessionPolicy.swift SubtitleUI.swift PlaybackUI.swift Transport.swift PortraitChrome.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies BiliSubtitlePolicy PiliSubtitleSession VideoDetailScreenStateHolder PortraitVideoPager"
-ports["CaptionSessionPolicy.swift SubtitleUI.swift"] = "VideoPlayerSubtitleControls PiliSubtitleSession PiliSubtitleTools BiliSubtitlePolicy"
+ports["CaptionSessionPolicy.swift SubtitleUI.swift"] = "VideoPlayerSubtitleControls PiliSubtitleSession PiliSubtitleTools BiliSubtitlePolicy VideoPlaybackViewModel VideoPlaybackPolicies"
 ports["ShortVideo.swift PortraitSwitchPolicy.swift PortraitPreloadPolicy.swift PortraitWarmPlayer.swift Transport.swift"] = "PortraitVideoPager PortraitWifiPreloadQueue PortraitPrefetchWindowExecutor PortraitVideoLoadPolicy"
 ports["DashPolicy.swift Transport.swift Network.swift PlaybackSessionPolicy.swift ShortVideo.swift TrackControls.swift FullscreenTools.swift PlayerSurface.swift Preferences.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnUrlClassifier SettingsManager VideoPlaybackViewModel VideoRepository PortraitWifiPreloadQueue NextContinuationPreheater"
 ports["PlaybackCDNDiagnostics.swift Recovery.swift Transport.swift"] = "CdnRegionPolicy CdnOptimizationPolicy CdnSpeedTest VideoPlaybackViewModel CdnRangeRequest"
@@ -667,13 +667,14 @@ ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsigh
 ports["ExternalMediaPolicy.swift ExternalMediaScene.swift ExternalMediaEngine.swift ScriptPage.swift PluginSettings.swift"] = "BpxModels ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxExternalMediaStore BpxMediaDetailSheet BpxMediaNavigation BiliPaiJsPluginContentScreen"
 ports["IPTVPolicy.swift IPTVHTTPPolicy.swift IPTVStore.swift IPTVLibraryView.swift IPTVChannels.swift BpxMenuPolicy.swift BpxImageRow.swift PluginSettings.swift"] = "BpxIptvPlaylistImporter BpxNetworkGuard BpxWorkshopComponents BpxInstallAuditSheet"
 ports["ExternalMediaTrackPolicy.swift ExternalMediaTrackOverlay.swift ExternalMediaCaptionSession.swift ExternalMediaScene.swift"] = "ExternalMediaDanmaku ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxModels BpxNetworkGuard BpxPolicy ExternalMediaLaunchStore"
-ports["CaptionSessionPolicy.swift SubtitleUI.swift"] = "BiliSubtitlePolicy PiliSubtitleSession VideoPlaybackViewModel VideoPlaybackPolicies"
+ports["PortraitRecommendationPolicy.swift StoryFeedPolicy.swift StoryFeedSession.swift ShortVideo.swift ShortMenuPolicy.swift PortraitSwitchPolicy.swift Network.swift"] = "PortraitRecommendationFeedLoader PortraitPagerSwitchPolicy StoryRepository StoryFeedPolicy StoryFeedSession StoryViewModel PortraitVideoPager PortraitCollectionPolicy PortraitPlaybackAdvancePolicy PlaybackCompletionPolicy"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PortraitRecommendationPolicy.swift StoryFeedPolicy.swift StoryFeedSession.swift ShortVideo.swift ShortMenuPolicy.swift PortraitSwitchPolicy.swift Network.swift": ["PortraitPagerSwitchPolicyTest","PortraitPlaybackAdvancePolicyTest","StoryFeedPolicyTest","PortraitCollectionPolicyTest"],
     "CaptionSessionPolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest","PiliSubtitleSessionTest","VideoLoadRequestPolicyTest"],
     "ExternalMediaPolicy.swift ExternalMediaScene.swift ExternalMediaEngine.swift ScriptPage.swift PluginSettings.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "IPTVPolicy.swift IPTVHTTPPolicy.swift IPTVStore.swift IPTVLibraryView.swift IPTVChannels.swift BpxMenuPolicy.swift BpxImageRow.swift PluginSettings.swift": ["BpxIptvPlaylistImporterTest"],

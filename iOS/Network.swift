@@ -1352,7 +1352,12 @@ actor Service {
                   let csrf = session["bili_jct"],!csrf.trimmed.isEmpty,fields["csrf"] == csrf,
                   let json,!json.isEmpty,request.httpBody == json else { throw URLError(.badURL) }
         }
-        let sensitive = api.url == Endpoint.getPlayUrlApp.url && query["access_key"] != nil
+        let sensitive = [Endpoint.getPlayUrlApp.url,Endpoint.getStoryFeed.url].contains(api.url) && query["access_key"] != nil
+        if sensitive {
+            request.httpShouldHandleCookies = false
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("no-store",forHTTPHeaderField:"Cache-Control")
+        }
         let (data, response) = try await http.data(for: request, delegate:(sensitive || videoAction || publicSpace || videoShare || api.url == Endpoint.doVote.url) ? VideoActionSessionDelegate() : nil)
         try Task.checkCancellation()
         guard snapshot == generation else { throw CancellationError() }
@@ -1994,6 +1999,54 @@ actor Service {
         guard let id = CommentPostPolicy.receipt(data) else { throw CommentPostPolicy.Unconfirmed() }
         return (id,data)
     }
+    // StoryRepository: an unseeded, web-only login should use that user's
+    // home feed. Never borrow a history account's credentials for Story.
+    func scopedStory(_ fields:[String:String],scope:HistoryScope) async throws -> Wire {
+        let revision = generation
+        let hidden = UserDefaults.standard.bool(forKey:"privateMode")
+        try validateSession(scope,version:revision)
+        var access:String?
+        if scope.primary > 0,!hidden {
+            let vault = try SessionVault.read()
+            guard vault.scope == scope,vault.active == scope.primary,
+                  let profile = vault.entries.first(where:{ $0.user.id == scope.primary }),
+                  profile.values["SESSDATA"] == cookies["SESSDATA"] else { throw CancellationError() }
+            access = profile.hdAccess?.trimmed
+        }
+        let allowed:Set<String> = ["display_id","fnval","fnver","force_host","fourk","qn","ps","pull",
+                                   "disable_rcmd","channel","c_locale","s_locale","platform","aid","bvid"]
+        var query = fields.filter { allowed.contains($0.key) }
+        query["ts"] = String(Int(Date.now.timeIntervalSince1970))
+        let response:Wire
+        if let access,!access.isEmpty {
+            query["build"] = "2001100"
+            query["mobi_app"] = "android_hd"
+            query["access_key"] = access
+            do {
+                let (data,_) = try await exchange(.getStoryFeed,Passport.hd(query),override:[:])
+                response = try decode(data)
+            } catch {
+                // Never include the request URL, a server echo, or URLSession
+                // userInfo in UI diagnostics or a retry payload.
+                try validateSession(scope,version:revision)
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                if let failure = error as? Failure { throw Failure("竖屏推荐请求未完成",failure.code) }
+                if let failure = error as? URLError { throw URLError(failure.code) }
+                throw Failure("无法读取竖屏推荐")
+            }
+        } else {
+            if scope.primary > 0,(query["bvid"] ?? "").trimmed.isEmpty,(Int(query["aid"] ?? "") ?? 0) <= 0 {
+                throw StoryFeedPolicy.StoryUnavailable()
+            }
+            query["build"] = "8430300"
+            query["mobi_app"] = "android"
+            response = try await scopedRequest(.getStoryFeed,query,scope:scope)
+        }
+        try validateSession(scope,version:revision)
+        guard hidden == UserDefaults.standard.bool(forKey:"privateMode") else { throw CancellationError() }
+        return response
+    }
+
     func scopedRequest(_ api:Endpoint,_ fields:[String:String],scope:HistoryScope,signed:Bool = false) async throws -> Wire {
         let requestGeneration = generation
         try validateSession(scope,version:requestGeneration,writing:api.post)

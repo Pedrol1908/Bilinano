@@ -111,6 +111,17 @@ struct PortraitDeck {
         if initialBV == nil { initialBV = rows.first?.bv }
         received = recommendations.count
     }
+    // Drop only the unread tail. Retain the committed slot and all later
+    // slots already visited before a swipe back, including CID aliases.
+    mutating func retainHistory(at key:String,pager:PortraitSwitchPolicy) -> Set<String>? {
+        guard !external,key == pager.committed,let current = rows.firstIndex(where:{ $0.key == key }) else { return nil }
+        let end = max(current,rows.lastIndex(where:{ pager.visited($0.key) }) ?? current)
+        rows.removeSubrange((end+1)..<rows.count)
+        let remaining = Set(rows.map(\.key))
+        resolved = resolved.filter { remaining.contains($0.key) }
+        received = 0
+        return Set(rows.map(\.bv))
+    }
     func cid(_ row:Media) -> Int? {
         row.cid > 0 ? row.cid : resolved[row.key]
     }
@@ -638,6 +649,7 @@ struct PortraitSwitchPolicy {
         }
         return snapshots[key]
     }
+    func visited(_ key:String) -> Bool { snapshots[key] != nil }
 
     // A same-BV part obeys the parts preference. Only explicit queues
     // consult the independent list preference at a different-BV boundary.

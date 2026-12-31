@@ -325,6 +325,10 @@ struct StoryFeed: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("reduceMotion") private var steadyPager = false
     @State private var feed = StoryFeedSession()
+    @State private var feedMode = PortraitRecommendationPolicy.Mode.automatic
+    @State private var refreshTail = false
+    @State private var forgetContinuation = false
+    @State private var waitingTail:PortraitRecommendationPolicy.Tail?
     @State private var recommendations = ShortMenuPolicy.Feed()
     @State private var localFeedback = ShortMenuPolicy()
     @State private var rejectionPage:PortraitPageOwner?
@@ -562,6 +566,7 @@ struct StoryFeed: View {
             #endif
             trackingPage = now == .tracking
             if now == .interacting {
+                waitingTail = nil
                 rejectionPage = nil
                 focus = nil
                 pager.userBeganScrolling()
@@ -654,6 +659,7 @@ struct StoryFeed: View {
             rejectionPage = nil
             feedbackScope = nil
             localFeedback = ShortMenuPolicy.read(library.historyScope)
+            changeRecommendations(privacy:true)
         }
         .sheet(isPresented:$showIntroduction,onDismiss:finishIntroduction) {
             if let visit = introVisit {
@@ -763,11 +769,12 @@ struct StoryFeed: View {
             pendingDetail = nil
             prepare()
         }
-        .onChange(of:onlyVertical) { if externalList == nil { prepare() } }
-        .onChange(of:ratio) { if onlyVertical,externalList == nil { prepare() } }
+        .onChange(of:onlyVertical) { changeRecommendations() }
+        .onChange(of:ratio) { if onlyVertical { changeRecommendations() } }
+        .onChange(of:canRefreshTail) { if canRefreshTail { replaceTail() } }
         .onReceive(player.portraitCommand) { command in receivePortraitCommand(command) }
         .onChange(of:portraitCommandBlocked) { publishPortraitCommands() }
-        .onChange(of:completion) { publishPortraitCommands() }
+        .onChange(of:completion) { waitingTail = nil; publishPortraitCommands() }
         .onReceive(player.portraitDidEnd) { event in
             if phase != .active || UIApplication.shared.applicationState == .background {
                 receivePortraitEnd(event)
@@ -833,8 +840,11 @@ struct StoryFeed: View {
             // trigger unbounded fetching. Never retry a failed API response.
             for _ in 0..<3 {
                 let count = recommendations.received
-                await feed.next(scope:scope)
-                guard !Task.isCancelled,ticket == request,scope == library.historyScope else { return }
+                let anchor = progressSource ?? currentSlot
+                await feed.next(scope:scope,current:anchor,existing:deck.rows,mode:feedMode,
+                    detail:mainVisit != nil,blocked:Set(localFeedback.dislikedBvids),
+                    personal:scope.primary > 0 && !privateMode)
+                guard !Task.isCancelled,ticket == request,scope == library.historyScope,!refreshTail else { return }
                 localFeedback = ShortMenuPolicy.read(scope)
                 let appended = recommendations.append(feed.rows,feedback:localFeedback,seed:nil)
                 hiddenBatch = !appended && feed.rows.count > count && feed.message == nil
@@ -849,6 +859,15 @@ struct StoryFeed: View {
             if let page = rejectionPage {
                 rejectionPage = nil
                 advanceRejected(page)
+            }
+            if let tail = waitingTail {
+                waitingTail = nil
+                if tail.current(request:ticket,event:player.portraitEnd,slot:pager.committed,
+                                generation:pageGeneration,pause:player.portraitRemotePause,
+                                seek:player.seekRevision,mode:completion),keys.last != tail.slot,
+                   active,!trackingPage,let page = boundPage,page.key == tail.key {
+                    finish()
+                }
             }
         }
     }
@@ -896,6 +915,27 @@ struct StoryFeed: View {
                 }
             }
             if externalList == nil {
+                if fixture == nil {
+                    Menu {
+                        Picker("后续推荐来源",selection:Binding(get:{ feedMode },set:{ mode in
+                            guard acceptsPortrait,let page,page == presentedPage,
+                                  !scrubbing,!manipulating,mode != feedMode else { return }
+                            feedMode = mode
+                            changeRecommendations()
+                        })) {
+                            ForEach(PortraitRecommendationPolicy.Mode.allCases,id:\.self) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+                        Button("换一批未看视频",systemImage:"arrow.clockwise") {
+                            guard acceptsPortrait,let page,page == presentedPage else { return }
+                            changeRecommendations()
+                        }
+                    } label: { Label("后续推荐 · " + feed.sourceLabel,systemImage:"rectangle.stack") }
+                    .disabled(page == nil || !acceptsPortrait || manipulating || scrubbing)
+                    .accessibilityIdentifier("portrait-recommendation-source")
+                    .accessibilityHint("仅替换尚未浏览的视频。当前播放位置和暂停状态保持不变。")
+                }
                 Toggle("只看竖屏视频",isOn:$onlyVertical)
                 if onlyVertical {
                     Picker("最低高宽比",selection:$ratio) {
@@ -1166,6 +1206,7 @@ struct StoryFeed: View {
     }
     private func resetPortraitInput() {
         horizontal.exit()
+        waitingTail = nil
         rejectionPage = nil
         feedbackScope = nil
         chromeModalID = nil
@@ -1830,6 +1871,39 @@ struct StoryFeed: View {
         guard player.ready,deck.accepts(source,slot:slot) else { return }
         mainVisit.observe(source,position:player.portraitTransferTime,play:intent,final:true,firstFrame:player.firstFrame)
     }
+    private var canRefreshTail:Bool {
+        refreshTail && externalList == nil && fixture == nil && acceptsPortrait && !trackingPage &&
+            !scrubbing && !manipulating && pager.pendingPresentation == nil &&
+            scope == library.historyScope && selected == pager.committed
+    }
+    private func changeRecommendations(privacy:Bool = false) {
+        guard externalList == nil,fixture == nil else { return }
+        waitingTail = nil
+        refreshTail = true
+        forgetContinuation = forgetContinuation || privacy
+        if canRefreshTail { replaceTail() }
+    }
+    private func replaceTail() {
+        guard canRefreshTail,let scope else { return }
+        guard let current = pager.committed else { prepare(); return }
+        guard let kept = deck.retainHistory(at:current,pager:pager) else { return }
+        // Reuse the visible player, its pending pause, the swipe-back
+        // snapshots and the original loan. Only the unseen request changes.
+        refreshTail = false
+        feed.retain(scope:scope,videos:kept,mode:feedMode,vertical:onlyVertical,ratio:ratio,
+                    privacyChanged:forgetContinuation)
+        forgetContinuation = false
+        recommendations.retain(kept,received:feed.rows.count)
+        deck.append(recommendations.rows)
+        hiddenBatch = false
+        rejectionPage = nil
+        window = nil
+        swipeStart = nil
+        lastRecenter = nil
+        watchHint = NextWatchPolicy()
+        enrich()
+        request = UUID()
+    }
     private func prepare() {
         if let mainVisit {
             guard !mainVisit.finished,mainVisit.scope == library.historyScope,ownsPlayer else {
@@ -1850,6 +1924,9 @@ struct StoryFeed: View {
         portraitComposer = .init()
         resetPortraitInput()
         request = nil
+        refreshTail = false
+        forgetContinuation = false
+        feedMode = .automatic
         pager = PortraitSwitchPolicy()
         pageGeneration &+= 1
         visiblePages = nil
@@ -2012,6 +2089,7 @@ struct StoryFeed: View {
         pager.remember(key:key,position:player.portraitTransferTime,play:play,firstFrame:player.firstFrame)
     }
     private func suspend() {
+        waitingTail = nil
         guard ownsPlayer,!borrowed || mainVisit?.finished == false else { return }
         let interrupted = scrolling || swipeStart != nil || trackingPage
         swipeStart = nil
@@ -2047,6 +2125,7 @@ struct StoryFeed: View {
     }
     private func leave() {
         horizontal.exit()
+        waitingTail = nil
         // finishInDetail and onDisappear may both arrive, including after
         // ownership has returned to the detail or a new presentation began.
         guard !borrowed || (visible && ownsPlayer) else { return }
@@ -2246,6 +2325,12 @@ struct StoryFeed: View {
                   next.handoff(from:slot.key,to:destination,keys:pages.rows.map(\.key),completed:true) else { return }
             key = destination
         case .feed:
+            if mode == .ordered,!background,externalList == nil,keys.last == slot.key,
+               let request,let event = player.portraitEnd,let page = boundPage {
+                waitingTail = .init(request:request,event:event,slot:slot.key,key:page.key,
+                    generation:pageGeneration,pause:player.portraitRemotePause,seek:player.seekRevision)
+                return
+            }
             switch next.finish(key:slot.key,keys:keys,scrolling:false,active:true,mode:mode,automatic:automatic,
                                externalAutomatic:externalList != nil && listAutomatic,
                                list:externalList) {

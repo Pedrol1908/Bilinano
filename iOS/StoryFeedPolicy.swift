@@ -27,10 +27,19 @@ enum StoryFeedPolicy {
         private(set) var homePage = 0
         private var empty = 0
         mutating func begin() { empty = 0 }
-        func fields(seed:String) -> [String:String] {
+        init(source:Source = .story,displayID:Int = 1,homePage:Int = 0) {
+            self.source = source
+            self.displayID = max(1,displayID)
+            self.homePage = max(0,homePage)
+        }
+        func fields(seed:String,aid:Int = 0) -> [String:String] {
             if source == .story {
-                return ["display_id":String(displayID),"fnval":"4048","fnver":"0","force_host":"0",
-                        "fourk":"1","qn":"32","ps":"20","aid":"0","bvid":seed]
+                var query = ["display_id":String(displayID),"fnval":"4048","fnver":"0","force_host":"0",
+                    "fourk":"1","qn":"32","ps":"20","pull":displayID <= 1 ? "true" : "false",
+                    "channel":"master","disable_rcmd":"0","platform":"android","c_locale":"zh_CN","s_locale":"zh_CN"]
+                if !seed.trimmed.isEmpty { query["bvid"] = seed.trimmed }
+                if aid > 0 { query["aid"] = String(aid) }
+                return query
             }
             var query = Pai.desktop
             query["fresh_idx"] = String(homePage)
@@ -135,6 +144,17 @@ enum StoryFeedPolicy {
         var cursor = Cursor()
         var minimum:Double?
         init(minimum:Double? = nil) { self.minimum = minimum }
+        mutating func retain(_ videos:Set<String>,minimum:Double?,home:Bool) {
+            let saved = items.filter { videos.contains($0.media.bv) }
+            let previous = cursor
+            let history = watched
+            self = Queue(minimum:minimum)
+            cursor = Cursor(source:home ? .home : .story,displayID:previous.displayID,homePage:previous.homePage)
+            append(saved)
+            watched = history
+            seen.formUnion(history)
+            furthest = items.count-1
+        }
         @discardableResult mutating func append(_ entries:[Entry]) -> Bool {
             let count = items.count
             for entry in entries where seen.isDisjoint(with:entry.keys) {
@@ -208,19 +228,24 @@ enum StoryFeedPolicy {
 
 extension Service {
     func storyPage(_ cursor:StoryFeedPolicy.Cursor,scope:HistoryScope,seed:String,
-                   minimum:Double?,seen:Set<String>) async throws -> StoryFeedPolicy.Page {
+                   minimum:Double?,seen:Set<String>,aid:Int = 0) async throws -> StoryFeedPolicy.Page {
         let story = cursor.source == .story
         let response:Wire
         do {
-            response = try await scopedRequest(story ? .getStoryFeed : .getRecommendParams,
-                                                cursor.fields(seed:seed),scope:scope,signed:!story)
+            let fields = cursor.fields(seed:seed,aid:aid)
+            if story { response = try await scopedStory(fields,scope:scope) }
+            else { response = try await scopedRequest(.getRecommendParams,fields,scope:scope,signed:true) }
         } catch let error where story && StoryFeedPolicy.unavailable(error) {
             // Only failure of the Story endpoint may select HOME. If a detail request fails
             // later, keep the original page for retry instead of discarding the entire batch.
             throw StoryFeedPolicy.StoryUnavailable()
         }
         let raw = response[story ? "items" : "item"].list
-        let candidates = raw.compactMap { StoryFeedPolicy.Candidate($0,source:cursor.source) }
+        return try await portraitEntries(raw,source:cursor.source,scope:scope,minimum:minimum,seen:seen)
+    }
+    func portraitEntries(_ raw:[Wire],source:StoryFeedPolicy.Source,scope:HistoryScope,
+                         minimum:Double?,seen:Set<String>) async throws -> StoryFeedPolicy.Page {
+        let candidates = raw.compactMap { StoryFeedPolicy.Candidate($0,source:source) }
             .filter { seen.isDisjoint(with:$0.keys) }
         var entries:[StoryFeedPolicy.Entry] = []
         // StoryFeedPolicy uses groups of eight. Preserve input order even if detail replies race.

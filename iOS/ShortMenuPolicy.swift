@@ -63,6 +63,10 @@ struct ShortMenuPolicy:Codable,Equatable,Sendable {
     struct Feed {
         private(set) var received = 0
         private(set) var rows:[Media] = []
+        mutating func retain(_ videos:Set<String>,received:Int) {
+            rows.removeAll { !videos.contains($0.bv) }
+            self.received = received
+        }
         @discardableResult mutating func append(_ raw:[Media],feedback:ShortMenuPolicy,seed:String?) -> Bool {
             guard raw.count > received else { return false }
             let before = rows.count

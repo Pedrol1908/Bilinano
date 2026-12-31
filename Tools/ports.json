@@ -4922,7 +4922,9 @@
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
     "core-data/src/main/java/com/android/purebilibili/core/subtitle/BiliSubtitlePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSubtitleControls.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoLoadRequestPolicyTest.kt"
@@ -5368,5 +5370,21 @@
     "app/src/main/java/com/android/purebilibili/core/plugin/js/ExternalMediaLaunchStore.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/js/ExternalMediaDanmakuMappingTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
+  ],
+  "PortraitRecommendationPolicy.swift StoryFeedPolicy.swift StoryFeedSession.swift ShortVideo.swift ShortMenuPolicy.swift PortraitSwitchPolicy.swift Network.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/PlaybackCompletionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/story/StoryFeedPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/story/StoryFeedSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/story/StoryViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/StoryRepository.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitRecommendationFeedLoader.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPagerSwitchPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/story/StoryFeedPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicyTest.kt"
   ]
 }

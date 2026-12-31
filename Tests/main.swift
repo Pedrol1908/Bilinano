@@ -28485,5 +28485,76 @@ private func checkCaptionRecovery710() {
 }
 checkCaptionRecovery710()
 
+// PortraitRecommendationFeedLoader, PortraitPagerSwitchPolicy and StoryRepository (710).
+private func checkPortrait710() {
+    typealias P = PortraitRecommendationPolicy
+    let empty = StoryFeedPolicy.Cursor().fields(seed:"")
+    check(empty["aid"] == nil && empty["bvid"] == nil && empty["pull"] == "true","无种子首批允许网页账号切个性化首页")
+    let second = StoryFeedPolicy.Cursor(displayID:2).fields(seed:" BV1234567890 ",aid:45)
+    check(second["bvid"] == "BV1234567890" && second["aid"] == "45" && second["pull"] == "false","详情续播按当前稿件发起后续请求")
+    check(second["access_key"] == nil && second["sign"] == nil,"竖屏队列不保留移动登录凭据")
+    var cursor = P.Cursor()
+    check(cursor.sources(.automatic,personal:true) == [.discover,.later,.story,.related],"首批补入首页与稍后再看")
+    check(!cursor.sources(.automatic,personal:false).contains(.later),"无痕和访客跳过稍后再看")
+    cursor.initial = false
+    check(cursor.sources(.automatic,personal:true) == [.story,.home,.related],"后续优先短视频，不足时首页与相关补齐")
+    check(cursor.sources(.home,personal:true) == [.home] && cursor.sources(.related,personal:true) == [.related],"显式指定来源不混入其他来源")
+    guard var first = Media(Wire(["bvid":"BV0000000001","aid":1,"title":"【测试】雪地旅行","duration":60])),
+          var secondClip = Media(Wire(["bvid":"BV0000000002","aid":2,"title":"雪地旅行","duration":60])),
+          var third = Media(Wire(["bvid":"BV0000000003","aid":3,"title":"城市街拍","duration":110])),
+          var last = Media(Wire(["bvid":"BV0000000004","aid":4,"title":"公路骑行","duration":145]))
+    else { check(false,"竖屏续播样本无法构造"); return }
+    first.mid = 11
+    secondClip.mid = 12
+    third.mid = 13
+    last.mid = 14
+    check(P.Signature(first).similar(P.Signature(secondClip)),"竖屏标题过滤括号与标点")
+    let samples = [secondClip,third,last,third].map { P.Entry(media:$0) }
+    let filtered = P.merge(samples,existing:[first],current:first,first:first,blocked:[last.bv])
+    check(filtered.map(\.media.bv) == [third.bv],"排除近似标题、隐藏 BV 和同批重复")
+    var copy = secondClip
+    copy.title = "完全不同"
+    copy.cover = "https://i1.example.org/x/scene.JPG?quality=1"
+    var another = third
+    another.cover = "https://i2.example.org/scene.jpg"
+    check(P.Signature(copy).similar(P.Signature(another)),"忽略封面域名、大小写和变换参数")
+    var sameOwner = last
+    sameOwner.mid = first.mid
+    var visited = third
+    visited.mid = first.mid
+    check(P.merge([P.Entry(media:sameOwner)],existing:[first,visited],current:first,first:first,blocked:[]).isEmpty,"近期同一 UP 至多两条")
+    let shuffled = P.merge(samples,existing:[],current:first,first:first,blocked:[]).map(\.media.bv)
+    check(shuffled == P.merge(samples,existing:[],current:first,first:first,blocked:[]).map(\.media.bv),"同一入口和当前 BV 的乱序稳定")
+    var deck = PortraitDeck()
+    deck.append([first,secondClip,third,last])
+    var pager = PortraitSwitchPolicy()
+    _ = pager.seed(keys:deck.rows.map(\.key),at:first.key)
+    pager.remember(key:first.key,position:18.875,play:false)
+    pager.remember(key:secondClip.key,position:9.25,play:false)
+    let kept = deck.retainHistory(at:first.key,pager:pager)
+    check(deck.rows.map(\.key) == [first.key,secondClip.key],"回滑后切源保留先前访问的下一页")
+    check(kept == Set([first.bv,secondClip.bv]),"仅移除未看尾部")
+    check(pager.restore(key:first.key) == .init(position:18.875,play:false),"改筛选不丢手动暂停与小数进度")
+    deck.append([first,secondClip,last])
+    check(deck.rows.map(\.bv) == [first.bv,secondClip.bv,last.bv],"尾部切源后仍追加新视频")
+    var queue = StoryFeedPolicy.Queue()
+    queue.append([first,secondClip,third].map { P.Entry(media:$0) })
+    queue.visit(first.id)
+    _ = queue.cursor.received(rawEmpty:false,appended:true,onlyVertical:false)
+    queue.retain([first.bv],minimum:1.2,home:true)
+    check(queue.items.count == 1 && queue.cursor.displayID == 2 && queue.cursor.source == .home,"切源保留独立游标")
+    check(queue.append([P.Entry(media:third)]) && !queue.append([P.Entry(media:first)]),"未看视频可重新推荐，已看视频继续去重")
+    let request = UUID(),event = UUID()
+    let tail = P.Tail(request:request,event:event,slot:first.key,key:first.key,generation:4,pause:6,seek:7)
+    func eligible(_ pause:UInt = 6,_ seek:UInt = 7,mode:CompletionChoice = .ordered) -> Bool {
+        tail.current(request:request,event:event,slot:first.key,generation:4,pause:pause,seek:seek,mode:mode.rawValue)
+    }
+    check(eligible(),"顺播末条等待同一次请求")
+    check(!eligible(7) && !eligible(6,8),"暂停或拖动撤销晚到的顺播")
+    check(!eligible(mode:.stop) && !eligible(mode:.automatic),"停止与自动模式不跨稿件强制续播")
+    check(!tail.current(request:UUID(),event:event,slot:first.key,generation:4,pause:6,seek:7,mode:CompletionChoice.ordered.rawValue),"切源使旧批次失效")
+}
+checkPortrait710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
