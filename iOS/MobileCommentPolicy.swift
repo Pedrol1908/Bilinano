@@ -213,7 +213,10 @@ enum MobileCommentPolicy {
             if let previous,let after,route != .legacy,after.offset == previous.offset,after.next == previous.next {
                 throw Failure("评论分页游标未前进，请重试或刷新")
             }
-            return VideoCommentBatch(items:rows,next:after?.fields(read),total:count,header:page == 1 ? header : nil)
+            let firstRecent = page == 1 && read.root == nil && read.sort == 0
+            let ids = firstRecent ? Set(data["replies"].list.map { $0.first("rpid_str","rpid") }) : nil
+            return VideoCommentBatch(items:rows,next:after?.fields(read),total:count,
+                                     header:page == 1 ? header : nil,replyIDs:ids)
         }
     }
 }

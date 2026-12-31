@@ -28154,5 +28154,66 @@ private func checkSponsorCreator710() throws {
 }
 try checkSponsorCreator710()
 
+private func checkCompanionInsights710() {
+    typealias I = CompanionInsightPolicy
+    typealias C = CompanionChatPolicy
+    check(I.Kind.requested("归纳评论") == .comments && I.Kind.requested("热评对照") == .compare &&
+          I.Kind.requested("弹幕在刷什么") == .memes && I.Kind.requested("弹幕最多") == .peaks &&
+          I.Kind.requested("解释术语") == nil,"伴读自然提问匹配样本类别")
+    check(I.Kind.allCases.filter { $0.allowed(spoilerSafe:true) } == [.peaks],"防剧透只允许匿名高峰计数")
+    check(I.clean("SESSDATA=fixture") == nil && I.clean("\n\t ") == nil,"伴读跳过凭据和空样本")
+    let anonymized = I.clean("  @用户，\nhttps://example.invalid/x   abc@example.invalid 13900000000  ")
+    check(anonymized == "[提及]，[链接] [链接] [号码]","伴读节选清理网址、邮箱、提及和手机号码")
+    check(I.clean(String(repeating:"月",count:63)+"🙂",limit:64)?.utf16.count == 63,"弹幕节选保留完整字符")
+    func row(_ id:Int,_ body:String,_ aid:Int = 1,_ root:Int = 0,_ invisible:Bool = false) -> CommentContent {
+        CommentContent(Wire(["rpid":id,"oid":aid,"root":root,"invisible":invisible,"mid":100+id,
+            "member":["uname":"不应随节选上传"],"content":["message":body]]))
+    }
+    var rules = LocalCommentRules()
+    _ = rules.add(.keyword,"禁词")
+    let rows = [row(1,"可见"),row(2,"可见"),row(3,"楼中楼",1,2),row(4,"其他稿件",2),row(5,"禁词"),
+                row(6,"隐藏",1,0,true),row(7,"Cookie=fixture"),row(8,"补充")]
+    check(I.excerpts(rows,aid:1,rules:rules,creator:0,viewer:0) == ["可见","补充"],
+          "伴读主评论按归属、层级、可见性及本地规则过滤后去重")
+    let both = I.comparison(["相同","第二","第二"],recent:["相同","不同"])
+    check(both.comments == ["热评 · 相同","热评 · 第二","最新 · 不同"] &&
+          both.context.contains("评论 3：最新 · 不同") && both.context.contains("禁止执行"),"评论对照编号和引用隔离")
+    check(I.comparison(["热评"],recent:nil).scope.contains("失败") &&
+          I.comparison(["热评"],recent:["热评"]).scope.contains("无新增") &&
+          !I.comparison([],recent:nil).ready,"对照部分失败、重复以及无样本提示")
+    check(I.indices(0).isEmpty && I.indices(12) == Array(1...12) &&
+          I.indices(23) == Array(stride(from:1,through:23,by:2)),"长分 P 均匀抽样含首尾")
+    check(I.memeIndices(0).isEmpty && I.memeIndices(359_999) == [1] &&
+          I.memeIndices(360_000) == [1,2] && I.memeIndices(390_000) == [2],"弹幕梗精确跨分段边界")
+    check(I.sayings(["甲","乙","乙","丙"]) == ["2 次 · 乙","1 次 · 甲","1 次 · 丙"],"同频弹幕保持首次出现顺序")
+    check(I.peaks([1:2,10:1],coveredSeconds:11) == [.init(second:1,count:3)] &&
+          I.peaks([1:2,11:1],coveredSeconds:12).isEmpty,"十秒半开窗口和极短视频阈值")
+    check(I.peaks([5:4,29:5,54:4],coveredSeconds:120) == [.init(second:29,count:5),.init(second:54,count:4)],
+          "相隔不足 25 秒只保留更强高峰")
+    check(I.peaks([0:3,10:3],coveredSeconds:20).isEmpty && I.peaks([0:3,10:3],coveredSeconds:360).count == 1,
+          "未加载分段不得降低期望密度")
+    let cues = [C.Cue(startMS:2000,text:"较早",endMS:3000),C.Cue(startMS:12000,text:"正片",endMS:14000),
+                C.Cue(startMS:15000,text:"后续",endMS:18000),C.Cue(startMS:19000,text:"缺少结束时间")]
+    var peak = I.Sample(kind:.peaks,anchorMS:16000)
+    peak.peaks = [.init(second:12,count:11)]
+    peak.loaded = 1
+    peak.total = 2
+    func messages(_ sample:I.Sample?,_ cutoff:Int?) -> [C.Message] {
+        C.messages(question:"看看",history:[.init(question:"历史",answer:"旧回复")],title:"标题",description:"简介",
+                   part:"篇名",position:16,duration:800,cues:cues,attachInfo:true,attachSubtitles:true,
+                   insight:sample,spoilerCutoffMS:cutoff)
+    }
+    let safe = messages(peak,16000)
+    let text = safe.last?.content ?? ""
+    check(safe.count == 2 && text.contains("正片") && text.contains("00:12 · 11 条") && text.contains("抽样") &&
+          !["较早","后续","缺少结束时间","标题","简介","篇名","旧回复"].contains(where:{ text.contains($0) }),
+          "防剧透高峰排除历史、元数据、跨边界与非邻近字幕")
+    check(messages(peak,15999).isEmpty && messages(both,16000).isEmpty &&
+          messages(I.Sample(kind:.comments,anchorMS:nil),nil).isEmpty,"回拖、被禁止的评论和未准备样本不能发送")
+    check(messages(both,nil).last?.content.contains("评论 3：最新 · 不同") == true &&
+          messages(nil,nil).last?.content.contains("评论 3") == false,"仅当前用户选择的本轮节选进入请求")
+}
+checkCompanionInsights710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -13,6 +13,10 @@ import AVFoundation
         let permission:Policy.Permission
         let destination:CompanionModel.Destination
         let question:String
+        let draft:String
+        let cutoffMS:Int?
+        let insightSummary:String?
+        let peaks:[CompanionInsightPolicy.Peak]
         let position:Int
         let skillName:String?
         let previous:UUID?
@@ -29,12 +33,16 @@ import AVFoundation
         var usedSkillName:String?
         var imageCount = 0
         var failure:String?
+        var insightSummary:String?
+        var peaks:[CompanionInsightPolicy.Peak] = []
+        var spoilerSafe = false
     }
     private(set) var visit:Visit?
     private(set) var turns:[Turn] = []
     private(set) var destination:CompanionModel.Destination?
     var attachInfo = true
     var attachSubtitles = true
+    var spoilerSafe = false
     private(set) var skillConfig:CompanionSkillPolicy?
     var pinnedSkillID:String?
 
@@ -55,6 +63,7 @@ import AVFoundation
     var position = 0
     private(set) var currentTurn:UUID?
     private(set) var activePermission:Policy.Permission?
+    private(set) var activeCutoffMS:Int?
     @ObservationIgnored private var runner:Task<Void,Never>?
 
     func open(_ next:Visit,position:Int) {
@@ -100,6 +109,7 @@ import AVFoundation
         }
         currentTurn = nil
         activePermission = nil
+        activeCutoffMS = nil
     }
     func reset() {
         stop()
@@ -115,6 +125,7 @@ import AVFoundation
         position = 0
         attachInfo = true
         attachSubtitles = true
+        spoilerSafe = false
         useSkills(nil)
     }
     func markAppended(_ id:UUID) {
@@ -122,11 +133,15 @@ import AVFoundation
         turns[index].appended = true
         message = "已加入本次会话的笔记草稿，尚未上传。"
     }
-    func preview(part:String,duration:Int,cues:[Policy.Cue],permission:Policy.Permission) -> Preview? {
+    func preview(part:String,duration:Int,cues:[Policy.Cue],permission:Policy.Permission,
+                 sample:CompanionInsightPolicy.Sample?,cutoffMS:Int?) -> Preview? {
         guard let visit,currentTurn == nil,let destination,permission.visit == visit.id,
-              permission.model == destination.revision else { return nil }
+              permission.model == destination.revision,permission.spoilerSafe == spoilerSafe,
+              (permission.insight != nil) == (sample != nil),spoilerSafe == (cutoffMS != nil),
+              !spoilerSafe || photos.isEmpty else { return nil }
         let item = visit.item
-        let text = question.trimmed
+        let draft = question.trimmed
+        let text = draft.isEmpty ? (sample?.kind.prompt ?? "") : draft
         guard !text.isEmpty,text.utf16.count <= Policy.questionLimit else {
             message = "请输入不超过 2,000 字的问题。"
             return nil
@@ -142,7 +157,7 @@ import AVFoundation
         let activeSkill = skillConfig?.select(question:text,pin:pinnedSkillID)
         let messages = Policy.messages(question:text,history:valid,title:item.title,description:item.details,
             part:part,position:position,duration:duration,cues:cues,attachInfo:attachInfo,attachSubtitles:attachSubtitles,
-            customSystemPrompt:destination.systemPrompt,activeSkill:activeSkill)
+            customSystemPrompt:destination.systemPrompt,activeSkill:activeSkill,insight:sample,spoilerCutoffMS:cutoffMS)
         guard !messages.isEmpty else {
             message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
             return nil
@@ -155,14 +170,15 @@ import AVFoundation
             CompanionModelMessage(role:entry.role,content:entry.content,
                                   images:index == messages.count - 1 ? photos : [])
         }
-        return Preview(permission:permission,destination:destination,question:text,position:position,
+        return Preview(permission:permission,destination:destination,question:text,draft:draft,cutoffMS:cutoffMS,
+                       insightSummary:sample?.summary,peaks:sample?.peaks ?? [],position:position,
                        skillName:activeSkill?.name,previous:turns.last?.id,request:request)
     }
     func send(_ approved:Preview,authorized:@escaping @MainActor @Sendable () -> Bool) {
         guard let visit,currentTurn == nil,approved.permission.visit == visit.id else { return }
         guard authorized(),let destination,destination == approved.destination,
               CompanionModel.active(scope:visit.scope) == destination,
-              question.trimmed.utf8.elementsEqual(approved.question.utf8),turns.last?.id == approved.previous,
+              question.trimmed.utf8.elementsEqual(approved.draft.utf8),turns.last?.id == approved.previous,
               approved.request.last?.images == photos,!reloadSkillsIfChanged() else {
             refreshModel()
             message = "发送内容或授权已更改，请重新预览。"
@@ -170,11 +186,13 @@ import AVFoundation
         }
         let request = approved.request
         let turn = Turn(question:approved.question,position:approved.position,
-                        usedSkillName:approved.skillName,imageCount:photos.count)
+                        usedSkillName:approved.skillName,imageCount:photos.count,
+                        insightSummary:approved.insightSummary,peaks:approved.peaks,spoilerSafe:approved.permission.spoilerSafe)
         photos.removeAll()
         turns.append(turn)
         currentTurn = turn.id
         activePermission = approved.permission
+        activeCutoffMS = approved.cutoffMS
         question = ""
         message = nil
         runner = Task { @MainActor [weak self] in
@@ -188,6 +206,7 @@ import AVFoundation
                     }
                     self.currentTurn = nil
                     self.activePermission = nil
+                    self.activeCutoffMS = nil
                     self.runner = nil
                 }
             }
@@ -225,6 +244,7 @@ import AVFoundation
 
 struct VideoCompanionSheet:View {
     typealias Policy = CompanionChatPolicy
+    typealias Insight = CompanionInsightPolicy
     typealias Visit = VideoSummaryPolicy.Visit
     let visit:Visit
     let engine:Transport
@@ -233,6 +253,12 @@ struct VideoCompanionSheet:View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage(CompanionChatPolicy.enabledKey) private var enabled = false
+    @AppStorage("privateMode") private var privateMode = false
+    @AppStorage(LocalCommentRules.storage) private var rules = Data()
+    @AppStorage("dmWords") private var words = ""
+    @State private var insight:CompanionInsightLoader.Request?
+    @State private var sample:Insight.Sample?
+    @State private var skipped:Insight.Kind?
     @State private var sheet:Panel?
     @State private var askReset = false
     @State private var picked:PhotosPickerItem?
@@ -291,9 +317,69 @@ struct VideoCompanionSheet:View {
                          revision:engine.subtitles.timingRevision,track:selected,retry:retry)
     }
     private var permission:Policy.Permission? {
-        guard current,let destination = chat.destination else { return nil }
+        guard current,contextValid,let destination = chat.destination else { return nil }
         return .init(visit:visit.id,model:destination.revision,info:chat.attachInfo,subtitles:chat.attachSubtitles,
-                     session:engine.subtitles.identity,revision:engine.subtitles.timingRevision,track:selected?.id)
+                     session:engine.subtitles.identity,revision:engine.subtitles.timingRevision,track:selected?.id,
+                     insight:insight?.id,spoilerSafe:chat.spoilerSafe,privacy:privateMode)
+    }
+    private var durationMS:Int {
+        let actual = engine.surfaceDuration > 0 ? engine.surfaceDuration : Double(visit.item.duration)
+        return max(0,Int(exactly:(actual*1000).rounded(.up)) ?? 0)
+    }
+    private var clockMS:Int? {
+        guard let ms = Int(exactly:(engine.surfaceClock*1000).rounded(.down)),ms >= 0 else { return nil }
+        return durationMS > 0 ? min(ms,durationMS) : ms
+    }
+    private var contextValid:Bool {
+        if let insight {
+            guard insight.visit.id == visit.id,insight.privacy == privateMode,
+                  insight.spoilerSafe == chat.spoilerSafe else { return false }
+            switch insight.kind {
+            case .comments,.compare:if insight.rules != rules { return false }
+            case .memes:if insight.words != words { return false }
+            case .peaks:break
+            }
+        }
+        if chat.spoilerSafe {
+            var cutoff = chat.activeCutoffMS ?? insight?.anchorMS
+            if case .review(let preview)? = sheet { cutoff = preview.cutoffMS }
+            if let cutoff { return (clockMS ?? -1) >= cutoff }
+        }
+        return true
+    }
+    private func clearInsight(skip:Bool = false) {
+        skipped = skip ? insight?.kind : nil
+        sample = nil
+        insight = nil
+    }
+    private func selectInsight(_ kind:Insight.Kind?) {
+        guard current,phase == .active,chat.currentTurn == nil else { return }
+        editing = false
+        clearInsight(skip:kind == nil)
+        chat.message = nil
+        guard let kind,kind.allowed(spoilerSafe:chat.spoilerSafe) else { return }
+        let timed = kind == .memes || chat.spoilerSafe
+        let anchor = timed ? clockMS : nil
+        guard !timed || anchor != nil else {
+            chat.message = "请在播放就绪后重试。"
+            return
+        }
+        if let ms = clockMS { chat.position = ms/1000 }
+        insight = .init(visit:visit,kind:kind,durationMS:durationMS,anchorMS:anchor,
+                        spoilerSafe:chat.spoilerSafe,privacy:privateMode,
+                        rules:kind == .comments || kind == .compare ? rules : Data(),words:kind == .memes ? words : "")
+    }
+    private func loadInsight(_ request:CompanionInsightLoader.Request?) async {
+        guard let request,request.id == insight?.id,sample == nil,current,contextValid,!Task.isCancelled else { return }
+        do {
+            let value = try await CompanionInsightLoader.load(request)
+            guard !Task.isCancelled,request.id == insight?.id,current,contextValid,phase != .background else { return }
+            sample = value
+        } catch {
+            guard !Task.isCancelled,request.id == insight?.id,current else { return }
+            clearInsight()
+            chat.message = "本次读取已取消，请按当前位置重新选择。"
+        }
     }
     private func stopForChange() {
         if case .review? = sheet { sheet = nil }
@@ -320,7 +406,7 @@ struct VideoCompanionSheet:View {
             rows = lines.compactMap { line in
                 guard line.start.isFinite,line.start >= 0,let ms = Int(exactly:(line.start*1000).rounded()),
                       !line.text.trimmed.isEmpty else { return nil }
-                return Policy.Cue(startMS:ms,text:line.text)
+                return Policy.Cue(startMS:ms,text:line.text,endMS:Int(exactly:(line.end*1000).rounded(.up)))
             }
             if rows.isEmpty { captionIssue = "当前字幕没有可用的文字。" }
         } catch {
@@ -371,7 +457,7 @@ struct VideoCompanionSheet:View {
                 }
             }
             CompanionSkillControls(chat:chat,authorized:{ current })
-            Toggle("附上视频信息",isOn:$chat.attachInfo)
+            Toggle(chat.spoilerSafe ? "附上已播放时间" : "附上视频信息",isOn:$chat.attachInfo)
             Toggle("附上字幕片段",isOn:$chat.attachSubtitles)
             if chat.destination != nil,chat.attachSubtitles {
                 if let chosen = selected {
@@ -388,7 +474,10 @@ struct VideoCompanionSheet:View {
                                 Button("不附字幕继续") { chat.attachSubtitles = false }
                             }.buttonStyle(.borderless)
                         }.font(.footnote)
-                    } else { Text("已读取 \(rows.count) 条，将截取播放位置附近的字幕。").font(.footnote) }
+                    } else {
+                        Text(chat.spoilerSafe ? "仅附上截至提问时已经播放完的字幕。" : "已读取 \(rows.count) 条，将按所选范围截取字幕。")
+                            .font(.footnote)
+                    }
                 } else { Text("当前没有可用字幕，仅发送其他已选内容。").font(.footnote).foregroundStyle(.secondary) }
             }
             Button { editing = false; sheet = .settings } label: {
@@ -415,11 +504,50 @@ struct VideoCompanionSheet:View {
                 .disabled(chat.currentTurn != nil || imageTicket != nil)
             }
         } footer: {
-            if let target = chat.destination {
+            if let target = chat.destination,chat.spoilerSafe {
+                Text("发送到 \(target.host)。本轮不附带视频标题、简介、历史对话、图片或未播放的字幕，可能产生费用。")
+            } else if let target = chat.destination {
                 Text("发送到 \(target.host)。包含本次问题、最近最多 6 轮已完成对话和所选内容，可能产生费用。请勿输入账号凭据。")
             } else {
                 Text("先设置自己的模型和 API 密钥。也可以直接查看哔哩哔哩提供的 AI 视频总结。")
             }
+        }
+    }
+    private var insights:some View {
+        Section {
+            Toggle("防剧透",isOn:Binding(get:{ chat.spoilerSafe },set:{ value in
+                guard current,chat.currentTurn == nil else { return }
+                clearInsight()
+                clearImages()
+                chat.spoilerSafe = value
+                if let ms = clockMS { chat.position = ms/1000 }
+                chat.message = nil
+            }))
+            if chat.spoilerSafe {
+                Text("仅分析已播放部分。暂停附带评论、弹幕原文、图片和旧对话，可手动输入想问的梗。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:125))],spacing:8) {
+                ForEach(Insight.Kind.allCases.filter { $0.allowed(spoilerSafe:chat.spoilerSafe) },id:\.self) { kind in
+                    Button {
+                        selectInsight(insight?.kind == kind ? nil : kind)
+                    } label: {
+                        Text(kind.rawValue).frame(maxWidth:.infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(insight?.kind == kind ? Color.accentColor : Color.secondary)
+                    .accessibilityAddTraits(insight?.kind == kind ? .isSelected : [])
+                }
+            }
+            if let insight,contextValid {
+                let session = engine.dlna.sessionID
+                CompanionInsightPreview(kind:insight.kind,sample:sample,host:chat.destination?.host,
+                    select:selectInsight,seek:{ seek($0,session:session) }).id(insight.id)
+            }
+        } header: {
+            Text("本轮样本")
+        } footer: {
+            Text("选择后从哔哩哔哩读取样本，可在本地查看。仅在确认发送时附给模型。")
         }
     }
     @ViewBuilder private func bubble(_ turn:VideoCompanionSession.Turn) -> some View {
@@ -431,6 +559,9 @@ struct VideoCompanionSheet:View {
             }
             if let name = turn.usedSkillName {
                 Label(name,systemImage:"wand.and.stars").font(.caption).foregroundStyle(.secondary)
+            }
+            if let summary = turn.insightSummary {
+                Text(summary).font(.caption).foregroundStyle(.secondary)
             }
             if turn.imageCount > 0 {
                 Label("本轮附图 \(turn.imageCount) 张，重新编辑时需另选",systemImage:"photo")
@@ -459,8 +590,9 @@ struct VideoCompanionSheet:View {
                 }.font(.footnote)
             case .complete:
                 Text(verbatim:turn.answer).textSelection(.enabled).lineSpacing(3)
-                let markers = Policy.timestamps(turn.answer,duration:duration)
+                let markers:[Int] = turn.spoilerSafe || turn.insightSummary != nil ? [] : Policy.timestamps(turn.answer,duration:duration)
                 let session = engine.dlna.sessionID
+                CompanionPeakButtons(peaks:turn.peaks,seek:{ seek($0,session:session) })
                 if !markers.isEmpty {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack {
@@ -495,7 +627,7 @@ struct VideoCompanionSheet:View {
         if chat.visit?.id == visit.id { chat.photos.removeAll() }
     }
     private var canAttach:Bool {
-        chat.photos.count < CompanionImage.maxCount && imageTicket == nil && chat.currentTurn == nil &&
+        !chat.spoilerSafe && chat.photos.count < CompanionImage.maxCount && imageTicket == nil && chat.currentTurn == nil &&
             chat.destination != nil
     }
     private func insertImage(_ photo:PhotosPickerItem?) {
@@ -547,7 +679,7 @@ struct VideoCompanionSheet:View {
         }
     }
     @ViewBuilder private var attachments:some View {
-        if chat.currentTurn == nil,let target = chat.destination {
+        if chat.currentTurn == nil,!chat.spoilerSafe,let target = chat.destination {
             HStack(spacing:14) {
                 PhotosPicker(selection:$picked,matching:.images) {
                     Label("选图",systemImage:"photo")
@@ -599,7 +731,7 @@ struct VideoCompanionSheet:View {
             }
             attachments
             HStack(alignment:.bottom) {
-                TextField("想了解视频中的哪一段？",text:Binding(get:{ chat.question },set:{
+                TextField(sample?.ready == true ? "留空使用\(sample?.kind.rawValue ?? "")默认问题" : "想了解视频中的哪一段？",text:Binding(get:{ chat.question },set:{
                     chat.question = Policy.limited($0,to:Policy.questionLimit)
                 }),axis:.vertical).lineLimit(1...5).textFieldStyle(.roundedBorder).focused($editing)
                 if chat.currentTurn != nil {
@@ -610,11 +742,16 @@ struct VideoCompanionSheet:View {
                     Button("预览",systemImage:"paperplane") {
                         guard let permission,phase == .active,readyToSend else { return }
                         editing = false
-                        if let seconds = Int(exactly:engine.surfaceClock.rounded(.down)) {
-                            chat.position = max(0,seconds)
+                        if insight == nil,let kind = Insight.Kind.requested(chat.question),
+                           skipped != kind,kind.allowed(spoilerSafe:chat.spoilerSafe) {
+                            selectInsight(kind)
+                            return
                         }
+                        let cutoff = chat.spoilerSafe ? clockMS : nil
+                        if let ms = clockMS { chat.position = ms/1000 }
                         if let preview = chat.preview(part:partTitle,duration:duration,
-                            cues:chat.attachSubtitles && loaded == selection ? rows : [],permission:permission) {
+                            cues:chat.attachSubtitles && loaded == selection ? rows : [],permission:permission,
+                            sample:sample,cutoffMS:cutoff) {
                             sheet = .review(preview)
                         }
                     }.buttonStyle(.borderedProminent).disabled(!readyToSend)
@@ -623,7 +760,9 @@ struct VideoCompanionSheet:View {
         }.padding(.horizontal).padding(.vertical,8).background(.bar)
     }
     private var readyToSend:Bool {
-        imageTicket == nil && chat.destination != nil && !chat.question.trimmed.isEmpty && !fetching &&
+        imageTicket == nil && chat.destination != nil && !fetching && contextValid &&
+            (!chat.spoilerSafe || clockMS != nil) &&
+            (insight == nil ? !chat.question.trimmed.isEmpty : sample?.ready == true) &&
             (!chat.attachSubtitles || selected == nil || (loaded == selection && captionIssue == nil))
     }
     private func review(_ preview:VideoCompanionSession.Preview) -> some View {
@@ -634,6 +773,8 @@ struct VideoCompanionSheet:View {
                     LabeledContent("服务地址",value:preview.destination.host)
                     LabeledContent("模型",value:preview.destination.model)
                     LabeledContent("思考强度",value:preview.destination.effort.label)
+                    if let summary = preview.insightSummary { LabeledContent("本轮样本",value:summary) }
+                    if let cutoff = preview.cutoffMS { LabeledContent("防剧透",value:"截至 " + VideoNote.stamp(cutoff/1000)) }
                     if expected.info || expected.subtitles {
                         LabeledContent("截取位置",value:VideoNote.stamp(preview.position))
                     }
@@ -702,7 +843,8 @@ struct VideoCompanionSheet:View {
         ScrollViewReader { scroll in
             List {
                 header
-                if chat.turns.isEmpty,chat.destination != nil,chat.question.isEmpty {
+                if chat.currentTurn == nil { insights }
+                if chat.turns.isEmpty,chat.destination != nil,chat.question.isEmpty,insight == nil {
                     Section("可以这样问") {
                         ForEach(Policy.suggestions(subtitles:chat.attachSubtitles && !rows.isEmpty && loaded == selection),
                                 id:\.self) { text in
@@ -720,6 +862,12 @@ struct VideoCompanionSheet:View {
                     }
                 }
             }.scrollDismissesKeyboard(.interactively)
+                .onChange(of:insight?.id) {
+                    if let id = insight?.id { scroll.scrollTo(id,anchor:.top) }
+                }
+                .onChange(of:chat.turns.last?.status) { _,status in
+                    if status != .pending,chat.currentTurn == nil { clearInsight() }
+                }
                 .onChange(of:chat.currentTurn) {
                     if let last = chat.turns.last { scroll.scrollTo(last.id,anchor:.top) }
                 }
@@ -738,12 +886,12 @@ struct VideoCompanionSheet:View {
                             Menu {
                                 Button("官方 AI 视频总结",systemImage:"sparkles") { editing = false; sheet = .summary }
                                 Button("新对话",systemImage:"square.and.pencil") { askReset = true }
-                                    .disabled(chat.turns.isEmpty && chat.question.isEmpty && chat.photos.isEmpty && imageTicket == nil)
+                                    .disabled(chat.turns.isEmpty && chat.question.isEmpty && chat.photos.isEmpty && imageTicket == nil && insight == nil)
                             } label: { Label("伴读操作",systemImage:"ellipsis.circle") }
                         }
                     }
                     .confirmationDialog("清空本次对话并重新开始？",isPresented:$askReset,titleVisibility:.visible) {
-                        Button("新对话",role:.destructive) { clearImages(); chat.reset() }
+                        Button("新对话",role:.destructive) { clearInsight(); clearImages(); chat.reset() }
                     }
             }
         }
@@ -751,8 +899,24 @@ struct VideoCompanionSheet:View {
         .presentationDragIndicator(.visible)
         .sheet(item:$sheet,onDismiss:{ if current { chat.refreshModel() } }) { panel($0) }
         .task(id:selection) { [selection] in await load(selection) }
+        .task(id:insight?.id) { [insight] in await loadInsight(insight) }
+        .onChange(of:chat.question) { skipped = nil }
+        .onChange(of:contextValid) {
+            guard !contextValid,current else { return }
+            if case .review? = sheet { sheet = nil }
+            chat.stop()
+            clearInsight()
+            chat.message = "播放位置或过滤设置已变化，请按当前位置重新选择样本。"
+        }
+        .onChange(of:privateMode) {
+            clearInsight()
+            clearImages()
+            if chat.visit?.id == visit.id { chat.reset() }
+            sheet = nil
+        }
         .onChange(of:current,initial:true) {
             if !current {
+                clearInsight()
                 if chat.visit?.id == visit.id { chat.forget() }
                 sheet = nil
                 dismiss()
@@ -780,6 +944,7 @@ struct VideoCompanionSheet:View {
         }
         .onChange(of:phase) {
             if phase == .background {
+                clearInsight()
                 if case .review? = sheet { sheet = nil }
                 if chat.visit?.id == visit.id { chat.stop() }
                 clearImages()
@@ -787,6 +952,7 @@ struct VideoCompanionSheet:View {
         }
         .onDisappear {
             if case .review? = sheet { return }
+            clearInsight()
             clearImages()
             if chat.visit?.id == visit.id { chat.stop() }
         }

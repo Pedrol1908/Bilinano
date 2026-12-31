@@ -630,5 +630,8 @@ struct VideoCommentBatch {
     // Includes only the first server page. Automatic probes for filtered
     // pages must never become a cached first-page preview.
     var fetchedPages = 1
+    // The companion compares chronological replies without pinned material.
+    // Regular discussion rows still include all top entries.
+    var replyIDs:Set<String>? = nil
     var batch:Batch<Remark> { Batch(items:items,next:next) }
 }

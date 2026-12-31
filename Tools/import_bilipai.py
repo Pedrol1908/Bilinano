@@ -663,12 +663,14 @@ ports["ReplyThreadPolicy.swift ReplyThreadView.swift Discussion.swift CommentAct
 ports["InlinePlayerPolicy.swift InlinePlayer.swift PlaybackUI.swift MiniFullscreenRotationPolicy.swift"] = "VideoDetailScrollCoordinator VideoDetailInlineCollapseState PlayerCollapseFlingConnection PlayerAutoRotateObserver VideoDetailPlatformPolicy"
 ports["ShortVideo.swift PortraitChrome.swift ShortMenuPolicy.swift ShortLandscape.swift PlayerTools.swift"] = "PortraitVideoPager VideoPlayerOverlay VideoPlayerMenuEntries VideoScreenshotUtils VideoScreenshotSharePrompt VideoDetailPortraitOverlayAdapter VideoDetailScreenStateHolder AiSummaryFetchPolicy AiSummaryRetryPolicy AiSummaryUiPolicy PlayerOrientationPolicy"
 ports["SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift PlayerSurface.swift"] = "LocalSponsorStore SponsorBlockPlugin SponsorBlockPlaybackSession SponsorBlockSessionApi PiliSponsorMenuSession PlayerSponsorSegmentsPanel SponsorSkipUI VideoPlaybackPolicies VideoPlaybackViewModel PlayerOverlayModels VideoProgressBar"
+ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift MobileCommentPolicy.swift VideoCommentPolicy.swift"] = "CompanionInsights CompanionInsightLoader CompanionInsightPreview VideoCompanionSnapshotModels VideoFreeAiChatController VideoFreeAiChatSheet AiVideoCompanionHost"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift MobileCommentPolicy.swift VideoCommentPolicy.swift": ["VideoFreeAiChatPolicyTest"],
     "ShortVideo.swift PortraitChrome.swift ShortMenuPolicy.swift ShortLandscape.swift PlayerTools.swift": ["AiSummaryUiPolicyTest","AiSummaryRetryPolicyTest"],
     "SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift PlayerSurface.swift": ["LocalSponsorStoreTest","SponsorBlockPlaybackSessionTest"],
     "InlinePlayerPolicy.swift InlinePlayer.swift PlaybackUI.swift MiniFullscreenRotationPolicy.swift": ["VideoDetailScrollCoordinatorTest","PlayerRotationSequenceTest"],

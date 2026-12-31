@@ -5327,5 +5327,15 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliSponsorMenuSession.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
+  ],
+  "CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift MobileCommentPolicy.swift VideoCommentPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/AiVideoCompanionHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoCompanionSnapshotModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsights.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightLoader.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightPreview.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }

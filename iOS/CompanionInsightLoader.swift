@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// BiliPai CompanionInsightLoader.kt. Read public samples on demand through
+// the same scoped services as the current video. No model traffic or cache.
+import Foundation
+
+enum CompanionInsightLoader {
+    typealias Policy = CompanionInsightPolicy
+    typealias Sample = Policy.Sample
+    struct Request:Identifiable,Sendable {
+        let id = UUID()
+        let visit:VideoSummaryPolicy.Visit
+        let kind:Policy.Kind
+        let durationMS:Int
+        let anchorMS:Int?
+        let spoilerSafe,privacy:Bool
+        let rules:Data
+        let words:String
+        var empty:Sample { Sample(kind:kind,anchorMS:anchorMS) }
+
+        func check() throws {
+            try Task.checkCancellation()
+            let defaults = UserDefaults.standard
+            guard defaults.bool(forKey:CompanionChatPolicy.enabledKey),
+                  defaults.bool(forKey:"privateMode") == privacy,kind.allowed(spoilerSafe:spoilerSafe) else {
+                throw CancellationError()
+            }
+            switch kind {
+            case .comments,.compare:
+                guard (defaults.data(forKey:LocalCommentRules.storage) ?? Data()) == rules else { throw CancellationError() }
+            case .memes:
+                guard (defaults.string(forKey:"dmWords") ?? "") == words else { throw CancellationError() }
+            case .peaks:break
+            }
+        }
+    }
+    static func load(_ request:Request) async throws -> Sample {
+        try request.check()
+        var sample = request.empty
+        do {
+            switch request.kind {
+            case .comments,.compare:sample = try await comments(request)
+            case .memes,.peaks:sample = try await danmaku(request)
+            }
+        } catch {
+            try request.check()
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            if request.kind == .comments || request.kind == .compare {
+                sample.notice = VideoCommentPolicy.readBlock((error as? Failure)?.code ?? 0) ?? "评论读取失败，请检查网络后重试。"
+            } else {
+                sample.notice = Danmaku.restriction(error)?.message ?? "弹幕读取失败，请检查网络后重试。"
+            }
+        }
+        try request.check()
+        return sample
+    }
+
+    private struct Page:Sendable {
+        let empty:Bool
+        let lines:[String]
+    }
+    private static func page(_ request:Request,recent:Bool) async throws -> Page? {
+        if recent,request.kind != .compare { return nil }
+        try request.check()
+        let visit = request.visit
+        let aid = visit.item.aid
+        do {
+            let batch = try await Service.shared.commentPage(Subject(id:String(aid),type:1),
+                root:nil,sort:recent ? 0 : 1,cursor:[:],scope:visit.scope,followGoods:false,locations:false)
+            try request.check()
+            if batch.header?.disabled == true { throw Failure("评论区已关闭",12002) }
+            let rows = batch.items.compactMap { row -> CommentContent? in
+                if recent,let ids = batch.replyIDs,!ids.contains(row.id) { return nil }
+                return row.content
+            }
+            let excerpts = Policy.excerpts(rows,aid:aid,rules:.read(request.rules),
+                                            creator:visit.item.mid,viewer:visit.scope.primary)
+            return Page(empty:rows.isEmpty,lines:excerpts)
+        } catch {
+            try request.check()
+            guard recent,!(error is CancellationError),(error as? URLError)?.code != .cancelled,
+                  VideoCommentPolicy.readBlock((error as? Failure)?.code ?? 0) == nil else { throw error }
+            return nil
+        }
+    }
+    private static func comments(_ request:Request) async throws -> Sample {
+        var result = request.empty
+        guard request.visit.item.aid > 0 else {
+            result.notice = "当前视频没有可用的评论区。"
+            return result
+        }
+        async let hot = page(request,recent:false)
+        async let latest = page(request,recent:true)
+        guard let first = try await hot else { throw Failure("热评获取失败") }
+        let second = try await latest
+        if request.kind == .compare {
+            result = Policy.comparison(first.lines,recent:second?.lines)
+        } else { result.comments = first.lines }
+        if !result.ready,result.notice == nil {
+            result.notice = first.empty && (second?.empty ?? true) ? "暂时没有可读取的评论。" : "过滤后没有可供总结的文字评论。"
+        }
+        return result
+    }
+
+    private struct Segment:Sendable {
+        let number:Int
+        let coveredMS:Int
+        var counts = [Int:Int]()
+        var lines = [String]()
+    }
+    private static func segment(_ request:Request,number:Int,end:Int) async throws -> Segment? {
+        try request.check()
+        let start = (number-1)*Policy.segmentMS
+        let stop = min(start+Policy.segmentMS,end)
+        do {
+            let raw = try await Service.shared.segmentPayload(cid:request.visit.item.cid,number:number,
+                scope:request.visit.scope,requireWeights:false)
+            try request.check()
+            let bullets = try Danmaku.parseOnline(raw.bytes)
+            var result = Segment(number:number,coveredMS:max(0,stop-start))
+            let memes = request.kind == .memes
+            let filter = BulletFilter(memes ? request.words : "",top:false,bottom:false,scroll:false,color:false)
+            let lower = memes ? max(start,end-30_000) : start
+            for row in bullets {
+                try Task.checkCancellation()
+                guard (1...6).contains(row.mode),!row.special,!row.rawText.trimmed.isEmpty,
+                      let ms = Int(exactly:(row.start*1000).rounded()),ms >= lower,ms < start+Policy.segmentMS else { continue }
+                if memes {
+                    guard ms <= end,filter.allows(row),let text = Policy.clean(row.rawText,limit:64) else { continue }
+                    result.lines.append(text)
+                } else if ms < stop { result.counts[ms/1000,default:0] += 1 }
+            }
+            return result
+        } catch {
+            try request.check()
+            if Danmaku.stopRequests(error) { throw error }
+            return nil
+        }
+    }
+    private static func danmaku(_ request:Request) async throws -> Sample {
+        var result = request.empty
+        let memes = request.kind == .memes
+        let end:Int
+        let indices:[Int]
+        if memes {
+            end = request.anchorMS ?? 0
+            indices = Policy.memeIndices(end)
+            result.total = indices.count
+        } else {
+            guard request.durationMS > 0 else {
+                result.notice = "尚未获取当前分 P 时长，请在播放就绪后重试。"
+                return result
+            }
+            end = min(request.durationMS,request.anchorMS ?? request.durationMS)
+            result.total = end > 0 ? (end-1)/Policy.segmentMS+1 : 0
+            indices = Policy.indices(result.total)
+        }
+        guard end > 0,!indices.isEmpty else {
+            result.notice = "请先播放一段，再分析已看部分的弹幕。"
+            return result
+        }
+        let segments = try await withThrowingTaskGroup(of:Segment?.self) { group in
+            var output = [Segment]()
+            var next = min(4,indices.count)
+            // Replenish one slot at a time. A closed or denied response
+            // terminates all siblings instead of keeping a partial sample.
+            for number in indices.prefix(next) {
+                group.addTask { try await segment(request,number:number,end:end) }
+            }
+            while let reply = try await group.next() {
+                if let reply { output.append(reply) }
+                if next < indices.count {
+                    try request.check()
+                    let number = indices[next]
+                    group.addTask { try await segment(request,number:number,end:end) }
+                    next += 1
+                }
+            }
+            return output.sorted { $0.number < $1.number }
+        }
+        try request.check()
+        result.loaded = segments.count
+        if segments.isEmpty {
+            result.notice = "弹幕分段读取失败，请稍后重试。"
+        } else if memes {
+            result.sayings = Policy.sayings(segments.flatMap(\.lines))
+            if result.sayings.isEmpty { result.notice = "这段时间没有可用弹幕。可播放到出现弹幕的位置再试。" }
+        } else {
+            var counts = [Int:Int]()
+            var covered = 0
+            for segment in segments {
+                covered += segment.coveredMS
+                counts.merge(segment.counts,uniquingKeysWith:+)
+            }
+            result.peaks = Policy.peaks(counts,coveredSeconds:(covered+999)/1000)
+            if counts.isEmpty { result.notice = "未发现普通弹幕。" }
+            else if result.peaks.isEmpty { result.notice = "未发现明显的弹幕高峰。" }
+        }
+        return result
+    }
+}
