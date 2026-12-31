@@ -32278,5 +32278,49 @@ do {
           "continuous editor does not offer to share a blank body")
 }
 
+private func checkBpxMarkdown711k() {
+    typealias Panel = BpxDocumentPolicy
+    typealias Object = [String:Any]
+    func page(_ text:String,_ copy:Bool,_ open:Bool,extra:Object = [:]) -> Panel.Document? {
+        let block:Object = ["type":"markdown","content":text]
+        return try? Panel.decode(["blocks":[block.merging(extra) { _,new in new }]],
+                                 clipboardWrite:copy,openExternalLink:open)
+    }
+    let first = "https://www.bilibili.com/video/BV1test?p=2&t=15"
+    let second = "https://example.org/guide"
+    let content = "## 资料\r\n- **视频** [查看](\(first))\n\(second). \(first)"
+    let inert = page(content,false,false)?.blocks.first
+    check(inert?.rows.isEmpty == true && inert?.content.hasPrefix("资料\n• 视频 查看") == true &&
+          inert?.content.contains("https://") == false,"BPX 正文未获权限时只保留纯文本")
+    let enabled = page(content,true,true)?.blocks.first
+    check(enabled?.content == inert?.content && enabled?.rows.compactMap(\.openUri) == [first,second] &&
+          enabled?.rows.compactMap(\.copyText).isEmpty == true && enabled?.rows.first?.subtitle == "查看" &&
+          enabled?.rows.first?.title == "www.bilibili.com","BPX 正文链接优先申请打开，域名独立显示，按顺序去重")
+    let copies = page(content,true,false)?.blocks.first?.rows
+    check(copies?.compactMap(\.copyText) == [first,second] &&
+          copies?.allSatisfy({ $0.openUri == nil && $0.seekSec == nil && $0.callbackAction == nil }) == true,
+          "BPX 正文仅有剪贴板授权时只提供复制确认")
+    let blocked = """
+    [脚本](javascript:https://example.org/script) [本机](https://127.0.0.1/secret)
+    http://example.org https://[::1] https://user:pass@example.org/password
+    [内网](https://192.168.0.1) https://x.local https://localhost
+    ![封面](https://example.org/image) \u{60}\(first)\u{60}
+    ~~~
+    \(second)
+    ~~~
+        https://example.org/code
+    """
+    check(page(blocked,true,true)?.blocks.first?.rows.isEmpty == true &&
+          page(blocked,true,false)?.blocks.first?.rows.isEmpty == true,"BPX 图片、代码、内网、凭据、脚本和明文地址均不生成操作")
+    check(page("<script>\(first)</script>\n\(second)",true,true)?.blocks.map(\.type) == ["notice"] &&
+          page(content,true,true,extra:["callbackAction":"open"])?.blocks.first?.rows.isEmpty == true,
+          "BPX HTML 块与混合命令不会产生可执行的正文链接")
+    let items:[Object] = (0..<16).map { ["type":"markdown","content":"https://example.org/\($0)"] }
+    let many = try? Panel.decode(["blocks":items],openExternalLink:true)
+    check(many?.blocks.flatMap(\.rows).compactMap(\.openUri).count == 12 &&
+          many?.blocks.filter({ $0.type == "markdown" }).count == 16,"BPX 按整页控制链接数，保留超限段落的正文")
+}
+checkBpxMarkdown711k()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

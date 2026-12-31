@@ -229,13 +229,15 @@ struct BpxDetailPanel:View {
         if visit.menu != nil {
             let result = try BpxMenuPolicy.decode(map,clipboardWrite:visit.script.clipboardWrite,
                                                   openExternalLink:visit.script.openExternalLink) {
-                try Policy.decode($0,imageDomains:visit.script.imageDomains)
+                try Policy.decode($0,imageDomains:visit.script.imageDomains,
+                                  clipboardWrite:visit.script.clipboardWrite,openExternalLink:visit.script.openExternalLink)
             }
             if let sheet = result.sheet { pages.show(sheet) }
             propose(result)
         } else {
             pages.show(try Policy.decode(map,imageDomains:visit.script.imageDomains,
-                                         managedSummary:visit.script.managedSummary))
+                                         managedSummary:visit.script.managedSummary,
+                                         clipboardWrite:visit.script.clipboardWrite,openExternalLink:visit.script.openExternalLink))
         }
     }
     private func propose(_ result:BpxMenuPolicy.Output) {
@@ -343,8 +345,10 @@ struct BpxDetailPanel:View {
         guard request.count == 1 else { return }
         do {
             problem = nil
-            propose(try BpxMenuPolicy.decode(request,clipboardWrite:visit.script.clipboardWrite,
-                                             openExternalLink:visit.script.openExternalLink))
+            let result = try BpxMenuPolicy.decode(request,clipboardWrite:visit.script.clipboardWrite,
+                                                  openExternalLink:visit.script.openExternalLink)
+            notePreview = nil
+            propose(result)
         } catch {
             problem = (error as? Failure)?.message ?? "此扩展未获准执行该操作。"
         }
@@ -513,7 +517,11 @@ struct BpxDetailPanel:View {
                         HStack { Image(systemName:"chevron.left"); entry(row) }
                     }.disabled(callbacks.busy || !pages.canReturn)
                 } else if row.copyText != nil || row.openUri != nil {
-                    Button { requestAction(row) } label: {
+                    let token = outputID
+                    Button {
+                        guard token == outputID,document?.blocks.contains(block) == true else { return }
+                        requestAction(row)
+                    } label: {
                         HStack {
                             entry(row)
                             Spacer()

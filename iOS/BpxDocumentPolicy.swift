@@ -229,7 +229,7 @@ enum BpxDocumentPolicy {
         case clippedCards = "每组最多显示 30 张图片卡片。"
         case ai = "已跳过缺少授权或时间范围无效的托管摘要。"
         case action = "已停用混合操作或其他不支持的操作。"
-        case markup = "已略过 HTML、链接地址或图片。"
+        case markup = "正文以纯文本显示，已略过 HTML 和图片。仅列出获授权的 HTTPS 链接，每页最多 12 条。"
         case unknown = "已略过无法识别的文档块。"
         case clipped = "列表最多显示 60 条，表格最多显示 50 行、6 列。"
     }
@@ -269,6 +269,55 @@ enum BpxDocumentPolicy {
             if let list = value as? [Any] { return !list.isEmpty }
             return true
         }
+    }
+
+    // BpxVideoDetailSlots.handleInlineLink prefers opening, then copying.
+    // Only prepare proposals. Text, images and code never invoke a URL loader.
+    private static let inlineToken = try? NSRegularExpression(
+        pattern:#"(?i)\x60[^\x60]*(?:\x60|$)|(!?)\[([^\[\]]*)\]\(([^()]*)\)|(?:^|[\s，。；！、：（])(https://[^\s，。；！、（）]+)"#)
+    private static func markdownRows(_ raw:String,open:Bool,limit:Int) -> [Row] {
+        guard limit > 0,let inlineToken,!raw.contains("<"),!raw.contains(">") else { return [] }
+        var rows:[Row] = []
+        var seen = Set<String>()
+        var fence:String?
+        for part in raw.split(whereSeparator:\.isNewline) {
+            let line = String(part)
+            let trimmed = line.trimmingCharacters(in:.whitespaces)
+            if let marker = fence {
+                if trimmed.hasPrefix(marker),trimmed.allSatisfy({ $0 == marker.first }) { fence = nil }
+                continue
+            }
+            if trimmed.hasPrefix("\u{60}\u{60}\u{60}") || trimmed.hasPrefix("~~~") {
+                fence = String(trimmed.prefix(while:{ $0 == trimmed.first }))
+                continue
+            }
+            guard !line.hasPrefix("    "),!line.hasPrefix("\t"),!line.contains("\u{60}\u{60}") else { continue }
+            let text = line as NSString
+            for token in inlineToken.matches(in:line,range:NSRange(location:0,length:text.length)) {
+                var address:String
+                var label = ""
+                if token.range(at:4).location != NSNotFound {
+                    address = text.substring(with:token.range(at:4))
+                    guard address.utf8.count <= 4096 else { continue }
+                    while let end = address.last,".,;!?".contains(end) { address.removeLast() }
+                } else {
+                    guard token.range(at:3).location != NSNotFound,token.range(at:1).length == 0 else { continue }
+                    address = text.substring(with:token.range(at:3))
+                    label = String(text.substring(with:token.range(at:2)).prefix(100))
+                }
+                guard address.utf8.count <= 4096,address.lowercased().hasPrefix("https://"),
+                      address.rangeOfCharacter(from:.whitespacesAndNewlines) == nil,
+                      address.rangeOfCharacter(from:CharacterSet(charactersIn:"\"'()\u{60}")) == nil,
+                      let url = BpxMenuPolicy.externalURL(address),let host = url.host,
+                      seen.insert(url.absoluteString).inserted else { continue }
+                var row = Row(id:rows.count,title:host,subtitle:label,badge:open ? "查看并打开链接" : "查看并复制链接")
+                if open { row.openUri = url.absoluteString }
+                else { row.copyText = url.absoluteString }
+                rows.append(row)
+                if rows.count == limit { return rows }
+            }
+        }
+        return rows
     }
 
     // Match formatBpxMarkdown's headings, bullets, emphasis and code as plain
@@ -412,7 +461,8 @@ enum BpxDocumentPolicy {
             }
         }
     }
-    static func decode(_ payload:[String:Any],imageDomains:Set<String> = [],managedSummary:Bool = false) throws -> Document {
+    static func decode(_ payload:[String:Any],imageDomains:Set<String> = [],managedSummary:Bool = false,
+                       clipboardWrite:Bool = false,openExternalLink:Bool = false) throws -> Document {
         // Same output budget as the isolated iOS worker, including ignored fields.
         guard JSONSerialization.isValidJSONObject(payload) else { throw invalid }
         let bytes = try JSONSerialization.data(withJSONObject:payload,options:[.withoutEscapingSlashes])
@@ -424,6 +474,7 @@ enum BpxDocumentPolicy {
         var notices = Set<Notice>()
         if hasExtra(payload,allowing:["title","blocks","navigation","pageId"]) { notices.insert(.unknown) }
         var output:[Block] = []
+        var remainingLinks = 12
         for (index,object) in blocks.enumerated() {
             let kind = try string(object,"type")
             guard !kind.isEmpty else { throw invalid }
@@ -431,7 +482,13 @@ enum BpxDocumentPolicy {
             var block = Block(id:index,type:kind,title:try text(object,"title"))
             switch kind {
             case "markdown":
-                block.content = try markdown(text(object,"content"),notices:&notices)
+                let raw = try string(object,"content")
+                block.content = markdown(raw.trimmingCharacters(in:.whitespacesAndNewlines),notices:&notices)
+                if (openExternalLink || clipboardWrite),!block.content.isEmpty,
+                   !hasExtra(object,allowing:["type","title","content"]) {
+                    block.rows = markdownRows(raw,open:openExternalLink,limit:remainingLinks)
+                    remainingLinks -= block.rows.count
+                }
             case "callout":
                 block.content = try text(object,"content")
             case "kv","timestamps","list","actions":
