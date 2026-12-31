@@ -28621,5 +28621,45 @@ private func checkPlaybackMediaRanges710() {
 }
 checkPlaybackMediaRanges710()
 
+private func checkPlaybackReports710(_ item:Media) {
+    typealias Snapshot = PlaybackReportPolicy.Snapshot
+    let scope = HistoryScope(primary:34,history:56)
+    let visit = UUID()
+    func at(_ seconds:Double,played:Bool = true,ended:Bool = false,
+            other:UUID? = nil,background:Bool = false) -> Snapshot? {
+        Snapshot(item:item,scope:scope,token:other ?? visit,position:seconds,duration:120,
+                 start:50,played:played,background:background,ended:ended)
+    }
+    check(at(90,played:false) == nil && at(.nan) == nil,"unplayed restore and invalid position never reported")
+    check(at(0.5,background:true)?.fields["scene"] == "background" &&
+          at(0.5)?.fields["progress"] == "0","sub-second played position is valid")
+    var queue = PlaybackReportPolicy()
+    guard let first = at(21.25),let duplicate = at(22.25),let rewind = at(4.2),
+          let finished = at(28,ended:true),let replay = at(3,other:UUID()) else {
+        check(false,"playback reports have a valid session"); return
+    }
+    queue.enqueue(first)
+    check(queue.take()?.id == first.id,"first snapshot dispatched")
+    queue.enqueue(duplicate)
+    check(queue.take() == nil && !queue.finish(UUID(),success:true),"only original ticket commits")
+    queue.finish(first.id,success:true)
+    check(queue.take() == nil,"suppress positions within one second of successful report")
+    queue.enqueue(rewind)
+    check(queue.take()?.id == rewind.id,"rewinding is not a stale sample")
+    queue.finish(rewind.id,success:false)
+    queue.enqueue(rewind)
+    check(queue.take()?.position == 4.2,"failed send does not commit position")
+    queue.finish(rewind.id,success:true)
+    queue.enqueue(finished)
+    queue.enqueue(duplicate)
+    check(queue.take()?.finished == true && finished.position == 120,"end survives a late pause sample")
+    queue.finish(finished.id,success:true)
+    queue.enqueue(first)
+    queue.enqueue(replay)
+    check(queue.take()?.id == replay.id,"finished state scoped to the visit")
+    check(queue.forget(aid:item.aid) && !queue.finish(replay.id,success:true),"delete retires pending acknowledgement")
+}
+checkPlaybackReports710(historyItem)
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

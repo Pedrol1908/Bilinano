@@ -8,6 +8,8 @@ struct BiliPaiApp: App {
     @Environment(\.scenePhase) private var phase
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("privateMode") private var privateMode = false
+    @AppStorage("syncHistory") private var syncHistory = false
+    @AppStorage("remember") private var remember = true
     @AppStorage("style") private var style = 0
     @AppStorage("sakura") private var skin = false
     @AppStorage("tint") private var tint = Pai.iOSSystemBlue
@@ -96,7 +98,10 @@ struct BiliPaiApp: App {
                     CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)
                 }
+                .onChange(of:syncHistory) { if !syncHistory { library.playbackReports.clear() } }
+                .onChange(of:remember) { if !remember { library.playbackReports.clear() } }
                 .onChange(of:privateMode) {
+                    library.playbackReports.clear()
                     library.videoPosts = .init()
                     library.commandBallots = .init()
                     VideoCommentPreviewCache.shared.clear()

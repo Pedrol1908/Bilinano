@@ -5396,5 +5396,15 @@
     "app/src/test/java/com/android/purebilibili/core/player/PlaybackMediaCacheRepairTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRangeRequestTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnTransferPolicyTest.kt"
+  ],
+  "PlaybackReportPolicy.swift PlaybackReports.swift Transport.swift Library.swift Watch.swift App.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/HistoryRepository.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/VideoHistoryReportFields.kt",
+    "core-data/src/main/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlaybackHistorySession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/playback/session/PlayerHistorySessions.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/playback/session/PlaybackHistorySessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/data/repository/PlaybackHeartbeatPolicyTest.kt"
   ]
 }

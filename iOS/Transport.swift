@@ -349,6 +349,11 @@ private final class StereoTap {
             suppressed:interruption.active || bluetoothResume.pending || error != nil)
         let before = retain ? windowIdentity : nil
         let outputs = before == nil ? [] : windowPlaybackOutput
+        if ready,hasPlayed,!live,!dlna.active,!usingProjection {
+            samplePosition()
+            updateHeartbeat(flush:true)
+            save(background:true)
+        }
         // pause() invalidates earlier claims, flushes position and stops both
         // DASH tracks. Only publish an intent after the pause has landed.
         applyExitBehavior(behavior,backgrounded:true)
@@ -5477,6 +5482,10 @@ private final class StereoTap {
     @ObservationIgnored private var probeTicket:UUID?
     var label: String { source?.title ?? "" }
     private var startedAt = 0
+    // resetPlayback rotates iteration before it pauses the old items.
+    // Keep the history identity until that final pause has been recorded.
+    @ObservationIgnored private var progressVisit = UUID()
+    @ObservationIgnored private var reportingEnd = false
     @ObservationIgnored private var heartbeat = PlaybackHeartbeat()
     private var owner: Int?
     @ObservationIgnored private var historyScope:HistoryScope?
@@ -6271,6 +6280,13 @@ private final class StereoTap {
         guard let page,let target = try? detail.playbackSelection(request,requireExact:true).item,
               target.cid == cid,target.bv == origin.bv,target.interactive != true,
               online || !library.stored.contains(where:{ $0.id == target.key }) else { return false }
+        // Capture the outgoing CID before either the new playurl or its
+        // cloud resume lookup can suspend. A failed switch keeps playing.
+        if hasPlayed,source?.bv == origin.bv,source?.cid == origin.cid {
+            samplePosition()
+            updateHeartbeat(flush:true)
+            save()
+        }
         // MiniPlayerManager.cancelSleepAfterCurrentForSwitch runs on the
         // accepted tap, before the playurl request. Waiting until installation
         // lets the outgoing end notification cancel this new selection.
@@ -6548,6 +6564,7 @@ private final class StereoTap {
         if replace { discardFailedPlayers() }
         self.library = library
         heartbeat = PlaybackHeartbeat()
+        progressVisit = UUID()
         startedAt = Int(Date.now.timeIntervalSince1970)
         owner = library.account?.id
         historyScope = library.historyScope
@@ -10308,6 +10325,7 @@ private final class StereoTap {
                     self.subtitles.begin(target,library:library,scope:self.historyScope)
                     self.hasPlayed = false; self.lastSaved = 0
                     self.heartbeat = PlaybackHeartbeat()
+                    self.progressVisit = UUID()
                     self.startedAt = Int(Date.now.timeIntervalSince1970)
                     self.duration = Double(streams.duration)
                     target.duration = streams.duration
@@ -12443,23 +12461,22 @@ private final class StereoTap {
             }
         }
     }
-    private func save() {
-        guard hasPlayed, let source, !live, UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
+    private func save(background:Bool = false) {
+        guard hasPlayed, let source, !live,clock.isFinite,clock >= 0,clock < Double(Int.max),
+              duration.isFinite,duration >= 0,duration < Double(Int.max),
+              UserDefaults.standard.object(forKey: "remember") as? Bool != false else { return }
         guard let library,let historyScope,historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
               owner == library.account?.id else { return }
-        library.record(source, position:clock,duration:duration,scope:historyScope,
+        let position = reportingEnd && duration > 0 ? duration : clock
+        library.record(source, position:position,duration:duration,scope:historyScope,
                        listenID:audioOnly && !watchLater ? original?.key : nil)
-        let settings = UserDefaults.standard
-        if !offline, let owner, settings.bool(forKey:"syncHistory"), !settings.bool(forKey:"privateMode"),
-           let fields = VideoReport.parameters(source, position:clock, duration:duration, start:startedAt) {
-            Task {
-                guard historyScope.accepts(library.historyScope,loggedIn:library.account?.id),
-                      !settings.bool(forKey:"privateMode"),settings.bool(forKey:"syncHistory"),settings.object(forKey:"remember") as? Bool != false else { return }
-                do { _ = try await Service.shared.historyCall(.report,fields,scope:historyScope) }
-                catch { if owner == library.account?.id,historyScope == library.historyScope { library.syncFailure = error.localizedDescription } }
-            }
+        if !offline,owner != nil,PlaybackHeartbeat.permitted(.standard),
+           let row = PlaybackReportPolicy.Snapshot(item:source,scope:historyScope,token:progressVisit,
+                position:position,duration:duration,start:startedAt,played:hasPlayed,
+                background:background || UIApplication.shared.applicationState == .background,ended:reportingEnd) {
+            library.playbackReports.submit(row,library:library)
         }
-        lastSaved = Int(clock)
+        lastSaved = Int(position)
     }
     private func ended() {
         // A late AVPlayer notification (or a sponsor seek completion) may
@@ -12489,7 +12506,9 @@ private final class StereoTap {
         if waiting || story != nil { storyPresentation.didEnd(visible:storyPrompt?.id) }
         let portraitIntent = portraitPager && tapPlaybackIntent
         let commandBeforeEnd = castReturnIntent
+        reportingEnd = true
         pause()
+        reportingEnd = false
         if let sleepTarget,sleepTarget == SleepTimer.Target(source) {
             cancelPartSelection()
             finishSleepTimer(atEnd:true)

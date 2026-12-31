@@ -669,12 +669,14 @@ ports["IPTVPolicy.swift IPTVHTTPPolicy.swift IPTVStore.swift IPTVLibraryView.swi
 ports["ExternalMediaTrackPolicy.swift ExternalMediaTrackOverlay.swift ExternalMediaCaptionSession.swift ExternalMediaScene.swift"] = "ExternalMediaDanmaku ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxModels BpxNetworkGuard BpxPolicy ExternalMediaLaunchStore"
 ports["PortraitRecommendationPolicy.swift StoryFeedPolicy.swift StoryFeedSession.swift ShortVideo.swift ShortMenuPolicy.swift PortraitSwitchPolicy.swift Network.swift"] = "PortraitRecommendationFeedLoader PortraitPagerSwitchPolicy StoryRepository StoryFeedPolicy StoryFeedSession StoryViewModel PortraitVideoPager PortraitCollectionPolicy PortraitPlaybackAdvancePolicy PlaybackCompletionPolicy"
 ports["PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift"] = "PlaybackMediaCache PlaybackBandwidthLimiter CdnPlaybackDataSource CdnTransferPolicy CdnRangeRequest"
+ports["PlaybackReportPolicy.swift PlaybackReports.swift Transport.swift Library.swift Watch.swift App.swift"] = "PlaybackHistorySession PlayerHistorySessions VideoPlaybackViewModel VideoHistoryReportFields PlaybackHeartbeatPolicy HistoryRepository"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackReportPolicy.swift PlaybackReports.swift Transport.swift Library.swift Watch.swift App.swift": ["PlaybackHistorySessionTest","PlaybackHeartbeatPolicyTest"],
     "PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift": ["PlaybackMediaCacheRepairTest","CdnRangeRequestTest","CdnTransferPolicyTest"],
     "PortraitRecommendationPolicy.swift StoryFeedPolicy.swift StoryFeedSession.swift ShortVideo.swift ShortMenuPolicy.swift PortraitSwitchPolicy.swift Network.swift": ["PortraitPagerSwitchPolicyTest","PortraitPlaybackAdvancePolicyTest","StoryFeedPolicyTest","PortraitCollectionPolicyTest"],
     "CaptionSessionPolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest","PiliSubtitleSessionTest","VideoLoadRequestPolicyTest"],

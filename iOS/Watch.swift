@@ -3,12 +3,12 @@ import Foundation
 
 enum VideoReport {
     static func parameters(_ item: Media, position: Double, duration: Double, start: Int,
-                           now: Int = Int(Date.now.timeIntervalSince1970)) -> [String:String]? {
+                           now: Int = Int(Date.now.timeIntervalSince1970),background:Bool = false) -> [String:String]? {
         guard item.kind == .video, item.episode == 0, item.aid > 0, item.cid > 0,
-              duration >= 1, duration < Double(Int.max), position.isFinite, position >= 1 else { return nil }
+              duration >= 1, duration < Double(Int.max), position.isFinite, position >= 0 else { return nil }
         return ["aid":String(item.aid),"cid":String(item.cid),"source":"player-old","duration":String(Int(duration)),
                 "progress":position+5 >= duration ? "-1" : String(Int(position)),"type":"3","device_ts":String(now),
-                "start_ts":String(start),"scene":"front"]
+                "start_ts":String(start),"scene":background ? "background" : "front"]
     }
     static func page(_ data: Wire) -> Batch<Media> {
         let raw = data["list"].list

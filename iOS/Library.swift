@@ -224,6 +224,7 @@ private struct Shelf: Codable {
     private var shelf = Shelf()
     private var shelfName: String { "library-\(account?.id ?? 0).json" }
     private(set) var historyScope = HistoryScope()
+    let playbackReports = PlaybackReports()
     @ObservationIgnored var playbackCooldown = PlaybackCooldown()
     var videoPosts = ReplyThreadPolicy.Posts()
     var commandBallots = CommandBallots()
@@ -444,6 +445,7 @@ private struct Shelf: Codable {
     private func bindHistory(_ scope:HistoryScope,user:Account?) {
         playbackRelease.flush()
         if scope != historyScope {
+            playbackReports.clear()
             PlaybackMediaTransfer.shared.bind(scope.session)
             FrameNoteSession.shared.edits.invalidate(historyScope)
             playbackCooldown = .init()
@@ -765,6 +767,7 @@ private struct Shelf: Codable {
                                        local:local?.progress ?? 0,duration:duration)
     }
     func removeHistory(_ item: Media) {
+        playbackReports.forget(aid:item.aid,library:self)
         history.removeAll { $0.key == item.key }
         if shelf.lastListen?.itemID == item.key,shelf.lastListen?.history == historyScope.history {
             shelf.lastListen = nil
@@ -773,6 +776,7 @@ private struct Shelf: Codable {
         saveHistory()
     }
     func clearHistory() {
+        playbackReports.clear()
         history = []
         if shelf.lastListen?.history == historyScope.history {
             shelf.lastListen = nil
