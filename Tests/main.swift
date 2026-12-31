@@ -32960,5 +32960,38 @@ private func checkPendingPartEnd711m() {
 }
 checkPendingPartEnd711m()
 
+private func checkTransferDeadline711m() {
+    typealias P = PlaybackParallelPolicy
+    typealias Serial = PlaybackBandwidthPolicy
+    let piece = P.Rounds(started:100)
+    func allows(_ now:Double,_ began:Double,_ last:Double,_ accepted:Bool) -> Bool {
+        piece.acceptsCallback(now:now,began:began,last:last,accepted:accepted)
+    }
+    check(allows(114.999,100,100,false) && !allows(115,100,100,false),
+          "并行响应头到达时先检查 15 秒调用期限，迟到的 200、416 或拒绝不得撤销活跃备用源")
+    check(allows(107.999,100,103,true) && !allows(108,100,103,true) && !allows(108.05,100,103,true),
+          "已接收合法范围后，5 秒无进度即过期，定时器下一次轮询前也不能续命")
+    check(!allows(115,100,114.99,true) && allows(115,112,114.99,true),
+          "持续收到零星数据不能延长主请求期限，后发备用请求使用自己的开始时间")
+    check(allows(124.999,121,124,true) && !allows(125,121,124,true),
+          "备用源和重试仍共用原分片的 25 秒预算")
+    check(!allows(.nan,100,100,false) && !allows(101,99,100,true) &&
+          !allows(104,100,105,true) && !allows(104,102,101,true),
+          "无效时间和逆序进度不能通过分片回调")
+    var prefix = P.Prefix()
+    let entity = Serial.Entity(length:200,etag:"\"version1\"",modified:nil)
+    prefix.offer(Data([1,2]),accepted:allows(103,100,102,true),length:8,entity:entity)
+    prefix.offer(Data([1,2,3,4]),accepted:allows(108,100,103,true),length:8,entity:entity)
+    check(prefix.remaining(80..<88) == (82..<88),"迟到数据不能扩大备用请求使用的强标识断点")
+    var read = Serial.ReadClock(now:1)
+    read.pause(now:14)
+    check(read.remaining(now:42) == 2,"限速暂停不占用串行请求的剩余预算")
+    read.resume(now:42)
+    check(read.remaining(now:43.99) > 0 && read.remaining(now:44) == 0,"恢复限速后按原预算判定迟到回调")
+    read.begin(now:45)
+    check(read.remaining(now:53.99) > 0 && read.remaining(now:54) == 0,"串行重试保留分片总时限，退避不额外延长")
+}
+checkTransferDeadline711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

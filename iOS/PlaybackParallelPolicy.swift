@@ -216,6 +216,13 @@ enum PlaybackParallelPolicy {
         func live(_ now:Double) -> Bool {
             now.isFinite && started.isFinite && now >= started && now-started < 25
         }
+        // CdnPlaybackDataSource: the read timeout starts once the byte
+        // range is accepted. Neither a late packet nor a hedge may extend
+        // the call timeout or the shared piece deadline.
+        func acceptsCallback(now:Double,began:Double,last:Double,accepted:Bool) -> Bool {
+            guard live(now),began >= started,last >= began,now >= last,now-began < 15 else { return false }
+            return !accepted || now-last < 5
+        }
         mutating func schedule(enhanced:Bool,now:Double) -> Bool {
             guard enhanced,index < 2,resumeAt == nil,live(now) else { return false }
             let next = now + (index == 0 ? 0.5 : 1)

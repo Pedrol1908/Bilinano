@@ -631,16 +631,22 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             job.expiry = nil
             // A limiter wake-up or a changed limit re-arms the call.
             guard !job.suspended else { return }
-            guard job.readClock.remaining(now:self.now) == 0 else {
-                self.armExpiry(job,task:task)
-                return
-            }
-            self.calls[task.taskIdentifier] = nil
-            task.cancel()
-            self.endAttempt(job,error:URLError(.timedOut))
+            if self.acceptsCallback(job,task:task,at:self.now) { self.armExpiry(job,task:task) }
         }
         job.expiry = expiry
         queue.asyncAfter(deadline:.now()+job.readClock.remaining(now:now),execute:expiry)
+    }
+    // Timer and delegate events run on the same serial queue. Either may
+    // observe expiry first, but only the owner can end this attempt. Remove
+    // it before cancel so its late completion cannot affect a retry.
+    private func acceptsCallback(_ job:Job,task:URLSessionTask,at stamp:Double) -> Bool {
+        guard jobs[job.id] === job,calls[task.taskIdentifier] === job,job.task === task else { return false }
+        guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return false }
+        if job.readClock.remaining(now:stamp) > 0 { return true }
+        calls[task.taskIdentifier] = nil
+        task.cancel()
+        endAttempt(job,error:URLError(.timedOut))
+        return false
     }
     private func baseRequest(_ source:Source) -> URLRequest {
         var request = URLRequest(url:source.address)
@@ -669,8 +675,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                     completionHandler:@escaping (URLRequest?) -> Void) {
         // Parallel pieces are eligible only at their exact authorized URLs.
         if parallel.owns(task) { completionHandler(nil); return }
-        guard let job = calls[task.taskIdentifier],job.task === task,!job.resource.isCancelled,
-              !job.resource.isFinished,let url = request.url,
+        guard let job = calls[task.taskIdentifier],acceptsCallback(job,task:task,at:now),let url = request.url,
               PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970,trackRetry:true) else {
             completionHandler(nil)
             return
@@ -692,14 +697,9 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             completionHandler(parallel.accept(dataTask,response:response) ? .allow : .cancel)
             return
         }
-        guard let job = calls[dataTask.taskIdentifier],job.task === dataTask,
+        guard let job = calls[dataTask.taskIdentifier],acceptsCallback(job,task:dataTask,at:now),
               let http = response as? HTTPURLResponse else {
             completionHandler(.cancel)
-            return
-        }
-        guard !job.resource.isCancelled,!job.resource.isFinished else {
-            completionHandler(.cancel)
-            finish(job,cancelled:true)
             return
         }
         let code = http.statusCode
@@ -758,11 +758,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
 
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data) {
         if parallel.owns(dataTask) { parallel.received(data,for:dataTask); return }
-        guard let job = calls[dataTask.taskIdentifier],job.task === dataTask,!data.isEmpty else { return }
-        guard !job.resource.isCancelled else { finish(job,cancelled:true); return }
+        let stamp = now
+        guard !data.isEmpty,let job = calls[dataTask.taskIdentifier],acceptsCallback(job,task:dataTask,at:stamp) else { return }
         guard data.count <= job.expected-job.buffer.count else { finish(job,error:URLError(.dataLengthExceedsMaximum)); return }
         job.buffer.append(data)
-        let stamp = now
         receivedBytes(data.count,job:job,at:stamp)
         var remaining = data.count
         refreshLimit()
@@ -793,7 +792,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     }
     func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?) {
         if parallel.owns(task) { parallel.completed(task,error:error); return }
-        guard let job = calls.removeValue(forKey:task.taskIdentifier),job.task === task else { return }
+        guard let job = calls[task.taskIdentifier],job.task === task else { return }
+        calls[task.taskIdentifier] = nil
+        // Preserve terminal errors (including cancellation) instead of
+        // converting them to retryable timeouts after a delayed callback.
         let expired = job.readClock.remaining(now:now) == 0
         endAttempt(job,error:expired && error == nil ? URLError(.timedOut) : error)
     }

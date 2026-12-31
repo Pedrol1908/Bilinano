@@ -65,6 +65,9 @@ final class PlaybackParallelReader {
         var data:Data
         var received:Int { data.count - carried }
         var accepted = false
+        func acceptsCallback(at stamp:Double) -> Bool {
+            piece.rounds.acceptsCallback(now:stamp,began:began,last:last,accepted:accepted)
+        }
         init(_ window:Window,_ piece:Piece,_ task:URLSessionDataTask,_ url:URL,_ time:Double) {
             self.window = window; self.piece = piece; self.task = task
             self.url = url; began = time; last = time
@@ -205,8 +208,7 @@ final class PlaybackParallelReader {
         for item in Array(active.values) where item.window === window {
             guard windows[window.id] === window else { return }
             guard active[item.task.taskIdentifier] === item else { continue }
-            if !item.piece.rounds.live(stamp) || stamp-item.began >= 15 ||
-                (item.accepted && stamp-item.last >= 5) {
+            if !item.acceptsCallback(at:stamp) {
                 failed(item,avoid:false,reason:.timeout)
             }
         }
@@ -274,10 +276,25 @@ final class PlaybackParallelReader {
         if !avoid,let host = attempt.url.host?.lowercased() { cooling[host] = now+30 }
         exhaust(window,piece,reason:reason)
     }
-    func accept(_ task:URLSessionDataTask,response:URLResponse) -> Bool {
-        guard let item = active[task.taskIdentifier],item.task === task else { return false }
+    // A URLSession callback can beat the next 100 ms timer pulse. Check
+    // before interpreting a refusal, changing the entity, or extending a
+    // verified prefix. A live competing attempt keeps its existing slot.
+    private func incoming(_ task:URLSessionTask,at stamp:Double) -> Attempt? {
+        guard let item = active[task.taskIdentifier],item.task === task else { return nil }
         let window = item.window
-        guard window.current() else { end(window,.serial(nil)); return false }
+        guard windows[window.id] === window else { retire(item); return nil }
+        guard window.current() else { end(window,.serial(nil)); return nil }
+        guard stamp < window.deadline else { end(window,.serial(.timeout)); return nil }
+        guard item.acceptsCallback(at:stamp) else {
+            failed(item,avoid:false,reason:.timeout)
+            return nil
+        }
+        return item
+    }
+    func accept(_ task:URLSessionDataTask,response:URLResponse) -> Bool {
+        let stamp = now
+        guard let item = incoming(task,at:stamp) else { return false }
+        let window = item.window
         guard let http = response as? HTTPURLResponse,http.url == item.url else {
             failed(item,avoid:true,reason:.redirect); return false
         }
@@ -306,16 +323,16 @@ final class PlaybackParallelReader {
             window.noStore()
         }
         item.accepted = true
-        item.last = now
+        item.last = stamp
         return true
     }
     func received(_ data:Data,for task:URLSessionDataTask) {
-        guard !data.isEmpty,let item = active[task.taskIdentifier],item.task === task else { return }
-        guard item.window.current() else { end(item.window,.serial(nil)); return }
+        let stamp = now
+        guard !data.isEmpty,let item = incoming(task,at:stamp) else { return }
         guard item.accepted,data.count <= item.piece.range.count-item.data.count else {
             failed(item,avoid:true,reason:.range); return
         }
-        item.last = now
+        item.last = stamp
         if item.received == 0 {
             let latency = item.last-item.began
             slowStart = slowStart || latency >= 1.5
@@ -326,12 +343,9 @@ final class PlaybackParallelReader {
         item.data.append(data)
     }
     func completed(_ task:URLSessionTask,error:Error?) {
-        guard let item = active[task.taskIdentifier],item.task === task else { return }
+        let stamp = now
+        guard let item = incoming(task,at:stamp) else { return }
         let window = item.window,piece = item.piece
-        guard window.current() else { end(window,.serial(nil)); return }
-        guard piece.rounds.live(now),now-item.began < 15 else {
-            failed(item,avoid:false,reason:.timeout); return
-        }
         guard error == nil,item.accepted,item.data.count == piece.range.count else {
             let reason:Policy.Fallback = error == nil ? .short : (error as? URLError)?.code == .timedOut ? .timeout : .network
             let retryable = error == nil || (error as? URLError).map { Policy.transient($0.code) } == true
@@ -340,7 +354,6 @@ final class PlaybackParallelReader {
         active[task.taskIdentifier] = nil
         for other in Array(active.values) where other.piece === piece { retire(other) }
         let host = item.url.host?.lowercased() ?? ""
-        let stamp = now
         if item.received >= 48*1024 {
             let rate = Int(Double(item.received)/max(0.001,stamp-item.began))
             let previous = speed(item.url,at:stamp)
