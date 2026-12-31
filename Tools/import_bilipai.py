@@ -652,6 +652,7 @@ ports["PlaybackIssuePolicy.swift PlaybackIssueNotice.swift PlaybackInformation.s
 ports["FullscreenActionCountPolicy.swift PlayerSurface.swift ChapterControls.swift Preferences.swift"] = "FullscreenActionCountSettings PlayerActionCountBadge TopControlBar VideoSettingsPanel"
 ports["LargeScreenDetailPolicy.swift PlaybackUI.swift"] = "AppMiuixSegmentedControl VideoDetailPhoneContent"
 ports["Preferences.swift PlaybackBandwidthPolicy.swift"] = "PlaybackSettingsScreen SettingsModels SettingsManager"
+ports["Discussion.swift VideoCommentPolicy.swift ReplyDissolve.swift"] = "ParticleDissolveEffect ThanosParticlePolicy VideoContentSection TabletVideoLayout SubReplyDetailComponents VideoCommentViewModel"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
@@ -1048,6 +1049,10 @@ for target, cases in {
 render_constants = "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/utils/Constants.kt"
 original(render_constants)
 mapping["DanmakuRenderPolicy.swift DanmakuRenderView.swift"].append(render_constants)
+for shader in ["thanos_vertex.glsl", "thanos_fragment.glsl"]:
+    path = "app/src/main/res/raw/" + shader
+    original(path)
+    mapping["Discussion.swift VideoCommentPolicy.swift ReplyDissolve.swift"].append(path)
 for image in ["raw/bili_tv_buffering.webp", "drawable-nodpi/bili_tv_buffering_static.png"]:
     path = "app/src/main/res/" + image
     out("iOS/" + Path(image).name, original(path))

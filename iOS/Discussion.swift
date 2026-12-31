@@ -2054,12 +2054,26 @@ struct Discussion: View {
     }
     @State private var removalPresentation = UUID()
     @State private var removing:Removal?
-    private func currentRemoval(_ request:Removal) -> Bool {
+    @State private var dissolving:(request:Removal,effect:ReplyDissolve)?
+    private func sameRemovalTarget(_ request:Removal) -> Bool {
         request.presentation == removalPresentation && request.list == listKey &&
             request.cursor == ObjectIdentifier(page) && request.source == changesOwner.map(ObjectIdentifier.init) &&
-            request.privacy == privateComments &&
-            !working && canAct && !picture && !library.privacy.locked && !library.showLogin &&
+            request.privacy == privateComments
+    }
+    private func currentRemoval(_ request:Removal) -> Bool {
+        sameRemovalTarget(request) && !working && canAct && !picture && !library.privacy.locked && !library.showLogin &&
             !confirmed.deleted(request.item.id) && request.item.mid == library.account?.id
+    }
+    private var animateRemoval:Bool {
+        VideoCommentPolicy.Dissolve.eligible(video:videoActions,
+            active:replyScene == .active && canAct && !picture && !library.privacy.locked && !library.showLogin &&
+                conversation == nil && openedThread == nil && !searchingComments && !showRules,
+            reduced:reduceStyle,privateMode:privateComments)
+    }
+    private func removalEffect(_ id:String) -> ReplyDissolve? {
+        guard let dissolving,dissolving.effect.reply == id,sameRemovalTarget(dissolving.request),
+              animateRemoval else { return nil }
+        return dissolving.effect
     }
     private func measuredComment(_ item:Remark,index:Int,filter:LocalCommentFilter,
                                  replyTo:String? = nil,tree:Bool = false) -> some View {
@@ -2622,6 +2636,7 @@ struct Discussion: View {
         .problem($failure)
         .onChange(of:listKey) { _,_ in
             postVisit = UUID()
+            dissolving?.effect.skip()
             removing = nil
             visibilityTarget = nil
             conversation = nil
@@ -2640,17 +2655,15 @@ struct Discussion: View {
         }
         .onDisappear {
             postVisit = UUID()
+            dissolving?.effect.skip()
             removalPresentation = UUID()
             removing = nil
             publishing?.cancel()
         }
+        .onChange(of:animateRemoval) { if !animateRemoval { dissolving?.effect.skip() } }
         .confirmationDialog("删除这条评论？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { request in
             Button("删除评论", role: .destructive) {
-                let saved = bookmark(branches)
-                Task {
-                    guard currentRemoval(request) else { return }
-                    await change(request.item,action:.deleteReply,reading:saved)
-                }
+                remove(request,reading:bookmark(branches))
             }
         }
     }
@@ -3034,8 +3047,8 @@ struct Discussion: View {
                 PictureStrip(images:item.pictures,replyAspect:item.singleAspect)
                 if !videoActions { Text(item.date).font(.caption).foregroundStyle(.secondary) }
                 CommentReactionBar(id:item.id,reaction:reacted,busy:busy,replyDisabled:inputDisabled,
-                    owned:item.mid == library.account?.id,like:{ Task { await change(item,action:.likeReply) } },
-                    dislike:{ Task { await change(item,action:.hateReply) } },reply:{ beginReply(item) },
+                    owned:item.mid == library.account?.id,like:{ Task { await changeReaction(item,positive:true) } },
+                    dislike:{ Task { await changeReaction(item,positive:false) } },reply:{ beginReply(item) },
                     remove:{ if currentRemoval(deletion) { removing = deletion } })
                     .disabled(working || (dialogVisit != nil && page.busy))
                 if canStyleReplies,item.id != root?.id,let key = VideoConversationPolicy.Key(floor:floor,anchor:item) {
@@ -3062,6 +3075,8 @@ struct Discussion: View {
             }
             blockActions(item)
         }
+        .modifier(ReplyDissolveRow(owned:videoActions && item.mid == library.account?.id,
+                                   run:removalEffect(item.id)))
     }
     @ViewBuilder private func replies<Label:View>(_ item:Remark,@ViewBuilder label:() -> Label) -> some View {
         if seek != nil { Button { openThread(item) } label: { label() } }
@@ -3288,7 +3303,70 @@ struct Discussion: View {
             }
         }
     }
-    private func change(_ item: Remark, action: Endpoint,reading:ReplyThreadPolicy.Reading? = nil) async {
+    // Reserve synchronously while the confirmation dialog still belongs to
+    // this list. No row, menu or sheet owns the lifetime of the service call.
+    private func remove(_ request:Removal,reading:ReplyThreadPolicy.Reading?) {
+        let scope = request.list.scope
+        let item = request.item
+        guard currentRemoval(request),scope.primary == item.mid,item.mid > 0,
+              portrait?.beginWrite() != false else { return }
+        let parent = ReplyThreadPolicy.parent(of:item,in:root)
+        let owner = subject.type == 1 ? changesOwner : nil
+        let ticket = owner?.beginRemoval(item,under:parent)
+        guard owner == nil || ticket != nil else { portrait?.endWrite(); return }
+        let effect = animateRemoval ? ReplyDissolve(reply:item.id) : nil
+        let write = VideoCommentPreviewCache.shared.beginWrite(subject)
+        let account = library
+        working = true
+        if let effect { dissolving = (request,effect) }
+        Task { @MainActor in
+            defer {
+                VideoCommentPreviewCache.shared.endWrite(write)
+                if let owner,let ticket { owner.endRemoval(ticket) }
+                if let effect,dissolving?.effect === effect { dissolving = nil }
+                working = false
+                portrait?.endWrite()
+            }
+            if let effect {
+                guard await effect.waitForRow() else { return }
+            }
+            // A closed sheet, resort or removed row only ends the animation.
+            // Never send the pending request under another login or lock.
+            guard scope.accepts(account.historyScope,loggedIn:account.account?.id),
+                  !account.privacy.locked,!account.showLogin,
+                  owner?.confirmed.deleted(item.id) != true else { return }
+            var params = request.list.subject.fields
+            params["rpid"] = item.id
+            do {
+                if request.list.subject.type == 1 {
+                    _ = try await Service.shared.scopedRequest(.deleteReply,params,scope:scope)
+                } else {
+                    _ = try await Service.shared.owned(.deleteReply,params,user:item.mid)
+                }
+                guard scope.accepts(account.historyScope,loggedIn:account.account?.id) else { return }
+                // Apply the receipt to the original page even after its
+                // presenting view has gone. Only a live list may restore UI.
+                if let owner,let ticket {
+                    guard owner.confirmRemoval(ticket,under:parent) else { return }
+                }
+                guard canAct,!account.privacy.locked,sameRemovalTarget(request) else { return }
+                if ticket == nil,!record(.removed(item.id),under:parent) { return }
+                if parent != nil {
+                    if let reading { threadReading = reading }
+                    sentReplies.acknowledge([item.id],for:floor)
+                    if floor != nil { removedInFloor.insert(item.id) }
+                    dialogFallback.removeAll { $0.id == item.id }
+                    dialogChange?(.deleted(item.id))
+                }
+                if highlighted?.id == item.id { removedHighlight = true }
+                page.items.removeAll { $0.id == item.id }
+                if target?.id == item.id { replySession = nil }
+            } catch {
+                if canAct,!account.privacy.locked,sameRemovalTarget(request) { failure = error.localizedDescription }
+            }
+        }
+    }
+    private func changeReaction(_ item:Remark,positive:Bool) async {
         guard !Task.isCancelled,canAct,!library.privacy.locked,!confirmed.deleted(item.id) else { return }
         guard let me = library.account else { library.showLogin = true; return }
         guard !working,portrait?.beginWrite() != false else { return }
@@ -3297,16 +3375,10 @@ struct Discussion: View {
         let scope = library.historyScope
         let current = page
         let key = listKey
-        let deleting = action.url == Endpoint.deleteReply.url
-        guard !deleting || item.mid == me.id else { return }
         let parent = ReplyThreadPolicy.parent(of:item,in:root)
-        let owner = deleting && subject.type == 1 ? changesOwner : nil
-        let removal = owner?.beginRemoval(item,under:parent)
-        guard owner == nil || removal != nil else { return }
-        defer { if let owner,let removal { owner.endRemoval(removal) } }
-        let positive = action.url == Endpoint.likeReply.url
+        let action:Endpoint = positive ? .likeReply : .hateReply
         let source = confirmed.reaction(displayedRows.first(where:{ $0.id == item.id }) ?? item)
-        if !deleting,subject.type == 1,let host = changesOwner {
+        if subject.type == 1,let host = changesOwner {
             do {
                 let accepted = try await reactToVideo(CommentPreview(confirmed:source),under:parent?.id,
                                                       positive:positive,owner:host,user:me.id)
@@ -3326,36 +3398,15 @@ struct Discussion: View {
         let enable = positive ? !source.liked : !source.disliked
         var params = subject.fields
         params["rpid"] = item.id
-        if !deleting { params["action"] = enable ? "1" : "0" }
+        params["action"] = enable ? "1" : "0"
         let write = VideoCommentPreviewCache.shared.beginWrite(subject)
         defer { VideoCommentPreviewCache.shared.endWrite(write) }
         do {
             if let portrait {
                 _ = try await Service.shared.scopedRequest(action,params,scope:portrait.page.session)
             } else { _ = try await Service.shared.owned(action,params,user:me.id) }
-            // Commit the server receipt to the captured video's store before
-            // checking the old sheet. Only live views may update their own UI.
-            if let owner,let removal {
-                guard scope == library.historyScope,library.account?.id == me.id,
-                      owner.confirmRemoval(removal,under:parent) else { return }
-            }
             guard canAct,!library.privacy.locked,key == listKey,library.account?.id == me.id,
-                  scope == library.historyScope,current === page,!Task.isCancelled,
-                  owner == nil || owner === changesOwner else { return }
-            if deleting {
-                if removal == nil,!record(.removed(item.id),under:parent) { return }
-                if parent != nil {
-                    if let reading { threadReading = reading }
-                    sentReplies.acknowledge([item.id],for:floor)
-                    if floor != nil { removedInFloor.insert(item.id) }
-                    dialogFallback.removeAll { $0.id == item.id }
-                    dialogChange?(.deleted(item.id))
-                }
-                if highlighted?.id == item.id { removedHighlight = true }
-                page.items.removeAll { $0.id == item.id }
-                if target?.id == item.id { replySession = nil }
-                return
-            }
+                  scope == library.historyScope,current === page,!Task.isCancelled else { return }
             // The page may have refreshed while the reaction was pending.
             // Change the action on its current row without reverting newer
             // previews, counts or metadata from that refresh.

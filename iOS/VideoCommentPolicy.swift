@@ -3,6 +3,45 @@
 import Foundation
 
 enum VideoCommentPolicy {
+    // BiliPai 704 · ParticleDissolveEffect, ThanosParticlePolicy. A missing
+    // row or an interrupted animation releases the original writer, never
+    // another callback from the row that happened to appear afterwards.
+    struct Dissolve {
+        static let duration = (1.5 + 0.9) / 1.15
+        static let collapse = 0.18
+        static let textureLimit = 4096.0
+        static func eligible(video:Bool,active:Bool,reduced:Bool,privateMode:Bool) -> Bool {
+            video && active && !reduced && !privateMode
+        }
+        static func cell(width:Double,height:Double,scale:Double) -> Double? {
+            guard width.isFinite,height.isFinite,scale.isFinite,width > 0,height > 0,scale >= 1,
+                  max(width,height) * scale <= textureLimit else { return nil }
+            // The shader samples square cells in points. Cap the number of
+            // independently moving cells even on an expanded tablet reply.
+            return max(0.4,1 / scale,sqrt(width * height / 80_000))
+        }
+        enum Stage { case waiting,attached,particles,collapse,skipped }
+        private(set) var stage = Stage.waiting
+        private(set) var dispatched = false
+        mutating func attach(visible:Bool) {
+            guard stage == .waiting,!dispatched else { return }
+            stage = visible ? .attached : .skipped
+        }
+        mutating func start() {
+            if stage == .attached && !dispatched { stage = .particles }
+        }
+        mutating func collapseRow() {
+            if stage == .particles && !dispatched { stage = .collapse }
+        }
+        mutating func skip() {
+            if !dispatched { stage = .skipped }
+        }
+        mutating func dispatch() -> Bool {
+            guard !dispatched,stage == .collapse || stage == .skipped else { return false }
+            dispatched = true
+            return true
+        }
+    }
     // VideoContentSection.isVideoContentTabDoubleTap uses elapsed milliseconds.
     // Bind both taps to the actual pane and comment cursor. A tablet resize,
     // new sort, account change or replacement part must start another pair.

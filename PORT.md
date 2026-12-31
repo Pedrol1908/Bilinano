@@ -4,6 +4,8 @@
 
 ## 0.8.55 源码进度
 
+- 704 评论和楼中楼删除。对照 ParticleDissolveEffect、ThanosParticlePolicy、原始着色器、VideoContentSection、TabletVideoLayout、SubReplyDetailComponents 和 VideoCommentViewModel，用 ReplyDissolve.metal 与 SwiftUI 在当前行内绘制，弹窗与大屏共用。离屏、减弱动效、隐私模式、超大图层或等待超时跳过效果。写入由确认动作持有，离开视图只取消视觉等待，换号和锁定阻断尚未发出的操作；失败恢复内容。待执行 testReplyDissolve704，无真实删除与设备验证。
+
 - 704 播放页横滑和全屏互动计数。参考 AppMiuixSegmentedControl，按标签真实布局区分滚动和滑动选中，把屏幕边缘留给系统返回，保留双击回顶。对应 TopControlBar 和 FullscreenActionCountSettings，顶部点赞、投币、收藏、分享、评论各自控制角标，已确认的互动结果优先显示，账号切换后不沿用。配置备份含角标开关和三项播放网络偏好。待执行 checkDetailTabs704、checkFullscreenActionCounts704。
 
 - 704 小电视缓冲动画和播放信息。直接导入上游 BiliTvBufferingIndicator 的 WebP 与静态 PNG，退后台、减弱动效或动画不可用时使用静帧。按 VideoPlayerOverlay 在限速且控制栏可见时显示当前两轨合计下载速率、限速与可连续播放时长。设置页统计整个会话，播放信息只读当前轨道，热备和下一分 P 的预取不计入当前读数。待执行 checkTransferReadout704 及跨线路、静态回退和多窗口场景。

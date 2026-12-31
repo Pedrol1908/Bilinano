@@ -27552,5 +27552,47 @@ private func checkDetailTabs704() {
 }
 checkDetailTabs704()
 
+// BiliPai 704 · DissolveRenderPolicyTest / ThanosParticlePolicyTest.
+func testReplyDissolve704() {
+    typealias Effect = VideoCommentPolicy.Dissolve
+    check(Effect.eligible(video:true,active:true,reduced:false,privateMode:false),"active video reply dissolves")
+    check(!Effect.eligible(video:false,active:true,reduced:false,privateMode:false),"non-video reply skips particles")
+    check(!Effect.eligible(video:true,active:false,reduced:false,privateMode:false),"covered reply skips particles")
+    check(!Effect.eligible(video:true,active:true,reduced:true,privateMode:false),"reduced motion skips particles")
+    check(!Effect.eligible(video:true,active:true,reduced:false,privateMode:true),"no private reply layer")
+    check(abs(Effect.duration * 1.15 - 2.4) < 0.00001,"classic velocity and tail")
+    check(Effect.cell(width:.nan,height:180,scale:2) == nil,"invalid reply extent")
+    check(Effect.cell(width:320,height:0,scale:2) == nil,"empty reply extent")
+    check(Effect.cell(width:320,height:1500,scale:3) == nil,"oversized reply layer skips")
+    check(Effect.cell(width:50,height:20,scale:3) == 0.4,"minimum cell spacing")
+    let tablet = Effect.cell(width:1000,height:800,scale:2) ?? 0
+    check(tablet > 0 && 800_000 / (tablet * tablet) <= 80_000.01,"tablet cell budget")
+    var normal = Effect()
+    normal.attach(visible:true)
+    normal.start()
+    check(normal.stage == .particles && !normal.dispatch(),"wait for the visible row")
+    normal.collapseRow()
+    check(normal.dispatch(),"one completion after collapse")
+    normal.skip()
+    check(!normal.dispatch() && normal.stage == .collapse,"leaving after completion cannot redispatch")
+    var offscreen = Effect()
+    offscreen.attach(visible:false)
+    check(offscreen.dispatch(),"offscreen reply bypasses animation")
+    offscreen.attach(visible:true)
+    check(!offscreen.dispatch() && offscreen.stage == .skipped,"reused row cannot replay")
+    var interrupted = Effect()
+    interrupted.attach(visible:true)
+    interrupted.start()
+    interrupted.skip()
+    interrupted.collapseRow()
+    check(interrupted.stage == .skipped && interrupted.dispatch(),"dismissal releases the confirmed writer")
+    check(!interrupted.dispatch(),"ignore delayed completion")
+    var neverMounted = Effect()
+    neverMounted.skip()
+    neverMounted.attach(visible:true)
+    check(neverMounted.dispatch(),"unmounted reply is not required for the write")
+}
+testReplyDissolve704()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

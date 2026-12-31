@@ -5198,5 +5198,15 @@
     "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/PlaybackSettingsScreen.kt",
     "app/src/main/java/com/android/purebilibili/core/store/SettingsModels.kt"
+  ],
+  "Discussion.swift VideoCommentPolicy.swift ReplyDissolve.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SubReplyDetailComponents.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/animation/ParticleDissolveEffect.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/animation/gl/ThanosParticlePolicy.kt",
+    "app/src/main/res/raw/thanos_vertex.glsl",
+    "app/src/main/res/raw/thanos_fragment.glsl"
   ]
 }
