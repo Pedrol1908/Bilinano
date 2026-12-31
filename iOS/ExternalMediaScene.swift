@@ -60,6 +60,8 @@ struct ExternalMediaScene:View {
     @State private var didStart = false
     @State private var advance = true
     @State private var expanded = false
+    @State private var chrome = true
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private struct Alternatives {
         let index:Int
@@ -148,6 +150,10 @@ struct ExternalMediaScene:View {
     private func request(_ row:Int,route:Int? = nil,refresh:Bool = false,retries:Int = 0,manual:Bool = false,
                          restoring:BpxMediaRoutePolicy.Selection? = nil) {
         guard valid,phase == .active,items.indices.contains(row) else { return }
+        guard engine.continuity.picture == .inline else {
+            issue = "请先返回当前播放器再切换线路或分集。"
+            return
+        }
         let target = row == index ? (playingItem ?? items[row]) : items[row]
         if let access,access.source.provider != target.provider {
             issue = "当前来源与播放列表不一致，请返回来源重新打开。"
@@ -270,6 +276,7 @@ struct ExternalMediaScene:View {
         inventory = nextInventory
         if !same { save(finished:engine.ended) }
         visit = UUID()
+        chrome = true
         loading?.cancel()
         loading = nil
         issue = nil
@@ -337,23 +344,56 @@ struct ExternalMediaScene:View {
         return .init(visit:visit,entry:current,live:isLive,count:items.count,hidden:hidden)
     }
     private func accepts(_ shown:ExternalMediaPolicy.Window) -> Bool {
-        shown.accepts(window,active:phase == .active,choosing:list || confirm != nil || resolving != nil)
+        shown.accepts(window,active:phase == .active,choosing:list || confirm != nil || resolving != nil ||
+                      engine.continuity.picture != .inline)
     }
-    // Keep one VideoPlayer mounted through window changes. AVKit owns the
-    // overlay too, so its native controls stay above subtitles and bullets.
+    private var controlsAvailable:Bool {
+        valid && phase == .active && !list && confirm == nil && resolving == nil &&
+        alternatives == nil && recovery == nil && engine.continuity.picture == .inline
+    }
+    private func togglePicture() {
+        guard valid,phase == .active else { return }
+        if engine.continuity.picture != .inline { engine.leavePicture(); return }
+        guard controlsAvailable,window != nil else { return }
+        chrome = true
+        engine.requestPicture()
+    }
+    @ViewBuilder private var pictureButton:some View {
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            let state = engine.continuity.picture
+            let label = state == .inline ? "画中画" : state.presented ? "返回播放器" : "取消开启画中画"
+            Button(label,systemImage:state.presented ? "pip.exit" : "pip.enter",action:togglePicture)
+                .disabled(state == .inline && !controlsAvailable)
+                .accessibilityIdentifier("external-picture")
+        }
+    }
+    // A single attached layer survives both the full-window layout and PiP.
     private var video:some View {
-        VideoPlayer(player:engine.player) {
-            ZStack {
+        ZStack {
+            ExternalVideoSurface(engine:engine,player:engine.player).allowsHitTesting(false)
+            if engine.continuity.picture != .inline {
+                VStack(spacing:12) {
+                    if !engine.continuity.picture.presented { ProgressView().tint(.white) }
+                    pictureButton
+                }.frame(maxWidth:.infinity,maxHeight:.infinity).background(.black.opacity(0.72)).tint(.white)
+            } else {
                 if !tracks.empty {
                     TimelineView(.animation(minimumInterval:1.0/30,paused:!engine.playing || phase != .active)) { _ in
                         let seconds = engine.player.currentTime().seconds
                         ExternalMediaTrackOverlay(tracks:tracks,clock:seconds.isFinite ? seconds : engine.clock,
                                                   showBullets:bullets,caption:captions)
                             .environment(trackSession)
-                    }
+                    }.allowsHitTesting(false)
                 }
-                if engine.buffering { ProgressView().tint(.white) }
-            }.allowsHitTesting(false)
+                if engine.error == nil {
+                    ExternalMediaChrome(engine:engine,visit:visit,live:isLive,tracks:tracks,
+                        expanded:expanded,enabled:controlsAvailable,visible:$chrome,
+                        toggleWindow:{ expanded.toggle() },valid:{ token in visit == token && controlsAvailable })
+                }
+                if engine.buffering {
+                    ProgressView().tint(.white).offset(y:chrome ? -38 : 0).allowsHitTesting(false)
+                }
+            }
         }
     }
     @ViewBuilder private var screen:some View {
@@ -361,7 +401,7 @@ struct ExternalMediaScene:View {
             ZStack {
                 if expanded { Color.black }
                 else { Color.black.aspectRatio(16/9,contentMode:.fit) }
-            }.overlay { video }
+            }.overlay { video }.clipped()
         }
     }
     private func expandedBar(_ media:ExternalMediaEntry,_ shown:ExternalMediaPolicy.Window) -> some View {
@@ -396,6 +436,8 @@ struct ExternalMediaScene:View {
                     }.fixedSize().frame(minWidth:44,minHeight:44)
                 }
                 Menu {
+                    pictureButton
+                    Toggle("后台继续播放",isOn:backgroundToggle)
                     if !tracks.bullets.isEmpty {
                         Button(bullets ? "隐藏弹幕" : "显示弹幕",systemImage:"text.bubble") {
                             guard expanded,accepts(shown) else { return }
@@ -533,6 +575,33 @@ struct ExternalMediaScene:View {
             }
         }
     }
+    private var backgroundToggle:Binding<Bool> {
+        let ticket = visit
+        return Binding(get:{ engine.continuity.background },set:{ value in
+            guard ticket == visit,valid,phase == .active,stream != nil else { return }
+            engine.setBackground(value)
+        })
+    }
+    @ViewBuilder private var continuation:some View {
+        if stream != nil {
+            Section {
+                Toggle("后台继续播放",isOn:backgroundToggle)
+                    .accessibilityIdentifier("external-background-audio")
+                HStack {
+                    pictureButton
+                    Spacer()
+                    Button(engine.muted ? "取消静音" : "静音",systemImage:engine.muted ? "speaker.slash.fill" : "speaker.wave.2") {
+                        if valid,phase == .active { engine.toggleMute() }
+                    }.labelStyle(.iconOnly)
+                    SystemRoutePicker(video:true).frame(width:44,height:44)
+                }.buttonStyle(.borderless)
+                if let text = engine.pictureNotice { Text(text).font(.footnote).foregroundStyle(.secondary) }
+                if let text = engine.audioNotice { Text(text).font(.footnote).foregroundStyle(.secondary) }
+            } footer: {
+                Text("仅本次播放页生效。开启后锁屏或切到其他应用仍播放声音，退出此页后停止。画中画由系统单独管理。")
+            }
+        }
+    }
     @ViewBuilder private func controls(_ media:ExternalMediaEntry) -> some View {
         recoveryControls
         replacements
@@ -665,20 +734,25 @@ struct ExternalMediaScene:View {
     var body:some View {
         VStack(spacing:0) {
             if let current,!library.privacy.locked {
-                if expanded,let window { expandedBar(current,window) }
                 screen
+                    .overlay(alignment:.top) {
+                        if expanded,engine.continuity.picture == .inline,let window,chrome || voiceOver || resolving != nil {
+                            expandedBar(current,window)
+                        }
+                    }
                 if !expanded {
                     List {
                         if !current.subtitle.isEmpty { Text(current.subtitle).lineLimit(5) }
                         controls(current)
-                    }
+                        continuation
+                    }.disabled(engine.continuity.picture != .inline)
                 }
             } else { ContentUnavailableView("暂无可播放内容",systemImage:"play.slash") }
         }
         .navigationTitle(current?.title ?? "外部媒体")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !expanded,let shown = window {
+            if !expanded,engine.continuity.picture == .inline,let shown = window {
                 ToolbarItem(placement:.topBarTrailing) {
                     Button("窗口全屏",systemImage:"arrow.up.left.and.arrow.down.right") {
                         guard accepts(shown) else { return }
@@ -694,6 +768,8 @@ struct ExternalMediaScene:View {
         .onChange(of:window == nil) { _,unavailable in
             if unavailable { expanded = false }
         }
+        .onChange(of:engine.pictureNotice) { if engine.pictureNotice != nil { expanded = false } }
+        .onChange(of:engine.audioNotice) { if engine.audioNotice != nil { expanded = false } }
         .sheet(isPresented:$list,onDismiss:{
             guard let next = selectedEpisode else { return }
             selectedEpisode = nil
@@ -724,7 +800,8 @@ struct ExternalMediaScene:View {
         .onChange(of:engine.ended) { _,ended in
             guard ended,valid else { return }
             save(finished:true)
-            if advance,phase == .active,!list,confirm == nil,resolving == nil,alternatives == nil,recovery == nil,
+            if advance,phase == .active,engine.continuity.picture == .inline,
+               !list,confirm == nil,resolving == nil,alternatives == nil,recovery == nil,
                let next = ExternalMediaPolicy.next(count:items.count,current:index,live:isLive) { request(next) }
         }
         .onChange(of:engine.error) { _,error in
@@ -737,7 +814,9 @@ struct ExternalMediaScene:View {
         }
         .onChange(of:phase) {
             if phase != .active { save(finished:engine.ended) }
+            if phase == .active { engine.setSceneHidden(false) }
             if phase == .background {
+                engine.setSceneHidden(true)
                 cancelResolution()
                 trackSession.reset()
                 if tracks.track(captions)?.remote != nil { captions = nil }

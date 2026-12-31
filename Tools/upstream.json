@@ -856,6 +856,7 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlayVisualPolicy.kt": "77e01f3c6cac3969b665cd1171cf4bdc2a31ed30b9d90366cd9567ba205d500e",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerProgressContent.kt": "c8f9e5812798a26e32a5a76e6d685ba39296d288a4783f00213f2b181739d5d0",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt": "b2987cadba68f27cd44041c293159b1a5b363183af04c617b81cf32521fb0408",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarLayoutPolicy.kt": "aa36dd5377366940254b00cff39a879984d39e3854d40e6bbf01194a632b9cd2",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicy.kt": "42f2d02207a30fac225f565b0d006658a8c485c8388d20ebad532c1ae2772282",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBar.kt": "623f66d0dedcafb3f812cd117be2ba022abb8d9df354b6d83dccd5aba75b6664",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/ViewPointSegmentBarPolicy.kt": "a01b61a2161e2dbae6338962219177f41601f2563ccecaf80b7fa7f083298d32",

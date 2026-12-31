@@ -32518,5 +32518,103 @@ private func checkCompanionPrefix711m() {
 }
 checkCompanionPrefix711m()
 
+// ExternalMediaPlayerScreen (711): gestures on the custom layer canvas only.
+do {
+    typealias G = ExternalMediaGesturePolicy
+    func tap(_ x:Double,live:Bool = false,position:Double = 40,duration:Double = 100) -> G.Tap? {
+        G.doubleTap(x:x,width:600,live:live,position:position,duration:duration)
+    }
+    check(tap(100) == .seek(seconds:-10,target:30) && tap(500) == .seek(seconds:10,target:50),
+          "external VOD double tap seeks ten seconds at either side")
+    check(tap(200) == .toggle && tap(400) == .toggle && tap(300) == .toggle,
+          "external center third includes both exact boundaries")
+    check(tap(100,position:4) == .seek(seconds:-10,target:0) &&
+          tap(500,position:95) == .seek(seconds:10,target:100),"external side seeks clamp at both ends")
+    check(tap(100,live:true) == .toggle && tap(500,duration:0) == .toggle &&
+          tap(120,duration:.infinity) == .toggle && tap(.nan) == nil,
+          "live and unknown durations only toggle playback, invalid geometry is ignored")
+    check(G.doubleTap(x:90,width:600,live:false,position:40,duration:100,sides:false) == .toggle &&
+          G.doubleTap(x:90,width:600,live:false,position:40,duration:100,backward:15) == .seek(seconds:-15,target:25),
+          "honor explicit side seek settings without disabling center play/pause")
+    check(G.boost(live:false,playing:true,rate:1.25) == 2 && G.boost(live:false,playing:true,rate:2.5) == 2.5 &&
+          G.boost(live:true,playing:true,rate:1) == nil && G.boost(live:false,playing:false,rate:1) == nil,
+          "hold boost is for playing VOD only and cannot lower a higher selected rate")
+    check(!G.accepts(x:12,y:130,width:600,height:300) && !G.accepts(x:300,y:290,width:600,height:300) &&
+          G.accepts(x:300,y:150,width:600,height:300),"external gestures leave system and control edges free")
+    check(G.axis(x:120,width:600,dx:18,dy:2,live:false,duration:120) == .seek &&
+          G.axis(x:120,width:600,dx:18,dy:2,live:true,duration:120) == nil &&
+          G.axis(x:120,width:600,dx:8,dy:1,live:false,duration:120) == nil,
+          "horizontal VOD gesture requires a deliberate movement")
+    check(G.axis(x:110,width:600,dx:2,dy:12,live:true,duration:0) == .brightness &&
+          G.axis(x:300,width:600,dx:1,dy:17,live:false,duration:0) == .volume,
+          "the left half dims the picture and the right half adjusts player volume even on live streams")
+    check(G.target(start:22,dx:300,width:600,duration:200,live:false) == 67 &&
+          G.target(start:22,dx:-300,width:600,duration:200,live:false) == 0 &&
+          G.target(start:22,dx:600,width:600,duration:60,live:false) == 60 &&
+          G.target(start:22,dx:300,width:600,duration:200,live:true) == nil,
+          "full-width scrub spans ninety seconds and clamps to the VOD timeline")
+    check(G.level(.brightness,start:1,dy:400,height:300) == 0.1 &&
+          G.level(.volume,start:1,dy:400,height:300) == 0 &&
+          G.level(.volume,start:0.5,dy:-400,height:300) == 1 &&
+          G.level(.seek,start:1,dy:400,height:300) == nil,
+          "use the local dimming floor and clamp the player volume without affecting system volume")
+    let visit = UUID()
+    let longTimeline = ExternalPlaybackPolicy.Scrub(visit:visit,duration:7_200,width:600)
+    check(abs((longTimeline.target(x:299,visit:visit,duration:7_200,width:600) ?? 0)-3_588) < 0.001 &&
+          abs((longTimeline.target(x:301,visit:visit,duration:7_200,width:600) ?? 0)-3_612) < 0.001 &&
+          longTimeline.target(x:301,visit:visit,duration:7_200,width:570) == nil,
+          "a stable time column permits an hour crossing while an actual resize invalidates the drag")
+    check(G.axis(x:290,width:600,dx:6,dy:7,live:false,duration:100) == nil &&
+          G.axis(x:290,width:600,dx:12,dy:30,live:false,duration:100) == .brightness &&
+          G.axis(x:290,width:600,dx:30,dy:12,live:false,duration:100) == .seek,
+          "use the original touch side after UIKit begins an undecided diagonal pan")
+}
+
+do {
+    typealias P = ExternalPlaybackPolicy
+    var state = P()
+    let first = state.begin() ?? UUID()
+    check(!state.keepsAudio && state.begin() == nil && !state.submit(UUID()),
+          "external preparation does not authorize background playback or a second request")
+    state.sceneHidden = true
+    check(state.suspended && !state.submit(first) && state.finish(first) == .failed,
+          "the originating scene must be visible until the PiP request is submitted")
+    state.appHidden = true
+    state.sceneHidden = false
+    check(state.suspended && state.begin() == nil,"the application may still be hidden after scene activation")
+    state.background = true
+    check(!state.suspended,"explicit background permission spans scene and application callbacks")
+    state.interrupted = true
+    check(state.suspended,"audio interruption overrides explicit permission")
+    state = P()
+    let next = state.begin() ?? UUID()
+    check(state.submit(next) && state.keepsAudio && !state.restoring(next),
+          "allow the system PiP transition to carry audio before the first didStart callback")
+    state.appHidden = true
+    check(state.started(next) && state.finish(first) == .stale && state.picture.presented && !state.suspended,
+          "an old delegate cannot terminate the current picture")
+    check(state.restoring(next) && state.finish(next) == .returned && state.suspended,
+          "restoration to a hidden scene waits for foreground without losing play intent")
+    state.appHidden = false
+    let close = state.begin() ?? UUID()
+    check(state.submit(close) && state.started(close) && state.finish(close) == .closed &&
+          state.finish(close) == .stale,"closing PiP is consumed once and distinguished from returning")
+    var boost = P.Boost()
+    let ticket = boost.begin(2) ?? UUID()
+    check(!boost.finish(UUID()) && boost.temporary == 2 && boost.finish(ticket) && boost.temporary == nil,
+          "an obsolete press cannot cancel a later speed boost")
+    check(boost.begin(.nan) == nil && boost.begin(4) == nil,"invalid boost speeds do not reach AVPlayer")
+    let visit = UUID()
+    let scrub = P.Scrub(visit:visit,duration:100,width:200)
+    check(scrub.target(x:111,visit:UUID(),duration:100,width:200) == nil &&
+          scrub.target(x:111,visit:visit,duration:70,width:200) == nil &&
+          scrub.target(x:222,visit:visit,duration:100,width:200) == 100,
+          "a drag belongs to a single visit, timeline and width")
+    check(P.buffered(position:4,ranges:[12...19,0...8,8.01...10],duration:18) == 10 &&
+          P.buffered(position:10,ranges:[15...18],duration:18) == 10 &&
+          P.buffered(position:3,ranges:[0...25],duration:20) == 20,
+          "buffered progress follows contiguous ranges and stops at gaps and the duration")
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

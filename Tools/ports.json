@@ -5923,5 +5923,18 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/AssistantMarkdownComponents.kt",
     "app/src/test/java/com/android/purebilibili/feature/settings/AiReasoningAndIntelligentUiTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
+  ],
+  "ExternalPlaybackPolicy.swift ExternalMediaPicture.swift ExternalMediaChrome.swift ExternalMediaGesturePolicy.swift ExternalMediaGestures.swift ExternalMediaEngine.swift ExternalMediaScene.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerGestureFeedback.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarLayoutPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicyTest.kt"
   ]
 }
