@@ -225,9 +225,11 @@ enum VideoPartSwitchPolicy {
         let id = UUID()
         let origin:Origin
         let cid:Int
-        let play:Bool
+        var play:Bool
         let command:UInt
         let initiallyRunning:Bool
+        var jump:Int?
+        var backward = false
         var completedAt:UInt?
         var stage:Progress.Stage = .path
 
@@ -236,6 +238,19 @@ enum VideoPartSwitchPolicy {
         }
         func current(_ selection:Self?,at current:Origin?) -> Bool {
             selection?.id == id && current == origin
+        }
+        // The outgoing player is stopped internally on completion. Keep a
+        // later Play or Pause and never restart that finished CID while the
+        // incoming pair is still being prepared.
+        mutating func didEnd(before:UInt,after:UInt,running:Bool) {
+            if (completedAt ?? command) != before { play = running }
+            completedAt = after
+        }
+        mutating func resumeAfterEnd(command:UInt) -> Bool {
+            guard completedAt != nil else { return false }
+            play = true
+            completedAt = command
+            return true
         }
         func autoplay(command:UInt,running:Bool) -> Bool {
             // A natural end is not a user pause. A subsequent explicit
@@ -417,10 +432,15 @@ enum VideoPartSwitchPolicy {
         }
     }
     enum Action:Equatable { case unavailable,keep,cancel,prepare }
-    static func action(_ target:Int,for origin:Origin,known:Bool,pending:Selection?) -> Action {
+    static func action(_ target:Int,for origin:Origin,known:Bool,pending:Selection?,
+                       jump:Int? = nil,forced:Bool? = nil) -> Action {
         guard known,target > 0,origin.cid > 0,origin.bv.hasPrefix("BV") else { return .unavailable }
         if target == origin.cid { return pending == nil ? .keep : .cancel }
-        if pending?.origin == origin,pending?.cid == target { return .keep }
+        if let pending,pending.origin == origin,pending.cid == target {
+            // A remote Next is an explicit zero, while a row tap can use
+            // saved history. Only coalesce requests with the same intent.
+            if jump == pending.jump,forced == nil || forced == pending.play { return .keep }
+        }
         return .prepare
     }
 }

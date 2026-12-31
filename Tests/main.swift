@@ -32932,5 +32932,33 @@ private func checkReplyDraftHandoff711m() {
 }
 checkReplyDraftHandoff711m()
 
+// VideoPlaybackViewModel.switchPage / PlaybackCompletionPolicy / headset Next.
+private func checkPendingPartEnd711m() {
+    typealias S = VideoPartSwitchPolicy
+    let origin = S.Origin(scope:HistoryScope(primary:71),visit:UUID(),pair:UUID(),detail:UUID(),
+                          bv:"BV1234567890",cid:9,seek:0)
+    var row = S.Selection(origin:origin,cid:10,play:true,command:4,initiallyRunning:true)
+    check(S.action(10,for:origin,known:true,pending:row,jump:0,forced:true) == .prepare,
+          "explicit remote Next cannot accidentally reuse a history resume request")
+    var next = S.Selection(origin:origin,cid:10,play:true,command:5,initiallyRunning:false,jump:0,
+                           backward:true,completedAt:5)
+    check(S.action(10,for:origin,known:true,pending:next,jump:0,forced:true) == .keep &&
+          S.action(10,for:origin,known:true,pending:next,jump:17) == .prepare &&
+          S.action(10,for:origin,known:true,pending:next,jump:0,forced:false) == .prepare,
+          "identical taps coalesce, but another timestamp or a new pause gets a new selection")
+    check(next.backward && next.autoplay(command:5,running:false) &&
+          !next.autoplay(command:6,running:false),"deferred previous keeps shuffle direction and honors a headset pause")
+    check(next.resumeAfterEnd(command:7) && next.autoplay(command:7,running:false) &&
+          !next.autoplay(command:8,running:false),"Play while waiting after the end belongs to the next CID until Pause")
+    check(!row.resumeAfterEnd(command:5),"a playing outgoing CID keeps its normal controls")
+    row.didEnd(before:4,after:5,running:false)
+    check(row.autoplay(command:5,running:false),"an internal end pause does not revoke the selected part")
+    row.didEnd(before:6,after:7,running:false)
+    check(!row.autoplay(command:7,running:false),"a repeated completion cannot undo a manual pause")
+    row.didEnd(before:8,after:9,running:true)
+    check(row.autoplay(command:9,running:false),"a later explicit play survives the outgoing natural end")
+}
+checkPendingPartEnd711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

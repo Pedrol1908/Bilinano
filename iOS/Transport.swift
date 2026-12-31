@@ -6160,6 +6160,7 @@ private final class StereoTap {
         let history:Wire?
         let previous:PartCheckpoint?
         let returning:PartCheckpoint?
+        var backward = false
     }
     private var partOrigin:VideoPartSwitchPolicy.Origin? {
         guard let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
@@ -6517,11 +6518,13 @@ private final class StereoTap {
         }
         throw CancellationError()
     }
-    private func preparePart(_ input:Media,library:Library,cid:Int,jump:Int?,forced:Bool?,online:Bool) -> Bool {
+    private func preparePart(_ input:Media,library:Library,cid:Int,jump:Int?,forced:Bool?,online:Bool,
+                             afterEnd:Bool = false) -> Bool {
         guard let origin = partOrigin,input.bv == origin.bv,input.episode == 0,
               let detail = videoDetailSnapshot,detail.media.bv == origin.bv else { return false }
         let page = detail.parts.first { $0.id == cid }
-        switch VideoPartSwitchPolicy.action(cid,for:origin,known:page != nil,pending:partSelection) {
+        switch VideoPartSwitchPolicy.action(cid,for:origin,known:page != nil,pending:partSelection,
+                                           jump:jump,forced:forced) {
         case .unavailable:return false
         case .keep:return true
         case .cancel:cancelPartSelection(); return true
@@ -6536,7 +6539,7 @@ private final class StereoTap {
               online || !library.stored.contains(where:{ $0.id == target.key }) else { return false }
         // Capture the outgoing CID before either the new playurl or its
         // cloud resume lookup can suspend. A failed switch keeps playing.
-        if hasPlayed,source?.bv == origin.bv,source?.cid == origin.cid {
+        if !afterEnd,hasPlayed,source?.bv == origin.bv,source?.cid == origin.cid {
             samplePosition()
             updateHeartbeat(flush:true)
             save()
@@ -6564,8 +6567,10 @@ private final class StereoTap {
         let defaults = UserDefaults.standard
         let preference = partCodecs.preference(.playback(defaults))
         let play = trackChangePlayIntent
+        let completed = afterEnd || (duration > 0 && clock >= duration && !play)
         let selected = VideoPartSwitchPolicy.Selection(origin:origin,cid:cid,play:forced ?? play,
-            command:castReturnIntent,initiallyRunning:play)
+            command:castReturnIntent,initiallyRunning:play,jump:jump,backward:nearbyBackward,
+            completedAt:completed ? castReturnIntent : nil)
         let remote = origin.scope.shouldRead(item:target,
             remember:defaults.object(forKey:"remember") as? Bool ?? true,
             privateMode:defaults.bool(forKey:"privateMode"),
@@ -6667,15 +6672,14 @@ private final class StereoTap {
                       items.picture.status != .failed,items.audio?.status != .failed else {
                     throw Failure("切换分 P 时音视频或输出设备已变化，请重试")
                 }
-                if let jump {
-                    guard let current = self.parts.first(where:{ $0.id == cid }),current.number == page.number,
-                          VideoPartSwitchPolicy.fits(jump,duration:Double(current.duration)) else {
-                        throw Failure("分 P 列表或时长已变化，请重新选取时间点")
-                    }
+                guard let current = self.parts.first(where:{ $0.id == cid }),current.number == page.number,
+                      self.videoDetailSnapshot?.parts == detail.parts,
+                      VideoPartSwitchPolicy.fits(jump,duration:Double(current.duration)) else {
+                    throw Failure("分 P 列表或时长已变化，请重新选择")
                 }
                 let resolved = PreparedPart(items:items,detail:detail,item:target,streams:preparedStreams,revision:revision,
                     scope:origin.scope,network:network,codecs:partCodecs,inherited:inherited,history:progress,
-                    previous:self.partCheckpoint(before:target,revision:revision),returning:nil)
+                    previous:self.partCheckpoint(before:target,revision:revision),returning:nil,backward:latest.backward)
                 let autoplay = latest.autoplay(command:self.castReturnIntent,running:self.trackChangePlayIntent)
                 self.partSelection = nil
                 self.partSelectionWork = nil
@@ -6795,7 +6799,7 @@ private final class StereoTap {
             if let part { next.cid = part }
             if continuing,sameScope,!audioOnly,!cacheOnly,!portraitPager,
                !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode"),
-               order.select(next,entries:playlist,scope:library.historyScope,back:nearbyBackward) {
+               order.select(next,entries:playlist,scope:library.historyScope,back:preparedPart?.backward ?? nearbyBackward) {
                 nearbyOrder = order
             } else { discardNearbyOrder() }
         }
@@ -11889,6 +11893,11 @@ private final class StereoTap {
             if !interruption.active { requestedPlay = true }
             return
         }
+        if restartAtEnd,var pending = partSelection,pending.origin == partOrigin,
+           pending.resumeAfterEnd(command:castReturnIntent) {
+            partSelection = pending
+            return
+        }
         invalidateFoldPause()
         let pauseAtActivation = audioPauseRevision
         let reactivating = restoringAudio != nil || interruption.active
@@ -11960,6 +11969,10 @@ private final class StereoTap {
     }
     func pause() {
         endParallelRead()
+        // The outgoing item can already be paused at its end. Publish this
+        // explicit Pause on the incoming selection as well, so the button
+        // and the eventual handoff see the same command.
+        if !reportingEnd,partSelection != nil { partSelection?.play = false }
         deferredLoopEnd = nil
         retryPoint?.play = false
         manualAudio = nil
@@ -11996,7 +12009,12 @@ private final class StereoTap {
         updateHeartbeat(flush:true)
         save()
     }
+    private var incomingPartWantsPlay:Bool {
+        guard let pending = partSelection,pending.origin == partOrigin else { return false }
+        return pending.autoplay(command:castReturnIntent,running:trackChangePlayIntent)
+    }
     var toggleWillPause:Bool {
+        if incomingPartWantsPlay { return true }
         if busy,!ready,ordinaryLoad,!dlna.active,!usingProjection,error == nil {
             return audioHandoff != nil || tapPlaybackIntent
         }
@@ -12927,6 +12945,7 @@ private final class StereoTap {
         if waiting || story != nil { storyPresentation.didEnd(visible:storyPrompt?.id) }
         let portraitIntent = portraitPager && tapPlaybackIntent
         let commandBeforeEnd = castReturnIntent
+        let runningBeforeEnd = tapPlaybackIntent
         reportingEnd = true
         pause()
         reportingEnd = false
@@ -12938,10 +12957,8 @@ private final class StereoTap {
         if var pending = partSelection {
             // A requested part takes priority over automatic next/loop.
             // Do not treat this internal pause as a new user command.
-            if (pending.completedAt ?? pending.command) == commandBeforeEnd {
-                pending.completedAt = castReturnIntent
-                partSelection = pending
-            }
+            pending.didEnd(before:commandBeforeEnd,after:castReturnIntent,running:runningBeforeEnd)
+            partSelection = pending
             return
         }
         portraitEndIntent = portraitIntent
@@ -13017,7 +13034,10 @@ private final class StereoTap {
                 guard library.listeningOffline,let next = library.queue.first(where:{ $0.cid == cid && $0.bv == source.bv }) else { return }
                 library.listen(next,jump:0)
             } else {
-                start(original ?? source,library:library,jump:0,part:cid,continuing:true,cacheOnly:offline)
+                let input = original ?? source
+                if !offline,preparePart(input,library:library,cid:cid,jump:0,forced:true,
+                                        online:onlineRequested,afterEnd:true) { return }
+                start(input,library:library,jump:0,part:cid,continuing:true,cacheOnly:offline)
             }
         case .entry(let index):
             guard entries.indices.contains(index),playlist.isEmpty || !library.privacy.locked else { return }
@@ -13405,7 +13425,7 @@ private final class StereoTap {
             switch slot {
             case .play:
                 if dlna.active { surfaceToggle(session:dlna.sessionID) }
-                else if requestedPlay || playing || buffering { pause() } else { play() }
+                else if incomingPartWantsPlay || requestedPlay || playing || buffering { pause() } else { play() }
                 controlsPulse &+= 1
             case .mute:
                 setUserMute(!userMuted)
@@ -13597,7 +13617,8 @@ private final class StereoTap {
             return true
         case .listen: return library.next(next ? 1 : -1)
         case .part(let cid):
-            start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,cacheOnly:offline)
+            start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,
+                  online:!offline && onlineRequested,cacheOnly:offline,selectedEpisode:true)
         case .video(let media,let back):
             start(media,library:library,jump:0,part:media.cid > 0 ? media.cid : nil,continuing:true,forcedPlay:true,cacheOnly:offline)
             if back { previousQueueKey = media.key }
@@ -13643,7 +13664,7 @@ private final class StereoTap {
         switch event {
         case .play,.pause,.toggle:
             let shouldPause = event == .pause || (event == .toggle &&
-                (requestedPlay || moving || waiting || audioHandoff != nil || portraitPause != nil))
+                (incomingPartWantsPlay || requestedPlay || moving || waiting || audioHandoff != nil || portraitPause != nil))
             if shouldPause {
                 // A system Pause can arrive when both tracks are already at
                 // rest because we suspended them. It still revokes resume.
@@ -13654,7 +13675,7 @@ private final class StereoTap {
                 }
                 if manualAudio != nil || audioHandoff != nil || bluetoothResume.pending { pause(); return true }
                 if windowPause.pending { discardWindowPause(); return true }
-                guard interruption.active || !PlaybackRemoteIntent.pauseIsNoop(requested:requestedPlay,
+                guard interruption.active || incomingPartWantsPlay || !PlaybackRemoteIntent.pauseIsNoop(requested:requestedPlay,
                     playing:moving,buffering:waiting) else { return false }
                 pause()
             } else {
