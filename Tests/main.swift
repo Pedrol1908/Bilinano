@@ -31615,5 +31615,55 @@ private func checkParallelWindow711g() {
 }
 checkParallelWindow711g()
 
+private func checkBas711g() {
+    let animation = #"""
+    def text title {content="开头" duration=6s x=10% fontSize=20 color=0x000000}
+    set title {x=100 color=0x00ff00} 1s
+       then set title {x=50% color=0x0000ff content="中间" fontSize=5%} 1s
+       then set title {x=20} 0s
+       then set title {} 1s
+       then set title {x=[80%,"steps(4,end)"] content="末尾"} 2s
+    """#
+    guard let node = BasScene.parse(animation)?.elements.first else {
+        check(false,"711 BAS 串行动画数据"); return
+    }
+    func frame(_ ms:Int,_ width:Double) -> BasScene.Element.Frame? {
+        node.frame(ms,width:width,height:100,stage:width*2)
+    }
+    let late = frame(4000,500)
+    check(node.tracks.count == 4 && late?.x == 210 && late?.text == "末尾" &&
+          late?.font == 50 && late?.color == 0x0000ff,"711 BAS 按属性分轨，跳到后段能按当前宽度恢复字号、文字、颜色和步进位置")
+    let middle = frame(1500,600)
+    check(middle?.x == 200 && middle?.font == 60 && middle?.text == "中间" &&
+          middle?.color == 0x008080 && frame(1500,400)?.x == 150,
+          "711 BAS 倒退和改尺寸后，上一段像素值与当前百分比重新插值")
+    check(frame(500,400)?.x == 70 && frame(999,400)?.text == "开头" &&
+          frame(1000,400)?.font == 40 && frame(2000,400)?.x == 20 && frame(2999,400)?.x == 20 &&
+          frame(5999,400)?.x == 320 && frame(6000,400) == nil,
+          "711 BAS 第一段、接续时刻、瞬时变化、空白延迟、结束边界")
+    let layers = BasScene.parse(#"""
+    def button b {text="按钮"}
+    def text orphan {parent=b}
+    def text child {parent=orphan}
+    def path marker {}
+    def text pathChild {parent=marker}
+    def text shown {content="可见" strokeColor=0x12ab34 strokeWidth=4 textShadow=0}
+    set marker {x=35} 5s
+    """#)
+    guard let layers,layers.elements.count == 6,let path = layers.elements[3].vector,
+          let visible = layers.elements.last else { check(false,"711 BAS 合法空路径不应丢失其他内容"); return }
+    check(layers.roots == [0,3,5] && layers.elements[0].children.isEmpty &&
+          layers.elements[1].children == [2] && layers.elements[3].children.isEmpty &&
+          layers.duration == 5000 && path.segments == 0 && path.layout(width:80,height:40) == nil,
+          "711 BAS 非文字节点不能作为父层，空路径保留时间且不绘制")
+    let style = BasScene.Caption(visible,text:"一\r\n二\n\n四\n")
+    check(style.lines == ["一","二","","四",""] && style.stroke == 4 && style.outline == 0x12ab34 &&
+          !style.shadow && style.margin == 3,"711 BAS 按硬换行排版，描边、阴影和边距分开")
+    let alternate = BasScene.Caption(node,text:"")
+    check(alternate.lines == [""] && alternate.stroke == 0 && alternate.shadow && alternate.margin == 5,
+          "711 BAS 空字层有基线，默认阴影预留边距")
+}
+checkBas711g()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

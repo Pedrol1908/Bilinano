@@ -377,7 +377,7 @@ struct BasNavigation:Equatable,Sendable {
     }
 }
 
-// BiliPai 697 · BasModels / BasLexer / BasScriptParser / BasTimeline.
+// BiliPai 711 · BasModels / BasLexer / BasScriptParser / BasTimeline.
 // Accept retained text, paths and buttons with typed targets. Unknown commands,
 // targets and unsupported transforms fail the whole row. Templates bind typed data.
 struct BasScene:Sendable,Equatable {
@@ -444,7 +444,7 @@ struct BasScene:Sendable,Equatable {
                     return 3*q*q*p*a + 3*q*p*p*b + p*p*p
                 }
                 var low = 0.0,high = 1.0
-                for _ in 0..<26 {
+                for _ in 0..<36 {
                     let mid = (low+high)/2
                     if curve(mid,x1,x2) < t { low = mid } else { high = mid }
                 }
@@ -479,6 +479,7 @@ struct BasScene:Sendable,Equatable {
             let clip:Bool
         }
         func layout(width:CGFloat?,height:CGFloat?) -> Layout? {
+            guard segments > 0 else { return nil }
             guard let box else {
                 // No viewBox means natural authored coordinates, even for
                 // negative bounds and open horizontal/vertical strokes.
@@ -518,6 +519,21 @@ struct BasScene:Sendable,Equatable {
         }
         var drawsBorder:Bool { width > 0 && borderAlpha > 0 }
     }
+    // BasScenePainter measures each hard line, including trailing blank
+    // lines. Store only invariant style here; the fill may animate every frame.
+    struct Caption:Sendable {
+        let lines:[String]
+        let outline:Int
+        let stroke:CGFloat
+        let shadow:Bool
+        init(_ node:Element,text:String) {
+            lines = text.split(omittingEmptySubsequences:false,whereSeparator:{ $0.isNewline }).map(String.init)
+            outline = Int(node.number("strokeColor",16777215)) & 0xffffff
+            stroke = CGFloat(min(12,max(0,node.number("strokeWidth"))))
+            shadow = node.number("textShadow",1) != 0
+        }
+        var margin:CGFloat { max(1+stroke/2,shadow ? 5 : 1) }
+    }
     struct Event:Sendable {
         let key:String
         let value:Value
@@ -531,6 +547,22 @@ struct BasScene:Sendable,Equatable {
             if first == end { return first >= earlier.first && first < earlier.end }
             if earlier.first == earlier.end { return earlier.first >= first && earlier.first < end }
             return first < earlier.end && earlier.first < end
+        }
+    }
+    // BasTimeline.NumericTrack / TextTrack. Conflict removal guarantees that
+    // consecutive events on one property cannot overlap. Its previous target
+    // is therefore the exact starting coefficient, even at touching endpoints.
+    // Keep original units so a resize/seek never reuses a sampled pixel value.
+    struct Track:Sendable {
+        let events:[Event]
+        func active(at ms:Int) -> (Event,Value?)? {
+            var low = 0,high = events.count
+            while low < high {
+                let mid = low + (high-low)/2
+                if events[mid].first <= ms { low = mid+1 } else { high = mid }
+            }
+            guard low > 0 else { return nil }
+            return (events[low-1],low > 1 ? events[low-2].value : nil)
         }
     }
     // BasValue. Keep the spelling of positive decimal IDs distinct from
@@ -548,6 +580,7 @@ struct BasScene:Sendable,Equatable {
         var vector:Vector?
         var duration = 4000
         var events:[Event] = []
+        var tracks:[Track] = []
         var children:[Int] = []
         func number(_ key:String,_ fallback:Double = 0) -> Double { attributes[key]?.number ?? fallback }
         var button = false
@@ -615,14 +648,15 @@ struct BasScene:Sendable,Equatable {
                 scale:number("scale",1),alpha:number("alpha",1),
                 rotateX:number("rotateX"),rotateY:number("rotateY"),degrees:number("rotateZ"),
                 font:attributes["fontSize"]?.resolve(stage) ?? 25,color:Int(number("color",16777215)),text:content)
-            for event in events {
-                if event.first > ms { break }
+            for track in tracks {
+                guard let (event,previous) = track.active(at:ms) else { continue }
                 let destination = event.value
                 if event.key == "content" || event.key == "text" { pose.text = destination.text ?? content;continue }
                 if event.key == "fontSize" { pose.font = destination.resolve(stage);continue }
                 let p = ms >= event.end ? 1.0 : event.ease.map(Double(ms-event.first)/Double(event.end-event.first))
-                func blend(_ start:Double,_ span:Double = 100) -> Double {
-                    start + (destination.resolve(span)-start)*p
+                func blend(_ initial:Double,_ span:Double = 100) -> Double {
+                    let start = previous?.resolve(span) ?? initial
+                    return start + (destination.resolve(span)-start)*p
                 }
                 switch event.key {
                 case "x":pose.x = blend(pose.x,width)
@@ -634,8 +668,9 @@ struct BasScene:Sendable,Equatable {
                 case "rotateZ":pose.degrees = blend(pose.degrees)
                 case "color":
                     var rgb = 0
+                    let from = previous.map { Int($0.number) } ?? pose.color
                     for shift in [16,8,0] {
-                        let a = (pose.color >> shift) & 255
+                        let a = (from >> shift) & 255
                         let b = (Int(destination.number) >> shift) & 255
                         let channel = Int((Double(a)+Double(b-a)*p).rounded())
                         rgb |= min(255,max(0,channel)) << shift
@@ -1248,9 +1283,18 @@ struct BasScene:Sendable,Equatable {
             element.button = definition.button
             element.typeFamily = .init(attributes["fontFamily"]?.text)
             if vector {
-                guard let d = attributes["d"]?.text,
-                      let path = paths[d] ?? Vector.makePath(d) else { throw Invalid.script }
-                paths[d] = path
+                // An empty BAS path is a valid timing placeholder. It has no
+                // ink, cannot parent text and must not erase unrelated layers.
+                // A non-empty d must still pass the restricted path parser.
+                let d = attributes["d"]?.text ?? ""
+                let path:CGPath
+                if d.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                    path = CGMutablePath()
+                } else {
+                    guard let parsed = paths[d] ?? Vector.makePath(d) else { throw Invalid.script }
+                    paths[d] = parsed
+                    path = parsed
+                }
                 var box:CGRect?
                 if let view = attributes["viewBox"]?.text {
                     let tokens = view.split { $0 == "," || $0.isWhitespace }
@@ -1324,7 +1368,7 @@ struct BasScene:Sendable,Equatable {
                 if let parent = elements[i].attributes["parent"]?.text {
                     // BasTimeline leaves an orphan and its descendants unreachable.
                     // Keep the other roots and retain the original filter text.
-                    guard let j = indices[parent],elements[j].vector == nil else { continue }
+                    guard let j = indices[parent],elements[j].vector == nil,!elements[j].button else { continue }
                     elements[j].children.append(i)
                 } else { roots.append(i) }
             }
@@ -1335,7 +1379,7 @@ struct BasScene:Sendable,Equatable {
                 var depth = 0
                 while let id = ancestor {
                     guard depth < 6 else { throw Invalid.script }
-                    guard let j = indices[id],elements[j].vector == nil else { break }
+                    guard let j = indices[id],elements[j].vector == nil,!elements[j].button else { break }
                     guard j != i else { throw Invalid.script }
                     ancestor = elements[j].attributes["parent"]?.text
                     depth += 1
@@ -1344,6 +1388,8 @@ struct BasScene:Sendable,Equatable {
                 let events = element.events
                 element.events = events.filter { candidate in !events.contains { $0.masks(candidate) } }
                     .sorted { a,b in a.first == b.first ? a.order < b.order : a.first < b.first }
+                let channels = Dictionary(grouping:element.events,by:\.key)
+                element.tracks = channels.values.map { Track(events:$0) }
                 elements[i] = element
             }
             let text = (texts+animated).joined(separator:"\n")

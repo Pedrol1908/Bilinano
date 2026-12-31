@@ -1,5 +1,7 @@
 // GPL-3.0 · AdvancedDanmakuOverlay.kt
 import SwiftUI
+import CoreText
+import UIKit
 
 
 extension DanmakuTypeface {
@@ -27,12 +29,103 @@ extension DanmakuTypeface {
     }
 }
 
+// BasScenePainter.Node. Keep only a bounded set of immutable local layouts
+// per canvas. Movement, seek, fade and animated color do not reshape text.
+private final class BasCaptionLayouts {
+    private let entries = NSCache<NSString,Layout>()
+    init() { entries.countLimit = 96; entries.totalCostLimit = 2*1024*1024 }
+    func layout(scene:UUID,index:Int,element:BasScene.Element,text:String,size:CGFloat,level:Int) -> Layout {
+        let key = "\(scene.uuidString)/\(index)/\(level)/\(Double(size).bitPattern)/\(text)" as NSString
+        if let hit = entries.object(forKey:key) { return hit }
+        let weights:[UIFont.Weight] = [.ultraLight,.thin,.light,.regular,.medium,.semibold,.bold,.heavy,.black]
+        let weight = weights[DanmakuTypeface.level(level)-1]
+        let font:UIFont
+        switch element.typeFamily {
+        case .sans:font = .systemFont(ofSize:size,weight:weight)
+        case .monospaced:font = .monospacedSystemFont(ofSize:size,weight:weight)
+        case .condensed:font = .systemFont(ofSize:size,weight:weight,width:.condensed)
+        case .serif:
+            let system = UIFont.systemFont(ofSize:size,weight:weight)
+            font = system.fontDescriptor.withDesign(.serif).map { UIFont(descriptor:$0,size:size) } ?? system
+        }
+        let result = Layout(style:.init(element,text:text),font:font)
+        let cost = (1024*result.rows.count + 80*text.utf16.count) * (result.style.stroke > 0 ? 2 : 1)
+        entries.setObject(result,forKey:key,cost:cost)
+        return result
+    }
+    final class Layout {
+        struct Row {
+            let face:CTLine
+            let edge:CTLine?
+            let baseline:CGFloat
+        }
+        let style:BasScene.Caption
+        let rows:[Row]
+        let measured:CGSize
+        private static func color(_ value:Int) -> CGColor {
+            CGColor(red:CGFloat((value>>16)&255)/255,green:CGFloat((value>>8)&255)/255,
+                    blue:CGFloat(value&255)/255,alpha:1)
+        }
+        init(style:BasScene.Caption,font:UIFont) {
+            self.style = style
+            let face:[NSAttributedString.Key:Any] = [.font:font,
+                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String):true]
+            // Core Text's positive stroke width describes an outline only,
+            // expressed as a percentage of the font point size.
+            let edge:[NSAttributedString.Key:Any] = [.font:font,
+                NSAttributedString.Key(kCTStrokeWidthAttributeName as String):100*style.stroke/font.pointSize,
+                NSAttributedString.Key(kCTStrokeColorAttributeName as String):Self.color(style.outline)]
+            var rows = [Row]()
+            var width:CGFloat = 1,height:CGFloat = 0
+            for text in style.lines {
+                func line(_ attributes:[NSAttributedString.Key:Any]) -> CTLine {
+                    CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attributes) as CFAttributedString)
+                }
+                let fill = line(face)
+                var ascent:CGFloat = 0,descent:CGFloat = 0,leading:CGFloat = 0
+                let advance = CTLineGetTypographicBounds(fill,&ascent,&descent,&leading)
+                width = max(width,CGFloat(advance))
+                let top = max(ascent,font.ascender)
+                rows.append(Row(face:fill,edge:style.stroke > 0 ? line(edge) : nil,baseline:height+top))
+                height += max(font.lineHeight,top + max(descent,-font.descender) + max(0,leading))
+            }
+            self.rows = rows
+            measured = DanmakuTypeface.layout(CGSize(width:width,height:height))
+        }
+        func paint(_ context:GraphicsContext,fill:Int) {
+            var layer = context
+            layer.withCGContext { cg in
+                cg.saveGState()
+                defer { cg.restoreGState() }
+                cg.scaleBy(x:1,y:-1)
+                cg.textMatrix = .identity
+                cg.setLineJoin(.round)
+                for row in rows {
+                    if let edge = row.edge {
+                        cg.textPosition = CGPoint(x:0,y:-row.baseline)
+                        CTLineDraw(edge,cg)
+                    }
+                }
+                cg.setFillColor(Self.color(fill))
+                if style.shadow {
+                    cg.setShadow(offset:CGSize(width:1,height:1),blur:2,color:Self.color(0))
+                }
+                for row in rows {
+                    cg.textPosition = CGPoint(x:0,y:-row.baseline)
+                    CTLineDraw(row.face,cg)
+                }
+            }
+        }
+    }
+}
+
 // BasScenePainter. The caller supplies the letterboxed viewport, unshifted
 // media time, global opacity, and the same thermal sampling as mode 7.
 private extension BasScene {
     func draw(_ index:Int,ms:Int,in context:GraphicsContext,container:CGSize,stage:CGRect,
               fontScale:Double,typeWeight:Int,tint:Int?,budget:inout Int,visits:inout Int,
-              start:Double,buttons:inout [BulletHitMap.Button],world:Double = 1,parent:World = World()) {
+              start:Double,buttons:inout [BulletHitMap.Button],captions:BasCaptionLayouts,
+              world:Double = 1,parent:World = World()) {
         guard budget > 0,visits > 0 else { return }
         visits -= 1
         let node = elements[index]
@@ -69,9 +162,9 @@ private extension BasScene {
             return
         }
         let size = CGFloat(min(256,max(0.01,frame.font * fontScale)))
-        let font = DanmakuTypeface.font(size:size,level:node.typeLevel(typeWeight),family:node.typeFamily)
         if node.button {
             guard budget >= 2 else { return }
+            let font = DanmakuTypeface.font(size:size,level:node.typeLevel(typeWeight),family:node.typeFamily)
             let rgba = Color(pai:tint ?? Int(node.number("textColor")))
             let text = Text(verbatim:frame.text).font(font)
                 .foregroundColor(rgba.opacity(min(1,max(0,node.number("textAlpha",1)))))
@@ -91,47 +184,26 @@ private extension BasScene {
                 buttons.append(.init(scene:hitIdentity,node:index,rect:layout.visible,start:start,
                                      end:start+Double(node.duration)/1000,milliseconds:layout.destination,label:layout.label,link:layout.link))
             }
-            let basis = parent.placing(frame,box:box,anchorX:0,anchorY:0)
-            for child in node.children {
-                draw(child,ms:ms,in:layer,container:box,stage:stage,fontScale:fontScale,
-                     typeWeight:typeWeight,tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
-                     world:world * frame.scale,parent:basis)
-            }
             return
         }
         layer.opacity *= min(1,frame.alpha)
-        let text = Text(verbatim:frame.text).font(font)
-        let resolved = layer.resolve(text.foregroundColor(Color(pai:tint ?? frame.color)))
-        let measured = DanmakuTypeface.layout(resolved.measure(in:CGSize(width:16384,height:8192)))
+        let layout = captions.layout(scene:hitIdentity,index:index,element:node,text:frame.text,
+                                     size:size,level:node.typeLevel(typeWeight))
+        let measured = layout.measured
         var box = measured
         if let width,let height { box = CGSize(width:width,height:height) }
         guard box.width >= 0,box.height >= 0,box.width <= 16384,box.height <= 8192,
               abs(node.number("anchorX")) <= 10,abs(node.number("anchorY")) <= 10 else { return }
         let basis = parent.placing(frame,box:box,anchorX:node.number("anchorX"),anchorY:node.number("anchorY"))
         let rect = CGRect(origin:.zero,size:measured)
-        func paint(_ context:GraphicsContext) {
-            var ink = context
-            if node.number("textShadow",1) != 0 {
-                let shadow = ink.resolve(text.foregroundColor(Color.black.opacity(0.7)))
-                ink.draw(shadow,in:rect.offsetBy(dx:1,dy:1))
-            }
-            let stroke = CGFloat(min(12,node.number("strokeWidth"))) / 2
-            if stroke > 0 {
-                let edge = ink.resolve(text.foregroundColor(Color(pai:Int(node.number("strokeColor",16777215)))))
-                for d in [stroke,-stroke] {
-                    ink.draw(edge,in:rect.offsetBy(dx:d,dy:0))
-                    ink.draw(edge,in:rect.offsetBy(dx:0,dy:d))
-                }
-            }
-            ink.draw(resolved,in:rect)
-        }
-        if let screen = basis.screen(stage:stage,ink:rect.insetBy(dx:-7,dy:-7),
+        let margin = layout.style.margin
+        if let screen = basis.screen(stage:stage,ink:rect.insetBy(dx:-margin,dy:-margin),
                                      displayScale:Double(layer.environment.displayScale)),screen.cost <= budget {
             budget -= screen.cost
             var face = layer
             if let affine = screen.affine {
                 face.concatenate(affine)
-                paint(face)
+                layout.paint(face,fill:tint ?? frame.color)
             } else {
                 // SwiftUI uses row vectors. Project the complete glyph layer
                 // once, never the children, which have independent 3D planes.
@@ -140,7 +212,7 @@ private extension BasScene {
                 m.m21 = CGFloat(screen.v.x); m.m22 = CGFloat(screen.v.y); m.m23 = CGFloat(screen.v.z)
                 m.m31 = CGFloat(screen.t.x); m.m32 = CGFloat(screen.t.y); m.m33 = CGFloat(screen.t.z)
                 face.addFilter(.projectionTransform(m))
-                face.drawLayer { paint($0) }
+                face.drawLayer { layout.paint($0,fill:tint ?? frame.color) }
             }
         }
         // An edge-on parent may have a child facing the viewer. Pass opacity
@@ -148,7 +220,7 @@ private extension BasScene {
         for child in node.children {
             draw(child,ms:ms,in:layer,container:box,stage:stage,fontScale:fontScale,
                  typeWeight:typeWeight,tint:tint,budget:&budget,visits:&visits,start:start,buttons:&buttons,
-                 world:world * frame.scale,parent:basis)
+                 captions:captions,world:world * frame.scale,parent:basis)
         }
     }
 }
@@ -186,6 +258,7 @@ struct AdvancedBulletCanvas:View,Equatable {
         sameWindow(lhs,rhs) && lhs.media == rhs.media
     }
     private struct Layer:View,Equatable {
+        @State private var captions = BasCaptionLayouts()
         let source:AdvancedBulletCanvas
         let bas:Bool
         let time:Double
@@ -194,7 +267,7 @@ struct AdvancedBulletCanvas:View,Equatable {
             lhs.bas == rhs.bas && lhs.time == rhs.time && lhs.count == rhs.count &&
                 AdvancedBulletCanvas.sameWindow(lhs.source,rhs.source)
         }
-        var body:some View { source.paint(bas:bas,media:time) }
+        var body:some View { source.paint(bas:bas,media:time,captions:captions) }
     }
     var body:some View {
         // Use exact counts for equality. The thermal thresholds intentionally
@@ -213,7 +286,7 @@ struct AdvancedBulletCanvas:View,Equatable {
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
-    private func paint(bas:Bool,media:Double) -> some View {
+    private func paint(bas:Bool,media:Double,captions:BasCaptionLayouts) -> some View {
         Canvas { context,size in
             guard size.width > 0,size.height > 0 else { return }
             let valid = !videoBounds.isEmpty && !videoBounds.isInfinite &&
@@ -235,7 +308,7 @@ struct AdvancedBulletCanvas:View,Equatable {
                     scene.draw(root,ms:ms,in:context,container:bounds.size,stage:bounds,
                                fontScale:(scale.isFinite ? min(2,max(0.3,scale)) : 1) * row.pluginScale,
                                typeWeight:typeWeight,tint:row.basOverride,budget:&remaining,visits:&visits,
-                               start:row.start,buttons:&buttons)
+                               start:row.start,buttons:&buttons,captions:captions)
                 }
             }
             if let owner {
