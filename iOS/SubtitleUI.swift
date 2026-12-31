@@ -114,6 +114,10 @@ enum SubtitleFontRegistry {
     private(set) var secondary:CaptionTrack?
     private var request = CaptionRequest()
     var mode:CaptionMode { request.visible }
+    var requestedMode:CaptionMode { request.wanted }
+    private var waitingForChoice:CaptionLoadPolicy.Choice?
+    private(set) var failures:[TrackIssue] = []
+    private(set) var readingTracks:[CaptionTrack] = []
     // A private session can still load subtitles. It never enters the shelf.
     @ObservationIgnored private var loadPart:CaptionShelf.Key?
     @ObservationIgnored private var loadScope:HistoryScope?
@@ -227,6 +231,7 @@ enum SubtitleFontRegistry {
         identity = UUID()
         selection = UUID()
         work?.cancel(); work = nil
+        waitingForChoice = nil; failures = []; readingTracks = []
         copy = nil; tracks = []; lines = [:]; primary = nil; secondary = nil
         explicitSelection = false
         request = CaptionRequest(); busy = false; message = nil; offset = 0; initialized = false
@@ -282,16 +287,23 @@ enum SubtitleFontRegistry {
         let auto = CaptionAuto(rawValue:UserDefaults.standard.integer(forKey:"captionAuto")) ?? .off
         guard let update = CaptionLoadPolicy.Directory(previous:tracks,options:options,first:primary,
             second:secondary,wanted:request.wanted,explicit:explicitSelection,preferred:preferred,
-            automatic:auto,muted:muted) else {
+            automatic:auto,muted:muted,restoring:waitingForChoice) else {
             directoryNotice = "没有取得新的可用字幕，已保留当前列表。"
             return
         }
+        waitingForChoice = update.waiting
+        directoryNotice = update.missingChoice ? "所选字幕暂不在列表中。刷新后若原轨恢复，会自动回到原来的位置。也可以手动改选。" : nil
+        let unchanged = update.first == primary && update.second == secondary && update.mode == request.wanted
         tracks = update.tracks
         primary = update.first
         secondary = update.second
-        lines = lines.filter { update.retained.contains($0.key) }
+        if !Set(lines.keys).isSubset(of:update.retained) {
+            lines = lines.filter { update.retained.contains($0.key) }
+        }
+        // An unrelated addition to the menu must not restart either reader
+        // or flash the current overlay while the same requests are in flight.
+        if unchanged,busy { return }
         paintedLines = nil
-        directoryNotice = update.missingChoice ? "部分已选字幕不在新列表中，请重新选择。" : nil
         apply(update.mode,explicit:explicitSelection)
     }
 
@@ -342,8 +354,33 @@ enum SubtitleFontRegistry {
     func supports(_ value:CaptionMode) -> Bool {
         (!value.first || primary != nil) && (!value.second || secondary != nil)
     }
-    func retry() { display(request.wanted) }
-    func display(_ value:CaptionMode) { apply(value,explicit:true) }
+    func retry() {
+        guard !busy else { return }
+        apply(request.wanted,explicit:true)
+    }
+    func retry(_ issue:TrackIssue) {
+        guard !busy,failures.contains(where:{ $0.id == issue.id }) else { return }
+        apply(request.wanted,explicit:true,only:issue.track)
+    }
+    func display(_ value:CaptionMode) {
+        guard supports(value) else { return }
+        waitingForChoice = nil
+        directoryNotice = nil
+        apply(value,explicit:true)
+    }
+    func exchange(first:CaptionTrack,second:CaptionTrack) {
+        guard !busy,first == primary,second == secondary,first.id != second.id else { return }
+        explicitSelection = true
+        selection = UUID()
+        restoring = nil
+        waitingForChoice = nil
+        directoryNotice = nil
+        primary = second
+        secondary = first
+        request.exchange()
+        paintedLines = nil
+        timingRevision = UUID()
+    }
     private var binding:CaptionLoadPolicy.Binding {
         .init(session:identity,token:selection,part:loadPart,primary:primary,secondary:secondary)
     }
@@ -355,13 +392,18 @@ enum SubtitleFontRegistry {
         guard let library = sourceLibrary,!library.privacy.locked else { return false }
         return scope.accepts(library.historyScope,loggedIn:library.account?.id)
     }
-    private struct TrackIssue:Sendable {
+    struct TrackIssue:Sendable,Identifiable {
+        let id = UUID()
         let track:CaptionTrack
         let message:String
         let mayRefresh,blocked:Bool
     }
     private func readTrack(_ track:CaptionTrack,for expected:CaptionLoadPolicy.Binding) async -> TrackIssue? {
         guard owns(expected),tracks.contains(track) else { return nil }
+        if !readingTracks.contains(track) { readingTracks.append(track) }
+        defer {
+            if selection == expected.token { readingTracks.removeAll { $0 == track } }
+        }
         do {
             let rows:[Subtitle]
             if let copy { rows = try await readOffline(copy,track) }
@@ -370,6 +412,7 @@ enum SubtitleFontRegistry {
             guard !rows.isEmpty else { throw Failure("字幕内容为空") }
             // The primary need not wait for a slow companion or its refresh.
             lines[track.id] = rows
+            updateVisibleTracks()
             return nil
         } catch {
             guard owns(expected),tracks.contains(track) else { return nil }
@@ -409,7 +452,11 @@ enum SubtitleFontRegistry {
         }
         return remaining
     }
+    private func updateVisibleTracks() {
+        request.failed(primary:!rows(primary).isEmpty,secondary:!rows(secondary).isEmpty)
+    }
     private func finishLoad(_ issues:[TrackIssue]) {
+        failures = issues
         message = issues.isEmpty ? nil : issues.map(\.message).joined(separator:"\n")
         if copy == nil,request.wanted == .bilingual,let first = primary,let second = secondary,
            first.url != nil,second.url != nil,first.file == nil,second.file == nil {
@@ -423,27 +470,33 @@ enum SubtitleFontRegistry {
                 return
             }
         }
-        if !issues.isEmpty {
-            request.failed(primary:!rows(primary).isEmpty,secondary:!rows(secondary).isEmpty)
-        }
+        updateVisibleTracks()
     }
-    private func apply(_ value:CaptionMode,explicit:Bool) {
+    private func apply(_ value:CaptionMode,explicit:Bool,only:CaptionTrack? = nil) {
         guard supports(value) else { return }
+        var desired = request
+        desired.select(value)
+        guard let plan = desired.recovery(primary,secondary,loaded:Set(lines.keys),
+            failures:failures.map(\.track),only:only) else { return }
+        let remaining = failures.filter { plan.keepFailures.contains($0.track) }
         explicitSelection = explicit
         work?.cancel()
         work = nil
         selection = UUID()
         let expected = binding
-        request.select(value)
+        request = desired
         restoring = nil
         message = nil
-        let pending = request.missing(primary,secondary,loaded:Set(lines.keys))
+        failures = remaining
+        readingTracks = []
+        let pending = plan.load
         busy = !pending.isEmpty
         guard busy else { finishLoad([]); return }
+        updateVisibleTracks()
         work = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.selection == expected.token { self.busy = false; self.work = nil }
+                if self.selection == expected.token { self.busy = false; self.work = nil; self.readingTracks = [] }
             }
             guard self.owns(expected) else { return }
             var issues:[TrackIssue] = []
@@ -457,9 +510,11 @@ enum SubtitleFontRegistry {
                     if let issue = await self.readTrack(track,for:expected) { issues.append(issue) }
                 }
             }
-            let remaining = await self.refresh(issues,for:expected)
+            let retried:[TrackIssue]
+            if remaining.contains(where:\.blocked) { retried = issues }
+            else { retried = await self.refresh(issues,for:expected) }
             guard self.owns(expected) else { return }
-            self.finishLoad(remaining)
+            self.finishLoad(remaining + retried)
         }
     }
 }
@@ -1023,13 +1078,21 @@ struct CaptionPanel:View {
             Form {
                 Section("字幕轨道") {
                     if !session.tracks.isEmpty {
-                        Picker("显示",selection:Binding(get:{ session.mode },set:{
+                        Picker("显示",selection:Binding(get:{ session.requestedMode },set:{
                             if current(token) { session.display($0) }
                         })) {
                             ForEach(CaptionMode.allCases.filter(session.supports),id:\.rawValue) { Text($0.label).tag($0) }
                         }.pickerStyle(.segmented)
                         selector(primary:true)
-                        if session.tracks.count > 1 { selector(primary:false) }
+                        if session.tracks.count > 1 || session.secondary != nil { selector(primary:false) }
+                        if let first = session.primary,let second = session.secondary {
+                            Button("交换主副字幕",systemImage:"arrow.up.arrow.down") {
+                                if current(token) { session.exchange(first:first,second:second) }
+                            }
+                            .disabled(session.busy)
+                            .accessibilityIdentifier("caption-swap-tracks")
+                        }
+                        trackStatus(token)
                     } else if !session.initialized && !session.loadingDirectory {
                         Text("还没取得字幕列表").foregroundStyle(.secondary)
                     } else if !session.loadingDirectory {
@@ -1053,11 +1116,6 @@ struct CaptionPanel:View {
                             }.accessibilityIdentifier("caption-directory-refresh")
                         }
                         if let notice = session.directoryNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-                    }
-                    if session.busy { ProgressView("加载字幕") }
-                    if let issue = session.message {
-                        Text(issue).font(.footnote).foregroundStyle(.red)
-                        Button("重新加载所选字幕") { if current(token) { session.retry() } }
                     }
                 }
                 CaptionPositionSettings(portrait:engine.portraitPager)
@@ -1103,6 +1161,44 @@ struct CaptionPanel:View {
         .onAppear { if presentedSession == nil { presentedSession = token } }
         .onChange(of:session.identity) { directoryTask?.cancel(); task?.cancel(); close() }
         .onDisappear { directoryTask?.cancel(); task?.cancel() }
+    }
+
+    @ViewBuilder private func trackStatus(_ token:UUID) -> some View {
+        let visible = session.mode
+        if session.busy {
+            let titles = session.readingTracks.map(\.label).joined(separator:"、")
+            ProgressView(titles.isEmpty ? "正在获取字幕" : "正在加载 " + titles)
+        }
+        if visible != session.requestedMode {
+            let shown = visible == .primary ? session.primary : visible == .secondary ? session.secondary : nil
+            if let shown {
+                Text("当前显示\(visible.label) · \(shown.label)").font(.footnote).foregroundStyle(.secondary)
+            } else if !session.busy {
+                Text("所选字幕暂时不可用").font(.footnote).foregroundStyle(.secondary)
+            }
+            if !session.busy,session.failures.isEmpty,session.requestedMode == .bilingual,
+               !session.rows(session.primary).isEmpty,!session.rows(session.secondary).isEmpty {
+                Button("仍然显示两轨字幕") {
+                    if current(token) { session.display(.bilingual) }
+                }
+            }
+        }
+        ForEach(session.failures) { issue in
+            let first = issue.track == session.primary
+            VStack(alignment:.leading,spacing:6) {
+                Text(verbatim:issue.message).font(.footnote).foregroundStyle(.red)
+                Button(first ? "仅重试主字幕" : "仅重试副字幕",systemImage:"arrow.clockwise") {
+                    if current(token) { session.retry(issue) }
+                }
+                .buttonStyle(.borderless).disabled(session.busy)
+                .accessibilityIdentifier(first ? "caption-retry-primary" : "caption-retry-secondary")
+            }
+        }
+        if session.failures.count > 1 {
+            Button("重试所有失败的字幕") {
+                if current(token) { session.retry() }
+            }.disabled(session.busy)
+        }
     }
 
     private var transcriptTrack:CaptionTrack? {

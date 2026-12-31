@@ -39,6 +39,19 @@ enum CaptionLoadPolicy {
         !tracks.contains { $0.file != nil || ($0.url != nil && !BpxPlayerTrackPolicy.isExternal($0)) }
     }
 
+    // Keep the original manual slots through incomplete directory replies.
+    // Do not retain native signed URLs or let a provisional menu default
+    // replace the missing side on the next refresh.
+    struct Choice:Equatable {
+        let first,second:Binding.Track?
+        let mode:CaptionMode
+        init(first:CaptionTrack?,second:CaptionTrack?,mode:CaptionMode) {
+            self.first = first.map(Binding.Track.init)
+            self.second = second.map(Binding.Track.init)
+            self.mode = mode
+        }
+    }
+
     // Refresh one online directory in the same part, not the stored shelf.
     // An explicit user selection binds both the track key and the language.
     struct Directory {
@@ -47,9 +60,11 @@ enum CaptionLoadPolicy {
         let mode:CaptionMode
         let retained:Set<String>
         let missingChoice:Bool
+        let waiting:Choice?
 
         init?(previous:[CaptionTrack],options:[CaptionTrack],first:CaptionTrack?,second:CaptionTrack?,
-              wanted:CaptionMode,explicit:Bool,preferred:String,automatic:CaptionAuto,muted:Bool) {
+              wanted:CaptionMode,explicit:Bool,preferred:String,automatic:CaptionAuto,muted:Bool,
+              restoring:Choice? = nil) {
             let local = previous.filter { $0.url == nil && $0.file == nil }
             var ids = Set(local.map(\.id))
             let native = options.filter { track in
@@ -67,10 +82,13 @@ enum CaptionLoadPolicy {
             }
             retained = Set(previous.compactMap { same($0)?.id })
             let defaults = CaptionTrack.defaults(native,preferred:preferred)
-            let a = same(first),b = same(second)
-            let lostFirst = wanted.first && a == nil
-            let lostSecond = wanted.second && b == nil
+            let desired = (explicit ? restoring : nil) ?? Choice(first:first,second:second,mode:wanted)
+            let a = all.first { Binding.Track($0) == desired.first }
+            let b = all.first { Binding.Track($0) == desired.second && $0.id != a?.id }
+            let lostFirst = desired.mode.first && a == nil
+            let lostSecond = desired.mode.second && b == nil
             missingChoice = explicit && (lostFirst || lostSecond)
+            waiting = missingChoice ? desired : nil
             if !explicit && imports.isEmpty && first.map(BpxPlayerTrackPolicy.isExternal) != true &&
                 second.map(BpxPlayerTrackPolicy.isExternal) != true {
                 self.first = defaults.0
@@ -85,7 +103,7 @@ enum CaptionLoadPolicy {
             self.second = secondary
             // A new menu option may fill a vacant slot. It must not be
             // displayed or downloaded until the user chooses that language.
-            mode = wanted.available(primary:wanted.first && a != nil,secondary:wanted.second && b != nil)
+            mode = desired.mode.available(primary:desired.mode.first && a != nil,secondary:desired.mode.second && b != nil)
         }
     }
 
@@ -142,6 +160,19 @@ struct CaptionRequest {
     mutating func failed(primary:Bool,secondary:Bool) {
         visible = wanted.available(primary:wanted.first && primary,secondary:wanted.second && secondary)
     }
+    // Keep reading the same language if only one side is visible, including
+    // a partial bilingual request. This operation needs no file or CDN read.
+    mutating func exchange() {
+        func reversed(_ mode:CaptionMode) -> CaptionMode {
+            switch mode {
+            case .off,.bilingual: return mode
+            case .primary: return .secondary
+            case .secondary: return .primary
+            }
+        }
+        wanted = reversed(wanted)
+        visible = reversed(visible)
+    }
     // selectSubtitleTrack / resolveSecondarySubtitleTrack. A failed side
     // can hide one language temporarily, without changing the user's mode.
     func choosing(_ track:CaptionTrack,asPrimary:Bool,first:CaptionTrack?,second:CaptionTrack?,
@@ -163,6 +194,20 @@ struct CaptionRequest {
         var seen = loaded
         let selected = [wanted.first ? first : nil,wanted.second ? second : nil]
         return selected.compactMap { $0 }.filter { seen.insert($0.id).inserted }
+    }
+    // PiliSubtitleSession.missingSelectedNativeTracks. A one-side retry is
+    // bound to the precise file or refreshed URL that raised the error.
+    struct Recovery {
+        let load:[CaptionTrack]
+        let keepFailures:[CaptionTrack]
+    }
+    func recovery(_ first:CaptionTrack?,_ second:CaptionTrack?,loaded:Set<String>,
+                  failures:[CaptionTrack],only:CaptionTrack?) -> Recovery? {
+        let pending = missing(first,second,loaded:loaded)
+        guard let only else { return Recovery(load:pending,keepFailures:[]) }
+        guard pending.contains(only),failures.contains(only) else { return nil }
+        let unresolved = pending.filter { $0 != only && failures.contains($0) }
+        return Recovery(load:[only],keepFailures:unresolved)
     }
 }
 

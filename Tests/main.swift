@@ -28421,5 +28421,69 @@ private func checkExternalMediaTracks710() {
 }
 checkExternalMediaTracks710()
 
+// PiliSubtitleSession.missingSelectedNativeTracks, BiliSubtitlePolicy,
+// VideoPlaybackViewModel.selectSubtitleTrack and subtitle binding continuity (710).
+private func checkCaptionRecovery710() {
+    typealias Directory = CaptionLoadPolicy.Directory
+    func online(_ key:String,_ language:String,_ revision:Int = 1) -> CaptionTrack {
+        let path = "https://i0.hdslb.com/subtitle/" + key + ".json?v=" + String(revision)
+        return CaptionTrack(id:key,language:language,label:language,ai:false,url:URL(string:path))
+    }
+    let first = online("a","zh-CN"),second = online("b","en-US")
+    let fresh = online("a","zh-CN",2),other = online("c","zh-CN")
+    var request = CaptionRequest()
+    request.select(.bilingual)
+    request.failed(primary:false,secondary:false)
+    let both = request.recovery(first,second,loaded:[],failures:[second,first],only:first)
+    check(both?.load == [first] && both?.keepFailures == [second],
+          "两轨均失败时允许只重读主轨，副轨保留独立重试入口")
+    check(request.recovery(first,second,loaded:[],failures:[first],only:second) == nil &&
+          request.recovery(fresh,second,loaded:[],failures:[first],only:first) == nil,
+          "未失败的轨道以及旧地址上的重试按钮均不能发起读取")
+    request.failed(primary:true,secondary:false)
+    let one = request.recovery(first,second,loaded:[first.id],failures:[second],only:second)
+    check(one?.load == [second] && one?.keepFailures.isEmpty == true &&
+          request.recovery(first,second,loaded:[first.id],failures:[first],only:first) == nil,
+          "已读成功的主轨不会因局部重试而重复下载")
+    request.exchange()
+    check(request.wanted == .bilingual && request.visible == .secondary &&
+          request.missing(second,first,loaded:[first.id]) == [second],
+          "主副互换保留当前可读语言，同时保持原来的双语请求")
+    request.failed(primary:true,secondary:true)
+    check(request.visible == .bilingual,"局部恢复成功后自动回到双语显示")
+    request.select(.off)
+    request.exchange()
+    check(request.visible == .off && request.missing(first,second,loaded:[]).isEmpty,
+          "关闭时交换主副轨不会自动启用或读文件")
+    request.select(.secondary)
+    request.exchange()
+    check(request.wanted == .primary && request.visible == .primary,"只显示副字幕时交换后继续显示同一语言")
+    let missing = Directory(previous:[first,second],options:[other,second],first:first,second:second,
+                            wanted:.bilingual,explicit:true,preferred:"",automatic:.off,muted:false)
+    guard let missing,let waiting = missing.waiting else {
+        check(false,"刷新后的列表暂缺手选主轨时应保留绑定")
+        return
+    }
+    check(missing.mode == .secondary && missing.first == other && missing.second == second &&
+          waiting.first?.key == first.id && waiting.mode == .bilingual,
+          "显示幸存副轨，不自动开启同语言的替代主轨")
+    let changed = Directory(previous:missing.tracks,options:[online("a","ja-JP"),second],
+        first:missing.first,second:missing.second,wanted:missing.mode,explicit:true,
+        preferred:"",automatic:.on,muted:false,restoring:waiting)
+    check(changed?.waiting == waiting && changed?.mode == .secondary,
+          "编号相同但语言不同的轨道不能代替原来的选择")
+    let restored = Directory(previous:missing.tracks,options:[other,second,fresh],
+        first:missing.first,second:missing.second,wanted:missing.mode,explicit:true,
+        preferred:"",automatic:.off,muted:false,restoring:waiting)
+    check(restored?.waiting == nil && restored?.mode == .bilingual && restored?.first == fresh &&
+          restored?.second == second && restored?.retained.contains(second.id) == true,
+          "原轨以新签名返回时恢复主副顺序并保留现有副轨正文")
+    let manual = Directory(previous:missing.tracks,options:[other,second,fresh],
+        first:other,second:second,wanted:.primary,explicit:true,preferred:"",automatic:.on,muted:false)
+    check(manual?.mode == .primary && manual?.first == other && manual?.waiting == nil,
+          "用户手动选择新轨后，后续刷新不再恢复已放弃的组合")
+}
+checkCaptionRecovery710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

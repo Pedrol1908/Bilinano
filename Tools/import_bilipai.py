@@ -667,12 +667,14 @@ ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsigh
 ports["ExternalMediaPolicy.swift ExternalMediaScene.swift ExternalMediaEngine.swift ScriptPage.swift PluginSettings.swift"] = "BpxModels ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxExternalMediaStore BpxMediaDetailSheet BpxMediaNavigation BiliPaiJsPluginContentScreen"
 ports["IPTVPolicy.swift IPTVHTTPPolicy.swift IPTVStore.swift IPTVLibraryView.swift IPTVChannels.swift BpxMenuPolicy.swift BpxImageRow.swift PluginSettings.swift"] = "BpxIptvPlaylistImporter BpxNetworkGuard BpxWorkshopComponents BpxInstallAuditSheet"
 ports["ExternalMediaTrackPolicy.swift ExternalMediaTrackOverlay.swift ExternalMediaCaptionSession.swift ExternalMediaScene.swift"] = "ExternalMediaDanmaku ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxModels BpxNetworkGuard BpxPolicy ExternalMediaLaunchStore"
+ports["CaptionSessionPolicy.swift SubtitleUI.swift"] = "BiliSubtitlePolicy PiliSubtitleSession VideoPlaybackViewModel VideoPlaybackPolicies"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CaptionSessionPolicy.swift SubtitleUI.swift": ["BiliSubtitlePolicyTest","PiliSubtitleSessionTest","VideoLoadRequestPolicyTest"],
     "ExternalMediaPolicy.swift ExternalMediaScene.swift ExternalMediaEngine.swift ScriptPage.swift PluginSettings.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "IPTVPolicy.swift IPTVHTTPPolicy.swift IPTVStore.swift IPTVLibraryView.swift IPTVChannels.swift BpxMenuPolicy.swift BpxImageRow.swift PluginSettings.swift": ["BpxIptvPlaylistImporterTest"],
     "ExternalMediaTrackPolicy.swift ExternalMediaTrackOverlay.swift ExternalMediaCaptionSession.swift ExternalMediaScene.swift": ["ExternalMediaDanmakuMappingTest","BpxUniversalExternalMediaPolicyTest"],
