@@ -1,4 +1,4 @@
-// Generated from jay3-yy/BiliPai 12ac7375ed33084314140b3211625dc68b76055d by Tools/import_bilipai.py.
+// Generated from jay3-yy/BiliPai 10742da31470306292aa7786122ab0817efa2d80 by Tools/import_bilipai.py.
 // GPL-3.0. Edit the importer or source pin to update.
 struct Endpoint: Sendable {
     let url: String
@@ -248,6 +248,7 @@ struct Endpoint: Sendable {
 }
 
 enum Pai {
+    static let upstreamBuild = 711
     static let privacy: [(String,String,Bool)] = [("fav_video","公开我的收藏",false), ("bangumi","公开我的追番追剧",false), ("comic","公开我的追漫",false), ("coins_video","公开最近投币的视频",false), ("likes_video","公开最近点赞的视频",false), ("played_game","公开最近玩过的游戏",false), ("dress_up","公开拥有的粉丝装扮",false), ("disable_following","公开我的关注列表",true), ("disable_show_fans","公开我的粉丝列表",true), ("close_space_medal","公开佩戴的粉丝勋章",true), ("only_show_wearing","勋章墙公开显示所有粉丝勋章",true), ("disable_show_school","公开学校信息",true), ("live_playback","展示直播回放",false), ("charge_video","展示包月充电专属视频",false), ("lesson_video","展示课堂视频",false)]
     static let partitions: [(Int,String)] = [(1,"动画"), (13,"番剧"), (167,"国创"), (3,"音乐"), (129,"舞蹈"), (4,"游戏"), (36,"知识"), (188,"科技"), (234,"运动"), (223,"汽车"), (160,"生活"), (211,"美食"), (217,"动物圈"), (119,"鬼畜"), (155,"时尚"), (202,"资讯"), (5,"娱乐"), (23,"电影"), (11,"电视剧"), (177,"纪录片"), (181,"影视")]
     static let seasonTypes: [Int:Int] = [13:1, 167:4, 23:2, 11:5, 177:3]
@@ -258,7 +259,7 @@ enum Pai {
     static let mobileSalt = "560c52ccd288fed045859ed18bffd973"
     static let hdApp = "dfca71928277209b"
     static let hdSalt = "b5475a8825547a4fc26c7d518eaaa02e"
-    static let revision = "12ac7375ed33084314140b3211625dc68b76055d"
+    static let revision = "10742da31470306292aa7786122ab0817efa2d80"
     static let mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
     static let homeTabs = ["RECOMMEND", "FOLLOW", "POPULAR", "LIVE", "GAME"]
     static let desktop = ["plat": "1", "feed_version": "V1", "x_num": "3", "y_num": "4", "pc_wx_install": "0", "pc_wx_gm_install": "0", "ps": "30"]

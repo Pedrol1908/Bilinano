@@ -156,8 +156,8 @@ struct BpxMediaSource:Identifiable,Sendable {
         let manifest = try reader.manifest()
         try Self.finishPackage(reader.remainingBytes)
         guard Self.integer(manifest["bpxVersion"],fallback:2) == 2,
-              let minimum = Self.integer(manifest["minAppVersionCode"],fallback:1),(1...710).contains(minimum) else {
-            throw Failure("仅支持与上游构建 710 兼容的 BPX v2 媒体源。")
+              let minimum = Self.integer(manifest["minAppVersionCode"],fallback:1),(1...Pai.upstreamBuild).contains(minimum) else {
+            throw Failure("仅支持与上游构建 \(Pai.upstreamBuild) 兼容的 BPX v2 媒体源。")
         }
         guard let id = manifest["id"] as? String,id.utf8.count <= 64,
               id.range(of:#"^[a-z0-9]+(\.[a-z0-9_]+){1,4}\z"#,options:.regularExpression) != nil,

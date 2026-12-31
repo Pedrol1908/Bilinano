@@ -28878,6 +28878,7 @@ private func checkBpxMediaSource710() {
               value?.declaresUserDomains == true,"官方零联网模板静态读取")
     }
     func changed(_ from:String,_ to:String) -> String { fixture.replacingOccurrences(of:from,with:to) }
+    check((try? P(changed("Code:710","Code:711"))) != nil,"支持上游 711 声明的 BPX v2 媒体源")
     let denied = [
         changed("externalPlayback:true","externalPlayback:false"),
         changed("externalPlayback:true","externalPlayback:1"),
@@ -28889,7 +28890,7 @@ private func checkBpxMediaSource710() {
         changed("type:\"url\"","type:\"text\""),
         changed("type:\"url\"","type:\"url\",default:\"https://example.com\""),
         changed("media.resolve","player.track"),changed("search.source","channel.feed"),
-        changed("bpxVersion:2","bpxVersion:1"),changed("Code:710","Code:711"),
+        changed("bpxVersion:2","bpxVersion:1"),changed("Code:710","Code:\(Pai.upstreamBuild + 1)"),
         changed("name:\"媒体源\"","name:getName()"),changed("manifest:{","manifest:makeManifest({"),
         changed("async loadChannelFeed(ctx){","async loadChannelFeed(ctx){BiliPai.storage.get('key');"),
         changed("async loadChannelFeed(ctx){","async loadChannelFeed(ctx){fetch('https://example.com');"),

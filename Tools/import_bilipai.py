@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Android"
-SHA = "12ac7375ed33084314140b3211625dc68b76055d"
+SHA = "10742da31470306292aa7786122ab0817efa2d80"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(SRC), *args])
@@ -49,6 +49,7 @@ def out(path, contents):
     file.write_bytes(contents if isinstance(contents, bytes) else (contents.rstrip() + "\n").encode())
 
 api = kotlin("ApiClient")
+android_build = int(extract(original("app/build.gradle.kts").decode("utf8"), r'(?:^|\n)\s*versionCode\s*=\s*(\d+)'))
 app_sign = kotlin("AppSignUtils")
 mobile_app = extract(app_sign, r'val ANDROID_APP_KEY = "(\w+)"')
 mobile_salt = extract(app_sign, r'val ANDROID_APP_SEC = "(\w+)"')
@@ -150,6 +151,7 @@ rows = ["// Generated from jay3-yy/BiliPai " + SHA + " by Tools/import_bilipai.p
         "// GPL-3.0. Edit the importer or source pin to update.",
         "struct Endpoint: Sendable {", "    let url: String", "    let post: Bool", *routes, "}", "",
         "enum Pai {",
+        f"    static let upstreamBuild = {android_build}",
         "    static let privacy: [(String,String,Bool)] = [" + ", ".join(f'("{k}","{label}",{str(bool(flip)).lower()})' for k,label,flip in privacy) + "]",
         "    static let partitions: [(Int,String)] = [" + ", ".join(f'({i},"{name}")' for i,name in partitions) + "]",
         "    static let seasonTypes: [Int:Int] = [" + ", ".join(f'{i}:{v}' for i,v in special.items()) + "]",
@@ -214,7 +216,7 @@ ports = {
     "OfflineSponsorPolicy.swift": "DownloadSponsorSnapshot OfflineSponsorPlayback PlayerVolumeController DownloadManager DownloadTask SponsorBlockPlugin LocalSponsorDetector LocalSponsorStore SponsorBlockPlaybackSession SponsorBlockSegmentLoader",
     "SponsorFeedPolicy.swift SponsorFeedBadge.swift": "SponsorBlockSegmentLoader SponsorBlockServerCooldown SponsorBlockRepository SponsorFeedBadge IdUtils SponsorBlockConfigStore SponsorBlockModels VideoCard RelatedVideoItem PlayerUpNextAndDrawerOverlays",
     "AmbientFramePolicy.swift PlayerAmbientGlow.swift": "AmbientEnvironment AmbientFramePolicy AmbientFrameController AmbientPlayerBinding AmbientGpuBlurPolicy PlayerAmbientGlow PlayerAmbientLayout TopControlBar VideoPlayerSection",
-    "RelatedFilterPolicy.swift RelatedVideoLookup.swift": "RelatedVideoFilter RelatedVideoPublicationGate VideoPlaybackViewModel VideoCatalogRepository VideoTagFilter AdFilterPlugin RelatedResponse",
+    "RelatedFilterPolicy.swift RelatedVideoLookup.swift": "RelatedVideoFilter RelatedVideoPublicationGate VideoPlaybackViewModel VideoCatalogRepository VideoTagFilter BiliPaiFeedFilterPlugin ContentFilterPreferences RelatedResponse",
     "CaptionSessionPolicy.swift": "PiliSubtitleSession PiliSubtitleTools VideoDetailScreenStateHolder VideoPlaybackViewModel VideoPlayerSubtitleControlCallbacks VideoPlayerOverlayContracts BiliSubtitlePolicy",
     "DanmakuInteractionPolicy.swift": "DanmakuClickPolicy DanmakuController ByteDanceDanmakuEngine DanmakuManager DanmakuContextMenu DanmakuSettingsStore MaskDanmaku WebMaskSvgGeometry BasDanmakuOverlay",
     "DanmakuRenderPolicy.swift DanmakuRenderView.swift": "ScrollLine ReverseScrollLayer DanmakuConfig DanmakuManager DanmakuPlaybackSyncPolicy DanmakuSettingsPolicy DanmakuSettingsPanel DanmakuSettingsStore DanmakuDensity DanmakuController RenderClock DanmakuDisplayRefresh DanmakuOverlayViewPolicy ContentDisplayPreferences ContentDisplayPreferencesUi DeviceThermalBudgetPolicy PlayerInfoResponse DanmakuRepository WebMaskParser WebMaskSvgGeometry MaskDanmaku BasScenePainter BasDanmakuOverlay VideoPlayerSection",

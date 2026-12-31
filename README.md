@@ -2,7 +2,7 @@
 
 [![iOS 构建](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml/badge.svg)](https://github.com/Pedrol1908/Bilinano/actions/workflows/ios.yml)　[下载 IPA](https://github.com/Pedrol1908/Bilinano/releases/latest)　[上游项目](https://github.com/jay3-yy/BiliPai)　[移植说明](PORT.md)
 
-BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.16.2（710）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
+BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及以上版本**的 iPhone 和 iPad。对照上游 BiliPai 0.16.2（711）逐项移植界面和行为。使用 Apple 平台的 SwiftUI、AVKit、AVFoundation、Core Image、CryptoKit 和钥匙串实现。
 
 ## 播放页开发中的源码
 
@@ -74,7 +74,7 @@ BiliPai 的非官方 SwiftUI 移植版。适用于运行 **iOS / iPadOS 27.0 及
 
 按实际响应检查下载轨道长度与分段范围，避免把中途断开的响应标记为已完成。
 
-当前来源固定至 BiliPai 0.16.2（710），子模块按提交号检出。
+当前来源固定至 BiliPai 0.16.2（711），子模块按提交号检出。
 
 无线网络和移动网络可分别指定首播画质，自动最高及省流量模式仍优先。
 
@@ -1899,13 +1899,21 @@ python3 Tools/check_ipa.py
 
 ## 源码与许可
 
-[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/12ac7375ed33084314140b3211625dc68b76055d) 固定到 [jay3-yy/BiliPai 的 12ac737](https://github.com/jay3-yy/BiliPai/commit/12ac7375ed33084314140b3211625dc68b76055d)（0.16.2，710）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
+[Android 子模块](https://github.com/Pedrol1908/BiliPai/tree/10742da31470306292aa7786122ab0817efa2d80) 固定到 [jay3-yy/BiliPai 的 10742da](https://github.com/jay3-yy/BiliPai/commit/10742da31470306292aa7786122ab0817efa2d80)（0.16.2，711）。iOS 所需的生成文件随仓库提供。需要从 Kotlin 重新提取时运行以下命令。
 
 ```sh
 git submodule update --init --depth 1 Android
+python3 Tools/import_anime4k.py
 python3 Tools/import_bilipai.py
 python3 Tools/check_port.py
 git diff --exit-code -- Tools/ports.json Tools/upstream.json Tools/routes.json iOS LICENSE
+```
+
+如果个人镜像暂时取不到固定提交，可在干净的新克隆中从原作者拉取相同的 Git 对象，然后再运行生成器。
+
+```sh
+git -C Android fetch --no-tags --depth 1 https://github.com/jay3-yy/BiliPai.git 10742da31470306292aa7786122ab0817efa2d80
+git -C Android checkout --detach 10742da31470306292aa7786122ab0817efa2d80
 ```
 
 遵循 [GNU GPLv3](LICENSE)。分发时请保留原作者声明并提供对应源码，详见 [NOTICE.md](NOTICE.md)。本项目与哔哩哔哩无隶属关系。内容版权、访问权限和画质由平台与账号权益决定。
