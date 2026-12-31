@@ -45,7 +45,8 @@ struct PublicVideoNote: Equatable, Sendable, Identifiable {
         guard cvid > 0 else { return nil }
         if let url = VideoNotePublic.safeWebURL(webURL),url.scheme?.lowercased() == "https",
            let host = url.host?.lowercased(),host == "bilibili.com" || host.hasSuffix(".bilibili.com"),
-           url.user == nil,url.password == nil,url.port == nil { return url }
+           url.user == nil,url.password == nil,url.port == nil,
+           VideoNotePublic.matchesArticle(url,cvid:cvid) { return url }
         return URL(string:"https://www.bilibili.com/read/cv\(cvid)")
     }
 }
@@ -67,6 +68,52 @@ enum VideoNotePublic {
     // PUBLIC_VIDEO_NOTE_PAGE_SIZE, the size the list request already sends.
     static let pageSize = 10
 
+    // VideoPlaybackViewModel binds both initial loads and subsequent
+    // pages to the video and account that asked for them. Anonymous
+    // sessions also have a unique HistoryScope.
+    struct Viewer:Equatable,Sendable {
+        let scope:HistoryScope
+        let aid:Int
+        let bv:String
+        let cid:Int
+        func accepts(_ session:VideoNotePlayback.Session?) -> Bool {
+            guard let session else { return false }
+            return session.scope == scope && session.aid == aid && session.bv == bv && session.cid == cid
+        }
+    }
+    struct Request:Equatable,Sendable {
+        let viewer:Viewer
+        let page:Int
+    }
+    // Keep the public reference separate from private editor row indices.
+    // Nothing from a public document is appended to a local draft.
+    struct Marker:Equatable,Sendable {
+        let viewer:Viewer
+        let note:PublicVideoNote
+        let index:Int
+        let stamp:VideoNoteStamp
+        func accepts(_ session:VideoNotePlayback.Session?,viewer current:Viewer?,feed:Feed) -> Bool {
+            current == viewer && viewer.accepts(session) && feed.viewer == viewer &&
+                feed.notes.contains(note) && index >= 0 && stamp.cid > 0 && stamp.seconds >= 0
+        }
+    }
+    static func matchesArticle(_ url:URL,cvid:Int) -> Bool {
+        let path = url.pathComponents.map { $0.lowercased() }
+        if let read = path.firstIndex(of:"read"),path.indices.contains(read+1) {
+            let article = path[read+1]
+            if article.hasPrefix("cv"),article != "cv\(cvid)" { return false }
+        }
+        let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems ?? []
+        return query.filter { $0.name.lowercased() == "cvid" }.allSatisfy { $0.value == String(cvid) }
+    }
+    private static func belongs(_ row:Wire,aid:Int) -> Bool {
+        guard aid > 0 else { return false }
+        let ids = [row["oid"],row["aid"],row["arc"]["oid"]]
+        let types = [row["oid_type"],row["arc"]["oid_type"]]
+        return ids.allSatisfy { !$0.exists || $0.actionCount.intValue == aid } &&
+            types.allSatisfy { !$0.exists || $0.actionCount.intValue == 0 }
+    }
+
     // getPublicVideoNoteList: data.list, data.page, show_public_note and data.message.
     static func list(_ wire: Wire) -> VideoNotePublicList {
         // Service.request normally returns the payload. Also accept the
@@ -74,10 +121,10 @@ enum VideoNotePublic {
         let data = wire.payload
         let notes = data["list"].list.map { row -> PublicVideoNote in
             let author = row["author"]
-            return PublicVideoNote(cvid: row["cvid"].int, title: row["title"].text, summary: row["summary"].text,
+            return PublicVideoNote(cvid: row["cvid"].actionCount.intValue ?? 0, title: row["title"].text, summary: row["summary"].text,
                 pubtime: row["pubtime"].text, webURL: row["web_url"].text, likes: row["likes"].int,
                 hasLike: row["has_like"].yes,
-                author: author.exists ? PublicVideoNoteAuthor(mid: author["mid"].int, name: author["name"].text,
+                author: author.exists ? PublicVideoNoteAuthor(mid: author["mid"].actionCount.intValue ?? 0, name: author["name"].text,
                                                               face: author["face"].text,
                                                               level: author["level"].int,
                                                               senior: author["is_senior_member"].int == 1) : nil)
@@ -101,12 +148,20 @@ enum VideoNotePublic {
     // Track requested pages independently of the visible count. Deduplication
     // and partial pages must never cause the same page to be requested again.
     struct Feed:Equatable,Sendable {
+        private(set) var viewer:Viewer?
         private(set) var notes:[PublicVideoNote] = []
         private(set) var total = 0
         private(set) var next:Int? = 1
 
-        mutating func append(_ wire:Wire,page:Int) throws {
+        mutating func append(_ wire:Wire,page:Int,viewer requested:Viewer? = nil) throws {
             let data = wire.payload
+            if let requested {
+                guard (viewer == nil && next == 1) || viewer == requested,
+                      VideoNotePublic.belongs(data,aid:requested.aid),
+                      data["list"].list.allSatisfy({ VideoNotePublic.belongs($0,aid:requested.aid) }) else {
+                    throw Failure("公开笔记列表与当前视频或账号不符，请重新读取")
+                }
+            } else if viewer != nil { throw Failure("公开笔记读取会话已变化") }
             guard next == page,page > 0,page < Int.max,
                   data["list"].isList || (!data["list"].exists &&
                     (data["page"]["total"].text == "0" ||
@@ -119,18 +174,25 @@ enum VideoNotePublic {
             }
             var known = Set(notes.map(\.cvid))
             let added = result.notes.filter { $0.cvid > 0 && known.insert($0.cvid).inserted }
+            viewer = requested
             notes.append(contentsOf:added)
             total = max(notes.count,result.page.total)
             next = VideoNotePublic.ended(loaded:notes.count,total:total,received:added.count) ? nil : page + 1
         }
     }
 
-    static func detail(_ wire:Wire,cvid:Int,aid:Int) throws -> VideoNoteDocument {
+    private static func content(_ wire:Wire,cvid:Int,aid:Int,author:Int?) throws
+        -> (document:VideoNoteDocument,rows:[[String:Any]]) {
         let data = wire.payload
-        guard cvid > 0,aid > 0,(!data["cvid"].exists || data["cvid"].int == cvid),
-              (!data["arc"]["oid"].exists || data["arc"]["oid"].int == aid) else {
+        guard cvid > 0,belongs(data,aid:aid),
+              (!data["cvid"].exists || data["cvid"].actionCount.intValue == cvid) else {
             throw Failure("返回的公开笔记与当前视频不符")
         }
+        if let author,author > 0,data["author"]["mid"].exists,
+           data["author"]["mid"].actionCount.intValue != author {
+            throw Failure("公开笔记作者已变化，请重新读取列表。")
+        }
+        if VideoNote.forbid(data) { throw VideoNoteError.forbidden }
         let content = data["content"].text
         let document = VideoNoteCodec.decode(title:data["title"].text,content:content)
         guard !document.blocks.isEmpty,
@@ -138,7 +200,28 @@ enum VideoNotePublic {
               rows.count == document.blocks.count else {
             throw Failure("这篇笔记无法完整显示，可在网页查看原文。")
         }
-        return document
+        return (document,rows)
+    }
+    static func detail(_ wire:Wire,cvid:Int,aid:Int,author:Int? = nil) throws -> VideoNoteDocument {
+        try content(wire,cvid:cvid,aid:aid,author:author).document
+    }
+
+    // Read-only rendering tolerates older replies without explicit video
+    // metadata. A seek additionally requires the article, video and original
+    // Quill operation to agree; a malformed number must never become 0 s.
+    static func article(_ wire:Wire,note:PublicVideoNote,viewer:Viewer) throws
+        -> (document:VideoNoteDocument,markers:[Marker]) {
+        let data = wire.payload
+        let (document,rows) = try content(wire,cvid:note.cvid,aid:viewer.aid,author:note.author?.mid)
+        guard data["cvid"].actionCount.intValue == note.cvid,
+              data["arc"]["oid"].actionCount.intValue == viewer.aid else { return (document,[]) }
+        let markers:[Marker] = document.blocks.indices.compactMap { index in
+            guard case .stamp(let stamp) = document.blocks[index],stamp.cid > 0,stamp.seconds >= 0 else { return nil }
+            let tag = Wire(rows[index])["insert"]["tag"]
+            guard tag["cid"].actionCount.intValue == stamp.cid,tag["seconds"].actionCount.intValue == stamp.seconds else { return nil }
+            return Marker(viewer:viewer,note:note,index:index,stamp:stamp)
+        }
+        return (document,markers)
     }
 
     // Only http(s) note links are opened from the list.

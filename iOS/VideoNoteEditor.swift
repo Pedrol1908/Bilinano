@@ -159,6 +159,27 @@ struct VideoNoteDraftState:Sendable {
 // A delete belongs to the exact saved note the user confirmed. A refresh
 // only reads its status and must never issue the write again.
 extension VideoNoteDraftState {
+    // Only a failed read can arm this policy. A save or delete with a
+    // missing receipt always waits for the user to inspect the result.
+    struct Reconnect:Equatable,Sendable {
+        private(set) var connected:Bool?
+        private(set) var waiting = false
+        private(set) var ready = false
+        mutating func readFailed(_ error:Error) {
+            waiting = VideoNoteDraftState.mayStartOffline(error)
+            ready = false
+        }
+        mutating func path(_ available:Bool) {
+            if !available { ready = false }
+            else if connected == false && waiting { ready = true }
+            connected = available
+        }
+        mutating func clear() { waiting = false; ready = false }
+        func canRead(active:Bool,unverified:Bool,awaitingReceipt:Bool,busy:Bool) -> Bool {
+            waiting && ready && active && unverified && !awaitingReceipt && !busy
+        }
+    }
+
     struct Removal:Equatable,Sendable {
         let key:FrameNotePolicy.Key
         let noteID:String

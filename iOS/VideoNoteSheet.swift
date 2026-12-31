@@ -1,6 +1,7 @@
 // GPL-3.0 · VideoNoteSection: the private video note editor.
 import SwiftUI
 import UIKit
+import Network
 
 struct VideoNoteSheet: View {
     let item: Media
@@ -17,6 +18,7 @@ struct VideoNoteSheet: View {
     @State private var jump:Jump?
     @State private var transfer:Movement?
     @State private var failedPart:Movement?
+    @State private var publicJump:VideoNotePublic.Marker?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var preview = false
     @State private var sidePreview = false
@@ -32,6 +34,7 @@ struct VideoNoteSheet: View {
         var title = ""
         var failure:VideoNotePlayback.Unavailable? = nil
         var route:VideoNotePlayback.Route? = nil
+        var marker:VideoNotePublic.Marker? = nil
     }
     private struct Movement {
         let task:VideoNotePlayback.Transfer
@@ -43,6 +46,7 @@ struct VideoNoteSheet: View {
     @State private var latest:FrameNotePolicy.Baseline?
     @State private var refreshing = false
     @State private var requiresRefresh = false
+    @State private var reconnect = VideoNoteDraftState.Reconnect()
     private var unverified:Bool { requiresRefresh || edits.awaitingReceipt }
     @Environment(\.scenePhase) private var phase
     @State private var lease:FrameNotePolicy.Key?
@@ -61,7 +65,7 @@ struct VideoNoteSheet: View {
     private var dirty:Bool { initial != nil && editor != initial }
     private var current:Bool {
         guard let lease else { return false }
-        return registry.edits.owns(lease,owner:owner) && frameValid() && lease.aid == item.aid &&
+        return !privateMode && registry.edits.owns(lease,owner:owner) && frameValid() && lease.aid == item.aid &&
             lease.scope.accepts(library.historyScope,loggedIn:library.account?.id) && !library.privacy.locked
     }
     private func finishEdit(keep:Bool = true) {
@@ -98,10 +102,28 @@ struct VideoNoteSheet: View {
     @State private var publicFeed = VideoNotePublic.Feed()
     @State private var publicPage:Int? = 1
     @State private var publicIssue:String?
+    @State private var publicRetry:Int?
     @State private var noteDetail: PublicVideoNote?
     @State private var noteAuthor:Media?
     private var loggedIn: Bool { library.account != nil }
-    private var canReadPublic:Bool { item.aid > 0 && frameValid() && !library.privacy.locked }
+    private var publicViewer:VideoNotePublic.Viewer? {
+        let scope = library.historyScope
+        guard item.aid > 0,frameValid(),!privateMode,!library.privacy.locked,!library.showLogin,
+              scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return nil }
+        return .init(scope:scope,aid:item.aid,bv:item.bv,cid:item.cid)
+    }
+    private var canReadPublic:Bool { publicViewer != nil }
+    private var publicRequest:VideoNotePublic.Request? {
+        guard let viewer = publicViewer,let publicPage else { return nil }
+        return .init(viewer:viewer,page:publicPage)
+    }
+    private var automaticRead:Bool {
+        reconnect.canRead(active:current && phase == .active && !library.showLogin,
+            unverified:requiresRefresh,awaitingReceipt:edits.awaitingReceipt,
+            busy:loading || refreshing || saving || removing || formatting || openingOfficial ||
+                transfer != nil || jump != nil || proposal != nil || noteDetail != nil || noteAuthor != nil ||
+                discard || confirmRemoval || conflict || forbid)
+    }
 
     var body: some View {
         NavigationStack {
@@ -132,11 +154,27 @@ struct VideoNoteSheet: View {
                 }
             }
             .task(id:retry) { await load() }
-            .task(id:canReadPublic ? publicPage : nil) {
-                if canReadPublic,let page = publicPage { await loadPublic(page) }
+            .task(id:lease) { if let lease { await watchNetwork(for:lease) } }
+            .onChange(of:automaticRead) { _,ready in
+                if ready {
+                    Task { @MainActor in
+                        guard automaticRead else { return }
+                        await refreshNote()
+                    }
+                }
             }
-            .sheet(item:$noteDetail) { note in
-                if canReadPublic { PublicNoteDetail(note:note,aid:item.aid) }
+            .task(id:publicRequest) {
+                if let request = publicRequest { await loadPublic(request) }
+            }
+            .sheet(item:$noteDetail,onDismiss:finishPublicJump) { note in
+                if let viewer = publicViewer,publicFeed.viewer == viewer,publicFeed.notes.contains(note) {
+                    PublicNoteDetail(note:note,viewer:viewer,select:{ marker in
+                        guard noteDetail == note,phase == .active,publicViewer == viewer,
+                              marker.note == note,marker.viewer == viewer else { return }
+                        publicJump = marker
+                        noteDetail = nil
+                    })
+                }
             }
             .sheet(item:$noteAuthor) { author in
                 if canReadPublic {
@@ -199,10 +237,20 @@ struct VideoNoteSheet: View {
             proposal = nil
             applied = nil
             formatting = false
+            publicJump = nil
             noteDetail = nil
             noteAuthor = nil
             registry.edits.invalidate(old)
             close()
+        }
+        .onChange(of:privateMode) {
+            if privateMode {
+                publicJump = nil
+                noteDetail = nil
+                noteAuthor = nil
+                formatting = false
+                stopEditing()
+            }
         }
         .onChange(of:library.privacy.locked) {
             if library.privacy.locked {
@@ -233,10 +281,14 @@ struct VideoNoteSheet: View {
         }
     }
     private func contains(_ request:Jump) -> Bool {
-        editor.blocks.indices.contains(request.index) && editor.blocks[request.index] == .stamp(request.stamp)
+        if let marker = request.marker {
+            return marker.index == request.index && marker.stamp == request.stamp &&
+                marker.accepts(playback,viewer:publicViewer,feed:publicFeed)
+        }
+        return current && editor.blocks.indices.contains(request.index) && editor.blocks[request.index] == .stamp(request.stamp)
     }
     private func retryFor(_ movement:Movement) -> VideoPartSwitchPolicy.Retry? {
-        guard current,phase == .active,transfer == nil,!saving,!refreshing,!removing,
+        guard phase == .active,transfer == nil,!saving,!refreshing,!removing,
               failedPart?.task == movement.task,contains(movement.request),
               let engine = library.activeVideo,let retry = engine.partRetry,
               movement.task.canRetry(retry,current:engine.videoNoteSession(for:item),stamp:movement.request.stamp),
@@ -472,26 +524,41 @@ struct VideoNoteSheet: View {
     }
 
     @ViewBuilder private var publicSection:some View {
-        if !publicFeed.notes.isEmpty || publicIssue != nil || publicPage != nil {
+        if let viewer = publicViewer,publicFeed.viewer == nil || publicFeed.viewer == viewer {
             Section {
                 ForEach(publicFeed.notes) { note in
                     PublicNoteListRow(note:note,open:{
-                        if canReadPublic,phase == .active { noteDetail = note }
+                        if publicViewer == viewer,phase == .active,publicFeed.notes.contains(note) {
+                            publicJump = nil
+                            noteDetail = note
+                        }
                     },author:{ person in
-                        if canReadPublic,phase == .active { noteAuthor = person }
+                        if publicViewer == viewer,phase == .active,publicFeed.notes.contains(note) { noteAuthor = person }
                     })
                     .onAppear {
                         if note.id == publicFeed.notes.last?.id,publicIssue == nil,publicPage == nil,
-                           phase == .active,canReadPublic {
+                           phase == .active,publicViewer == viewer {
                             publicPage = publicFeed.next
                         }
                     }
                 }
                 if publicPage != nil { ProgressView("正在读取公开笔记") }
-                else if let page = publicFeed.next {
+                else {
                     if let publicIssue { Text(publicIssue).font(.footnote).foregroundStyle(.secondary) }
-                    Button(publicIssue == nil ? "加载更多" : "重试读取公开笔记") { publicPage = page }
-                        .accessibilityIdentifier("note-public-more")
+                    else if publicFeed.notes.isEmpty { Text("暂无公开笔记").foregroundStyle(.secondary) }
+                    if let page = publicRetry ?? publicFeed.next {
+                        Button(publicIssue == nil ? "加载更多" : "重试读取公开笔记") {
+                            guard publicViewer == viewer,publicPage == nil,phase == .active,
+                                  page == (publicRetry ?? publicFeed.next) else { return }
+                            publicPage = page
+                        }.accessibilityIdentifier("note-public-more")
+                    }
+                    if publicRetry != 1 {
+                        Button("刷新公开笔记") {
+                            guard publicViewer == viewer,publicPage == nil,phase == .active else { return }
+                            publicPage = 1
+                        }.accessibilityIdentifier("note-public-refresh")
+                    }
                 }
             } header: {
                 Text(publicFeed.total > 0 ? "公开笔记 \(publicFeed.notes.count)/\(publicFeed.total)" : "公开笔记")
@@ -722,6 +789,20 @@ struct VideoNoteSheet: View {
             formatting = false
             return
         }
+        routeStamp(stamp,at:index,marker:nil)
+    }
+
+    private func finishPublicJump() {
+        guard let marker = publicJump else { return }
+        publicJump = nil
+        guard phase == .active,publicViewer == marker.viewer,!saving,!removing,!refreshing,transfer == nil else { return }
+        guard marker.accepts(playback,viewer:publicViewer,feed:publicFeed) else {
+            jump = Jump(index:marker.index,stamp:marker.stamp,destination:nil,failure:.changed)
+            return
+        }
+        routeStamp(marker.stamp,at:marker.index,marker:marker)
+    }
+    private func routeStamp(_ stamp:VideoNoteStamp,at index:Int,marker:VideoNotePublic.Marker?) {
         failedPart = nil
         guard let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback else {
             jump = Jump(index:index,stamp:stamp,destination:nil,failure:.changed)
@@ -730,7 +811,7 @@ struct VideoNoteSheet: View {
         switch VideoNotePlayback.resolve(stamp,current:playback.cid,duration:engine.surfaceDuration,parts:engine.parts) {
         case .failure(let reason):jump = Jump(index:index,stamp:stamp,destination:nil,failure:reason)
         case .success(let destination):
-            var request = Jump(index:index,stamp:stamp,destination:destination)
+            var request = Jump(index:index,stamp:stamp,destination:destination,marker:marker)
             if case .current = destination { follow(request); return }
             guard playback.receiver == nil else {
                 jump = Jump(index:index,stamp:stamp,destination:nil,failure:.receiver)
@@ -743,7 +824,7 @@ struct VideoNoteSheet: View {
     }
 
     private func follow(_ request:Jump) {
-        guard current,phase == .active,!saving,!removing,!refreshing,transfer == nil,
+        guard phase == .active,!saving,!removing,!refreshing,transfer == nil,
               contains(request) else { return }
         guard let playback,let destination = request.destination,let engine = library.activeVideo,
               engine.videoNoteSession(for:item) == playback,
@@ -753,7 +834,7 @@ struct VideoNoteSheet: View {
             return
         }
         if case .part = destination,engine.noteSource(request.stamp,item:item,session:playback) != request.route {
-            selectStamp(request.stamp,at:request.index)
+            routeStamp(request.stamp,at:request.index,marker:request.marker)
             return
         }
         guard engine.followVideoNote(request.stamp,item:item,session:playback,destination:destination,route:request.route) else {
@@ -828,7 +909,8 @@ struct VideoNoteSheet: View {
         loading = true
         defer { loading = false }
         issue = nil
-        guard loggedIn,let key = FrameNotePolicy.Key(scope:library.historyScope,aid:item.aid),
+        if playback == nil,canReadPublic { playback = library.activeVideo?.videoNoteSession(for:item) }
+        guard loggedIn,!privateMode,!library.showLogin,let key = FrameNotePolicy.Key(scope:library.historyScope,aid:item.aid),
               key.scope.accepts(library.historyScope,loggedIn:library.account?.id),frameValid(),
               !library.privacy.locked else { return }
         if let frameDraft,frameDraft.key != key || frameDraft.stamp.cid != item.cid {
@@ -844,7 +926,6 @@ struct VideoNoteSheet: View {
             return
         }
         lease = key
-        playback = library.activeVideo?.videoNoteSession(for:item)
         let unsaved = registry.edits.draft(key)
         do {
             let remote = try await Service.shared.privateNoteSnapshot(key)
@@ -852,6 +933,7 @@ struct VideoNoteSheet: View {
             openDraft(unsaved,remote:remote)
         } catch {
             guard current,!Task.isCancelled,lease == key else { return }
+            reconnect.readFailed(error)
             if (error as? VideoNoteError) == .forbidden { forbid = true }
             if !forbid,let unsaved {
                 openDraft(unsaved,remote:nil)
@@ -859,7 +941,7 @@ struct VideoNoteSheet: View {
             } else if !forbid,VideoNoteDraftState.mayStartOffline(error) {
                 openDraft(nil,remote:.empty)
                 requiresRefresh = true
-                issue = "暂时连不上 B 站。可先写本机草稿，联网后请刷新核对。退出账号或关闭应用后草稿不再保留。"
+                issue = "暂时连不上 B 站。可先写本机草稿，恢复连接时会尝试重新读取。退出账号或关闭应用后草稿不再保留。"
             } else {
                 issue = error.localizedDescription
                 finishEdit()
@@ -934,20 +1016,22 @@ struct VideoNoteSheet: View {
 
     // VideoNoteRepository loads this list even without a private note session.
     // Keep errors, cancellation and retry independent of the editor lease.
-    private func loadPublic(_ page:Int) async {
-        let scope = library.historyScope
-        guard canReadPublic,page == publicFeed.next,
-              scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+    private func loadPublic(_ request:VideoNotePublic.Request) async {
+        let page = request.page
+        guard !Task.isCancelled,request == publicRequest,page == 1 || page == publicFeed.next else { return }
         publicIssue = nil
+        publicRetry = nil
         do {
-            let data = try await Service.shared.publicVideoNotes(aid: item.aid, page: page)
-            guard canReadPublic,!Task.isCancelled,publicPage == page,
-                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
-            try publicFeed.append(data,page:page)
+            let data = try await Service.shared.publicVideoNotes(aid:request.viewer.aid,page:page)
+            guard !Task.isCancelled,request == publicRequest else { return }
+            // Do not replace previously loaded pages on a failed refresh.
+            var updated = page == 1 ? VideoNotePublic.Feed() : publicFeed
+            try updated.append(data,page:page,viewer:request.viewer)
+            publicFeed = updated
         } catch {
-            guard canReadPublic,!Task.isCancelled,publicPage == page,
-                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+            guard !Task.isCancelled,request == publicRequest else { return }
             publicIssue = error.localizedDescription
+            publicRetry = page
         }
         publicPage = nil
     }
@@ -1165,9 +1249,25 @@ struct VideoNoteSheet: View {
         case .conflict:issue = "云端已变化，已停止覆盖。"
         }
     }
+    // The monitor is scoped to this editor lease. Only an observed
+    // offline -> online transition can trigger a single snapshot read.
+    private func watchNetwork(for key:FrameNotePolicy.Key) async {
+        guard current,lease == key,!Task.isCancelled else { return }
+        let monitor = NWPathMonitor()
+        let events = AsyncStream<Bool>.makeStream()
+        let continuation = events.continuation
+        monitor.pathUpdateHandler = { path in continuation.yield(path.status == .satisfied) }
+        monitor.start(queue:DispatchQueue(label:"Bilinano.VideoNoteConnectivity"))
+        defer { monitor.cancel(); continuation.finish() }
+        for await connected in events.stream {
+            guard !Task.isCancelled,current,lease == key else { return }
+            reconnect.path(connected)
+        }
+    }
     private func refreshNote() async {
         guard let key = lease,current,!loading,!refreshing,!saving,!removing,phase == .active,
               !forbid,!openingOfficial,!library.showLogin,!formatting,transfer == nil,proposal == nil else { return }
+        reconnect.clear()
         refreshing = true
         defer { refreshing = false }
         do {
@@ -1175,7 +1275,8 @@ struct VideoNoteSheet: View {
             guard current,!Task.isCancelled,lease == key,phase == .active,!library.showLogin else { return }
             reconcile(remote)
         } catch {
-            guard current,lease == key else { return }
+            guard current,lease == key,!Task.isCancelled else { return }
+            reconnect.readFailed(error)
             requiresRefresh = true
             issue = "核对失败，本机草稿已保留。请稍后再次刷新。"
         }
@@ -1933,12 +2034,20 @@ private struct PublicNoteListRow:View {
 
 struct PublicNoteDetail: View {
     let note: PublicVideoNote
-    let aid:Int
+    let viewer:VideoNotePublic.Viewer
+    let select:(VideoNotePublic.Marker) -> Void
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privateMode = false
     @State private var document: VideoNoteDocument?
+    @State private var markers:[VideoNotePublic.Marker] = []
     @State private var issue: String?
     @State private var retry = 0
+    private var current:Bool {
+        !privateMode && !library.privacy.locked && !library.showLogin &&
+            viewer.scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -1948,7 +2057,19 @@ struct PublicNoteDetail: View {
                     if let author = note.author, !author.name.isEmpty { Text(author.name).font(.caption) }
                     if let url = note.article { Link("在网页查看", destination: url) }
                 }
-                if let document {
+                if let document,current {
+                    if !markers.isEmpty {
+                        Section("跳到视频时间点") {
+                            ForEach(markers,id:\.index) { marker in
+                                Button {
+                                    guard current,phase == .active,markers.contains(marker) else { return }
+                                    select(marker)
+                                } label: {
+                                    Label(markerTitle(marker.stamp),systemImage:"play.circle")
+                                }.accessibilityIdentifier("note-public-jump-\(marker.index)")
+                            }
+                        }
+                    }
                     ForEach(document.lines()) { line in
                         Text(rendered(line,in:document)).textSelection(.enabled)
                     }
@@ -1963,6 +2084,18 @@ struct PublicNoteDetail: View {
             .toolbar { Button("关闭") { close() } }
             .task(id:retry) { await load() }
         }
+    }
+    private func markerTitle(_ stamp:VideoNoteStamp) -> String {
+        let time = VideoNote.stamp(stamp.seconds)
+        let caption = stamp.label.trimmed
+        var title = caption.isEmpty || caption == time ? time : caption + " · " + time
+        if let engine = library.activeVideo,let source = engine.source,viewer.accepts(engine.videoNoteSession(for:source)),
+           let i = engine.parts.firstIndex(where:{ $0.id == stamp.cid }),engine.parts.count > 1 {
+            title = "P\(engine.parts[i].number > 0 ? engine.parts[i].number : i+1) · " + title
+        } else if stamp.cidCount > 1,stamp.index >= 0,stamp.index < stamp.cidCount {
+            title = "P\(stamp.index+1) · " + title
+        }
+        return title
     }
     private func rendered(_ line:VideoNoteDocument.Line,in document:VideoNoteDocument) -> AttributedString {
         var text = AttributedString()
@@ -1985,17 +2118,16 @@ struct PublicNoteDetail: View {
         return text
     }
     private func load() async {
-        let scope = library.historyScope
-        guard !library.privacy.locked,note.cvid > 0,aid > 0,document == nil else { return }
+        guard current,note.cvid > 0,viewer.aid > 0,document == nil else { return }
         issue = nil
         do {
             let data = try await Service.shared.publicVideoNote(cvid: note.cvid)
-            guard !Task.isCancelled,!library.privacy.locked,
-                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
-            document = try VideoNotePublic.detail(data,cvid:note.cvid,aid:aid)
+            guard !Task.isCancelled,current else { return }
+            let content = try VideoNotePublic.article(data,note:note,viewer:viewer)
+            markers = content.markers
+            document = content.document
         } catch {
-            guard !Task.isCancelled,!library.privacy.locked,
-                  scope.accepts(library.historyScope,loggedIn:library.account?.id) else { return }
+            guard !Task.isCancelled,current else { return }
             issue = error.localizedDescription
         }
     }

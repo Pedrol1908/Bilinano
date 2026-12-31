@@ -29611,5 +29611,77 @@ private func checkCompanionCoalescing710d() {
 }
 checkCompanionCoalescing710d()
 
+private func checkNote710d() {
+    typealias Public = VideoNotePublic
+    typealias Play = VideoNotePlayback
+    var connection = VideoNoteDraftState.Reconnect()
+    func canRead(_ active:Bool = true,busy:Bool = false,receipt:Bool = false) -> Bool {
+        connection.canRead(active:active,unverified:true,awaitingReceipt:receipt,busy:busy)
+    }
+    connection.readFailed(URLError(.timedOut))
+    connection.path(true)
+    check(!canRead(),"710 笔记首次探测为在线不立即重试超时请求")
+    connection.path(false)
+    check(!canRead(),"710 离线时保留本机修改")
+    connection.path(true)
+    check(canRead() && !canRead(false) && !canRead(busy:true) && !canRead(receipt:true) &&
+          !connection.canRead(active:true,unverified:false,awaitingReceipt:false,busy:false),
+          "710 网络恢复后仅在前台空闲且云端未读时自动重新读取，待确认写入须手动处理")
+    connection.clear()
+    connection.path(true)
+    check(!canRead(),"710 同一次恢复只读一次")
+    connection.readFailed(VideoNoteError.forbidden)
+    connection.path(false)
+    connection.path(true)
+    check(!canRead(),"710 禁用笔记不触发自动重试")
+    let scope = HistoryScope(primary:41),guest = HistoryScope()
+    let viewer = Public.Viewer(scope:scope,aid:12,bv:"BV1xx411c7mD",cid:20)
+    let anonymous = Public.Viewer(scope:guest,aid:12,bv:viewer.bv,cid:20)
+    let other = Public.Viewer(scope:HistoryScope(primary:41),aid:12,bv:viewer.bv,cid:20)
+    let current = Play.Session(scope:scope,playback:UUID(),detail:UUID(),receiver:nil,aid:12,bv:viewer.bv,cid:20)
+    let second = Play.Session(scope:scope,playback:current.playback,detail:current.detail,receiver:nil,
+                              aid:12,bv:viewer.bv,cid:21)
+    check(viewer.accepts(current) && !viewer.accepts(second) && !other.accepts(current) &&
+          !anonymous.accepts(current) && !viewer.accepts(nil),"710 公开笔记归属同一会话、视频和分 P")
+    func page(_ n:Int,oid:Int = 12) -> Wire {
+        let row:[String:Any] = ["cvid":n+50,"author":["mid":71],"arc":["oid":oid],
+                                "web_url":"https://www.bilibili.com/read/cv404"]
+        return Wire(["list":[row],"page":["num":n,"total":2]] as [String:Any])
+    }
+    var feed = Public.Feed()
+    do { try feed.append(page(1),page:1,viewer:viewer) } catch { check(false,"710 公开笔记首屏"); return }
+    let first = feed
+    do { try feed.append(page(2),page:2,viewer:other); check(false,"710 重登不继承公开笔记翻页") }
+    catch { check(feed == first,"710 重登拒绝迟到页码") }
+    do { try feed.append(page(2,oid:14),page:2,viewer:viewer); check(false,"710 拒绝跨视频返回") }
+    catch { check(feed == first,"710 异常页保留已读内容和页码") }
+    guard let note = feed.notes.first else { check(false,"710 公开笔记条目"); return }
+    check(note.article?.absoluteString == "https://www.bilibili.com/read/cv51",
+          "710 链接指向其他专栏时回到所选编号")
+    let body = #"[{"insert":"原文"},{"insert":{"tag":{"cid":21,"seconds":0,"index":1,"cidCount":2}}},{"insert":{"tag":{"cid":20,"seconds":"5"}}},{"insert":{"tag":{"cid":21,"seconds":false}}},{"insert":{"tag":{"cid":21}}}]"#
+    func article(mid:Int = 71,oid:Int = 12,type:Int = 0,articleID:Int = 51) -> Wire {
+        Wire(["cvid":articleID,"author":["mid":mid],"arc":["oid":oid,"oid_type":type],"content":body] as [String:Any])
+    }
+    guard let detail = try? Public.article(article(),note:note,viewer:viewer),
+          let marker = detail.markers.first else { check(false,"710 公开笔记时间点"); return }
+    check(detail.markers.map(\.index) == [1,2] && marker.stamp.seconds == 0 && marker.stamp.cid == 21 &&
+          detail.markers.last?.stamp.seconds == 5,"710 保留真实零秒时间点，损坏的时间字段不能误跳开头")
+    check(marker.accepts(current,viewer:viewer,feed:feed) && !marker.accepts(second,viewer:viewer,feed:feed) &&
+          !marker.accepts(current,viewer:anonymous,feed:feed) && !marker.accepts(current,viewer:viewer,feed:Public.Feed()),
+          "710 确认跳转时仍需原会话、分 P 和公开笔记条目")
+    let parts = [Part(id:20,title:"第一段",duration:30,number:1),Part(id:21,title:"第二段",duration:40,number:2)]
+    check(Play.destination(marker.stamp,current:20,duration:30,parts:parts) == .part(cid:21,number:2,seconds:0) &&
+          Play.destination(marker.stamp,current:20,duration:30,parts:[parts[0]]) == nil,
+          "710 公开笔记按实际 CID 跳分 P，不能猜测缺失的分 P")
+    for row in [article(mid:72),article(oid:13),article(type:1),article(articleID:53)] {
+        check((try? Public.article(row,note:note,viewer:viewer)) == nil,
+              "710 公开笔记详情与作者、视频、类型或专栏编号冲突时停止展示")
+    }
+    let plain = try? Public.article(Wire(["content":body]),note:note,viewer:viewer)
+    check(plain?.document.blocks.count == 5 && plain?.markers.isEmpty == true,
+          "710 兼容旧版正文，缺少明确归属时不允许时间点控制播放")
+}
+checkNote710d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
