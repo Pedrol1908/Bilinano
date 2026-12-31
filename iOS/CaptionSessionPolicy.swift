@@ -75,6 +75,23 @@ enum CaptionLoadPolicy {
         !tracks.contains { $0.file != nil || ($0.url != nil && !BpxPlayerTrackPolicy.isExternal($0)) }
     }
 
+    // A menu can remove an online translation and later advertise the exact
+    // same URL again. A read started before removal cannot own the new slot.
+    // Keep a surviving track's token stable across unrelated menu changes.
+    struct DocumentRevisions:Equatable {
+        private var revisions:[String:UUID] = [:]
+        mutating func replace(_ previous:[CaptionTrack],with current:[CaptionTrack]) {
+            var next:[String:UUID] = [:]
+            let old = Dictionary(previous.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+            for track in current {
+                if let token = revisions[track.id],old[track.id] == track { next[track.id] = token }
+                else { next[track.id] = UUID() }
+            }
+            revisions = next
+        }
+        func token(_ track:CaptionTrack) -> UUID? { revisions[track.id] }
+    }
+
     // Keep the original manual slots through incomplete directory replies.
     // Do not retain native signed URLs or let a provisional menu default
     // replace the missing side on the next refresh.
@@ -331,10 +348,23 @@ struct CaptionShelf {
         }
 
         private let native:NativeChoice?
-        var hasNativeChoice:Bool { native != nil }
+        private let onlineChoice:CaptionLoadPolicy.Choice?
+        var hasNativeChoice:Bool { native != nil || onlineChoice != nil }
+
+        // Use the same exact slot/language matching on re-entry as on an
+        // in-place directory refresh. A replacement option is only a menu
+        // suggestion, never a new remembered selection.
+        func onlineDirectory(previous:[CaptionTrack],options:[CaptionTrack],
+                             preferred:String) -> CaptionLoadPolicy.Directory? {
+            guard let onlineChoice else { return nil }
+            return .init(previous:previous,options:options,first:nil,second:nil,
+                         wanted:onlineChoice.mode,explicit:true,preferred:preferred,
+                         automatic:.off,muted:false,restoring:onlineChoice)
+        }
 
         init(tracks:[CaptionTrack],lines:[String:[Subtitle]],first:CaptionTrack?,second:CaptionTrack?,
-             requested:CaptionMode,offset:Double,local:Bool,explicit:Bool = false,textSize:TextSize = .preference) {
+             requested:CaptionMode,offset:Double,local:Bool,explicit:Bool = false,textSize:TextSize = .preference,
+             waiting:CaptionLoadPolicy.Choice? = nil) {
             // No native cue bodies, remote URLs, file indices or SavedVideo references.
             let imports = tracks.filter { $0.file == nil && $0.url == nil && !BpxPlayerTrackPolicy.isExternal($0) && lines[$0.id] != nil }
             self.tracks = imports
@@ -354,8 +384,15 @@ struct CaptionShelf {
             let keepFirst = selected != nil && (requested.first || requested == .off)
             let keepSecond = companion != nil && (requested.second || requested == .off)
             mode = keepFirst || keepSecond ? requested : nil
-            native = explicit && !local
+            let selection = explicit && !local
                 ? NativeChoice(first:first,second:second,mode:requested) : nil
+            native = selection
+            let choice = waiting ?? CaptionLoadPolicy.Choice(first:first,second:second,mode:requested)
+            let extensionID = BpxPlayerTrackPolicy.external.id
+            if explicit,!local,waiting != nil || selection != nil,
+               choice.first?.key != extensionID,choice.second?.key != extensionID {
+                onlineChoice = choice
+            } else { onlineChoice = nil }
         }
 
         // A user can return and leave before the manifest arrives. A single

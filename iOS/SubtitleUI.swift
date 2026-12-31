@@ -92,7 +92,10 @@ enum SubtitleFontRegistry {
     private(set) var identity = UUID()
     private(set) var part:CaptionClockPolicy.Part?
     private(set) var voiceRevision = UUID()
-    private(set) var tracks:[CaptionTrack] = []
+    private(set) var documentRevisions = CaptionLoadPolicy.DocumentRevisions()
+    private(set) var tracks:[CaptionTrack] = [] {
+        didSet { documentRevisions.replace(oldValue,with:tracks) }
+    }
     var lacksDirectory:Bool { copy == nil && CaptionLoadPolicy.lacksDirectory(tracks) }
     private var directoryLoad:UUID?
     private(set) var offlineProgress:String?
@@ -221,7 +224,8 @@ enum SubtitleFontRegistry {
            !library.privacy.locked,!UserDefaults.standard.bool(forKey:"privateMode") {
             let document = restoring?.pending(offset:offset,textSize:textSize) ?? CaptionShelf.Document(
                 tracks:tracks,lines:lines,first:primary,second:secondary,
-                requested:request.wanted,offset:offset,local:copy != nil,explicit:explicitSelection,textSize:textSize)
+                requested:request.wanted,offset:offset,local:copy != nil,explicit:explicitSelection,textSize:textSize,
+                waiting:waitingForChoice)
             library.captionShelf.save(document,for:key,generation:shelfGeneration)
         }
         forgetDocument()
@@ -261,6 +265,11 @@ enum SubtitleFontRegistry {
         // A later retry may still supply the missing native companion.
         if saved == nil,options.isEmpty { return }
         message = nil
+        if saved == nil,!explicitSelection,
+           let update = restoring?.onlineDirectory(previous:tracks,options:options,preferred:preferred) {
+            installDirectory(update,explicit:true)
+            return
+        }
         let imports = tracks.filter { $0.file == nil && $0.url == nil && !BpxPlayerTrackPolicy.isExternal($0) }
         let external = tracks.filter(BpxPlayerTrackPolicy.isExternal)
         tracks = imports + options + external
@@ -322,6 +331,9 @@ enum SubtitleFontRegistry {
             directoryNotice = "没有取得新的可用字幕，已保留当前列表。"
             return
         }
+        installDirectory(update,explicit:explicitSelection)
+    }
+    private func installDirectory(_ update:CaptionLoadPolicy.Directory,explicit:Bool) {
         waitingForChoice = update.waiting
         directoryNotice = update.missingChoice ? "所选字幕暂不在列表中。刷新后若原轨恢复，会自动回到原来的位置。也可以手动改选。" : nil
         let unchanged = update.first == primary && update.second == secondary && update.mode == request.wanted
@@ -335,7 +347,7 @@ enum SubtitleFontRegistry {
         // or flash the current overlay while the same requests are in flight.
         if unchanged,busy { return }
         paintedLines = nil
-        apply(update.mode,explicit:explicitSelection)
+        apply(update.mode,explicit:explicit)
     }
 
     func voiceChanged() {
@@ -370,11 +382,13 @@ enum SubtitleFontRegistry {
     // tracks. A list preview uses the same path and never changes playback.
     struct DocumentRequest:Equatable,Sendable {
         let session,voice:UUID
+        let trackRevision:UUID
         let revision:UUID?
         let track:CaptionTrack
     }
     func acceptsDocument(_ request:DocumentRequest) -> Bool {
         guard identity == request.session,voiceRevision == request.voice,tracks.contains(request.track),
+              request.trackRevision == documentRevisions.token(request.track),
               request.revision == offlineCaptionRevision,sourceLibrary?.privacy.locked != true else { return false }
         if let scope = loadScope {
             guard let library = sourceLibrary else { return false }
@@ -1205,6 +1219,7 @@ struct CaptionPanel:View {
     @State private var format:CaptionDocument.Format = .srt
     @State private var task:Task<Void,Never>?
     @State private var directoryTask:Task<Void,Never>?
+    @State private var readingDocument:CaptionSession.DocumentRequest?
     @State private var failure:String?
     @State private var sessionID:UUID?
     @State private var presentedSession:UUID?
@@ -1327,13 +1342,26 @@ struct CaptionPanel:View {
         .onChange(of:phase) { _,next in
             if next == .background,engine.offline { directoryTask?.cancel() }
         }
+        .onChange(of:session.documentRevisions) {
+            if let preview,!session.acceptsDocument(preview.request) {
+                self.preview = nil
+                highlighted = nil
+            }
+            if let readingDocument,!session.acceptsDocument(readingDocument) {
+                task?.cancel()
+                self.readingDocument = nil
+                reading = false
+            }
+        }
         .onChange(of:session.offlineCaptionRevision) {
             task?.cancel()
+            readingDocument = nil
             preview = nil
             reading = false
         }
         .onChange(of:session.voiceRevision) {
             task?.cancel()
+            readingDocument = nil
             reading = false
             preview = nil
         }
@@ -1548,15 +1576,19 @@ struct CaptionPanel:View {
         }
     }
     private func prepare(_ track:CaptionTrack,sessionID:UUID,voice:UUID,style:CaptionDocument.Format?) {
+        guard let trackRevision = session.documentRevisions.token(track) else { return }
         let request = CaptionSession.DocumentRequest(session:sessionID,voice:voice,
-            revision:session.offlineCaptionRevision,track:track)
+            trackRevision:trackRevision,revision:session.offlineCaptionRevision,track:track)
         guard current(sessionID),!reading,!exporting,!engine.offline || !session.loadingDirectory,
               session.acceptsDocument(request) else { return }
         task?.cancel()
+        readingDocument = request
         reading = true
         progress = (style == nil ? "读取字幕 · " : "准备导出 · ") + track.label
         task = Task {
-            defer { if !Task.isCancelled { reading = false } }
+            defer {
+                if !Task.isCancelled,readingDocument == request { reading = false; readingDocument = nil }
+            }
             do {
                 let cached = transcriptRows(track)
                 let cues:[Subtitle]
@@ -1589,13 +1621,16 @@ struct CaptionPanel:View {
                 format = style
                 exporting = true
             } catch {
-                if !Task.isCancelled,current(sessionID),session.voiceRevision == voice { failure = error.localizedDescription }
+                if !Task.isCancelled,current(sessionID),session.acceptsDocument(request) {
+                    failure = error.localizedDescription
+                }
             }
         }
     }
     private func open(_ url:URL) {
         let identity = session.identity
         task?.cancel()
+        readingDocument = nil
         reading = true
         progress = "正在读取字幕文件"
         task = Task {

@@ -30969,5 +30969,77 @@ private func checkCommentReceiptLookup711() {
 }
 checkCommentReceiptLookup711()
 
+// P04 · PiliSubtitleSession / BiliSubtitlePolicy, BiliPai 711
+private func checkCaptionDirectory711c() {
+    typealias Load = CaptionLoadPolicy
+    func track(_ key: String, _ language: String, _ revision: Int = 1) -> CaptionTrack {
+        let url = URL(string: "https://i0.hdslb.com/subtitle/" + key + ".json?v=" + String(revision))
+        return CaptionTrack(id: key, language: language, label: language, ai: false, url: url)
+    }
+    let a = track("a", "en-US"), b = track("b", "zh-CN"), c = track("c", "en-US")
+    let renewed = track("a", "en-US", 2)
+    let local = CaptionTrack(id: "import", language: "", label: "导入", ai: false)
+    let cue = Subtitle(start: 2, end: 3, text: "sample")
+    let original = CaptionShelf.Document(tracks: [a,b], lines: [a.id:[cue], b.id:[cue]], first: a,
+        second: b, requested: .bilingual, offset: 0.625, local: false, explicit: true, textSize: .large)
+    guard let partial = original.onlineDirectory(previous: [], options: [b,c], preferred: "zh"),
+          let missing = partial.waiting else {
+        check(false, "withdrawn manual track must retain its exact key")
+        return
+    }
+    check(partial.first == c && partial.second == b && partial.mode == .secondary,
+          "a same-language candidate is offered but never silently selected")
+    let waiting = CaptionShelf.Document(tracks: partial.tracks, lines: [b.id:[cue]],
+        first: partial.first, second: partial.second, requested: partial.mode, offset: -0.375,
+        local: false, explicit: true, textSize: .standard, waiting: missing)
+    check(waiting.tracks.isEmpty && waiting.cues.isEmpty && waiting.hasNativeChoice,
+          "a pending choice stores neither URL-bearing native tracks nor downloaded cue text")
+    check(waiting.onlineDirectory(previous: [], options: [], preferred: "") == nil,
+          "an empty directory does not consume the pending pair")
+    let restored = waiting.pending(offset: 0.125, textSize: .large)
+    let mismatch = restored.onlineDirectory(previous: [], options: [track("a","fr"),b,c], preferred: "")
+    check(mismatch?.mode == .secondary && mismatch?.waiting == missing, "a recycled key with a different language is still withdrawn")
+    let returned = restored.onlineDirectory(previous: [], options: [c,b,renewed], preferred: "zh")
+    check(returned?.first == renewed && returned?.second == b && returned?.mode == .bilingual && returned?.waiting == nil,
+          "a later visit restores both user-selected slots using only current URLs")
+    check(restored.offset == 0.125 && restored.textSize == .large, "waiting survives changes to this part's offset and text size")
+    let lostSecond = original.onlineDirectory(previous: [], options: [renewed,c], preferred: "en")
+    check(lostSecond?.mode == .primary && lostSecond?.first == renewed && lostSecond?.waiting?.second?.key == b.id,
+          "when the secondary is withdrawn the exact primary remains visible")
+    let none = original.onlineDirectory(previous: [], options: [c], preferred: "en")
+    check(none?.mode == .off && none?.waiting == missing, "both absent keeps unrelated candidates off")
+    let mixed = CaptionShelf.Document(tracks: [local,a], lines: [local.id:[cue]], first: a, second: local,
+                                      requested: .bilingual, offset: 0, local: false, explicit: true)
+    let mixedView = mixed.onlineDirectory(previous: mixed.tracks, options: [c], preferred: "")
+    check(mixedView?.mode == .secondary && mixedView?.second == local && mixed.cues[local.id] == [cue],
+          "imported companion remains readable until the precise platform translation returns")
+    let silent = CaptionShelf.Document(tracks: [a,b], lines: [:], first: a, second: b,
+                                       requested: .off, offset: 0, local: false, explicit: true)
+    check(silent.onlineDirectory(previous: [], options: [renewed,b], preferred: "")?.mode == .off,
+          "manual off does not start a bilingual download")
+    let automatic = CaptionShelf.Document(tracks: [a,b], lines: [:], first: a, second: b,
+                                          requested: .bilingual, offset: 0, local: false)
+    check(automatic.onlineDirectory(previous: [], options: [renewed,b], preferred: "") == nil,
+          "automatic selections still follow the new manifest and preferences")
+    let offline = CaptionShelf.Document(tracks: [a.offline(0)], lines: [:], first: a.offline(0), second: nil,
+                                        requested: .primary, offset: 0, local: true, explicit: true, waiting: missing)
+    check(offline.onlineDirectory(previous: [], options: [renewed,b], preferred: "") == nil,
+          "offline file indices cannot claim a network selection")
+    var revisions = Load.DocumentRevisions()
+    revisions.replace([], with: [a,b])
+    let tokenA = revisions.token(a), tokenB = revisions.token(b)
+    revisions.replace([a,b], with: [c,b])
+    check(tokenA != nil && revisions.token(a) == nil && tokenB == revisions.token(b),
+          "withdrawal retires only the missing document reader")
+    revisions.replace([c,b], with: [b,a])
+    check(tokenA != revisions.token(a) && tokenB == revisions.token(b),
+          "removing and re-adding the same URL rejects old transcript and export callbacks")
+    let newA = revisions.token(a)
+    revisions.replace([b,a], with: [renewed,b])
+    check(newA != revisions.token(renewed) && tokenB == revisions.token(b),
+          "a new native URL invalidates only its own export")
+}
+checkCaptionDirectory711c()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
