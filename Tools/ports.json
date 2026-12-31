@@ -5648,5 +5648,13 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBar.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBarPolicyTest.kt"
+  ],
+  "ExternalMediaPolicy.swift ExternalMediaEngine.swift ExternalMediaScene.swift BpxMediaRoutePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/js/ExternalMediaLaunchStore.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
   ]
 }

@@ -16,6 +16,14 @@ import UIKit
     private(set) var ended = false
     private(set) var wantsPlay = false
     private(set) var rate:Float = 1
+    private(set) var restartNotice:String?
+    @ObservationIgnored private var failedIntent:Bool?
+    var resumeIntent:Bool { failedIntent ?? wantsPlay }
+    var resumePosition:Double {
+        guard !live,ready,move == nil,player.currentItem != nil,error == nil else { return clock }
+        let position = player.currentTime().seconds
+        return valid(position) ? position : clock
+    }
 
     @ObservationIgnored private var companion:AVPlayer?
     @ObservationIgnored private var observers = Set<AnyCancellable>()
@@ -35,31 +43,33 @@ import UIKit
 
     init() {}
 
-    func open(_ route:ExternalMediaRoute,live:Bool,at:Double,autoplay:Bool,rate:Float) {
+    func open(_ route:ExternalMediaRoute,live:Bool,at:Double,autoplay:Bool,rate:Float,muted:Bool = false) {
         close()
+        self.live = live
+        self.rate = limited(rate)
+        wantsPlay = autoplay
+        if !live,at > 0,valid(at) { initialPosition = at; clock = at }
         guard let main = item(route.url,userAgent:route.userAgent) else {
-            error = "播放地址不可用，请更换线路"
+            fail("播放地址不可用，请更换线路")
             return
         }
         if let url = route.audio {
             guard let sound = item(url,userAgent:route.userAgent) else {
-                error = "音轨地址不可用，请更换线路"
+                fail("音轨地址不可用，请更换线路")
                 return
             }
             let audio = AVPlayer(playerItem:sound)
             audio.allowsExternalPlayback = false
+            audio.isMuted = muted
             companion = audio
         }
-        self.live = live
-        self.rate = limited(rate)
-        wantsPlay = autoplay
         suspended = UIApplication.shared.applicationState == .background
-        if !live,at > 0,valid(at) { initialPosition = at; clock = at }
         buffering = true
         lastProgress = now
         // A fresh player also recovers from terminal AVPlayer.status == .failed.
         let next = AVPlayer(playerItem:main)
         next.defaultRate = self.rate
+        next.isMuted = muted
         if companion != nil {
             // Prevent an embedded soundtrack from doubling the external audio.
             // AVKit's mute switch remains independent of this volume setting.
@@ -97,6 +107,8 @@ import UIKit
         clock = 0
         duration = 0
         error = nil
+        failedIntent = nil
+        restartNotice = nil
         ended = false
         rate = 1
     }
@@ -121,6 +133,8 @@ import UIKit
         liveOffset = 0
         initialPosition = nil
         lastCorrection = 0
+        lastPicture = 0
+        lastAudio = 0
         playing = false
         buffering = false
         wantsPlay = false
@@ -129,6 +143,7 @@ import UIKit
     private func fail(_ message:String) {
         // Preserve the last good VOD position for retry or a different route.
         // Never pass through NSError descriptions containing signed URLs.
+        failedIntent = wantsPlay
         releaseItems()
         ended = false
         error = message
@@ -139,7 +154,7 @@ import UIKit
         return min(3,max(0.5,value))
     }
     private func valid(_ seconds:Double) -> Bool {
-        seconds.isFinite && seconds >= 0 && seconds < Double(Int64.max) / 600
+        ExternalMediaPolicy.Handoff.valid(seconds)
     }
     func speed(_ value:Float) {
         rate = limited(value)
@@ -252,10 +267,14 @@ import UIKit
         stopClocks()
         let tolerance = CMTime(seconds:live ? 0.15 : 0.02,preferredTimescale:600)
         audio.seek(to:CMTime(seconds:target,preferredTimescale:600),
-                   toleranceBefore:tolerance,toleranceAfter:tolerance) { [weak self] _ in
+                   toleranceBefore:tolerance,toleranceAfter:tolerance) { [weak self] landed in
             Task { @MainActor in
                 guard let self,self.move == ticket else { return }
                 self.move = nil
+                guard landed else {
+                    self.fail("独立音轨无法定位到当前画面，请重试或更换线路")
+                    return
+                }
                 self.lastCorrection = self.now
                 self.buffering = false
                 self.start()
@@ -304,6 +323,9 @@ import UIKit
             if player.rate != 0 { stopClocks() }
             return
         }
+        // A failure pauses AVPlayer before the sampler sees it. That
+        // automatic rate change is not a user pause to carry into retry.
+        guard player.status != .failed,player.currentItem?.status != .failed else { return }
         let actual = player.rate
         if actual > 0 {
             if !wantsPlay { lastProgress = now }
@@ -357,10 +379,17 @@ import UIKit
                 let offset = audio.currentTime().seconds - player.currentTime().seconds
                 if offset.isFinite { liveOffset = offset }
             }
-            if let initialPosition {
-                self.initialPosition = nil
+            let initialPosition = self.initialPosition
+            self.initialPosition = nil
+            if let initialPosition,ExternalMediaPolicy.Handoff.fits(initialPosition,duration:duration) {
                 seek(initialPosition)
             } else {
+                // Clamping an obsolete position to the end would mark a
+                // shorter replacement as watched and advance the queue.
+                if initialPosition != nil {
+                    clock = 0
+                    restartNotice = "原进度超出当前线路时长，已回到开头。"
+                }
                 buffering = false
                 start()
             }

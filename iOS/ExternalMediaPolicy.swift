@@ -9,6 +9,11 @@ struct ExternalMediaRoute:Sendable,Equatable {
     var audio:URL? = nil
     var live = false
     var expiresAtMs:Int64? = nil
+    // BPX stream metadata is kept in memory only. Generated row titles
+    // and array offsets are not stable identities across resolutions.
+    var streamID = ""
+    var quality = ""
+    var sourceTitle = ""
     var endpoints:[URL] { [url,audio].compactMap { $0 } }
     var hosts:[String] {
         var seen = Set<String>()
@@ -50,21 +55,27 @@ struct ExternalMediaEntry:Sendable {
             if legacy,PaiScript.playable(text) == nil { return nil }
             return BpxMenuPolicy.mediaURL(text)
         }
-        func append(_ link:String,_ row:Wire,_ name:String,selected:Bool) {
+        func append(_ link:String,_ row:Wire,_ name:String,selected:Bool,direct:Bool = false) {
             let sound = row["audioUrl"].text.trimmed
             guard let picture = media(link),sound.isEmpty || media(sound) != nil else { return }
-            let route = ExternalMediaRoute(title:String(name.prefix(100)),url:picture,
+            let quality = direct ? "" : row["quality"].text.trimmed
+            let label = direct ? "" : row["title"].text.trimmed
+            let title = label.or(quality).or(name)
+            let route = ExternalMediaRoute(title:String(title.prefix(100)),url:picture,
                 userAgent:row["headers"].first("User-Agent","user-agent","User-agent"),
-                audio:media(sound),live:row["isLive"].yes,expiresAtMs:Int64(row["expiresAtMs"].text))
+                audio:sound.isEmpty ? nil : media(sound),live:row["isLive"].yes,expiresAtMs:Int64(row["expiresAtMs"].text),
+                streamID:direct ? "" : row["id"].text.trimmed,quality:quality,sourceTitle:label)
             guard route.valid else { return }
-            if let index = lines.firstIndex(where:{ $0.url == route.url && $0.audio == route.audio }) {
+            if let index = lines.firstIndex(where:{ old in
+                old.url == route.url && old.audio == route.audio && (legacy || old == route)
+            }) {
                 if selected { preferred = index }
                 return
             }
             if selected { preferred = lines.count }
             lines.append(route)
         }
-        append(raw["videoUrl"].text,raw,"默认线路",selected:false)
+        append(raw["videoUrl"].text,raw,"默认线路",selected:false,direct:true)
         for (index,stream) in raw["streams"].list.enumerated() {
             append(stream["url"].text,stream,stream["title"].text.or("线路 \(index+1)"),
                    selected:index == defaultIndex && (raw["defaultStreamIndex"].exists || lines.isEmpty))
@@ -135,6 +146,28 @@ enum ExternalMediaPolicy {
         guard !live,seconds.isFinite,seconds >= 5,
               !duration.isFinite || duration <= 0 || seconds/duration < 0.95 else { return nil }
         return seconds
+    }
+    // ExternalMediaPlayerScreen only consumes saved progress on entry.
+    // A fresh route in the same episode resumes the actual playhead,
+    // including an intentional seek to zero or an in-flight start seek.
+    struct Handoff:Equatable {
+        let seconds:Double
+        let autoplay:Bool
+        init(same:Bool,wasLive:Bool,live:Bool,ended:Bool,position:Double,saved:Double?,playing:Bool) {
+            let continuing = same && !ended
+            autoplay = !continuing || playing
+            let target:Double
+            if live || (same && (wasLive || ended)) { target = 0 }
+            else if continuing { target = position }
+            else { target = saved ?? 0 }
+            seconds = Self.valid(target) ? target : 0
+        }
+        static func valid(_ value:Double) -> Bool {
+            value.isFinite && value >= 0 && value < Double(Int64.max)/600
+        }
+        static func fits(_ target:Double,duration:Double) -> Bool {
+            valid(target) && (!duration.isFinite || duration <= 0 || target < duration)
+        }
     }
     struct Shelf:Codable,Equatable {
         struct Record:Codable,Equatable {

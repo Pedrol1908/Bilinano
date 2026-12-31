@@ -2,6 +2,43 @@
 import Foundation
 
 enum BpxMediaRoutePolicy {
+    // The upstream resolver supplies a fresh defaultStreamIndex. Only an
+    // explicit tap on a stream row establishes a preference for this one
+    // playlist item. Never keep old signed audio/video URLs as a fallback.
+    struct Selection:Equatable,Sendable {
+        let media:String
+        let streamID,quality,title:String
+        let split,live:Bool
+        init?(_ entry:ExternalMediaEntry,index:Int) {
+            guard entry.streams.indices.contains(index) else { return nil }
+            let route = entry.streams[index]
+            media = entry.identity
+            streamID = route.streamID == "default" ? "" : route.streamID
+            quality = route.quality
+            title = route.sourceTitle == "默认线路" ? "" : route.sourceTitle
+            split = route.audio != nil
+            live = entry.live || route.live
+        }
+        // A replacement must be unique. Do not guess an index if a
+        // provider rotates IDs, drops the sound track or repeats labels.
+        func match(_ entry:ExternalMediaEntry,now:Date = .now) -> Int? {
+            guard media == entry.identity,!streamID.isEmpty || !quality.isEmpty || !title.isEmpty else { return nil }
+            var candidates = entry.streams.indices.filter { index in
+                let route = entry.streams[index]
+                guard route.valid,!route.expired(now),(route.audio != nil) == split,
+                      (entry.live || route.live) == live else { return false }
+                if !streamID.isEmpty,route.streamID != streamID { return false }
+                if !quality.isEmpty,route.quality != quality { return false }
+                if streamID.isEmpty,!title.isEmpty,route.sourceTitle != title { return false }
+                return true
+            }
+            if candidates.count > 1,!title.isEmpty {
+                candidates.removeAll { entry.streams[$0].sourceTitle != title }
+            }
+            return candidates.count == 1 ? candidates.first : nil
+        }
+    }
+
     static func groups(_ item:Wire,source:BpxMediaSource) -> [ExternalMediaPolicy.Group] {
         let canResolve = source.mounts.contains { $0.slot == "media.resolve" }
         let identifier = item.first("id","detailId","mediaId","title")

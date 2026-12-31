@@ -30119,5 +30119,75 @@ private func offlinePreferences710f() throws {
 }
 try offlinePreferences710f()
 
+private func checkRoute710f() {
+    typealias Handoff = ExternalMediaPolicy.Handoff
+    typealias Selection = BpxMediaRoutePolicy.Selection
+    typealias Row = [String:Any]
+    let now = Date(timeIntervalSince1970:100)
+    func line(_ id:String,_ path:String,quality:String = "1080P",audio:Bool = true,
+              expiry:Int = 120000,title:String = "主线",live:Bool = false) -> Row {
+        var row:Row = ["id":id,"quality":quality,"title":title,"url":"https://video.example.org/\(path).mp4",
+                       "expiresAtMs":expiry,"isLive":live]
+        if audio { row["audioUrl"] = "https://sound.example.org/\(path).m4a" }
+        return row
+    }
+    func entry(_ rows:[Row],id:String = "episode",provider:String = "station",preferred:Int = 0) -> ExternalMediaEntry? {
+        let raw:Row = ["title":"第七集","id":id,"streams":rows,"defaultStreamIndex":preferred]
+        return ExternalMediaEntry.module(Wire(raw),provider:provider,legacy:false)
+    }
+    let original = line("primary","first",expiry:95000)
+    let alternate = line("alternate","second",quality:"720P",audio:false,title:"备用")
+    let updated = line("primary","new")
+    guard var first = entry([original,alternate]),let chosen = Selection(first,index:0) else {
+        check(false,"710 外部媒体手选线路"); return
+    }
+    first.resolver = Wire(["mediaId":"title","episodeId":"ep7"])
+    let payload = Wire(["title":"新标题","defaultStreamIndex":0,"streams":[alternate,updated]] as Row)
+    guard let refreshed = try? BpxMediaRoutePolicy.resolved(payload,for:first) else {
+        check(false,"710 外部媒体重新解析"); return
+    }
+    check(first.initialRoute(now:now) == 1 && refreshed.initialRoute(now:now) == 0 &&
+          chosen.match(refreshed,now:now) == 1 && refreshed.identity == first.identity &&
+          refreshed.resolver?["episodeId"].text == "ep7",
+          "710 默认使用新默认线路，手选才按同一分集的唯一编号和清晰度跟随重排")
+    check(refreshed.streams[1].url.lastPathComponent == "new.mp4" &&
+          refreshed.streams[1].audio?.lastPathComponent == "new.m4a" &&
+          refreshed.streams[1].hosts == ["video.example.org","sound.example.org"],
+          "710 音画成对更换，两个新来源一起进入授权")
+    for rows in [[line("primary","lower",quality:"720P")],[line("primary","silent",audio:false)],
+                 [line("primary","live",live:true)],[line("primary","late",expiry:100000)],
+                 [line("primary","dup"),updated],[line("other","new")]] {
+        guard let candidate = entry(rows) else { check(false,"710 测试线路结构"); return }
+        check(chosen.match(candidate,now:now) == nil,
+              "710 手选线路变画质、丢独立音轨、转直播、过期、重名或编号变化要求重选")
+    }
+    guard let unrelated = entry([updated],id:"episode-2"),let foreign = entry([updated],provider:"other"),
+          let anonymous = entry([line("default","a",quality:"",title:"")]),
+          let unnamed = Selection(anonymous,index:0),
+          let labeled = entry([line("default","b",title:"")]),let selected = Selection(labeled,index:0) else {
+        check(false,"710 演示来源与默认编号"); return
+    }
+    check(chosen.match(unrelated,now:now) == nil && chosen.match(foreign,now:now) == nil &&
+          Selection(first,index:-1) == nil && Selection(first,index:2) == nil,
+          "710 同名线路不能跨来源或跨集复用")
+    check(unnamed.match(anonymous,now:now) == nil && labeled.streams[0].title == "1080P" &&
+          selected.match(labeled,now:now) == 0,"710 无标识的生成标题不用于恢复，空标题优先显示清晰度")
+    func handoff(_ same:Bool = true,wasLive:Bool = false,live:Bool = false,ended:Bool = false,
+                 position:Double = 45.5,playing:Bool = true) -> Handoff {
+        Handoff(same:same,wasLive:wasLive,live:live,ended:ended,position:position,saved:12,playing:playing)
+    }
+    check(handoff(false).seconds == 12 && handoff().seconds == 45.5 && handoff(position:0).seconds == 0 &&
+          !handoff(playing:false).autoplay && handoff(false,playing:false).autoplay,
+          "710 首次打开读取历史，同集更换使用当前进度和暂停意图，零秒不回退到收藏的进度")
+    check(handoff(wasLive:true).seconds == 0 && handoff(live:true).seconds == 0 &&
+          handoff(ended:true).seconds == 0 && handoff(position:.nan).seconds == 0 &&
+          handoff(position:.infinity).seconds == 0 && handoff(position:-1).seconds == 0,
+          "710 直播与点播切换、播完重看、非法时间都不套用旧时间轴")
+    check(Handoff.fits(9.9,duration:10) && Handoff.fits(8,duration:0) &&
+          !Handoff.fits(10,duration:10) && !Handoff.fits(30,duration:10),
+          "710 新线路时长更短不能误跳片尾并自动切到下一集")
+}
+checkRoute710f()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
