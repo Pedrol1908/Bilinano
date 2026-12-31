@@ -20,6 +20,7 @@ import AVFoundation
         let position:Int
         let skillName:String?
         let previous:UUID?
+        let reference:Policy.Reference?
         let request:[CompanionModelMessage]
     }
     struct Turn:Identifiable {
@@ -153,6 +154,7 @@ import AVFoundation
                  sample:CompanionInsightPolicy.Sample?,cutoffMS:Int?) -> Preview? {
         guard let visit,currentTurn == nil,let destination,permission.visit == visit.id,
               permission.permitsTransfer(),
+              permission.info == attachInfo,permission.subtitles == attachSubtitles,
               permission.model == destination.revision,permission.spoilerSafe == spoilerSafe,
               (permission.insight != nil) == (sample != nil),spoilerSafe == (cutoffMS != nil),
               !spoilerSafe || photos.isEmpty else { return nil }
@@ -178,10 +180,12 @@ import AVFoundation
             return nil
         }
         let activeSkill = skillConfig?.select(question:text,pin:pinnedSkillID)
-        let messages = Policy.messages(question:text,history:valid,title:item.title,description:item.details,
-            part:part,position:position,duration:duration,cues:cues,attachInfo:attachInfo,attachSubtitles:attachSubtitles,
-            customSystemPrompt:destination.systemPrompt,activeSkill:activeSkill,insight:sample,spoilerCutoffMS:cutoffMS)
-        guard !messages.isEmpty else {
+        let selectedCues = permission.subtitles && permission.track != nil ? cues : []
+        guard let plan = Policy.plan(question:text,history:valid,title:permission.info ? item.title : "",
+            description:permission.info ? item.details : "",part:permission.info ? part : "",
+            position:position,duration:duration,cues:selectedCues,attachInfo:permission.info,
+            attachSubtitles:permission.subtitles,customSystemPrompt:destination.systemPrompt,
+            activeSkill:activeSkill,insight:sample,spoilerCutoffMS:cutoffMS) else {
             message = "问题为空、包含凭据或上下文过长，请检查输入或清空对话。"
             return nil
         }
@@ -189,18 +193,20 @@ import AVFoundation
             message = (error as? Failure)?.message ?? "图片不可用。"
             return nil
         }
-        let request = messages.enumerated().map { index,entry in
+        let request = plan.messages.enumerated().map { index,entry in
             CompanionModelMessage(role:entry.role,content:entry.content,
-                                  images:index == messages.count - 1 ? photos : [])
+                                  images:index == plan.messages.count - 1 ? photos : [])
         }
         return Preview(permission:permission,destination:destination,question:text,draft:draft,cutoffMS:cutoffMS,
                        insightSummary:sample?.summary,peaks:sample?.peaks ?? [],position:position,
-                       skillName:activeSkill?.name,previous:turns.last?.id,request:request)
+                       skillName:activeSkill?.name,previous:turns.last?.id,reference:plan.reference,request:request)
     }
     func send(_ approved:Preview,authorized:@escaping @MainActor @Sendable () -> Bool) {
         guard let visit,currentTurn == nil,approved.permission.visit == visit.id else { return }
         if let insight = approved.permission.insight,insight == finishedInsight { return }
         guard authorized(),approved.permission.permitsTransfer(),let destination,destination == approved.destination,
+              approved.permission.info == attachInfo,approved.permission.subtitles == attachSubtitles,
+              approved.permission.spoilerSafe == spoilerSafe,
               CompanionModel.active(scope:visit.scope) == destination,
               question.trimmed.utf8.elementsEqual(approved.draft.utf8),turns.last?.id == approved.previous,
               approved.request.last?.images == photos,!reloadSkillsIfChanged() else {
@@ -955,8 +961,13 @@ struct VideoCompanionSheet:View {
                     LabeledContent("思考强度",value:preview.destination.effort.label)
                     if let summary = preview.insightSummary { LabeledContent("本轮样本",value:summary) }
                     if let cutoff = preview.cutoffMS { LabeledContent("防剧透",value:"截至 " + VideoNote.stamp(cutoff/1000)) }
-                    if expected.info || expected.subtitles {
-                        LabeledContent("截取位置",value:VideoNote.stamp(preview.position))
+                    if expected.info {
+                        LabeledContent("播放位置",value:VideoNote.stamp(preview.position))
+                    }
+                    if let anchor = preview.reference?.excerptAnchor {
+                        LabeledContent("长字幕截取锚点",value:VideoNote.stamp(anchor))
+                        Text("字幕过长，已按五分钟区间的起点选取附近内容。下方显示本次实际附带的片段。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
                     Text("仅向该服务发送下面的文字和图片，可能产生费用。播放继续时，本次内容保持不变。")
@@ -972,6 +983,16 @@ struct VideoCompanionSheet:View {
                                     Image(uiImage:preview).resizable().scaledToFit().frame(maxHeight:220)
                                 }
                             }
+                        } else if entry.role == "system",let reference = preview.reference,
+                                  entry.content == reference.content {
+                            // Display the exact two parts of the approved
+                            // system message. Never hide elected video data
+                            // in the collapsed instructions disclosure.
+                            DisclosureGroup("系统提示与技能") {
+                                Text(verbatim:reference.instructions).textSelection(.enabled)
+                            }
+                            Text(verbatim:reference.data).textSelection(.enabled)
+                                .accessibilityIdentifier("companion-read-only-reference")
                         } else {
                             DisclosureGroup(entry.role == "system" ? "系统提示与技能" :
                                 (entry.role == "assistant" ? "历史回答" : "历史提问")) {
@@ -980,6 +1001,7 @@ struct VideoCompanionSheet:View {
                         }
                     } header: {
                         if latest { Text("本次提问及所选内容") }
+                        else if entry.role == "system",preview.reference != nil { Text("本轮只读参考资料") }
                     }
                 }
             }

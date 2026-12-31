@@ -15619,12 +15619,13 @@ func checkCompanionContext97x() {
     }
     let chat = build(custom: "回答控制在 100 字以内。")
     let prompt = chat.last?.content ?? ""
+    let prefix = chat.first?.content ?? ""
     check(chat.first?.content.contains("回答控制在 100 字以内。") == true, "伴读自定义指令")
-    check(prompt.contains("深入理解 Kotlin 协程") && prompt.contains("第 2 P") && prompt.contains("02:05 / 10:00"), "伴读分 P 和进度")
-    check(prompt.contains("[02:00] 取消信号 自动传播") && prompt.hasSuffix("用户提问：刚才讲了什么？"), "伴读清理字幕与问题")
+    check(prefix.contains("深入理解 Kotlin 协程") && prefix.contains("第 2 P") && prompt.contains("02:05 / 10:00"), "伴读分 P 和进度")
+    check(prefix.contains("[02:00] 取消信号 自动传播") && prompt.hasSuffix("用户提问：刚才讲了什么？"), "伴读清理字幕与问题")
     check(build(" 随便聊聊 ", false, false).last?.content == "随便聊聊", "伴读关闭全部上下文")
-    check(build("测试", true, false).last?.content.contains("视频字幕") == false, "伴读仅信息")
-    check(build("测试", false, true, title: "cookie=fixture").last?.content.hasPrefix("【视频字幕】") == true, "伴读仅字幕不读取未选标题")
+    check(build("测试", true, false).first?.content.contains("【视频字幕】") == false, "伴读仅信息")
+    check(build("测试", false, true, title: "cookie=fixture").first?.content.contains("【视频字幕】") == true, "伴读仅字幕不读取未选标题")
     check(build(" \n ").isEmpty && build("测试", title: "cookie=fixture").isEmpty, "伴读拒绝空白问题与所选凭据")
     check(build(custom: "Authorization: Bearer fixture").isEmpty && build("api_key=fixture").isEmpty, "伴读指令与问题敏感检查")
     check(build(history: [.init(question: "旧问题", answer: "SESSDATA=fixture")]).isEmpty, "伴读历史敏感检查")
@@ -32452,6 +32453,70 @@ private func checkCompanionCard711k() {
     check(C.blocks(twice,duration:300).last == .text(fence(timeline)),"711k 一次回答只生成一张交互卡片")
 }
 checkCompanionCard711k()
+
+private func checkCompanionPrefix711m() {
+    typealias C = CompanionChatPolicy
+    let long = (0..<950).map { index in
+        C.Cue(startMS:index*1000,text:"唯一句号[\(index)] " + String(repeating:"字幕🙂",count:24),
+              endMS:(index+1)*1000)
+    }
+    let history = (1...8).map { C.Turn(question:"旧问\($0)",answer:"旧答\($0)") }
+    func build(_ at:Int,_ cues:[C.Cue],info:Bool = true,subs:Bool = true,cutoff:Int? = nil,
+               sample:CompanionInsightPolicy.Sample? = nil,title:String = "固定标题") -> C.Plan? {
+        C.plan(question:"继续说 \(at)",history:history,title:title,description:"本片简介",
+               part:"P2 特辑",position:at,duration:950,cues:cues,attachInfo:info,attachSubtitles:subs,
+               customSystemPrompt:"分条说明",insight:sample,spoilerCutoffMS:cutoff)
+    }
+    guard let first = build(300,long),let second = build(599,long),let next = build(600,long),
+          let prefix = first.reference,let before = first.messages.first,let now = second.messages.first else {
+        check(false,"711m 长字幕分段伴读上下文"); return
+    }
+    check(C.subtitleAnchor(position:-1) == 0 && C.subtitleAnchor(position:299) == 0 &&
+          C.subtitleAnchor(position:300) == 300 && C.subtitleAnchor(position:599) == 300 &&
+          C.subtitleAnchor(position:600) == 600 && C.subtitleAnchor(position:Int.max) <= Int.max,
+          "711m 五分钟半开区间按秒向下取整")
+    check(prefix.content == before.content && before.role == "system" && before.content == now.content &&
+          prefix.excerptAnchor == 300 && second.reference == prefix && next.reference?.excerptAnchor == 600 &&
+          next.reference != prefix && prefix.data.contains("唯一句号[300]") &&
+          next.reference?.data.contains("唯一句号[600]") == true && !prefix.data.contains("唯一句号[600]"),
+          "711m 同区间更换问题和位置不变动只读数据，跨区间切换长字幕锚点")
+    check(prefix.instructions.contains("分条说明") && !prefix.instructions.contains("固定标题") &&
+          prefix.data.contains("固定标题") && prefix.data.contains("P2 特辑") &&
+          prefix.data.contains("视频总时长：15:50") && !prefix.data.contains("当前播放位置：") &&
+          second.messages.last?.content == "当前播放位置：09:59 / 15:50\n\n用户提问：继续说 599",
+          "711m 预览分开提供原始系统指令和参考数据，用户消息保留精确进度")
+    check(second.messages.count == 14 && second.messages[1].content == "旧问3" &&
+          second.messages[12].content == "旧答8" && second.messages[12].role == "assistant",
+          "711m 旧对话只保留原有最近六轮且不混入字幕")
+    let short = [C.Cue(startMS:2000,text:"完整字幕",endMS:3000),
+                 C.Cue(startMS:4000,text:"字幕跨界",endMS:6500),
+                 C.Cue(startMS:4500,text:"缺失结束时间")]
+    let captions = build(345,short,info:false,title:"cookie=fixture")
+    check(captions?.reference?.excerptAnchor == nil && captions?.reference?.data.contains("完整字幕") == true &&
+          captions?.reference?.data.contains("视频总时长") == false &&
+          captions?.messages.last?.content == "继续说 345" && build(645,short,info:false)?.reference == captions?.reference,
+          "711m 短字幕不分桶，仅选字幕不发送标题、时长或当前进度")
+    let secret = [C.Cue(startMS:0,text:"cookie=fixture")]
+    check(build(110,secret,subs:false)?.reference?.data.contains("【视频字幕】") == false &&
+          build(110,secret) == nil && build(110,short,title:"cookie=fixture") == nil &&
+          build(110,secret,info:false,subs:false)?.reference == nil,
+          "711m 只检查用户所选材料的敏感值，关闭材料不生成前缀")
+    let safe = build(5,short,cutoff:5000)
+    let body = safe?.messages.last?.content ?? ""
+    check(safe?.reference == nil && safe?.messages.count == 2 && body.contains("完整字幕") &&
+          body.contains("已播放至 00:05") && !body.contains("字幕跨界") &&
+          !body.contains("缺失结束时间") && !body.contains("固定标题"),
+          "711m 防剧透严格使用已播完的字幕，省略历史与视频前缀")
+    var comments = CompanionInsightPolicy.Sample(kind:.comments,anchorMS:nil)
+    comments.comments = ["样本原文"]
+    let sampled = build(599,long,sample:comments)
+    check(sampled?.reference == nil && sampled?.messages.first?.content.contains("样本原文") == false &&
+          sampled?.messages.last?.content.contains("样本原文") == true &&
+          sampled?.messages.last?.content.contains("唯一句号[599]") == true &&
+          sampled?.messages.last?.content.contains("唯一句号[300]") == false,
+          "711m 评论样本沿用精确进度字幕和单轮用户消息，不走五分钟分桶")
+}
+checkCompanionPrefix711m()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
