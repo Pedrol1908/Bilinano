@@ -33818,5 +33818,68 @@ private func checkBas711o() {
 }
 checkBas711o()
 
+private func checkMediaUpgrade711o() {
+    typealias U = BpxMediaUpgradePolicy
+    typealias E = ExternalMediaEntry
+    guard let sample = Pai.samples["external-vod-template.bpx.js"],
+          let original = try? BpxMediaSource(sample),let next = try? BpxMediaSource(sample + "\n"),
+          let third = try? BpxMediaSource(sample + "\n\n"),
+          let live = Pai.samples["iptv-live-template.bpx.js"].flatMap({ try? BpxMediaSource($0) }) else {
+        check(false,"需要上游媒体来源样例");return
+    }
+    check(U.samePackage(original,origin:.file,original,from:.file) &&
+          !U.samePackage(original,origin:.file,original,from:.cookbook) &&
+          !U.samePackage(original,origin:.unknown,original,from:.unknown) &&
+          !U.samePackage(original,origin:.file,next,from:.file),"只有同一已知来源的原件可以保留设置")
+    func entry(_ source:BpxMediaSource,_ item:String,live:Bool = false) -> E {
+        E(provider:source.provider,id:item,title:"当前条目",subtitle:"",live:live,streams:[])
+    }
+    let a = entry(original,"a"),b = entry(original,"b"),external = entry(live,"a")
+    let newA = entry(next,"a"),newB = entry(next,"b")
+    var shelf = U.Shelf()
+    shelf.toggle(a)
+    shelf.toggle(external)
+    shelf.remember(a,seconds:47,duration:120)
+    shelf.remember(b,seconds:82,duration:240)
+    let archives = U.archives(replacing:original,with:next,earlier:[],shelf:shelf)
+    guard let previous = archives.first,archives.count == 1 else { check(false,"旧来源有记录时保留原版本");return }
+    check(previous.matches(next) && !previous.matches(live) && !previous.matches(original) &&
+          U.archives(replacing:original,with:live,earlier:[],shelf:shelf).isEmpty &&
+          U.archives(replacing:next,with:original,earlier:archives,shelf:shelf).isEmpty,
+          "不归并其他来源，原件重装后直接找回原件的收藏")
+    check(U.archives(replacing:next,with:third,earlier:archives,shelf:shelf) == archives,
+          "连续更新保留仍有记录的历史版本")
+    let values = [newA,newB].compactMap { U.Candidate($0,provider:next.provider,folder:false) }
+    let moves = U.matches(values,previous:previous,current:next,shelf:shelf,remember:true)
+    check(moves.count == 3 && U.matches(values,previous:previous,current:next,shelf:shelf,remember:false).count == 1 &&
+          U.matches(values + values,previous:previous,current:next,shelf:shelf,remember:true).isEmpty,
+          "分别迁移收藏和进度，关闭记忆不展示播放时间，重复标识不迁移")
+    let liveRows = [entry(next,"a",live:true)].compactMap { U.Candidate($0,provider:next.provider,folder:false) }
+    check(U.matches(liveRows,previous:previous,current:next,shelf:shelf,remember:true).map(\.id.kind) == [.favorite],
+          "直播不能继承点播进度")
+    var refused = shelf
+    check((try? refused.move(moves,remember:false)) == nil && refused == shelf,"保存时记忆已关闭则整体取消")
+    refused.remember(newB,seconds:14,duration:120)
+    let newer = refused
+    check((try? refused.move(moves,remember:true)) == nil && refused == newer,
+          "另一窗口新增同目标记录时不覆盖，其他选中记录也不挪动")
+    refused = shelf
+    refused.remember(a,seconds:67,duration:120)
+    let changed = refused
+    check((try? refused.move(moves,remember:true)) == nil && refused == changed,"旧进度已变化时拒绝过期选择")
+    do { try shelf.move(moves.filter { $0.updated.key == newA.identity },remember:true) }
+    catch { check(false,"本机已匹配的条目应可单独找回");return }
+    check(shelf.favorite(newA) && shelf.resume(newA) == 47 && !shelf.favorite(a) && shelf.resume(a) == nil &&
+          shelf.resume(b) == 82 && shelf.resume(newB) == nil && shelf.favorite(external),
+          "只移动用户选择的当前条目，保留旧版本未匹配项及其他来源")
+    let detail = Wire(["id":"show","groups":[["id":"season","episodes":[
+        ["id":"stable","title":"第一集","mediaId":"part"],["title":"无稳定标识","streams":[["url":"https://media.example.com/movie.mp4"]]]
+    ]]]] as [String:Any])
+    let groups = BpxMediaRoutePolicy.groups(detail,source:next)
+    let episodes = U.episodes(detail,groups:groups,source:next)
+    check(episodes.count == 1 && episodes.first?.title.contains("第一集") == true,"不迁移用临时位置代替分集标识的记录")
+}
+checkMediaUpgrade711o()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

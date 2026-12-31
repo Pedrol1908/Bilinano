@@ -91,6 +91,8 @@ struct BpxMediaAccess:Identifiable,Sendable {
     let enabled:Bool
     let values:[String:String]
     let grants:[String:Set<String>]
+    let origin:BpxMediaUpgradePolicy.Origin
+    let archives:[BpxMediaUpgradePolicy.Archive]
     var id:String { source.id }
 
     @MainActor func current(_ library:Library) -> Bool {
@@ -99,7 +101,7 @@ struct BpxMediaAccess:Identifiable,Sendable {
               !UserDefaults.standard.bool(forKey:"privateMode"),
               let rows = try? BpxMediaStore.installed(scope) else { return false }
         return rows.contains { $0.enabled && $0.installation == installation && $0.source.provider == source.provider &&
-            $0.values == values && $0.grants == grants }
+            $0.values == values && $0.grants == grants && $0.origin == origin && $0.archives == archives }
     }
 
     // The shelf lookup enters the very same authorized detail action as a tap.
@@ -160,6 +162,8 @@ struct BpxMediaAccess:Identifiable,Sendable {
         let enabled:Bool
         let values:[String:String]?
         let grants:[String:Set<String>]?
+        let origin:BpxMediaUpgradePolicy.Origin?
+        let archives:[BpxMediaUpgradePolicy.Archive]?
     }
     private static var cache:(scope:HistoryScope,revision:String,rows:[BpxMediaAccess])?
     private static func file(_ scope:HistoryScope) -> String {
@@ -176,9 +180,13 @@ struct BpxMediaAccess:Identifiable,Sendable {
         }
         var seen = Set<String>()
         var installations = Set<UUID>()
+        var providers = Set<String>()
         let rows = try list.map { record in
             let source = try BpxMediaSource(record.text)
+            let archives = record.archives ?? []
             guard source.provider == record.provider,seen.insert(source.id).inserted,
+                  providers.insert(record.provider).inserted,archives.count <= 400,
+                  archives.allSatisfy({ $0.matches(source) && providers.insert($0.provider).inserted }),
                   installations.insert(record.installation).inserted,
                   !source.usesHTTP || (record.values != nil && record.grants != nil) else {
                 throw Failure("视频来源与授权内容不一致")
@@ -191,7 +199,7 @@ struct BpxMediaAccess:Identifiable,Sendable {
             }
             try BpxMediaSessionPolicy.validate(grants,source:source,values:values,enabled:record.enabled)
             return BpxMediaAccess(source:source,scope:scope,installation:record.installation,enabled:record.enabled,
-                                  values:values,grants:grants)
+                                  values:values,grants:grants,origin:record.origin ?? .unknown,archives:archives)
         }
         cache = (scope,revision,rows)
         return rows
@@ -199,33 +207,43 @@ struct BpxMediaAccess:Identifiable,Sendable {
     private static func save(_ rows:[BpxMediaAccess],scope:HistoryScope) throws {
         guard rows.count <= 24 else { throw Failure("视频来源已达 24 项上限") }
         let records = rows.map { Record(text:$0.source.source,provider:$0.source.provider,
-                                        installation:$0.installation,enabled:$0.enabled,values:$0.values,grants:$0.grants) }
+                                        installation:$0.installation,enabled:$0.enabled,values:$0.values,grants:$0.grants,
+                                        origin:$0.origin,archives:$0.archives) }
         try LibraryFiles.write(records,name:file(scope))
         MediaRequests.invalidate()
         let revision = UUID().uuidString
         cache = (scope,revision,rows)
         UserDefaults.standard.set(revision,forKey:revisionKey)
     }
-    static func install(_ source:BpxMediaSource,replacing old:BpxMediaAccess?,scope:HistoryScope) throws {
+    static func install(_ source:BpxMediaSource,replacing old:BpxMediaAccess?,scope:HistoryScope,
+                        origin:BpxMediaUpgradePolicy.Origin,keepSettings:Bool) throws {
         var rows = try installed(scope)
-        let row = BpxMediaAccess(source:source,scope:scope,installation:UUID(),
-                                 enabled:!source.usesHTTP && (old?.enabled ?? true),
-                                 values:source.form.resolved(),grants:[:])
+        var values = source.form.resolved()
+        var archives = [BpxMediaUpgradePolicy.Archive]()
+        var position:Int?
         if let old {
             guard old.id == source.id,old.scope == scope,
                   let index = rows.firstIndex(where:{ $0.id == old.id && $0.installation == old.installation }) else {
                 throw Failure("原来源已变化，请重新审阅")
             }
-            rows[index] = row
+            let prior = rows[index]
+            if keepSettings {
+                guard BpxMediaUpgradePolicy.samePackage(prior.source,origin:prior.origin,source,from:origin)
+                else { throw Failure("脚本或来源已改变，不能沿用旧设置。") }
+                values = try source.validatedValues(prior.values)
+            }
+            archives = try BpxMediaUpgradePolicy.archives(replacing:prior.source,with:source,
+                earlier:prior.archives,shelf:ExternalMediaLibrary.current(scope))
+            position = index
         } else {
-            guard !rows.contains(where:{ $0.id == source.id }) else { throw Failure("同名标识已安装，请重新审阅") }
-            rows.append(row)
+            guard !keepSettings,!rows.contains(where:{ $0.id == source.id }) else { throw Failure("同名标识已安装，请重新审阅") }
         }
+        let row = BpxMediaAccess(source:source,scope:scope,installation:UUID(),
+                                 enabled:!source.usesHTTP && (old?.enabled ?? true),
+                                 values:values,grants:[:],origin:origin,archives:archives)
+        if let position { rows[position] = row } else { rows.append(row) }
         try save(rows,scope:scope)
         if let old,old.source.officialIPTV { try BpxStorage.revoke(installation:old.installation,erase:true) }
-        if let old,old.source.provider != source.provider {
-            try ExternalMediaLibrary.update(scope) { $0.remove(provider:old.source.provider) }
-        }
     }
     static func configure(_ row:BpxMediaAccess,values:[String:String],grants:[String:Set<String>],revision:String) throws {
         var rows = try installed(row.scope)
@@ -240,7 +258,7 @@ struct BpxMediaAccess:Identifiable,Sendable {
         try BpxMediaSessionPolicy.validate(grants,source:prior.source,values:normalized,enabled:prior.enabled)
         guard normalized != prior.values || grants != prior.grants else { return }
         rows[index] = .init(source:prior.source,scope:prior.scope,installation:UUID(),enabled:prior.enabled,
-                            values:normalized,grants:grants)
+                            values:normalized,grants:grants,origin:prior.origin,archives:prior.archives)
         try save(rows,scope:prior.scope)
         if prior.source.officialIPTV { try BpxStorage.revoke(installation:prior.installation,erase:true) }
     }
@@ -253,10 +271,15 @@ struct BpxMediaAccess:Identifiable,Sendable {
             // A disabled worker must not become current again on re-enable.
             let values = enabled ? try item.source.validatedValues(item.values) : item.values
             rows[index] = .init(source:item.source,scope:item.scope,installation:UUID(),enabled:enabled,
-                                values:values,grants:[:])
+                                values:values,grants:[:],origin:item.origin,archives:item.archives)
         } else { rows.remove(at:index) }
         try save(rows,scope:item.scope)
         if item.source.officialIPTV { try BpxStorage.revoke(installation:item.installation,erase:true) }
-        if enabled == nil { try ExternalMediaLibrary.update(item.scope) { $0.remove(provider:item.source.provider) } }
+        if enabled == nil {
+            try ExternalMediaLibrary.update(item.scope) { shelf in
+                shelf.remove(provider:item.source.provider)
+                for archive in item.archives { shelf.remove(provider:archive.provider) }
+            }
+        }
     }
 }

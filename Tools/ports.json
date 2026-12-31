@@ -6033,5 +6033,37 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanel.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanelTest.kt"
+  ],
+  "BpxMediaUpgradePolicy.swift BpxMediaRecovery.swift BpxMediaStore.swift BpxMediaChannel.swift BpxMediaSettings.swift ExternalMediaPolicy.swift ExternalMediaScene.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxExternalMediaStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
+  ],
+  "SubtitlePolicy.swift SubtitleUI.swift PlaybackUI.swift CaptionSessionPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleTools.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodec.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/adaptive/ExternalDropTargetPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/core/ui/adaptive/MultiInstanceAndDropPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleDocumentCodecTest.kt"
+  ],
+  "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift DanmakuInteractionPolicy.swift": [
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasModels.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParser.kt",
+    "danmaku-engine/src/main/java/com/android/purebilibili/danmaku/parser/bas/BasTimeline.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasDanmakuOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/BasScenePainter.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasTimelineTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasScriptParserTest.kt",
+    "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/parser/bas/BasPathFrameTest.kt"
   ]
 }

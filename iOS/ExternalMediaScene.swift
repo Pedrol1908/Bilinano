@@ -7,13 +7,28 @@ import AVKit
         "external-media-\(scope.primary)-\(scope.history).json"
     }
     static func read(_ scope:HistoryScope) -> ExternalMediaPolicy.Shelf {
-        LibraryFiles.read(ExternalMediaPolicy.Shelf.self,name:file(scope)) ?? .init()
+        (try? current(scope)) ?? .init()
+    }
+    static func current(_ scope:HistoryScope) throws -> ExternalMediaPolicy.Shelf {
+        let url = LibraryFiles.folder.appendingPathComponent(file(scope))
+        do {
+            let data = try Data(contentsOf:url)
+            let value = try JSONDecoder().decode(ExternalMediaPolicy.Shelf.self,from:data)
+            guard value.favorites.count <= 200,value.history.count <= 200 else {
+                throw Failure("外部媒体记录超出范围。")
+            }
+            return value
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return .init()
+        } catch {
+            throw Failure("无法读取原有收藏和播放进度，已停止写入。请解锁设备后重试。")
+        }
     }
     @discardableResult static func update(_ scope:HistoryScope,
-        _ edit:(inout ExternalMediaPolicy.Shelf)->Void) throws -> ExternalMediaPolicy.Shelf {
+        _ edit:(inout ExternalMediaPolicy.Shelf) throws -> Void) throws -> ExternalMediaPolicy.Shelf {
         // A second window may have saved other episodes after this one opened.
-        var latest = read(scope)
-        edit(&latest)
+        var latest = try current(scope)
+        try edit(&latest)
         try LibraryFiles.write(latest,name:file(scope))
         return latest
     }

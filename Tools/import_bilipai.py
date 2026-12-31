@@ -735,12 +735,18 @@ ports["LargeScreenDetailPolicy.swift Transport.swift PlaybackUI.swift PlayerView
 ports["AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift DanmakuPluginPolicy.swift"] = "AdvancedDanmakuOverlay AdvancedDanmakuData DanmakuManager DanmakuParser"
 ports["ReplyThreadPolicy.swift Discussion.swift"] = "VideoPlaybackViewModel VideoCommentViewModel VideoComposerDraftState CommentInputDialog"
 ports["SponsorBlockSettings.swift SponsorLibraryPolicy.swift"] = "PlayerSponsorSegmentsPanel SponsorBlockPlaybackSession SponsorBlockModels"
+ports["BpxMediaUpgradePolicy.swift BpxMediaRecovery.swift BpxMediaStore.swift BpxMediaChannel.swift BpxMediaSettings.swift ExternalMediaPolicy.swift ExternalMediaScene.swift"] = "BpxPolicy BpxInstaller BpxExternalMediaStore BpxMediaNavigation BpxInstallAuditSheet BpxChannelScreen BpxMediaDetailSheet BpxSourceAuditSheet ExternalMediaPlayerScreen"
+ports["SubtitlePolicy.swift SubtitleUI.swift PlaybackUI.swift CaptionSessionPolicy.swift"] = "ExternalDropTargetPolicy PiliSubtitleTools PiliSubtitleSession SubtitleDocumentCodec"
+ports["AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift DanmakuInteractionPolicy.swift"] = "BasScenePainter BasScriptParser BasTimeline BasModels BasDanmakuOverlay"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "BpxMediaUpgradePolicy.swift BpxMediaRecovery.swift BpxMediaStore.swift BpxMediaChannel.swift BpxMediaSettings.swift ExternalMediaPolicy.swift ExternalMediaScene.swift": ["BpxV2CorePolicyTest","BpxUniversalExternalMediaPolicyTest"],
+    "SubtitlePolicy.swift SubtitleUI.swift PlaybackUI.swift CaptionSessionPolicy.swift": ["MultiInstanceAndDropPolicyTest","PiliSubtitleSessionTest","SubtitleDocumentCodecTest"],
+    "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift DanmakuInteractionPolicy.swift": ["BasTimelineTest","BasScriptParserTest","BasPathFrameTest"],
     "PlayerRouteAudioPolicy.swift AdaptiveVideoPolicy.swift Transport.swift VideoPartSwitchPolicy.swift": ["AudioStreamSelectionPolicyTest","BluetoothAudioExperiencePolicyTest","VideoPlaybackUseCaseQualitySwitchTest"],
     "LargeScreenDetailPolicy.swift Transport.swift PlaybackUI.swift PlayerViewport.swift": ["LargeScreenVideoReturnPolicyTest","TabletPortraitFullscreenStructureTest","LargeScreenVideoLayoutPolicyTest"],
     "AdvancedDanmakuPolicy.swift AdvancedDanmakuView.swift DanmakuPluginPolicy.swift": ["AdvancedDanmakuParserTest","DanmakuPluginPipelineTest"],

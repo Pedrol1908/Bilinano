@@ -9,6 +9,7 @@ private struct BpxMediaReview:Identifiable {
     let candidate:BpxMediaSource
     let previous:BpxMediaAccess?
     let origin:String
+    let kind:BpxMediaUpgradePolicy.Origin
     let inspecting:Bool
     let scope:HistoryScope
     let revision:String
@@ -51,17 +52,22 @@ private struct BpxMediaSourceText:View {
 private struct BpxMediaAudit:View {
     let review:BpxMediaReview
     let valid:() -> Bool
-    let install:() throws -> Void
+    let install:(Bool) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var confirming = false
+    @State private var keepSettings = false
     @State private var problem:String?
     @State private var committing = false
     private var item:BpxMediaSource { review.candidate }
+    private var canKeepSettings:Bool {
+        guard let prior = review.previous,prior.values != item.form.resolved() else { return false }
+        return BpxMediaUpgradePolicy.samePackage(prior.source,origin:prior.origin,item,from:review.kind)
+    }
     private func accept() {
         guard phase == .active,valid(),!review.inspecting,!committing else { return }
         committing = true
-        do { try install(); dismiss() }
+        do { try install(canKeepSettings && keepSettings); dismiss() }
         catch {
             committing = false
             problem = (error as? Failure)?.message ?? "未能安装视频来源，请重新打开文件。"
@@ -166,6 +172,16 @@ private struct BpxMediaAudit:View {
                             field("原版本",prior.version)
                             field("原作者",prior.author.isEmpty ? "未注明" : prior.author)
                             code(prior,title:"对照已安装脚本")
+                            if canKeepSettings {
+                                Toggle("保留相同脚本的来源设置",isOn:$keepSettings)
+                                Text("两份文件的来源和字节一致。保留设置可能包含你填写的订阅地址。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if prior.provider == item.provider {
+                                Text("原收藏和播放进度继续保留。")
+                            } else {
+                                Text("原收藏和播放进度按旧文件单独保留。安装后可在频道或详情中选择迁移匹配的记录。旧查询权限不会转交。")
+                            }
                         }
                     }
                     Section {
@@ -193,7 +209,9 @@ private struct BpxMediaAudit:View {
         } message: {
             if let old = review.previous?.source {
                 Text(verbatim:old.title + " " + old.version + " → " + item.title + " " + item.version +
-                    "。替换将覆盖原脚本，包括相同版本或更低版本。旧设置、授权和缓存不会转交给新版。")
+                    "。替换将覆盖原脚本，包括相同版本或更低版本。" +
+                    (canKeepSettings && keepSettings ? "保留原设置。" : "恢复默认设置。") +
+                    "清除原授权和缓存。" + (item.usesHTTP ? "重新启用后需再次授权。" : ""))
             }
         }
         .problem($problem)
@@ -261,7 +279,8 @@ struct BpxMediaSettings:View {
         do { try BpxMediaStore.change(row,enabled:enabled); reload() }
         catch { problem = (error as? Failure)?.message ?? "视频来源状态已变化，请刷新。" }
     }
-    private func preview(_ text:String,origin:String,in owner:Session,updating:BpxMediaAccess? = nil) throws {
+    private func preview(_ text:String,origin:String,kind:BpxMediaUpgradePolicy.Origin = .file,
+                         in owner:Session,updating:BpxMediaAccess? = nil) throws {
         guard current(owner),!Task.isCancelled else { throw CancellationError() }
         guard text.utf8.count <= Self.limit else { throw Failure("脚本超过 192 KiB。") }
         let item = try BpxMediaSource(text)
@@ -270,7 +289,7 @@ struct BpxMediaSettings:View {
         }
         let previous = items.first { $0.source.id == item.id }
         guard current(owner),!Task.isCancelled else { throw CancellationError() }
-        review = .init(candidate:item,previous:previous,origin:origin,inspecting:false,
+        review = .init(candidate:item,previous:previous,origin:origin,kind:kind,inspecting:false,
                        scope:owner.scope,revision:owner.revision)
     }
     private func choose(in owner:Session,updating:BpxMediaAccess? = nil) {
@@ -370,7 +389,7 @@ struct BpxMediaSettings:View {
             }
             Button("查看来源与权限",systemImage:"doc.text.magnifyingglass") {
                 guard current(owner) else { return }
-                review = .init(candidate:row.source,previous:row,origin:"本机已安装",inspecting:true,
+                review = .init(candidate:row.source,previous:row,origin:"本机已安装",kind:row.origin,inspecting:true,
                     scope:owner.scope,revision:owner.revision)
             }
             Button("从本地文件更新",systemImage:"arrow.triangle.2.circlepath") { choose(in:owner,updating:row) }
@@ -386,14 +405,14 @@ struct BpxMediaSettings:View {
                 if let sample = Pai.samples[Self.sample] {
                     Button("预览 BiliPai 离线点播示例",systemImage:"film.stack") {
                         guard phase == .active,current(owner) else { return }
-                        do { try preview(sample,origin:"内置示例 · " + Self.sample,in:owner) }
+                        do { try preview(sample,origin:"内置示例 · " + Self.sample,kind:.cookbook,in:owner) }
                         catch { problem = (error as? Failure)?.message ?? "无法解析内置示例。" }
                     }
                 }
                 if let sample = Pai.samples[Self.iptv] {
                     Button("预览 BiliPai 直播频道模板",systemImage:"tv") {
                         guard phase == .active,current(owner) else { return }
-                        do { try preview(sample,origin:"内置示例 · " + Self.iptv,in:owner) }
+                        do { try preview(sample,origin:"内置示例 · " + Self.iptv,kind:.cookbook,in:owner) }
                         catch { problem = (error as? Failure)?.message ?? "无法解析内置直播模板。" }
                     }.accessibilityIdentifier("bpx-media-iptv-preview")
                 }
@@ -424,17 +443,21 @@ struct BpxMediaSettings:View {
             set:{ if !$0 { removing = nil } }),titleVisibility:.visible,presenting:removing) { row in
             Button("删除",role:.destructive) { change(row,enabled:nil,in:owner) }
             Button("取消",role:.cancel) {}
-        } message: { row in Text(verbatim:row.source.title + " · " + row.source.version) }
+        } message: { row in
+            Text(verbatim:row.source.title + " · " + row.source.version +
+                "\n删除该来源及旧版保留的收藏、播放进度、设置和缓存。若想保留记录，请先停用。")
+        }
         .sheet(item:$review) { draft in
             NavigationStack {
                 PrivacyGate {
                     BpxMediaAudit(review:draft,valid:{
                         current(owner) && review?.id == draft.id && draft.scope == owner.scope &&
                             draft.revision == owner.revision
-                    },install:{
+                    },install:{ keep in
                         guard !draft.inspecting,current(owner),phase == .active,review?.id == draft.id,
                               draft.scope == owner.scope,draft.revision == owner.revision else { throw CancellationError() }
-                        try BpxMediaStore.install(draft.candidate,replacing:draft.previous,scope:owner.scope)
+                        try BpxMediaStore.install(draft.candidate,replacing:draft.previous,scope:owner.scope,
+                                                  origin:draft.kind,keepSettings:keep)
                         reload()
                     })
                 }

@@ -760,6 +760,11 @@ struct BpxMediaChannel:View {
                         }
                         if searchMount != nil { search }
                         filters
+                        if !access.archives.isEmpty,!page.rows.isEmpty,active == nil,locating == nil,failed == nil {
+                            BpxMediaRecovery(access:access,candidates:{
+                                BpxMediaUpgradePolicy.channel(page.rows,source:access.source)
+                            },reload:records)
+                        }
                         savedItems
                         cards
                         footer
@@ -1154,6 +1159,14 @@ private struct BpxChannelDetail:View {
                     Button(saved ? "取消本机收藏" : "收藏此详情",systemImage:saved ? "star.fill" : "star") {
                         toggle(entry,for:detail)
                     }.buttonStyle(.bordered).accessibilityIdentifier("bpx-detail-favorite")
+                }
+                if !access.archives.isEmpty,active == nil {
+                    BpxMediaRecovery(access:access,candidates:{
+                        guard model?.id == detail.id else { return [] }
+                        let folder = BpxMediaUpgradePolicy.channel([seed],source:access.source)
+                        let entries = BpxMediaUpgradePolicy.episodes(detail.raw,groups:detail.groups,source:access.source)
+                        return folder + entries
+                    },reload:records)
                 }
                 if !info["subtitle"].text.isEmpty { Text(verbatim:info["subtitle"].text).font(.subheadline) }
                 Text(verbatim:meta.filter { !$0.isEmpty }.joined(separator:" · "))

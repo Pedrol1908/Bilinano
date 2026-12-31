@@ -222,5 +222,29 @@ enum ExternalMediaPolicy {
             favorites.removeAll { $0.provider == key }
             history.removeAll { $0.provider == key }
         }
+        // Replace in place so an imported resume does not reorder recent
+        // playback. Preflight both lists before publishing either one.
+        mutating func move(_ selected:[BpxMediaUpgradePolicy.Match],remember:Bool) throws {
+            typealias Match = BpxMediaUpgradePolicy.Match
+            let stale = Failure("旧记录或当前收藏已变化，请重新选择。")
+            guard !selected.isEmpty,selected.count <= 400,
+                  Set(selected.map(\.id)).count == selected.count else { throw stale }
+            func replacing(_ records:[Record],kind:Match.Kind) throws -> [Record] {
+                var updated = records
+                for row in selected where row.id.kind == kind {
+                    guard kind != .history || remember,row.old.key == row.id.key,
+                          row.old.seconds == row.updated.seconds,row.old.provider != row.updated.provider,
+                          !updated.contains(where:{ $0.key == row.updated.key }),
+                          let index = updated.firstIndex(of:row.old),
+                          updated.filter({ $0.key == row.old.key }).count == 1 else { throw stale }
+                    updated[index] = row.updated
+                }
+                return updated
+            }
+            let saved = try replacing(favorites,kind:.favorite)
+            let progress = try replacing(history,kind:.history)
+            favorites = saved
+            history = progress
+        }
     }
 }
