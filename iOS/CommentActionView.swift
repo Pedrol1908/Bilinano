@@ -371,9 +371,15 @@ struct CommentMentionField:View {
     let draft:VideoReplyDraft
     private var text:String { draft.text }
     private var binding:Binding<String> {
-        Binding(get:{ text },set:{ next in
+        let session = draft.session
+        return Binding(get:{ text },set:{ next in
             guard enabled,current(),!library.privacy.locked,!library.showLogin,
-                  scope == library.historyScope,draft.pending == nil else { return }
+                  scope == library.historyScope,draft.session == session,draft.pending == nil else { return }
+            guard ReplyThreadPolicy.DraftVersion.acceptsText(next) else {
+                overLimit = true
+                return
+            }
+            overLimit = false
             draft.replace(next,oldEnd:selection != nil ? cursor : nil)
         })
     }
@@ -391,6 +397,12 @@ struct CommentMentionField:View {
     @State private var selection:TextSelection?
     @State private var picker:Draft?
     @State private var insertedCursor:Int?
+    @State private var overLimit = false
+    private struct Editor:Equatable {
+        let scope:HistoryScope
+        let parent:String
+        let session:UUID
+    }
     private struct Draft:Identifiable {
         let id = UUID()
         let scope:HistoryScope
@@ -435,10 +447,15 @@ struct CommentMentionField:View {
     }
     var body:some View {
         HStack(alignment:.bottom,spacing:5) {
-            TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:binding,selection:$selection,axis:.vertical)
-                .lineLimit(reply ? 3...8 : 1...6)
-                .textFieldStyle(.roundedBorder).focused(focus)
-                .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
+            VStack(alignment:.leading,spacing:4) {
+                TextField(inputHint.or(reply ? "写下回复" : "写下评论"),text:binding,selection:$selection,axis:.vertical)
+                    .lineLimit(reply ? 3...8 : 1...6)
+                    .textFieldStyle(.roundedBorder).focused(focus)
+                    .accessibilityIdentifier(reply ? "comment-reply-field" : "comment-compose")
+                if overLimit {
+                    Text("超过 1000 字上限，已保留原文。").font(.caption).foregroundStyle(.red)
+                }
+            }
             if enabled,scope.primary > 0,!privateMode {
                 BpxCommentFormatter(editor:draft,selection:$selection,focus:focus,scope:scope,
                                     parent:parent,reply:reply,replyToName:replyToName,current:{ permitted && picker == nil },
@@ -456,8 +473,17 @@ struct CommentMentionField:View {
             VideoDynamicPicker(kind:.mention,scope:input.scope,valid:{ valid(input) },
                 seed:input.query,commitMentions:{ insert($0,input:input) },choose:{ _,_ in })
         }
-        .onChange(of:parent) { picker = nil; insertedCursor = nil; selection = nil }
-        .onChange(of:scope) { picker = nil; insertedCursor = nil; selection = nil }
-        .onChange(of:text.isEmpty) { if text.isEmpty { selection = nil } }
+        .onChange(of:Editor(scope:scope,parent:parent,session:draft.session),initial:true) {
+            picker = nil
+            insertedCursor = nil
+            overLimit = false
+            // CommentInputDialog.commentDraftTextFieldValue restores the
+            // insertion point exactly once, not on each image or text edit.
+            selection = text.isEmpty ? nil : TextSelection(insertionPoint:text.endIndex)
+        }
+        .onChange(of:text) {
+            overLimit = false
+            if text.isEmpty { selection = nil }
+        }
     }
 }

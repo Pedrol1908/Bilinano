@@ -32866,5 +32866,71 @@ private func checkVideoNoteReceipt711m() throws {
 }
 try checkVideoNoteReceipt711m()
 
+// CommentInputDialog, VideoComposerDraftState, VideoCommentViewModel.
+// No photos, account reads, file operations, uploads or writes.
+private func checkReplyDraftHandoff711m() {
+    typealias Ticket = ReplyThreadPolicy.PictureSelection
+    typealias Version = ReplyThreadPolicy.DraftVersion
+    let subject = Subject(id:"7123",type:1)
+    let scope = HistoryScope(primary:27)
+    let session = UUID(),one = UUID(),two = UUID(),three = UUID(),four = UUID()
+    let photos = [one,two]
+    let draft = Version(session:session,revision:UUID(),photos:photos)
+    guard let ticket = Ticket(scope:scope,viewer:27,subject:subject,root:"55",recipient:"56",
+                              draft:draft,privacy:false) else {
+        check(false,"同视频已有草稿可继续配图")
+        return
+    }
+    var batch = Ticket.Batch(ticket:ticket,assets:[one:"A",two:"B",UUID():"removed"],
+                            selection:["A","C","B","C",nil,"removed",nil])
+    check(batch.indices == [1,4,5,6] && batch.index == 1 && batch.expected == photos,
+          "跨批排除已在草稿中的相册资源，去重保序，允许重新选择已移除照片")
+    let firstStep = batch.step
+    check(batch.advance(firstStep,accepted:three) && batch.expected == [one,two,three] &&
+          batch.index == 4 && !batch.advance(firstStep,accepted:four),
+          "每张处理成功后立即保留，过期解码回调不得重复接纳")
+    let failedStep = batch.step
+    check(batch.advance(failedStep,accepted:nil) && batch.expected == [one,two,three] && batch.index == 5,
+          "解码失败不占位置，不撤回本批已加图片")
+    func valid(_ photos:[UUID],session:UUID) -> Bool {
+        let live = Version(session:session,revision:UUID(),photos:photos)
+        return ticket.accepts(scope:scope,viewer:27,subject:subject,root:"55",recipient:"56",
+                              draft:live,privacy:false,appended:batch.appended)
+    }
+    check(valid([one,two,three],session:session) && !valid([two,one,three],session:session) &&
+          !valid([one,two,three,four],session:session) && !valid([one,two,three],session:UUID()),
+          "允许编辑正文，禁止改变原顺序、其他来源插图和重开后的旧任务")
+    let next = batch.step
+    check(!batch.advance(next,accepted:one) && batch.advance(next,accepted:four) &&
+          batch.expected == [one,two,three,four],"不允许重复图片标识占用新位置")
+    let eight = (0..<8).map { _ in UUID() }
+    if let last = Ticket(scope:scope,viewer:27,subject:subject,root:nil,recipient:nil,
+                         draft:Version(session:session,revision:UUID(),photos:eight),privacy:false) {
+        var end = Ticket.Batch(ticket:last,assets:[:],selection:["a","b","c"])
+        let miss = end.step
+        let skipped = end.advance(miss,accepted:nil)
+        let hit = end.step
+        let appended = end.advance(hit,accepted:four)
+        check(skipped && appended && end.expected == eight + [four] && end.index == nil,
+              "保留原来八张，首项读取失败后补入首张可用图片，满九张停止")
+        let exhausted = end.step
+        check(!end.advance(exhausted,accepted:three),"满九张后迟到的图片不能挤掉现有草稿")
+    } else { check(false,"八张时允许继续选图") }
+    func handoff(_ next:Subject,session:HistoryScope,prior:Bool = false,privacy:Bool = false) -> Bool {
+        Version.sharesMainPage(subject,scope:scope,privateMode:prior,with:next,session:session,privacy:privacy)
+    }
+    check(handoff(subject,session:scope) && !handoff(.init(id:"7124",type:1),session:scope) &&
+          !handoff(.init(id:"7123",type:17),session:scope) && !handoff(subject,session:.init(primary:27)) &&
+          !handoff(subject,session:scope,prior:true) && !handoff(subject,session:scope,privacy:true),
+          "同视频更换分 P 可沿用草稿，视频、评论类型、登录会话变化或无痕时不得交接")
+    check(Version.retained(text:"",pictures:0,sync:true) && Version.retained(text:"",pictures:1,sync:false) &&
+          Version.retained(text:" ",pictures:0,sync:false) && !Version.retained(text:"",pictures:0,sync:false),
+          "保留同步选项、仅图和原始空格，空白正文仍沿用独立的发布条件")
+    let exact = String(repeating:"🎬",count:500)
+    check(Version.acceptsText(exact) && !Version.acceptsText(exact + "字") && Version.acceptsText(""),
+          "输入按 Kotlin UTF-16 长度计数，拒绝超过 1000 的整次编辑")
+}
+checkReplyDraftHandoff711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

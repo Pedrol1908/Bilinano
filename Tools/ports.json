@@ -5953,5 +5953,14 @@
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngineTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt",
     "plugins/bpx-cookbook/bangumi-wiki.bpx.js"
+  ],
+  "Discussion.swift ReplyThreadPolicy.swift CommentActionView.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoCommentSheetHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialog.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftState.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialogLayoutPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
   ]
 }

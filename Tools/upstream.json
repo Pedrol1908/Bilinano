@@ -1245,6 +1245,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimelineTest.kt": "9a008c2c6a6f0840f13ce95233ca2f2196b3d922f7b434b77f738c4a67b8d5c3",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitleWordTimingTest.kt": "314d7fd11b0db5550291e35381f8e97f99f8df23be573742c8ed07be2e4879b8",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CollectionEpisodePolicyTest.kt": "4e97d810ec53e145bc4850d8e492b048ecf7d980926c4dd013eb2669e57a724e",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialogLayoutPolicyTest.kt": "b9253499805917b8dbd80eff0b693679948c983f835eeeff249413e2fe8f3854",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBarPolicyTest.kt": "5d96e93b8c3be00e6dbab1d39ec5064bcefeabe0f123f4235c96f58446162c13",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentTranslationPolicyTest.kt": "aeb14c4f2078390aadbf11a261a837b1ea7d8198b2f03e7d24527ccf9a5d6eea",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/DanmakuActionToolbarPolicyTest.kt": "bd1ef17f3e4417fcba7ec807cde5f47fc748ad27af143b6c01776e8ad706d18d",

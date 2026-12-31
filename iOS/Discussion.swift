@@ -321,7 +321,8 @@ struct PictureStrip: View {
                   viewer:session.primary,privateMode:privateMode),!confirmed.deleted(root) else { return VideoReplyDraft() }
         return replyDrafts.open(key)
     }
-    fileprivate let replyDrafts = VideoReplyDrafts()
+    fileprivate let replyDrafts:VideoReplyDrafts
+    let beganPrivately:Bool
     private(set) var secondary:CursorPage<Remark>?
     var selected:CursorPage<Remark> { secondary ?? page }
     // When newest is the default, no hot page has been requested yet.
@@ -334,12 +335,28 @@ struct PictureStrip: View {
     let threadID:String?
     var previewRevision = 0
     init(aid:Int,session:HistoryScope,threadID:String? = nil,expectedCount:Int = 0,knownChildren:Int = 0,
-         draft:VideoReplyDraft? = nil,parent:VideoCommentPage? = nil) {
-        commentDraft = draft ?? VideoReplyDraft()
+         draft:VideoReplyDraft? = nil,parent:VideoCommentPage? = nil,
+         retainingDraftsFrom previous:VideoCommentPage? = nil) {
+        let subject = Subject(id:String(aid),type:1)
+        let privacy = UserDefaults.standard.bool(forKey:"privateMode")
+        beganPrivately = privacy
+        if let previous,threadID == nil,previous.threadID == nil,draft == nil,parent == nil,
+           ReplyThreadPolicy.DraftVersion.sharesMainPage(previous.subject,scope:previous.session,
+               privateMode:previous.beganPrivately,with:subject,session:session,privacy:privacy) {
+            // The previous request can still be unwinding. Do not copy its
+            // cursors, import tickets or editor callbacks to the new page.
+            previous.commentDraft.open()
+            previous.replyDrafts.reopen()
+            commentDraft = previous.commentDraft
+            replyDrafts = previous.replyDrafts
+        } else {
+            commentDraft = draft ?? VideoReplyDraft()
+            replyDrafts = VideoReplyDrafts()
+        }
         self.threadID = threadID
-        self.subject = Subject(id:String(aid),type:1)
+        self.subject = subject
         self.session = session
-        self.confirmed = CommentWritePolicy(subject:Subject(id:String(aid),type:1),scope:session)
+        self.confirmed = CommentWritePolicy(subject:subject,scope:session)
         self.expectedCount = max(0,expectedCount)
         self.knownChildren = max(0,knownChildren)
         var initial = PlaybackCommentPositions(aid:aid)
@@ -1168,6 +1185,9 @@ private struct ReplyPagingTrigger:View {
     private(set) var mentions:[CommentMentionPolicy.Mention] = []
     var syncDynamic = false { didSet { if syncDynamic != oldValue { revision = UUID() } } }
     let attachments = PictureDraft()
+    // Only this live draft knows the picker identifiers. Do not upload or
+    // export them, and retain them across a reopened reply on the same video.
+    private(set) var pictureAssets:[UUID:String] = [:]
     private(set) var pictureImport:UUID?
     var preparingPictures:Bool { pictureImport != nil || attachments.loading }
     func reservePictures(_ ticket:ReplyThreadPolicy.PictureSelection) -> Bool {
@@ -1179,6 +1199,19 @@ private struct ReplyPagingTrigger:View {
     func releasePictures(_ id:UUID) {
         if pictureImport == id { pictureImport = nil }
     }
+    func appendPicture(_ photo:DraftPhoto,asset:String?,batch:ReplyThreadPolicy.PictureSelection.Batch) -> Bool {
+        guard pictureImport == batch.ticket.id,session == batch.ticket.session,
+              pending == nil,batch.index != nil,!batch.expected.contains(photo.id),
+              attachments.appendCommentSticker(photo,user:batch.ticket.scope.primary,expected:batch.expected)
+        else { return false }
+        if let asset,!asset.isEmpty { pictureAssets[photo.id] = asset }
+        return true
+    }
+    func removePicture(_ id:UUID) {
+        guard !preparingPictures,pending == nil else { return }
+        attachments.remove(id)
+        pictureAssets.removeValue(forKey:id)
+    }
     private(set) var session = UUID()
     private var revision = UUID()
     private(set) var transfer:ReplyThreadPolicy.Posts.Entry?
@@ -1189,7 +1222,9 @@ private struct ReplyPagingTrigger:View {
     var version:ReplyThreadPolicy.DraftVersion {
         .init(session:session,revision:revision,photos:attachments.photos.map(\.id))
     }
-    var hasContent:Bool { !text.isEmpty || !attachments.photos.isEmpty }
+    var hasContent:Bool {
+        ReplyThreadPolicy.DraftVersion.retained(text:text,pictures:attachments.photos.count,sync:syncDynamic)
+    }
     func replace(_ next:String,oldEnd:Int? = nil) {
         guard !text.utf16.elementsEqual(next.utf16) else { return }
         mentions = CommentMentionPolicy.replacing(mentions,before:text,after:next,oldEnd:oldEnd)
@@ -1249,6 +1284,7 @@ private struct ReplyPagingTrigger:View {
         syncDynamic = false
         text = ""
         revision = UUID()
+        pictureAssets.removeAll()
         attachments.clear()
     }
     @discardableResult func complete(_ sent:ReplyThreadPolicy.DraftVersion,token:UUID,visible:Bool) -> Bool {
@@ -1260,10 +1296,15 @@ private struct ReplyPagingTrigger:View {
     }
 }
 
-// CommentInputDialog: only the close control removes an image. Decode into
-// a separate draft so a dismissed picker never clears the existing tray.
+// CommentInputDialog: only the close control removes an image. Stage one
+// selection at a time, keeping each accepted photo when the view disappears.
 private struct VideoReplyPictures:View {
     typealias Ticket = ReplyThreadPolicy.PictureSelection
+    private struct Selection {
+        let items:[PhotosPickerItem]
+        var batch:Ticket.Batch
+        var failure:String?
+    }
     let draft:VideoReplyDraft
     let subject:Subject
     let root,recipient:String?
@@ -1272,7 +1313,7 @@ private struct VideoReplyPictures:View {
     @AppStorage("privateMode") private var privacy = false
     @State private var showing = false
     @State private var picker:Ticket?
-    @State private var importing:Ticket?
+    @State private var importing:Selection?
     @State private var staged = PictureDraft()
     @State private var issue:String?
     private var tray:PictureDraft { draft.attachments }
@@ -1281,10 +1322,10 @@ private struct VideoReplyPictures:View {
             library.account?.id == library.historyScope.primary && library.historyScope.primary > 0 &&
             (tray.owner == nil || tray.owner == library.account?.id)
     }
-    private var completed:UUID? { staged.loading ? nil : importing?.id }
-    private func matches(_ ticket:Ticket) -> Bool {
+    private var completed:UUID? { staged.loading ? nil : importing?.batch.step }
+    private func matches(_ ticket:Ticket,appended:[UUID] = []) -> Bool {
         enabled && ticket.accepts(scope:library.historyScope,viewer:library.account?.id,
-            subject:subject,root:root,recipient:recipient,draft:draft.version,privacy:privacy)
+            subject:subject,root:root,recipient:recipient,draft:draft.version,privacy:privacy,appended:appended)
     }
     private func present() {
         guard enabled,!draft.preparingPictures,!showing,
@@ -1298,31 +1339,46 @@ private struct VideoReplyPictures:View {
         guard let ticket,ticket.id == picker?.id,!items.isEmpty,matches(ticket),
               draft.reservePictures(ticket) else { return }
         picker = nil
-        importing = ticket
-        let order = Ticket.distinct(items.map(\.itemIdentifier))
-        staged.append(order.map { items[$0] },use:.comment,user:ticket.scope.primary)
+        let batch = Ticket.Batch(ticket:ticket,assets:draft.pictureAssets,selection:items.map(\.itemIdentifier))
+        prepare(Selection(items:items,batch:batch))
+    }
+    private func prepare(_ selection:Selection) {
+        let batch = selection.batch
+        importing = selection
+        guard let next = batch.index else {
+            let added = batch.appended.count
+            if let problem = selection.failure {
+                issue = "已添加 \(added) 张，部分图片未能读取。\(problem)"
+            } else if added < selection.items.count {
+                issue = "已添加 \(added) 张。重复或超出 9 张的图片已跳过。"
+            }
+            cancel()
+            return
+        }
+        staged.clear()
+        staged.append([selection.items[next]],use:.comment,user:batch.ticket.scope.primary)
     }
     private func cancel() {
         showing = false
         picker = nil
-        if let importing { draft.releasePictures(importing.id) }
+        if let importing { draft.releasePictures(importing.batch.ticket.id) }
         importing = nil
         staged.clear()
     }
     private func insert(_ id:UUID) {
-        guard let ticket = importing,ticket.id == id,!staged.loading else { return }
-        defer { cancel() }
-        guard matches(ticket),draft.pictureImport == id,staged.owner == ticket.scope.primary else { return }
-        var expected = ticket.existing
-        var skipped = false
-        for image in staged.photos {
-            guard expected.count < PictureUse.comment.limit else { skipped = true; break }
-            if tray.appendCommentSticker(image,user:ticket.scope.primary,expected:expected) {
-                expected.append(image.id)
-            } else { skipped = true }
+        guard var selection = importing,selection.batch.step == id,
+              let index = selection.batch.index,!staged.loading else { return }
+        let ticket = selection.batch.ticket
+        guard matches(ticket,appended:selection.batch.appended),draft.pictureImport == ticket.id,
+              staged.owner == ticket.scope.primary else { cancel(); return }
+        var accepted:UUID?
+        if let problem = staged.issue { selection.failure = problem }
+        if let image = staged.photos.first,
+           draft.appendPicture(image,asset:selection.items[index].itemIdentifier,batch:selection.batch) {
+            accepted = image.id
         }
-        if let problem = staged.issue { issue = problem }
-        else if skipped { issue = "只保留前 9 张不同的图片。" }
+        guard selection.batch.advance(id,accepted:accepted) else { cancel(); return }
+        prepare(selection)
     }
     private func thumbnail(_ image:DraftPhoto,index:Int) -> some View {
         ZStack(alignment:.topTrailing) {
@@ -1335,7 +1391,7 @@ private struct VideoReplyPictures:View {
             .accessibilityLabel("已选图片 \(index+1)")
             Button {
                 guard enabled,!draft.preparingPictures,tray.photos.contains(where:{ $0.id == image.id }) else { return }
-                tray.remove(image.id)
+                draft.removePicture(image.id)
                 issue = nil
             } label: {
                 Image(systemName:"xmark.circle.fill").font(.title3).symbolRenderingMode(.palette)
@@ -1355,9 +1411,9 @@ private struct VideoReplyPictures:View {
                         .disabled(!enabled || draft.preparingPictures)
                         .accessibilityIdentifier("video-comment-pick-images")
                 } else { Text("已选 9/9 张图片") }
-                if importing != nil {
-                    ProgressView("正在准备图片")
-                    Button("取消",action:cancel)
+                if let batch = importing?.batch {
+                    ProgressView("准备 \(batch.processed+1)/\(batch.indices.count)")
+                    Button("停止添加",action:cancel)
                 }
             }.font(.subheadline).buttonStyle(.borderless)
             if count > 0 {
@@ -1543,6 +1599,9 @@ private struct CommentDynamicLookup:View {
         value.open()
         values[key] = value
         return value
+    }
+    func reopen() {
+        for value in values.values { value.open() }
     }
     func removeDeleted(_ writes:CommentWritePolicy) {
         for key in values.keys.filter({ $0.removed { writes.deleted($0) } }) {
@@ -2727,7 +2786,7 @@ struct Discussion: View {
     }
     @FocusState private var editing: Bool
     private var blocksDetailReturn:Bool {
-        editing || replyEditing || working || pictures.loading || !pictures.photos.isEmpty || !draft.trimmed.isEmpty ||
+        editing || replyEditing || working || composerDraft.preparingPictures || composerDraft.hasContent ||
             searchingComments || openedThread != nil || conversation != nil || replyExport != nil || target != nil || removing != nil || showRules || showKeyword || undo != nil
     }
     private typealias ThreadPaging = VideoCommentPolicy.ThreadPaging
@@ -3454,6 +3513,7 @@ struct Discussion: View {
     }
     private var composer: some View {
         let value = composerDraft
+        let session = value.session
         return VStack(alignment: .leading) {
             pendingNotice(value,reply:false)
             Group {
@@ -3464,8 +3524,12 @@ struct Discussion: View {
                                   openedThread == nil && composerDraft === value })
                         .id(value.session)
                 } else { PicturePicker(draft:pictures,use:.comment) }
-                if root == nil && target == nil && (editing || !draft.trimmed.isEmpty || !pictures.photos.isEmpty) {
-                    Toggle("同时公开发布到动态",isOn:Binding(get:{ value.syncDynamic },set:{ value.syncDynamic = $0 })).font(.footnote)
+                if root == nil && target == nil && (editing || value.hasContent) {
+                    Toggle("同时公开发布到动态",isOn:Binding(get:{ value.syncDynamic },set:{ next in
+                        guard value.session == session,composerDraft === value,target == nil,!working,
+                              value.pending == nil,!library.privacy.locked,!library.showLogin else { return }
+                        value.syncDynamic = next
+                    })).font(.footnote)
                 }
             }
             HStack(alignment: .bottom) {

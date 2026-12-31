@@ -727,12 +727,14 @@ ports["CompanionHistoryPolicy.swift CompanionHistory.swift VideoCompanion.swift"
 ports["CompanionCardPolicy.swift CompanionCardView.swift CompanionChatPolicy.swift VideoCompanion.swift"] = "AssistantIntelligentUi AssistantMarkdownComponents VideoFreeAiChatController VideoFreeAiChatSheet"
 ports["ExternalPlaybackPolicy.swift ExternalMediaPicture.swift ExternalMediaChrome.swift ExternalMediaGesturePolicy.swift ExternalMediaGestures.swift ExternalMediaEngine.swift ExternalMediaScene.swift"] = "ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy VideoProgressBar VideoProgressBarLayoutPolicy VideoProgressScrubbingPolicy VideoPlayerGestureFeedback GestureLevelOverlayPolicy"
 ports["BpxHTTPPolicy.swift BpxHTTP.swift BpxHTTPBridge.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxStorage.swift BpxDetailPanel.swift PluginSettings.swift"] = "BpxQuickJsEngine BpxNetworkGuard BpxSandboxRuntime BpxVideoDetailSlots BpxPolicy BpxOfflineCodec BpxCompatibility BpxInstaller BpxInstallAuditSheet BpxSheetBlocks"
+ports["Discussion.swift ReplyThreadPolicy.swift CommentActionView.swift PlaybackUI.swift"] = "CommentInputDialog VideoComposerDraftState VideoCommentViewModel VideoCommentSheetHost"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Discussion.swift ReplyThreadPolicy.swift CommentActionView.swift PlaybackUI.swift": ["VideoComposerDraftStateTest","CommentInputDialogLayoutPolicyTest","VideoCommentThreadRecoveryTest"],
     "BpxHTTPPolicy.swift BpxHTTP.swift BpxHTTPBridge.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxStorage.swift BpxDetailPanel.swift PluginSettings.swift": ["BpxV2CorePolicyTest","BpxQuickJsEngineTest","BpxCompatibilityTest"],
     "ExternalPlaybackPolicy.swift ExternalMediaPicture.swift ExternalMediaChrome.swift ExternalMediaGesturePolicy.swift ExternalMediaGestures.swift ExternalMediaEngine.swift ExternalMediaScene.swift": ["BpxUniversalExternalMediaPolicyTest","VideoProgressBarPolicyTest","VideoProgressScrubbingPolicyTest","GestureLevelOverlayPolicyTest"],
     "CompanionCardPolicy.swift CompanionCardView.swift CompanionChatPolicy.swift VideoCompanion.swift": ["AiReasoningAndIntelligentUiTest","VideoFreeAiChatPolicyTest"],

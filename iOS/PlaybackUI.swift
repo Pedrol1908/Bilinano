@@ -3186,7 +3186,7 @@ struct DetailPlayer: View {
     @AppStorage("showVideoDetailCommentCount") private var showCommentTotal = true
     private var commentTotal:Int? {
         guard showCommentTotal else { return nil }
-        return warmDiscussion?.displayCount(aid:entry.aid,scope:library.historyScope,detail:entry.commentCount)
+        return currentDiscussion?.displayCount(aid:entry.aid,scope:library.historyScope,detail:entry.commentCount)
             ?? entry.commentCount
     }
     @State private var relatedRetry = 0
@@ -5194,7 +5194,8 @@ struct DetailPlayer: View {
     }
     private var fullscreenCommentPage:VideoCommentPage? {
         guard expanded,custom,!drawerUnavailable,engine.ready,!library.privacy.locked,
-              let page = warmDiscussion,page.session == library.historyScope else { return nil }
+              let page = warmDiscussion,page.session == library.historyScope,
+              page.beganPrivately == privateOwnerMode else { return nil }
         #if DEBUG && targetEnvironment(simulator)
         if previewComments && page.subject == Subject(id:"777",type:1) { return page }
         #endif
@@ -5235,7 +5236,8 @@ struct DetailPlayer: View {
     }
     #endif
     private var currentDiscussion:VideoCommentPage? {
-        guard !engine.offline,let warmDiscussion,warmDiscussion.session == library.historyScope,
+        guard !engine.offline,engine.detailConfirmed,let warmDiscussion,warmDiscussion.session == library.historyScope,
+              warmDiscussion.beganPrivately == privateOwnerMode,
               warmDiscussion.subject == Subject(id:String(entry.aid),type:1) else { return nil }
         return warmDiscussion
     }
@@ -5522,7 +5524,8 @@ struct DetailPlayer: View {
         if previewComments { return library.historyScope.session.uuidString }
         #endif
         guard entryWork.commentsReady,ownsEntry else { return "" }
-        return detailKey
+        guard !detailKey.isEmpty else { return "" }
+        return detailKey + (privateOwnerMode ? "-private" : "-ordinary")
     }
     private func prepareDiscussion() async {
         guard !Task.isCancelled else { return }
@@ -5535,7 +5538,14 @@ struct DetailPlayer: View {
         }
         #endif
         guard !discussionKey.isEmpty else {
-            if detailKey.isEmpty || engine.offline { warmDiscussion = nil }
+            // start / view are transient stages when switching parts. Hold
+            // the matching draft off screen until this video's detail returns.
+            if let page = warmDiscussion,
+               engine.offline || engine.live || page.session != library.historyScope ||
+               page.beganPrivately != privateOwnerMode || entry.aid <= 0 ||
+               page.subject != Subject(id:String(entry.aid),type:1) {
+                warmDiscussion = nil
+            }
             return
         }
         let current = entry
@@ -5545,9 +5555,11 @@ struct DetailPlayer: View {
         // The previous visit may still be unwinding a cancelled first
         // request. Reuse loaded comments, not a cancelled busy placeholder.
         if let old = warmDiscussion,old.session == scope,old.subject == subject,
+           old.beganPrivately == privateOwnerMode,
            old.page.started || !old.page.busy { first = old }
         else {
-            first = VideoCommentPage(aid:current.aid,session:scope,expectedCount:current.commentCount ?? 0)
+            first = VideoCommentPage(aid:current.aid,session:scope,expectedCount:current.commentCount ?? 0,
+                                     retainingDraftsFrom:warmDiscussion)
             warmDiscussion = first
         }
         await first.load()

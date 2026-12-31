@@ -23,6 +23,22 @@ enum ReplyThreadPolicy {
     struct DraftVersion:Equatable {
         let session,revision:UUID
         let photos:[UUID]
+        // VideoComposerDraftState.update keeps raw whitespace and a selected
+        // sync option even if the user has removed every attachment. Neither
+        // makes an otherwise empty comment publishable.
+        static func retained(text:String,pictures:Int,sync:Bool) -> Bool {
+            !text.isEmpty || pictures > 0 || sync
+        }
+        // VideoCommentViewModel keys drafts by comment subject, not CID or
+        // sort. A replacement main list can keep them on a multipart video.
+        static func sharesMainPage(_ subject:Subject,scope:HistoryScope,privateMode:Bool,
+                                   with next:Subject,session:HistoryScope,privacy:Bool) -> Bool {
+            !privateMode && !privacy && subject.type == 1 && (Int(subject.id) ?? 0) > 0 &&
+                subject == next && scope == session
+        }
+        static func acceptsText(_ text:String) -> Bool {
+            text.utf16.count <= BpxCommentFormatterPolicy.maxLength
+        }
         func completed(by current:Self,loading:Bool) -> Bool { !loading && current == self }
         func acceptsReceipt(current:Self,loading:Bool,visible:Bool,expected:UUID,pending:UUID?) -> Bool {
             visible && expected == pending && completed(by:current,loading:loading)
@@ -56,15 +72,15 @@ enum ReplyThreadPolicy {
             self.privacy = privacy
         }
         func accepts(scope current:HistoryScope,viewer:Int?,subject:Subject,root:String?,recipient:String?,
-                     draft:DraftVersion,privacy:Bool) -> Bool {
+                     draft:DraftVersion,privacy:Bool,appended:[UUID] = []) -> Bool {
             scope.accepts(current,loggedIn:viewer) && self.subject == subject && self.privacy == privacy &&
                 self.root == (root ?? recipient) && target == (recipient ?? root) &&
-                session == draft.session && existing == draft.photos
+                session == draft.session && existing + appended == draft.photos
         }
         // Stable asset identifiers are optional on iOS. Anonymous items
         // still pass through the exact JPEG comparison when inserted.
-        static func distinct(_ identifiers:[String?]) -> [Int] {
-            var seen = Set<String>()
+        static func distinct(_ identifiers:[String?],excluding:Set<String> = []) -> [Int] {
+            var seen = excluding
             var indices = [Int]()
             for (index,key) in identifiers.enumerated() {
                 if let key,!key.isEmpty,!seen.insert(key).inserted { continue }
@@ -72,6 +88,35 @@ enum ReplyThreadPolicy {
                 if indices.count == 9 { break }
             }
             return indices
+        }
+        // Commit one successful import at a time. A failed read or a
+        // duplicate JPEG does not consume a slot in the nine-image tray.
+        struct Batch {
+            let ticket:PictureSelection
+            let indices:[Int]
+            private(set) var step = UUID()
+            private(set) var processed = 0
+            private(set) var appended:[UUID] = []
+            init(ticket:PictureSelection,assets:[UUID:String],selection:[String?]) {
+                self.ticket = ticket
+                let retained = Set(ticket.existing.compactMap { assets[$0] })
+                indices = PictureSelection.distinct(selection,excluding:retained)
+            }
+            var expected:[UUID] { ticket.existing + appended }
+            var index:Int? {
+                guard expected.count < 9,processed < indices.count else { return nil }
+                return indices[processed]
+            }
+            mutating func advance(_ step:UUID,accepted:UUID?) -> Bool {
+                guard self.step == step,index != nil else { return false }
+                if let accepted {
+                    guard !expected.contains(accepted) else { return false }
+                    appended.append(accepted)
+                }
+                processed += 1
+                self.step = UUID()
+                return true
+            }
         }
     }
     // VideoCommentViewModel.sendComment. A portrait sheet and a newly
