@@ -1127,17 +1127,19 @@ struct CaptionAppearance: View {
             } footer: { Text("自动开启方式从下一个分集生效。逐字高亮需要字幕提供时间信息。") }
             CaptionPositionSettings()
             Section("样式") {
-                slider("竖屏字号",value:$scale,range:0.5...2.5)
-                slider("全屏字号",value:$full,range:0.5...2.5)
-                slider("背景不透明度",value:$opacity,range:0...1)
-                slider("描边宽度",value:$stroke,range:0...5)
-                Stepper("字重 \(weight)",value:$weight,in:1...9)
-                Stepper("左右边距 \(padding)",value:$padding,in:0...100,step:2)
-                Stepper("上下边距 \(bottom)",value:$bottom,in:0...200,step:2)
+                slider("普通字号",.scale,$scale)
+                slider("全屏字号",.full,$full)
+                slider("字重",.weight,integer($weight))
+                slider("描边宽度",.stroke,$stroke)
+                slider("左右边距",.padding,integer($padding))
+                slider(top ? "顶部边距" : "底部边距",.bottom,integer($bottom))
+                slider("背景不透明度",.opacity,$opacity)
                 Button("恢复默认样式") {
-                    scale = 1; full = 1.5; opacity = 0.67; bottom = 24; padding = 24
+                    let style = CaptionPlacementPolicy.Appearance()
+                    scale = style.scale; full = style.full; opacity = style.opacity
+                    bottom = style.bottom; padding = style.padding
                     textColor = "#FFFFFF"; strokeColor = "#000000"
-                    stroke = 2; weight = 6; big = false; yellow = false; top = false; words = true
+                    stroke = style.stroke; weight = style.weight; big = false; yellow = false; top = false; words = true
                     UserDefaults.standard.set(true,forKey:CaptionPlacementPolicy.lockKey)
                     UserDefaults.standard.set(0.0,forKey:CaptionPlacementPolicy.normalKey)
                     UserDefaults.standard.set(0.0,forKey:CaptionPlacementPolicy.portraitKey)
@@ -1178,10 +1180,44 @@ struct CaptionAppearance: View {
         }
     }
 
-    private func slider(_ name:String,value:Binding<Double>,range:ClosedRange<Double>) -> some View {
-        VStack {
-            LabeledContent(name,value:String(format:"%.2f",value.wrappedValue))
-            Slider(value:value,in:range,step:0.05)
+    private func integer(_ binding:Binding<Int>) -> Binding<Double> {
+        Binding(get:{ Double(binding.wrappedValue) },set:{ value in
+            if let next = Int(exactly:value) { binding.wrappedValue = next }
+        })
+    }
+    private func slider(_ name:String,_ field:CaptionPlacementPolicy.StyleField,_ value:Binding<Double>) -> some View {
+        let ticks = Binding<Double>(get:{ field.tick(for:value.wrappedValue) },
+                                    set:{ value.wrappedValue = field.value(at:$0) })
+        func label(_ value:Double) -> String {
+            switch field {
+            case .scale,.full,.opacity:return String(format:"%.0f%%",value*100)
+            default:return String(format:"%g",value)
+            }
+        }
+        let current = label(value.wrappedValue)
+        let normal = label(field.original)
+        return VStack(alignment:.leading,spacing:2) {
+            HStack {
+                LabeledContent(name,value:current).monospacedDigit()
+                Button { value.wrappedValue = field.original } label: {
+                    Image(systemName:"arrow.counterclockwise").frame(width:44,height:44)
+                }
+                .buttonStyle(.borderless)
+                .disabled(value.wrappedValue == field.original)
+                .accessibilityLabel("将\(name)恢复为\(normal)")
+                .accessibilityIdentifier("caption-style-reset-" + field.rawValue)
+            }
+            HStack {
+                Slider(value:ticks,in:field.ticks,step:1)
+                    .accessibilityLabel(name)
+                    .accessibilityValue(current)
+                    .accessibilityIdentifier("caption-style-slider-" + field.rawValue)
+                Stepper(name,value:ticks,in:field.ticks,step:1)
+                    .labelsHidden()
+                    .accessibilityLabel("微调\(name)")
+                    .accessibilityValue(current)
+                    .accessibilityIdentifier("caption-style-step-" + field.rawValue)
+            }
         }
     }
 }

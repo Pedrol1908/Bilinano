@@ -32181,5 +32181,31 @@ private func checkSponsorReceipt711j() {
 }
 checkSponsorReceipt711j()
 
+// 711 · PlayerSubtitleSettingsPanel and SubtitleToolsStore. No defaults writes.
+private func checkCaptionStyle711j() {
+    typealias F = CaptionPlacementPolicy.StyleField
+    let fields:[(F,Double,Double,Double,Double)] = [
+        (.scale,0.5,2.5,0.01,1),(.full,0.5,2.5,0.01,1.5),(.weight,1,9,1,6),
+        (.stroke,0,5,0.5,2),(.padding,0,100,1,24),(.bottom,0,200,1,24),(.opacity,0,1,0.01,0.67)
+    ]
+    check(fields.count == F.allCases.count,"711 字幕七项样式均可单独恢复")
+    for (field,low,high,delta,standard) in fields {
+        let range = field.ticks
+        check(field.original == standard && field.value(at:field.tick(for:standard)) == standard,
+              "711 字幕默认值与渲染样式一致 \(field.rawValue)")
+        check(field.value(at:range.lowerBound-1) == low && field.value(at:range.upperBound+1) == high &&
+              field.value(at:.nan) == standard && field.tick(for:.infinity) == field.tick(for:standard),
+              "711 字幕边界和非法值 \(field.rawValue)")
+        let tick = field.tick(for:standard)
+        check(abs(field.value(at:tick+1)-standard-delta) < 1e-10 &&
+              abs(field.value(at:tick-1)-standard+delta) < 1e-10,
+              "711 字幕单步调整 \(field.rawValue)")
+    }
+    check(F.padding.value(at:23) == 23 && F.bottom.value(at:25) == 25 &&
+          F.opacity.value(at:67) == 0.67 && F.scale.value(at:103) == 1.03 &&
+          F.stroke.value(at:5) == 2.5,"711 支持奇数边距、百分之一字号与透明度、半档描边")
+}
+checkCaptionStyle711j()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

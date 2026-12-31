@@ -13,6 +13,47 @@ enum CaptionPlacementPolicy {
     static func normalized(_ value:Double) -> Double {
         value.isFinite ? min(0.30,max(-0.30,value)) : 0
     }
+    // PlayerSubtitleSettingsPanel.SubtitleAppearanceSlider (711). Use
+    // integer stops to keep exact defaults such as 0.67 after repeated edits.
+    enum StyleField:String,CaseIterable,Sendable {
+        case scale,full,weight,stroke,padding,bottom,opacity
+        var ticks:ClosedRange<Double> {
+            switch self {
+            case .scale,.full:return 50...250
+            case .weight:return 1...9
+            case .stroke:return 0...10
+            case .padding,.opacity:return 0...100
+            case .bottom:return 0...200
+            }
+        }
+        private var factor:Double {
+            switch self {
+            case .scale,.full,.opacity:return 100
+            case .stroke:return 2
+            default:return 1
+            }
+        }
+        var original:Double {
+            let style = Appearance()
+            switch self {
+            case .scale:return style.scale
+            case .full:return style.full
+            case .weight:return Double(style.weight)
+            case .stroke:return style.stroke
+            case .padding:return Double(style.padding)
+            case .bottom:return Double(style.bottom)
+            case .opacity:return style.opacity
+            }
+        }
+        func tick(for value:Double) -> Double {
+            let tick = value.isFinite ? value*factor : original*factor
+            return min(ticks.upperBound,max(ticks.lowerBound,tick.rounded()))
+        }
+        func value(at tick:Double) -> Double {
+            guard tick.isFinite else { return original }
+            return min(ticks.upperBound,max(ticks.lowerBound,tick.rounded()))/factor
+        }
+    }
     // SwiftUI coordinates are points. The Android dp constants are applied
     // once to this particular player viewport, never to the device screen.
     static func bottom(full:Bool,controls:Bool,locked:Bool,safe:CGFloat,
