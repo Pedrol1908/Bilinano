@@ -122,6 +122,7 @@ import UIKit
         player.audiovisualBackgroundPlaybackPolicy = continuity.keepsAudio ? .continuesIfPossible : .pauses
         companion?.audiovisualBackgroundPlaybackPolicy = continuity.keepsAudio ? .continuesIfPossible : .pauses
     }
+    var displayWindow:UIWindow? { host?.window }
     func attach(_ view:ExternalVideoHost) { host = view }
     func detach(_ view:ExternalVideoHost) {
         guard host === view else { return }

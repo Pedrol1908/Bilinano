@@ -83,6 +83,35 @@ import SwiftUI
     }
 }
 
+// ExternalMediaPlayerScreen.toggleFullscreen owns a presentation, not a
+// particular route. A source change therefore does not rotate the window
+// again. iPad multitasking and system-denied requests keep a window layout.
+@MainActor final class ExternalMediaOrientation {
+    private var turn = ExternalPlaybackPolicy.Expansion()
+    private weak var original:UIWindow?
+    private weak var scene:UIWindowScene?
+    func enter(_ window:UIWindow?,picture:ExternalPlaybackPolicy.Picture) {
+        guard let window,let scene = window.windowScene,
+              let token = turn.enter(phone:scene.traitCollection.userInterfaceIdiom == .phone,
+                  portrait:scene.effectiveGeometry.interfaceOrientation == .portrait,
+                  active:window.isKeyWindow && scene.activationState == .foregroundActive,
+                  inline:picture == .inline) else { return }
+        original = window
+        self.scene = scene
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.landscape)) { [weak self] _ in
+            self?.turn.rejected(token)
+        }
+    }
+    func leave(_ window:UIWindow?) {
+        defer { original = nil; scene = nil }
+        let matches = original != nil && original?.windowScene === scene &&
+            (window == nil || window === original)
+        guard turn.leave(sameWindow:matches,active:scene?.activationState == .foregroundActive),
+              let scene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations:.portrait)) { _ in }
+    }
+}
+
 @MainActor final class ExternalVideoHost:UIView {
     // Use a real player layer rather than a snapshot or a hidden second player.
     let video = AVPlayerLayer()

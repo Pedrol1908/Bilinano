@@ -2,6 +2,29 @@
 import Foundation
 
 struct ExternalPlaybackPolicy:Equatable {
+    // ExternalMediaPlayerScreen uses separate clocks. A play/pause or a
+    // different episode starts a fresh interval for saving local progress.
+    static let progressInterval = 8
+    static let controlsDelayMS = 3_500
+    func progressVisit(_ visit:UUID,playing:Bool,live:Bool,remember:Bool,privateMode:Bool) -> UUID? {
+        playing && !live && remember && !privateMode && !suspended ? visit : nil
+    }
+    struct Expansion {
+        private(set) var request:UUID?
+        mutating func enter(phone:Bool,portrait:Bool,active:Bool,inline:Bool) -> UUID? {
+            guard phone,portrait,active,inline,request == nil else { return nil }
+            let id = UUID()
+            request = id
+            return id
+        }
+        mutating func rejected(_ id:UUID) {
+            if request == id { request = nil }
+        }
+        mutating func leave(sameWindow:Bool,active:Bool) -> Bool {
+            defer { request = nil }
+            return request != nil && sameWindow && active
+        }
+    }
     enum Picture:Equatable {
         case inline,preparing,requested,active,restoring
         var keepsAudio:Bool { self == .requested || self == .active || self == .restoring }

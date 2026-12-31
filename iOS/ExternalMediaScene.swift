@@ -60,6 +60,7 @@ struct ExternalMediaScene:View {
     @State private var didStart = false
     @State private var advance = true
     @State private var expanded = false
+    @State private var orientation = ExternalMediaOrientation()
     @State private var chrome = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -120,9 +121,14 @@ struct ExternalMediaScene:View {
         do { shelf = try ExternalMediaLibrary.update(scope,change) }
         catch { issue = "无法保存外部媒体记录" }
     }
+    private var progressVisit:UUID? {
+        guard valid,stream != nil else { return nil }
+        return engine.continuity.progressVisit(visit,playing:engine.playing,live:isLive,
+                                               remember:remember,privateMode:hidden)
+    }
     private func save(finished:Bool = false) {
         guard let current,stream != nil,!isLive,remember,!hidden,valid else { return }
-        let seconds = finished ? 0 : engine.clock
+        let seconds = finished ? 0 : engine.resumePosition
         // Opening a broken source must not wipe the last known good resume.
         guard finished || (engine.error == nil && seconds.isFinite && (seconds > 0 || lastSaved != nil)) else { return }
         if !finished,lastSaved == seconds { return }
@@ -303,6 +309,7 @@ struct ExternalMediaScene:View {
         engine.open(action.route,live:live,at:handoff.seconds,autoplay:handoff.autoplay,rate:speed,muted:muted)
     }
     private func retire() {
+        orientation.leave(engine.displayWindow)
         expanded = false
         list = false
         cancelResolution()
@@ -765,6 +772,14 @@ struct ExternalMediaScene:View {
         .statusBarHidden(expanded)
         .persistentSystemOverlays(expanded ? .hidden : .automatic)
         .background { if expanded { Color.black.ignoresSafeArea() } }
+        .onChange(of:expanded) {
+            chrome = true
+            if expanded,valid,phase == .active {
+                orientation.enter(engine.displayWindow,picture:engine.continuity.picture)
+            } else if !expanded {
+                orientation.leave(engine.displayWindow)
+            }
+        }
         .onChange(of:window == nil) { _,unavailable in
             if unavailable { expanded = false }
         }
@@ -792,9 +807,14 @@ struct ExternalMediaScene:View {
             scope = library.historyScope
             if !hidden { shelf = ExternalMediaLibrary.read(library.historyScope) }
             request(index)
+        }
+        .task(id:progressVisit) { [token = progressVisit] in
+            guard let token else { return }
             while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(10)) } catch { return }
-                if phase == .active,engine.playing { save() }
+                do { try await Task.sleep(for:.seconds(ExternalPlaybackPolicy.progressInterval)) }
+                catch { return }
+                guard !Task.isCancelled,progressVisit == token else { return }
+                save()
             }
         }
         .onChange(of:engine.ended) { _,ended in

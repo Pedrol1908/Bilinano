@@ -192,7 +192,8 @@ struct ExternalMediaChrome:View {
         .disabled(!canInteract)
         .task(id:key) {
             guard key.running else { return }
-            do { try await Task.sleep(for:.seconds(3)) } catch { return }
+            do { try await Task.sleep(for:.milliseconds(ExternalPlaybackPolicy.controlsDelayMS)) }
+            catch { return }
             if !Task.isCancelled,engine.playing,!touching,drag == nil { visible = false }
         }
         .onChange(of:voiceOver) { if voiceOver { touch() } }

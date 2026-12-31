@@ -33039,5 +33039,43 @@ private func checkSponsorSources711m() throws {
 }
 try checkSponsorSources711m()
 
+// ExternalMediaPlayerScreen.toggleFullscreen and persistCurrentVodProgress.
+private func checkExternalWindow711m() {
+    typealias P = ExternalPlaybackPolicy
+    var turn = P.Expansion()
+    check(turn.enter(phone:false,portrait:true,active:true,inline:true) == nil &&
+          turn.enter(phone:true,portrait:false,active:true,inline:true) == nil &&
+          turn.enter(phone:true,portrait:true,active:false,inline:true) == nil &&
+          turn.enter(phone:true,portrait:true,active:true,inline:false) == nil,
+          "tablet, already landscape, inactive and PiP windows do not acquire rotation")
+    let first = turn.enter(phone:true,portrait:true,active:true,inline:true) ?? UUID()
+    check(turn.enter(phone:true,portrait:true,active:true,inline:true) == nil &&
+          !turn.leave(sameWindow:false,active:true),"same presentation does not rotate twice or restore another scene")
+    let second = turn.enter(phone:true,portrait:true,active:true,inline:true)
+    turn.rejected(first)
+    check(second != nil && turn.request == second && turn.leave(sameWindow:true,active:true) &&
+          !turn.leave(sameWindow:true,active:true),"old denial cannot consume the current scene restoration")
+    if let denied = turn.enter(phone:true,portrait:true,active:true,inline:true) {
+        turn.rejected(denied)
+        check(!turn.leave(sameWindow:true,active:true),"denied fullscreen remains usable without enforcing orientation on exit")
+    } else { check(false,"fresh narrow window permits a new request") }
+    var state = P()
+    let visit = UUID()
+    func key(live:Bool = false,remember:Bool = true,incognito:Bool = false,playing:Bool = true) -> UUID? {
+        state.progressVisit(visit,playing:playing,live:live,remember:remember,privateMode:incognito)
+    }
+    check(key() == visit && key(live:true) == nil && key(remember:false) == nil &&
+          key(incognito:true) == nil && key(playing:false) == nil,
+          "save progress only for a playing VOD with permission")
+    state.appHidden = true
+    check(key() == nil,"hidden inline playback without background permission has no progress timer")
+    state.background = true
+    check(key() == visit && P.progressInterval == 8 && P.controlsDelayMS == 3_500,
+          "background VOD keeps the eight second cadence independently of the overlay")
+    state.interrupted = true
+    check(key() == nil,"do not save through an interruption")
+}
+checkExternalWindow711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

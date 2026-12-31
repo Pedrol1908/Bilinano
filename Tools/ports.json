@@ -5932,11 +5932,14 @@
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlaybackPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxExternalMediaStore.kt",
     "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarLayoutPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/PlayerPresentationPolicy.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBarPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressScrubbingPolicyTest.kt",
-    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicyTest.kt"
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/gesture/GestureLevelOverlayPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/util/PlayerPresentationPolicyTest.kt"
   ],
   "BpxHTTPPolicy.swift BpxHTTP.swift BpxHTTPBridge.swift BpxLocalTrackPolicy.swift BpxLocalTrackSettings.swift BpxUpdatePolicy.swift ScriptModule.swift BpxStorage.swift BpxDetailPanel.swift PluginSettings.swift": [
     "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
