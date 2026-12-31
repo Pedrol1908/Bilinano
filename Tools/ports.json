@@ -5386,5 +5386,15 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitPlaybackAdvancePolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/story/StoryFeedPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/pager/PortraitCollectionPolicyTest.kt"
+  ],
+  "PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackBandwidthLimiter.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnRangeRequest.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSource.kt",
+    "app/src/test/java/com/android/purebilibili/core/player/PlaybackMediaCacheRepairTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnRangeRequestTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnTransferPolicyTest.kt"
   ]
 }

@@ -1,5 +1,5 @@
 // GPL-3.0 · PlaybackBandwidthLimiter, PlaybackMediaCache, DownloadQueuePolicy,
-// SettingsModels and SettingsManager (BiliPai 704).
+// SettingsModels, CdnTransferPolicy and CdnPlaybackDataSource (BiliPai 710).
 import Foundation
 
 enum PlaybackBandwidthPolicy {
@@ -44,6 +44,82 @@ enum PlaybackBandwidthPolicy {
         guard window.lowerBound >= 0,window.upperBound <= CachedMediaBoundary.maximum,!window.isEmpty else { return nil }
         let size = !known ? 64*1024 : rate > 0 ? min(512*1024,max(64*1024,rate/2)) : 512*1024
         return min(window.upperBound,window.lowerBound+Int64(size))-1
+    }
+
+    struct Entity:Equatable,Sendable {
+        let length:Int64
+        private let tag:String
+        private let modified:String
+        init(length:Int64,etag:String?,modified:String?) {
+            self.length = length
+            tag = etag?.trimmingCharacters(in:.whitespaces) ?? ""
+            self.modified = tag.isEmpty ? modified?.trimmingCharacters(in:.whitespaces) ?? "" : ""
+        }
+        // A weak ETag or a date cannot establish byte-for-byte identity.
+        // Only send a bounded, quoted strong validator back to the CDN.
+        var ifRange:String? {
+            guard (2...1024).contains(tag.utf8.count),tag.first == "\"",tag.last == "\"",
+                  tag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) })
+            else { return nil }
+            return tag
+        }
+        func key(identity:String,asset:UUID) -> String {
+            let scope = ifRange.map { "etag:" + $0 } ?? "asset:" + asset.uuidString
+            return identity + "|" + String(length) + "|" + scope
+        }
+    }
+
+    // CdnPlaybackDataSource.launchAttempt accepts a shorter Content-Range
+    // only when the requested probe actually reached the end of the file.
+    static func segment(_ header:String?,offset:Int64,last:Int64,declared:String?,
+                        expected:Int64,encoding:String?) -> ChunkRange? {
+        guard offset >= 0,offset <= last,last < CachedMediaBoundary.maximum,
+              (encoding?.trimmingCharacters(in:.whitespaces).lowercased() ?? "identity") == "identity",
+              let header = header?.trimmingCharacters(in:.whitespaces),
+              header.lowercased().hasPrefix("bytes ") else { return nil }
+        let fields = header.dropFirst(6).split(separator:"/",omittingEmptySubsequences:false)
+        let bounds = fields.first?.split(separator:"-",omittingEmptySubsequences:false) ?? []
+        func number(_ value:Substring) -> Int64? {
+            guard !value.isEmpty,value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int64(value)
+        }
+        guard fields.count == 2,bounds.count == 2,number(bounds[0]) == offset,
+              let end = number(bounds[1]),end >= offset,end <= last,
+              let total = number(fields[1]),end < total,total <= CachedMediaBoundary.maximum,
+              end == last || end == total - 1 else { return nil }
+        let count = end - offset + 1
+        guard count <= ChunkRange.size,expected < 0 || expected == count else { return nil }
+        if let declared,number(Substring(declared.trimmingCharacters(in:.whitespaces))) != count { return nil }
+        return ChunkRange(first:offset,last:end,total:total)
+    }
+
+    // Three attempts and a shared deadline per bounded piece. Keep a
+    // verified prefix in memory only, never in a published cache span.
+    struct Retry:Equatable,Sendable {
+        let prefix:Int
+        let delay:Double
+        init?(attempt:Int,elapsed:Double,received:Int,expected:Int,entity:Entity?,failure:URLError.Code?) {
+            guard attempt == 0 || attempt == 1,elapsed.isFinite,elapsed >= 0,
+                  received >= 0,received <= ChunkRange.size,expected >= 0,expected <= ChunkRange.size,
+                  (expected == 0 ? failure != nil : received < expected),
+                  failure == nil || failure == .networkConnectionLost || failure == .timedOut else { return nil }
+            delay = attempt == 0 ? 0.5 : 1
+            guard elapsed + delay < 25 else { return nil }
+            prefix = entity?.ifRange == nil ? 0 : received
+        }
+    }
+
+    struct CacheAccess:Sendable {
+        let generation:UInt
+        private var disabled:Bool
+        init(generation:UInt,hidden:Bool) {
+            self.generation = generation
+            disabled = hidden
+        }
+        mutating func hide() { disabled = true }
+        func permits(_ current:UInt,hidden:Bool) -> Bool {
+            !hidden && !disabled && generation == current
+        }
     }
 
     // This string is only the track part of a key. The caller binds each
@@ -241,6 +317,14 @@ final class PlaybackRangeCache {
         last = nil
         entries = 0
         used = 0
+    }
+    // CacheDataSource reads only the gap before the next cached span.
+    // A miss at byte zero must not evict a healthy middle-of-file preheat.
+    func gapEnd(key:String,offset:Int64,upper:Int64) -> Int64 {
+        guard offset >= 0,offset < upper,let track = tracks[key] else { return upper }
+        let index = track.index(offset)
+        guard index < track.spans.count,track.spans[index].start > offset else { return upper }
+        return min(upper,track.spans[index].start)
     }
     func read(key:String,offset:Int64) -> Data? {
         guard offset >= 0,let track = tracks[key] else { return nil }

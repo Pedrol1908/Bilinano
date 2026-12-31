@@ -32,13 +32,15 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         let identity:String
         let wifiOnly:Bool
         let privateMode:Bool
+        let assetID = UUID()
         var prohibitCache = false
+        var invalidated = false
         var direct = false
         var meter = Policy.Meter()
         var network = 0
         var cached = 0
-        var total:Int64?
-        var validator:String?
+        var entity:Policy.Entity?
+        var total:Int64? { entity?.length }
         var type:String
         var failure:MissingMediaFiles.Report?
         init(_ address:URL,account:UUID,identity:String,voice:Bool,hidden:Bool,wifiOnly:Bool) {
@@ -52,8 +54,8 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         // Never serve even the first byte of a new asset from an unverified
         // mirror. The first successful 206 establishes its length and entity.
         var key:String? {
-            guard let total,!privateMode,!prohibitCache else { return nil }
-            return identity + "|" + String(total) + "|" + (validator ?? "")
+            guard !privateMode,!prohibitCache,!invalidated else { return nil }
+            return entity?.key(identity:identity,asset:assetID)
         }
     }
     private final class Job {
@@ -75,10 +77,14 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             wake?.cancel()
             wake = nil
         }
-        var generation:UInt = 0
-        init?(_ resource:AVAssetResourceLoadingRequest,source:Source) {
+        var access:Policy.CacheAccess
+        var attempts = 0
+        var started:Double = 0
+        var retryAt:Double?
+        init?(_ resource:AVAssetResourceLoadingRequest,source:Source,access:Policy.CacheAccess) {
             self.resource = resource
             self.source = source
+            self.access = access
             if let request = resource.dataRequest,request.requestsAllDataToEndOfResource || request.requestedLength > 0 {
                 guard let window = Policy.window(start:request.requestedOffset,current:request.currentOffset,
                     length:Int64(request.requestedLength),throughEnd:request.requestsAllDataToEndOfResource) else { return nil }
@@ -135,7 +141,11 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             name:UserDefaults.didChangeNotification,object:UserDefaults.standard)
     }
     @objc private func settingsChanged(_ note:Notification) {
-        queue.async { [self] in refreshLimit() }
+        let privateRead = hidden
+        queue.async { [self] in
+            if privateRead { for job in jobs.values { job.access.hide() } }
+            refreshLimit()
+        }
     }
     // A setting, path or track change can make scheduled waits obsolete.
     // Wake each suspended task exactly once. A finished task may still be
@@ -150,7 +160,8 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             job.deadline = 0
             if let task = job.task {
                 if job.suspended { job.suspended = false; task.resume() }
-            } else { completeChunk(job) }
+            } else if job.retryAt != nil { schedule(job) }
+            else { completeChunk(job) }
         }
     }
     private var hidden:Bool { UserDefaults.standard.bool(forKey:"privateMode") }
@@ -238,9 +249,10 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
               PlaybackCDN.allowed(address,now:Date.now.timeIntervalSince1970,trackRetry:true),
               let key = Policy.canonical(address),
               let url = URL(string:Self.scheme + address.absoluteString.dropFirst(5)) else { return nil }
-        let options:[String:Any] = wifiOnly ? [
+        var options:[String:Any] = wifiOnly ? [
             AVURLAssetAllowsCellularAccessKey:false,AVURLAssetAllowsExpensiveNetworkAccessKey:false,
             AVURLAssetAllowsConstrainedNetworkAccessKey:false] : [:]
+        options[AVURLAssetHTTPCookiesKey] = [HTTPCookie]()
         let asset = AVURLAsset(url:url,options:options)
         let loader = asset.resourceLoader
         // Outside immutable UPOS paths the query may identify different
@@ -259,21 +271,19 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 let source = sources.object(forKey:asset.resourceLoader)
                 // Both streams are inspected by recovery. Remove only an
                 // actually failed item's spans, not its healthy companion.
-                if failed,let source,let key = source.key {
-                    source.prohibitCache = true
-                    disk.discard(key:key)
-                }
+                if failed,let source { discard(source) }
                 reply.resume(returning:source?.failure)
             }
         }
     }
     func resourceLoader(_ loader:AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource request:AVAssetResourceLoadingRequest) -> Bool {
-        guard let source = sources.object(forKey:loader),account == nil || account == source.account,
+        guard let source = sources.object(forKey:loader),!source.invalidated,account == nil || account == source.account,
               let address = request.request.url,address.scheme == Self.scheme,
               "https" + address.absoluteString.dropFirst(Self.scheme.count) == source.address.absoluteString,
               !request.isCancelled,!request.isFinished,jobs[ObjectIdentifier(request)] == nil,
-              let job = Job(request,source:source) else { return false }
+              let job = Job(request,source:source,access:.init(generation:generation,hidden:hidden || source.privateMode))
+        else { return false }
         jobs[job.id] = job
         advance(job)
         return true
@@ -293,6 +303,23 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         if cancelled || job.resource.isCancelled || job.resource.isFinished { return }
         if let error { job.resource.finishLoading(with:error) }
         else { job.resource.finishLoading() }
+    }
+    private func discard(_ source:Source) {
+        let key = source.key
+        source.prohibitCache = true
+        guard let key else { return }
+        // Cancel publication by an overlapping preheat or mirror read for
+        // the same representation, leaving the paired media track alone.
+        for other in jobs.values where other.source.key == key { other.access.hide() }
+        disk.discard(key:key)
+    }
+    private func rejectEntity(_ job:Job) {
+        let source = job.source
+        if job.access.permits(generation,hidden:hidden) { discard(source) }
+        source.invalidated = true
+        for pending in Array(jobs.values) where pending.source === source {
+            finish(pending,error:URLError(.cannotParseResponse))
+        }
     }
     private func describe(_ job:Job) {
         guard let info = job.resource.contentInformationRequest,let total = job.source.total else { return }
@@ -314,11 +341,13 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     private func advance(_ job:Job) {
         guard jobs[job.id] === job else { return }
         guard !job.resource.isCancelled else { finish(job,cancelled:true); return }
+        if job.source.direct { redirect(job); return }
+        let key = job.access.permits(generation,hidden:hidden) ? job.source.key : nil
         if let total = job.source.total {
             describe(job)
             let end = min(total,job.upper ?? total)
             if job.infoOnly || job.position >= end { finish(job); return }
-            if !hidden,let key = job.source.key,let data = disk.read(key:key,offset:job.position),!data.isEmpty {
+            if let key,let data = disk.read(key:key,offset:job.position),!data.isEmpty {
                 let count = min(data.count,Int(end-job.position))
                 cached += count
                 job.source.cached += count
@@ -329,111 +358,148 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         // A small header read must not wait for the whole media segment.
         // Bound large open-ended requests, even when the server omits length.
         let start = job.position
-        let maxEnd = min(job.source.total ?? CachedMediaBoundary.maximum,job.upper ?? CachedMediaBoundary.maximum)
+        var maxEnd = min(job.source.total ?? CachedMediaBoundary.maximum,job.upper ?? CachedMediaBoundary.maximum)
+        if let key { maxEnd = disk.gapEnd(key:key,offset:start,upper:maxEnd) }
         guard start >= 0,start < maxEnd else { finish(job,error:URLError(.badURL)); return }
         refreshLimit()
         guard let last = Policy.lastByte(window:start..<maxEnd,known:job.source.total != nil,rate:lastLimit)
         else { finish(job,error:URLError(.badURL)); return }
         job.last = last
-        job.generation = generation
+        job.started = now
+        job.attempts = 0
         job.buffer = Data()
+        submit(job)
+    }
+    private func submit(_ job:Job) {
+        guard jobs[job.id] === job,job.task == nil else { return }
+        guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return }
+        let start = job.position + Int64(job.buffer.count)
+        guard start <= job.last else { finish(job,error:URLError(.cannotParseResponse)); return }
+        job.retryAt = nil
         job.expected = 0
         job.suspended = false
         job.deadline = 0
-        var request = URLRequest(url:job.source.address)
-        if job.source.wifiOnly {
-            request.allowsCellularAccess = false
-            request.allowsConstrainedNetworkAccess = false
-            request.allowsExpensiveNetworkAccess = false
-        }
+        var request = baseRequest(job.source)
         request.setValue("bytes=\(start)-\(job.last)",forHTTPHeaderField:"Range")
-        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
-        request.setValue(Service.ua,forHTTPHeaderField:"User-Agent")
-        request.setValue(Service.site,forHTTPHeaderField:"Referer")
+        request.setValue(job.source.entity?.ifRange,forHTTPHeaderField:"If-Range")
         let task = session.dataTask(with:request)
         job.task = task
         calls[task.taskIdentifier] = job
         task.resume()
     }
+    private func baseRequest(_ source:Source) -> URLRequest {
+        var request = URLRequest(url:source.address)
+        if source.wifiOnly {
+            request.allowsCellularAccess = false
+            request.allowsConstrainedNetworkAccess = false
+            request.allowsExpensiveNetworkAccess = false
+        }
+        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        request.setValue(Service.ua,forHTTPHeaderField:"User-Agent")
+        request.setValue(Service.site,forHTTPHeaderField:"Referer")
+        return request
+    }
+    private func redirect(_ job:Job) {
+        guard job.source.entity == nil,job.buffer.isEmpty,
+              let response = HTTPURLResponse(url:job.resource.request.url ?? job.source.address,
+                statusCode:302,httpVersion:"HTTP/1.1",headerFields:["Location":job.source.address.absoluteString])
+        else { finish(job,error:URLError(.badServerResponse)); return }
+        job.resource.redirect = baseRequest(job.source)
+        job.resource.response = response
+        finish(job)
+    }
 
     func urlSession(_ session:URLSession,task:URLSessionTask,
                     willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,
                     completionHandler:@escaping (URLRequest?) -> Void) {
-        guard calls[task.taskIdentifier] != nil,let url = request.url,
+        guard let job = calls[task.taskIdentifier],job.task === task,!job.resource.isCancelled,
+              !job.resource.isFinished,let url = request.url,
               PlaybackCDN.allowed(url,now:Date.now.timeIntervalSince1970,trackRetry:true) else {
             completionHandler(nil)
             return
         }
         var next = request
-        for field in ["Range","Accept-Encoding","User-Agent","Referer"] {
+        if job.source.wifiOnly {
+            next.allowsCellularAccess = false
+            next.allowsConstrainedNetworkAccess = false
+            next.allowsExpensiveNetworkAccess = false
+        }
+        for field in ["Range","If-Range","Accept-Encoding","User-Agent","Referer"] {
             next.setValue(task.originalRequest?.value(forHTTPHeaderField:field),forHTTPHeaderField:field)
         }
         completionHandler(next)
     }
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive response:URLResponse,
                     completionHandler:@escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let job = calls[dataTask.taskIdentifier],let http = response as? HTTPURLResponse else {
+        guard let job = calls[dataTask.taskIdentifier],job.task === dataTask,
+              let http = response as? HTTPURLResponse else {
             completionHandler(.cancel)
+            return
+        }
+        guard !job.resource.isCancelled,!job.resource.isFinished else {
+            completionHandler(.cancel)
+            finish(job,cancelled:true)
             return
         }
         let code = http.statusCode
         let source = job.source
         if code != 206 {
             completionHandler(.cancel)
-            if code >= 400 {
+            if code == 416 || (code == 200 && source.entity != nil) {
+                // A 200 after If-Range may be an entirely different file.
+                // No native redirect can safely continue an existing entity.
+                rejectEntity(job)
+            } else if code >= 400 {
                 source.failure = .init(code:code,uri:http.url?.absoluteString)
                 finish(job,error:URLError(code == 401 ? .userAuthenticationRequired : .badServerResponse))
             } else {
                 // Do not buffer a whole file in memory. Let AVFoundation
                 // handle a server that only supports native progressive reads.
-                if !hidden,!source.privateMode { ignored += 1 }
-                guard code == 200,var target = dataTask.originalRequest,
-                      let redirect = HTTPURLResponse(url:job.resource.request.url ?? source.address,
-                          statusCode:302,httpVersion:"HTTP/1.1",headerFields:["Location":source.address.absoluteString])
+                if job.access.permits(generation,hidden:hidden) { ignored += 1 }
+                guard code == 200,http.value(forHTTPHeaderField:"Content-Range") == nil
                 else { finish(job,error:URLError(.badServerResponse)); return }
-                target.setValue(nil,forHTTPHeaderField:"Range")
                 source.direct = true
-                job.resource.redirect = target
-                job.resource.response = redirect
-                finish(job)
+                for pending in Array(jobs.values) where pending.source === source { redirect(pending) }
             }
             return
         }
-        let field = http.value(forHTTPHeaderField:"Content-Range")
-        let encoding = http.value(forHTTPHeaderField:"Content-Encoding")?.lowercased() ?? "identity"
-        let tag = http.value(forHTTPHeaderField:"ETag") ?? http.value(forHTTPHeaderField:"Last-Modified") ?? ""
-        guard encoding == "identity",let header = field,
-              let endField = header.split(separator:"/").first?.split(separator:"-").last,
-              let end = Int64(endField),end >= job.position,end <= job.last,
-              let span = try? ChunkRange.parse(field,offset:job.position,bytes:end-job.position+1),
-              response.expectedContentLength < 0 || response.expectedContentLength == end-job.position+1,
-              source.total == nil || source.total == span.total,
-              source.validator == nil || source.validator == tag else {
+        let offset = job.position + Int64(job.buffer.count)
+        guard let span = Policy.segment(http.value(forHTTPHeaderField:"Content-Range"),offset:offset,last:job.last,
+            declared:http.value(forHTTPHeaderField:"Content-Length"),expected:response.expectedContentLength,
+            encoding:http.value(forHTTPHeaderField:"Content-Encoding")) else {
             completionHandler(.cancel)
             finish(job,error:URLError(.cannotParseResponse))
             return
         }
-        if http.value(forHTTPHeaderField:"Cache-Control")?.lowercased().contains("no-store") == true {
-            source.prohibitCache = true
+        let entity = Policy.Entity(length:span.total,etag:http.value(forHTTPHeaderField:"ETag"),
+            modified:http.value(forHTTPHeaderField:"Last-Modified"))
+        if let prior = source.entity,prior != entity {
+            completionHandler(.cancel)
+            rejectEntity(job)
+            return
         }
-        source.total = span.total
-        source.validator = tag
+        source.entity = entity
+        if http.value(forHTTPHeaderField:"Cache-Control")?.lowercased().contains("no-store") == true {
+            if job.access.permits(generation,hidden:hidden) { discard(source) }
+            else { source.prohibitCache = true }
+        }
         if let mime = http.mimeType,["video/mp4","audio/mp4"].contains(mime.lowercased()),
            let type = UTType(mimeType:mime) {
             source.type = type.identifier
         }
-        job.expected = Int(end-job.position+1)
+        job.last = span.last
+        job.expected = Int(span.last-job.position+1)
         describe(job)
         completionHandler(.allow)
     }
 
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data) {
-        guard let job = calls[dataTask.taskIdentifier],!data.isEmpty else { return }
+        guard let job = calls[dataTask.taskIdentifier],job.task === dataTask,!data.isEmpty else { return }
         guard !job.resource.isCancelled else { finish(job,cancelled:true); return }
         guard data.count <= job.expected-job.buffer.count else { finish(job,error:URLError(.dataLengthExceedsMaximum)); return }
         job.buffer.append(data)
         let stamp = now
-        if job.generation == generation,!hidden,!job.source.privateMode {
+        if job.access.permits(generation,hidden:hidden) {
             meter.add(data.count,now:stamp)
             network += data.count
             job.source.meter.add(data.count,now:stamp)
@@ -464,27 +530,52 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         queue.asyncAfter(deadline:.now()+delay,execute:wake)
     }
     func urlSession(_ session:URLSession,task:URLSessionTask,didCompleteWithError error:Error?) {
-        guard let job = calls.removeValue(forKey:task.taskIdentifier) else { return }
+        guard let job = calls.removeValue(forKey:task.taskIdentifier),job.task === task else { return }
         job.cancelWake()
         job.task = nil
-        if let error { finish(job,error:error); return }
-        guard job.expected > 0,job.buffer.count == job.expected else {
-            finish(job,error:URLError(.networkConnectionLost))
-            return
+        job.suspended = false
+        guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return }
+        if error != nil || job.expected == 0 || job.buffer.count != job.expected {
+            let failure = (error as? URLError)?.code
+            let stamp = now
+            guard error == nil || failure != nil,
+                  let retry = Policy.Retry(attempt:job.attempts,elapsed:stamp-job.started,
+                    received:job.buffer.count,expected:job.expected,entity:job.source.entity,failure:failure) else {
+                finish(job,error:error ?? URLError(.networkConnectionLost))
+                return
+            }
+            if retry.prefix == 0 { job.buffer.removeAll(keepingCapacity:true) }
+            job.attempts += 1
+            job.retryAt = stamp + retry.delay
         }
+        schedule(job)
+    }
+    // The bandwidth reservation and the retry backoff are independent.
+    // Changing limits must never release an incomplete buffer to AVKit.
+    private func schedule(_ job:Job) {
+        job.cancelWake()
         let revision = job.revision
         let deliverBlock = DispatchWorkItem { [weak self,weak job] in
-            guard let job,job.revision == revision else { return }
-            self?.completeChunk(job)
+            guard let self,let job,job.revision == revision,self.jobs[job.id] === job else { return }
+            job.wake = nil
+            if job.retryAt != nil {
+                guard self.now - job.started < 25 else { self.finish(job,error:URLError(.timedOut)); return }
+                self.submit(job)
+            } else { self.completeChunk(job) }
         }
         job.wake = deliverBlock
-        queue.asyncAfter(deadline:.now()+max(0,job.deadline-now),execute:deliverBlock)
+        let earliest = max(job.deadline,job.retryAt ?? 0)
+        queue.asyncAfter(deadline:.now()+max(0,earliest-now),execute:deliverBlock)
     }
     private func completeChunk(_ job:Job) {
         guard jobs[job.id] === job,job.task == nil else { return }
         job.wake = nil
-        if job.resource.isCancelled { finish(job,cancelled:true); return }
-        if job.generation == generation,!hidden,let key = job.source.key,job.buffer.count > 2 {
+        if job.resource.isCancelled || job.resource.isFinished { finish(job,cancelled:true); return }
+        guard job.retryAt == nil,job.expected > 0,job.buffer.count == job.expected else {
+            finish(job,error:URLError(.networkConnectionLost))
+            return
+        }
+        if job.access.permits(generation,hidden:hidden),let key = job.source.key,job.buffer.count > 2 {
             disk.store(job.buffer,key:key,offset:job.position,limit:capacity)
         }
         deliver(job.buffer,to:job)

@@ -28556,5 +28556,70 @@ private func checkPortrait710() {
 }
 checkPortrait710()
 
+// PlaybackMediaCacheRepairTest, CdnPlaybackDataSource.launchAttempt,
+// CdnTransferPolicy.isExactCdnRange and PlaybackBandwidthLimiter (710).
+private func checkPlaybackMediaRanges710() {
+    typealias P = PlaybackBandwidthPolicy
+    func segment(_ header:String,_ declared:String? = nil,expected:Int64 = -1,
+                 encoding:String? = nil) -> ChunkRange? {
+        P.segment(header,offset:8,last:15,declared:declared,expected:expected,encoding:encoding)
+    }
+    check(segment("bytes 8-15/40","8",expected:8) == ChunkRange(first:8,last:15,total:40) &&
+          segment("BYTES 8-11/12","4",encoding:"identity")?.last == 11,
+          "分片精确命中，未知总长首次探测允许裁剪到媒体末尾")
+    check(segment("bytes 8-11/40") == nil && segment("bytes 7-15/40") == nil &&
+          segment("bytes 8-16/40") == nil && segment("bytes 8-15/15") == nil,
+          "非文件末尾短区间、错误起点、越界末尾与矛盾总长均不发布")
+    check(segment("bytes 8-15/40","7") == nil && segment("bytes 8-15/40",expected:9) == nil &&
+          segment("bytes 8-15/40","8",encoding:"gzip") == nil && segment("bytes +8-15/40") == nil &&
+          segment("bytes 8-15/40, 30-32/40") == nil,"拒绝压缩体、错误长度和不明确的分段头")
+    let current = P.Entity(length:40,etag:"\"v1\"",modified:nil)
+    let weak = P.Entity(length:40,etag:"W/\"v1\"",modified:nil)
+    let none = P.Entity(length:40,etag:nil,modified:nil)
+    let dated = P.Entity(length:40,etag:nil,modified:"Wed, 21 Oct 2015 07:28:00 GMT")
+    check(current.ifRange == "\"v1\"" && weak.ifRange == nil && none.ifRange == nil &&
+          dated.ifRange == nil && dated != none &&
+          P.Entity(length:40,etag:"\"invalid\r\nheader\"",modified:nil).ifRange == nil,
+          "仅可用强验证器允许跨次拼接，日期和弱标签只参与变化判断")
+    let first = UUID(),second = UUID()
+    check(current.key(identity:"A",asset:first) == current.key(identity:"A",asset:second) &&
+          none.key(identity:"A",asset:first) != none.key(identity:"A",asset:second) &&
+          weak.key(identity:"A",asset:first) != weak.key(identity:"A",asset:second) &&
+          current.key(identity:"A",asset:first) != current.key(identity:"B",asset:first),
+          "强标签相同的同轨镜像可共享，未验证的资源按实例隔离并区分音视频")
+    check(current != P.Entity(length:40,etag:"\"v2\"",modified:nil) &&
+          current != P.Entity(length:41,etag:"\"v1\"",modified:nil) &&
+          current != none,"资源长度或验证器变化均须停止沿用旧分片")
+    func retry(_ attempt:Int,_ count:Int,_ entity:P.Entity?,elapsed:Double = 3,
+               error:URLError.Code? = nil) -> P.Retry? {
+        P.Retry(attempt:attempt,elapsed:elapsed,received:count,expected:8,entity:entity,failure:error)
+    }
+    check(retry(0,3,current)?.prefix == 3 && retry(0,3,current)?.delay == 0.5 &&
+          retry(1,6,current,error:.networkConnectionLost)?.prefix == 6 &&
+          retry(1,6,current,error:.timedOut)?.delay == 1,
+          "截断后保留经过验证的连续前缀，第二次按累计字节续读")
+    check(retry(0,3,weak)?.prefix == 0 && retry(0,3,none)?.prefix == 0 &&
+          retry(2,3,current) == nil && retry(1,3,current,elapsed:24) == nil,
+          "没有强验证器时整片重读，最多两次补读且不在截止时继续排队")
+    check(retry(0,8,current) == nil && retry(0,9,current) == nil &&
+          retry(0,1,current,error:.cancelled) == nil &&
+          retry(0,1,current,error:.userAuthenticationRequired) == nil,
+          "超量、取消和鉴权错误不进入续读")
+    var access = P.CacheAccess(generation:9,hidden:false)
+    check(access.permits(9,hidden:false) && !access.permits(10,hidden:false) &&
+          !access.permits(9,hidden:true),"早于清理创建的长读取后续分片也不能回写或计数")
+    access.hide()
+    check(!access.permits(9,hidden:false),"无痕期间在途的数据不能在退出后重新写入")
+    let cache = PlaybackRangeCache()
+    defer { cache.clear() }
+    cache.store(Data([4,5,6,7]),key:"track",offset:4,limit:16)
+    check(cache.gapEnd(key:"track",offset:0,upper:16) == 4 &&
+          cache.gapEnd(key:"track",offset:0,upper:2) == 2 &&
+          cache.gapEnd(key:"track",offset:8,upper:16) == 16 &&
+          cache.gapEnd(key:"other",offset:0,upper:16) == 16,
+          "网络读取止于下一处命中，不覆盖已预热分片或误用另一轨")
+}
+checkPlaybackMediaRanges710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
