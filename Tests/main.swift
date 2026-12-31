@@ -31172,5 +31172,64 @@ private func checkNoteMultiStampPaste711() throws {
 }
 try checkNoteMultiStampPaste711()
 
+private func checkChapterCommand711d() {
+    let output = UUID()
+    let before = ChapterTap.Timeline(output:output,seek:2,scrub:5)
+    let scrubbed = ChapterTap.Timeline(output:output,seek:2,scrub:7)
+    let moved = ChapterTap.Timeline(output:output,seek:3,scrub:7)
+    var taps = ChapterTap()
+    check(taps.take(key:"part",x:0.8,at:10,timeline:before) == nil &&
+          taps.take(key:"part",x:0.8,at:10.1,timeline:scrubbed) == nil &&
+          taps.take(key:"part",x:0.8,at:10.2,timeline:moved) == nil &&
+          taps.take(key:"part",x:0.8,at:10.3,timeline:moved) == true,
+          "711 two-finger chapter taps cannot span a scrub or intervening seek")
+    check(taps.take(key:"part",x:0.1,at:11,timeline:moved) == nil &&
+          taps.take(key:"part",x:0.1,at:11.1,timeline:.init(output:UUID(),seek:3,scrub:7)) == nil,
+          "711 old chapter tap cannot select against a replacement output")
+    let chapters = Chapter.normalized([Wire(["from":0,"to":10,"content":"甲"]),
+                                       Wire(["from":7,"to":17,"content":"乙"])],duration:20)
+    let second = ChapterBar.target(x:55,width:100,duration:20,chapters:chapters)
+    check(second?.start == 10 && second?.seek == 7,"711 clipped overlapping chapter retains the authored seek time")
+    typealias Card = CommandDanmaku
+    let option = Card.Option(id:2,label:"乙")
+    var first = Card(id:"a",kind:.vote,title:"投票",start:1000,duration:3000)
+    first.ballotID = 21
+    first.options = [option]
+    first.selection = 2
+    var sibling = Card(id:"b",kind:.vote,title:"同一投票",start:2000,duration:4000)
+    sibling.ballotID = 21
+    sibling.options = [option]
+    var grade = Card(id:"c",kind:.grade,title:"评分",start:2000,duration:4000)
+    grade.ballotID = 21
+    grade.options = [option]
+    let source = BulletWindow.Source(session:UUID(),key:"first",cid:1,offline:false)
+    var state = CommandDanmakuSession()
+    state.install([first,sibling,grade],for:source)
+    check(state.active(at:2).map(\.id) == ["a","b","c"] && state.active(at:4).map(\.id) == ["b","c"],
+          "711 command windows preserve ordering and exclude the exact ending boundary")
+    state.close(first)
+    check(state.choices(sibling,receipt:nil) == [2] && !state.begin(sibling,option) &&
+          state.selected(grade) == nil && state.contains(sibling),
+          "711 sibling vote inherits restored choice even after dismissal, grade IDs stay distinct")
+    let touch = Card.Visit(source:source,detail:UUID(),output:output,input:UUID(),seek:3,full:true,custom:true)
+    let later = Card.Visit(source:source,detail:touch.detail,output:output,input:touch.input,seek:4,full:true,custom:true)
+    check(state.allows(sibling,from:touch,current:touch,touchAt:5.999) &&
+          !state.allows(sibling,from:touch,current:touch,touchAt:6) &&
+          !state.allows(sibling,from:touch,current:later),"711 seek retires an old confirmation even in the same time window")
+    let box = CGRect(x:10,y:24,width:620,height:280)
+    let size = CGSize(width:144,height:140)
+    let top = first.frame(in:box,card:size,above:[])
+    let bottom = sibling.frame(in:box,card:size,above:[top])
+    check(top.origin == first.placement(in:box,card:size) && box.contains(bottom) &&
+          top.intersection(bottom).isEmpty,"711 overlapping interactive cards keep available actions inside video bounds")
+    let narrow = CGRect(origin:.zero,size:size)
+    check(sibling.frame(in:narrow,card:size,above:[narrow]) == narrow,
+          "711 no alternative slot preserves server placement and close ordering")
+    state.install([sibling],for:.init(session:UUID(),key:"second",cid:2,offline:false))
+    check(state.selected(sibling) == nil && state.begin(sibling,option),
+          "711 a fresh source owns its independent in-memory vote state")
+}
+checkChapterCommand711d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -1,5 +1,32 @@
-// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 703).
+// GPL-3.0 · CommandDanmakuOverlay and VideoPlayerSectionHosts (BiliPai 711).
 import SwiftUI
+
+private struct CommandCardPosition:LayoutValueKey {
+    struct Slot:Equatable,Sendable {
+        let card:CommandDanmaku
+        let viewport:CGRect
+    }
+    static let defaultValue:Slot? = nil
+}
+
+// Measure once before placement. A newly appearing vote must not briefly
+// occupy the top-left of the video, then move underneath a different tap.
+private struct CommandCardLayer:Layout {
+    let surface:CGSize
+    func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) -> CGSize { surface }
+    func placeSubviews(in bounds:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()) {
+        var above:[CGRect] = []
+        for child in subviews.reversed() {
+            guard let slot = child[CommandCardPosition.self] else { continue }
+            let available = ProposedViewSize(slot.viewport.size)
+            let size = child.sizeThatFits(available)
+            let frame = slot.card.frame(in:slot.viewport,card:size,above:above)
+            child.place(at:CGPoint(x:bounds.minX+frame.minX,y:bounds.minY+frame.minY),
+                        anchor:.topLeading,proposal:available)
+            above.append(frame)
+        }
+    }
+}
 
 struct CommandDanmakuOverlay:View {
     enum Action {
@@ -116,7 +143,7 @@ struct CommandDanmakuOverlay:View {
                 let _ = engine.clock
                 let media = engine.bulletMediaTime
                 let cards = engine.commandCards.active(at:media)
-                ZStack(alignment:.topLeading) {
+                CommandCardLayer(surface:geometry.size) {
                     ForEach(cards) { row in
                         let box = row.viewport(video:engine.bulletBounds,surface:geometry.size,bottom:reserve)
                         if box.width >= 96 && box.height >= 44 {
@@ -132,6 +159,8 @@ struct CommandDanmakuOverlay:View {
                                 query:{ if rendered == buttons { query(row) } },close:{
                                     if rendered == buttons,canTouch(row) { engine.dismissCommand(row,source:visit.source) }
                                 })
+                                .layoutValue(key:CommandCardPosition.self,
+                                             value:CommandCardPosition.Slot(card:row,viewport:box))
                         }
                     }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -154,6 +183,11 @@ struct CommandDanmakuOverlay:View {
                 },secondaryButton:.cancel(Text("取消")))
         }
         .onChange(of:visit) { resetInput() }
+        .onChange(of:engine.bulletScrubRevision) { resetInput() }
+        .onChange(of:engine.commandCards.items) {
+            if let prompt,!engine.commandCards.contains(prompt.card) { resetInput() }
+        }
+        .onChange(of:privateMode) { resetInput() }
         .onAppear { mounted = true }
         .onDisappear { mounted = false; resetInput() }
     }
@@ -177,7 +211,6 @@ private struct CommandDanmakuCard:View {
     let choose:(CommandDanmakuOverlay.Action) -> Void
     let query:() -> Void
     let close:() -> Void
-    @State private var measured:CGFloat = 0
     private struct VoteRead:Equatable {
         let card:CommandDanmaku
         let choices:Set<Int>
@@ -205,9 +238,6 @@ private struct CommandDanmakuCard:View {
     private var ballotHeight:CGFloat {
         let required = item.kind == .vote ? CGFloat(38*max(1,item.options.count)+34) : 102
         return min(max(0,box.height-54),required)
-    }
-    private var location:CGPoint {
-        item.placement(in:box,card:CGSize(width:width,height:measured > 0 ? measured : box.height))
     }
     private func icon(_ symbol:String,_ name:String,_ action:CommandDanmakuOverlay.Action,
                       state:Bool?,blocked:Bool) -> some View {
@@ -337,32 +367,52 @@ private struct CommandDanmakuCard:View {
             Text(verbatim:item.displayTitle).lineLimit(3).multilineTextAlignment(.leading)
         }
     }
-    var body:some View {
-        VStack(alignment:.leading,spacing:2) {
-            HStack(spacing:2) {
-                heading.frame(maxWidth:.infinity,alignment:item.kind == .attention ? .center : .leading)
-                    .frame(maxHeight:(item.kind == .grade || item.kind == .vote) ? 38 : nil)
-                Button(action:close) {
-                    Image(systemName:"xmark").font(.caption.bold()).frame(width:30,height:32).contentShape(Rectangle())
-                }.accessibilityLabel("关闭互动弹幕")
+    private var closeButton:some View {
+        Button(action:close) {
+            Image(systemName:"xmark").font(.caption.bold()).frame(width:30,height:32).contentShape(Rectangle())
+        }.accessibilityLabel("关闭互动弹幕")
+    }
+    @ViewBuilder private var ballot:some View {
+        if receipt == .unknown {
+            Button(action:query) {
+                Label("查询结果",systemImage:"arrow.clockwise")
+                    .frame(maxWidth:.infinity,minHeight:36).contentShape(Rectangle())
             }
-            if item.kind == .grade || item.kind == .vote {
-                ScrollView {
-                    if receipt == .unknown {
-                        Button(action:query) {
-                            Label("查询结果",systemImage:"arrow.clockwise")
-                                .frame(maxWidth:.infinity,minHeight:36).contentShape(Rectangle())
-                        }
-                        .accessibilityHint("仅读取本人结果，不会重新提交")
-                        .accessibilityIdentifier("command-result-"+item.id)
-                        Text("提交结果暂未确认")
-                    } else if case .some(.reading(_)) = receipt {
-                        Text("正在查询…")
-                    } else if submitting {
-                        Text("正在提交…")
+            .accessibilityHint("仅读取本人结果，不会重新提交")
+            .accessibilityIdentifier("command-result-"+item.id)
+            Text("提交结果暂未确认")
+        } else if case .some(.reading(_)) = receipt {
+            Text("正在查询…")
+        } else if submitting {
+            Text("正在提交…")
+        }
+        if item.kind == .grade { grade } else { vote }
+    }
+    var body:some View {
+        let interactive = item.kind == .grade || item.kind == .vote
+        VStack(alignment:.leading,spacing:2) {
+            if interactive,ballotHeight < 44 {
+                // A clipped grade viewport can be just 44pt tall. Scroll
+                // its title with the choices, leaving close independently
+                // reachable without covering a voting or retry target.
+                HStack(alignment:.top,spacing:2) {
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:4) { heading; ballot }
+                            .frame(maxWidth:.infinity,alignment:.leading)
                     }
-                    if item.kind == .grade { grade } else { vote }
-                }.scrollBounceBehavior(.basedOnSize).frame(height:ballotHeight)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height:max(32,box.height-12))
+                    closeButton
+                }
+            } else {
+                HStack(spacing:2) {
+                    heading.frame(maxWidth:.infinity,alignment:item.kind == .attention ? .center : .leading)
+                        .frame(maxHeight:interactive ? 38 : nil)
+                    closeButton
+                }
+                if interactive {
+                    ScrollView { ballot }.scrollBounceBehavior(.basedOnSize).frame(height:ballotHeight)
+                }
             }
         }
         .font(.system(size:CGFloat(13*scale),weight:.semibold))
@@ -372,8 +422,6 @@ private struct CommandDanmakuCard:View {
         .background(Color.black.opacity(0.76),in:.rect(cornerRadius:13))
         .contentShape(Rectangle()).clipped()
         .simultaneousGesture(TapGesture().onEnded { })
-        .onGeometryChange(for:CGFloat.self) { $0.size.height } action: { measured = $0 }
-        .offset(x:location.x,y:location.y)
         .accessibilityIdentifier("command-danmaku-"+item.id)
     }
 }

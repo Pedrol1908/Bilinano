@@ -80,16 +80,25 @@ struct ChapterPlacementMenu:View {
 @MainActor private struct ChapterSurfaceVisit:Hashable {
     let key:String?
     let session:UUID?
+    let timeline:ChapterTap.Timeline
     init(_ engine:Transport) {
         key = engine.source?.key
         session = engine.dlna.sessionID
+        timeline = .init(output:engine.outputRevision,seek:engine.seekRevision,scrub:engine.bulletScrubRevision)
     }
     func current(_ engine:Transport) -> Bool {
         key != nil && key == engine.source?.key && session == engine.dlna.sessionID &&
             !engine.dlna.busy && !engine.storySwitching && engine.storyPrompt == nil
     }
+    // Check the seek generation on chapter actions only. Other drags may
+    // themselves open a scrub session between touch-down and release.
+    func canJump(_ engine:Transport) -> Bool {
+        current(engine) && timeline == Self(engine).timeline && !engine.bulletScrubbing &&
+            engine.dragPreview == nil && !engine.controlsLocked && !engine.inPictureInPicture &&
+            !engine.requestingPicture && engine.surfaceSeekable
+    }
     func jump(_ chapter:Chapter,engine:Transport) {
-        guard current(engine),engine.chapters.contains(chapter) else { return }
+        guard canJump(engine),engine.chapters.contains(chapter) else { return }
         if let session {
             guard engine.surfaceSeekable,chapter.seek.isFinite,chapter.seek >= 0,
                   chapter.seek < engine.surfaceDuration else { return }
@@ -108,6 +117,7 @@ struct ChapterStripe:View {
     var open:(() -> Void)? = nil
     @State private var mount = UUID()
     @AppStorage("sakura") private var skin = false
+    @AppStorage(OfficialVibration.master) private var haptics = true
     @Environment(\.scenePhase) private var phase
     private func strip(_ time:Double,total:Double) -> some View {
         let accent:Color = skin ? .sakura("seekbarAccent") : .accentColor
@@ -196,18 +206,19 @@ struct ChapterStripe:View {
                 let width = proxy.size.width
                 strip(time,total:total).contentShape(Rectangle())
                     .onTapGesture { point in
-                        guard phase == .active,visit.current(engine),engine.inFullScreen == full,
+                        guard phase == .active,visit.canJump(engine),engine.inFullScreen == full,
                               engine.ready,!engine.controlsLocked,!engine.requestingPicture,!engine.inPictureInPicture,
                               segments == engine.chapters,total == engine.surfaceDuration,
                               let target = ChapterBar.target(x:point.x,width:width,duration:total,chapters:segments)
                         else { return }
-                        if target != Chapter.at(engine.surfaceClock,in:segments) {
+                        if haptics,target != Chapter.at(engine.surfaceClock,in:segments) {
                             UIImpactFeedbackGenerator(style:.light).impactOccurred()
                         }
                         visit.jump(target,engine:engine)
                     }
             }
             .frame(height:15)
+            .id(visit)
             .accessibilityElement()
             .accessibilityLabel("分段章节")
             .accessibilityValue(Text(label))
@@ -227,7 +238,7 @@ struct ChapterRibbon: View {
     private var highlight:Color { skin ? .sakura("seekbarAccent") : .accentColor }
     var body: some View {
         let visit = ChapterSurfaceVisit(engine)
-        let total = max(1,engine.surfaceDuration)
+        let total = engine.surfaceDuration.isFinite && engine.surfaceDuration > 0 ? engine.surfaceDuration : 1
         let position = engine.surfaceClock
         let loop = visit.session == nil ? engine.abLoop : AbLoop()
         let colors = engine.sponsorColors
@@ -263,7 +274,8 @@ struct ChapterRibbon: View {
                 context.fill(Path(ellipseIn:CGRect(x:cx-5,y:6.5,width:10,height:10)),with:.color(highlight))
             }.contentShape(Rectangle())
                 .onTapGesture { point in
-                    guard visit.current(engine) else { return }
+                    guard visit.canJump(engine),segments == engine.chapters,total == engine.surfaceDuration,
+                          width.isFinite,width > 0,total.isFinite,total > 0 else { return }
                     if let chapter = ChapterBar.current(at:point.x/width*total,chapters:segments) { visit.jump(chapter,engine:engine) }
                     else if segments.isEmpty { engine.surfaceSeek(point.x/width*total,session:visit.session) }
                 }
@@ -273,7 +285,7 @@ struct ChapterRibbon: View {
             .accessibilityValue(Text((segments.isEmpty ? Format.clock(Int(position)) :
                 (ChapterBar.current(at:position,chapters:segments)?.text ?? "章节间隙")) + LoopTrack.voice(loop)))
             .accessibilityAdjustableAction { direction in
-                guard visit.current(engine) else { return }
+                guard visit.canJump(engine),segments == engine.chapters,total == engine.surfaceDuration else { return }
                 if segments.isEmpty {
                     engine.surfaceSeek(position + (direction == .increment ? 10 : -10),session:visit.session)
                 } else if let target = Chapter.adjacent(position,in:segments,forward:direction == .increment) {
@@ -3488,9 +3500,9 @@ struct NativePlayer: UIViewControllerRepresentable {
             return true
         }
         private func seekChapter(visit:ChapterSurfaceVisit,x:Double,at time:Double) {
-            guard visit.current(engine),let key = visit.key,engine.ownsDisplay(controller),
+            guard visit.canJump(engine),let key = visit.key,engine.ownsDisplay(controller),
                   chapterVisit?.current(contacts.view,engine:engine) == true,engine.surfaceSeekable,
-                  let forward = chapterTaps.take(key:key,x:x,at:time),
+                  let forward = chapterTaps.take(key:key,x:x,at:time,timeline:visit.timeline),
                   let target = Chapter.adjacent(engine.surfaceClock,in:engine.chapters,forward:forward),
                   target.seek.isFinite,target.seek >= 0,target.seek < engine.surfaceDuration else { return }
             visit.jump(target,engine:engine)

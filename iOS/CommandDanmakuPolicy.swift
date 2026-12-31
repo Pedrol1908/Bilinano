@@ -250,6 +250,35 @@ struct CommandDanmaku:Identifiable,Equatable,Sendable {
         let v = kind == .attention ? max(0,min(0.78,(y-82)/211)) : (kind == .vote ? 0.12 : (kind == .link ? 0.18 : 0.10))
         return CGPoint(x:box.minX+min(dx,CGFloat(u)*box.width),y:box.minY+min(dy,CGFloat(v)*box.height))
     }
+    // Keep the topmost server position. On smaller iOS viewports, place a
+    // covered lower card next to the occupied region whenever it still fits
+    // inside that card's own letterbox/control reservation.
+    func frame(in box:CGRect,card:CGSize,above:[CGRect]) -> CGRect {
+        let original = CGRect(origin:placement(in:box,card:card),size:card)
+        var overlap = CGRect.null
+        for rect in above where !rect.intersection(original).isEmpty { overlap = overlap.union(rect) }
+        guard !overlap.isNull,box.contains(original) else { return original }
+        let left = overlap.minX-card.width
+        let top = overlap.minY-card.height
+        let candidates = [
+            CGPoint(x:original.minX,y:top),CGPoint(x:original.minX,y:overlap.maxY),
+            CGPoint(x:left,y:original.minY),CGPoint(x:overlap.maxX,y:original.minY),
+            CGPoint(x:box.minX,y:box.minY),CGPoint(x:box.maxX-card.width,y:box.minY),
+            CGPoint(x:box.minX,y:box.maxY-card.height),CGPoint(x:box.maxX-card.width,y:box.maxY-card.height)
+        ]
+        var best = original
+        var distance = CGFloat.infinity
+        for origin in candidates {
+            let proposed = CGRect(origin:origin,size:card)
+            guard box.contains(proposed),!above.contains(where:{
+                let shared = proposed.intersection($0)
+                return !shared.isNull && !shared.isEmpty
+            }) else { continue }
+            let delta = hypot(origin.x-original.minX,origin.y-original.minY)
+            if delta < distance { best = proposed; distance = delta }
+        }
+        return best
+    }
     // The same CID can move to another host or get a fresh AVPlayerItem.
     // Only the initial touch must fall inside the card's media time window.
     // An explicit confirmation can take longer than the card stays visible.
@@ -381,6 +410,7 @@ struct CommandDanmakuSession {
     private(set) var items:[Item] = []
     private var dismissed = Set<String>()
     private var selections:[String:Int] = [:]
+    private var restored:[String:Int] = [:]
     private var readVotes:[String:Set<Int>] = [:]
     private var stats:[String:Item.Stats] = [:]
     private var pending = Set<String>()
@@ -389,6 +419,14 @@ struct CommandDanmakuSession {
         if source != identity { self = Self() }
         source = identity
         items = rows
+        // One ballot can be pinned at several times, with the server's
+        // personal selection included in just one command. Closing that
+        // particular card must not re-enable another copy of the ballot.
+        for row in rows where row.ballotID > 0 {
+            guard let choice = row.selection,choice > 0,
+                  row.kind == .vote || (row.kind == .grade && Item.scores.contains(choice)) else { continue }
+            restored[row.ballotKey] = choice
+        }
     }
     func active(at seconds:Double) -> [Item] {
         guard let ms = Item.time(seconds) else { return [] }
@@ -402,7 +440,9 @@ struct CommandDanmakuSession {
         return item.active(ms)
     }
     mutating func close(_ item:Item) { dismissed.insert(item.id) }
-    func selected(_ item:Item) -> Int? { selections[item.ballotKey] ?? readVotes[item.ballotKey]?.min() ?? item.selection }
+    func selected(_ item:Item) -> Int? {
+        selections[item.ballotKey] ?? readVotes[item.ballotKey]?.min() ?? item.selection ?? restored[item.ballotKey]
+    }
     func choices(_ item:Item,receipt:CommandBallots.State?) -> Set<Int> {
         if let results = receipt?.choices { return results }
         if let observed = readVotes[item.ballotKey] { return observed }

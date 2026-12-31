@@ -206,14 +206,19 @@ struct LoopTrack:Equatable,Sendable {
 }
 
 struct ChapterTap {
-    private var last:(key:String,forward:Bool,time:Double)?
-    mutating func take(key:String,x:Double,at now:Double) -> Bool? {
+    struct Timeline:Hashable {
+        let output:UUID
+        let seek,scrub:UInt
+    }
+    private var last:(key:String,forward:Bool,time:Double,timeline:Timeline?)?
+    mutating func take(key:String,x:Double,at now:Double,timeline:Timeline? = nil) -> Bool? {
         guard !key.isEmpty,now.isFinite,let forward = Chapter.tapSide(x) else { last = nil; return nil }
-        if let last,last.key == key,last.forward == forward,now >= last.time,now-last.time <= 0.420 {
+        if let last,last.key == key,last.timeline == timeline,last.forward == forward,
+           now >= last.time,now-last.time <= 0.420 {
             self.last = nil
             return forward
         }
-        last = (key,forward,now)
+        last = (key,forward,now,timeline)
         return nil
     }
 }

@@ -714,12 +714,14 @@ ports["Danmaku.swift DanmakuRenderView.swift PlaybackUI.swift Transport.swift"] 
 ports["CommentActionPolicy.swift CommentActionView.swift Discussion.swift ReplyThreadPolicy.swift"] = "VideoCommentViewModel CommentRepository CommentThreadLocation SubReplyThreadRows"
 ports["VideoPartSwitchPolicy.swift Recovery.swift Transport.swift PlaybackIssueNotice.swift FullscreenTools.swift"] = "VideoPlaybackViewModel VideoDetailSessionPolicy VideoPlaybackUseCase PlaybackRequest VideoPlayerSection"
 ports["VideoNotePastePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels VideoNoteEditorStatePolicy VideoNoteTagPolicy"
+ports["ChapterControls.swift ChapterPolicy.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "ViewPointSegmentBar ViewPointSegmentBarPolicy VideoPlayerZoomGestureModifier VideoPlayerSection CommandDanmakuPolicy CommandDanmakuOverlay CommandDanmakuOverlayState"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "ChapterControls.swift ChapterPolicy.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift": ["ViewPointSegmentBarPolicyTest","CommandDanmakuPolicyTest","CommandDanmakuOverlayPolicyTest","CommandDanmakuOverlayStateTest","CommandDanmakuActionTouchUiRegressionTest"],
     "VideoNotePastePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift": ["VideoNoteTimestampRoundTripTest","VideoNoteContentCodecTest","VideoNoteEditorStatePolicyTest"],
     "VideoPartSwitchPolicy.swift Recovery.swift Transport.swift PlaybackIssueNotice.swift FullscreenTools.swift": ["VideoLoadRequestPolicyTest","VideoPlaybackUseCaseQualitySwitchTest","PlayerErrorRecoveryPolicyTest"],
     "CommentActionPolicy.swift CommentActionView.swift Discussion.swift ReplyThreadPolicy.swift": ["CommentThreadLocationTest","CommentTargetRecoveryTest","SubReplyThreadRowsTest"],
