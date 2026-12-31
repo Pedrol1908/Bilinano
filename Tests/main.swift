@@ -29449,5 +29449,76 @@ private func checkSubtitle710c() {
 }
 checkSubtitle710c()
 
+private func checkCompanionSampling710c() {
+    typealias I = CompanionInsightPolicy
+    typealias C = CompanionChatPolicy
+    let scope = HistoryScope(primary:17,history:28)
+    let seat = UUID(),read = UUID(),model = UUID()
+    guard let item = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":3])),
+          let visit = VideoSummaryPolicy.Visit(item,scope:scope,seat:seat),
+          let another = VideoSummaryPolicy.Visit(item,scope:HistoryScope(primary:17,history:28),seat:seat) else {
+        check(false,"710 伴读需要有效播放会话"); return
+    }
+    func permission(_ id:UUID?,privacy:Bool = false,safe:Bool = false) -> C.Permission {
+        .init(visit:visit.id,model:model,info:false,subtitles:false,session:UUID(),revision:UUID(),
+              track:nil,insight:id,spoilerSafe:safe,privacy:privacy)
+    }
+    let accepted = permission(read)
+    let origin = I.Source(request:read,visit:visit,kind:.compare,anchorMS:nil,privacy:false,spoilerSafe:false)
+    var comments = I.comparison(["同意"],recent:["同意","反对"])
+    check(!comments.authorized(for:visit,permission:accepted),"710 单独构造的节选不能直接作为本次读取的样本")
+    comments.source = origin
+    check(comments.authorized(for:visit,permission:accepted) &&
+          !comments.authorized(for:another,permission:accepted) &&
+          !comments.authorized(for:visit,permission:permission(nil)) &&
+          !comments.authorized(for:visit,permission:permission(UUID())),
+          "710 同一分 P 重新登录、重新读取及撤回选择均使旧来源失效")
+    check(!comments.authorized(for:visit,permission:permission(read,privacy:true)) &&
+          !comments.authorized(for:visit,permission:permission(read,safe:true)) &&
+          !comments.context.contains(item.bv) && !comments.context.contains(scope.session.uuidString) &&
+          !comments.context.contains(read.uuidString),"710 来源归属仅保留在本机，无痕与防剧透设置不可串用")
+    comments.sayings = ["不属于评论的内容"]
+    check(!comments.ready && comments.context.isEmpty && !comments.authorized(for:visit,permission:accepted),
+          "710 样本内容必须对应授权的数据种类")
+    check(I.commentRestriction(Failure("拒绝",403)) != nil &&
+          I.commentRestriction(Failure("限制",-352)) != nil &&
+          I.commentRestriction(Failure("关闭",12002)) != nil &&
+          I.commentRestriction(URLError(.userAuthenticationRequired)) != nil &&
+          I.commentRestriction(URLError(.timedOut)) == nil,
+          "710 对照新评论遇到访问限制时撤销整份样本，普通超时仍可说明仅热评")
+    var peaks = I.Sample(kind:.peaks,anchorMS:nil)
+    peaks.source = .init(request:read,visit:visit,kind:.peaks,anchorMS:nil,privacy:false,spoilerSafe:false)
+    peaks.loaded = 11
+    peaks.total = 41
+    peaks.missingSegments = [4]
+    peaks.peaks = [.init(second:150,count:18)]
+    check(peaks.authorized(for:visit,permission:accepted) && peaks.context.contains("均匀抽取 12 段") &&
+          peaks.context.contains("第 4 段未能读取") && peaks.summary.contains("11/41"),
+          "710 区分长分 P 计划抽样和已请求却失败的分段")
+    peaks.loaded = 0
+    check(!peaks.authorized(for:visit,permission:accepted),"710 全部分段不可用时不得共享旧高峰")
+    var meme = I.Sample(kind:.memes,anchorMS:360_001)
+    meme.source = .init(request:read,visit:visit,kind:.memes,anchorMS:360_002,privacy:false,spoilerSafe:false)
+    meme.sayings = ["2 次 · 片头"]
+    meme.loaded = 1
+    meme.total = 2
+    meme.missingSegments = [2]
+    check(!meme.authorized(for:visit,permission:accepted) && meme.context.contains("第 2 段未能读取") &&
+          !meme.context.contains("均匀抽取"),"710 跨段弹幕梗必须来自同一次选定的三十秒")
+    let answer = "前面 00:45 和 02:00，后面 02:03 和 03:30。"
+    let prior = C.watchedLimit(protectedUntilMS:120_000,spoilerSafe:true,clockMS:150_000)
+    let rewound = C.watchedLimit(protectedUntilMS:120_000,spoilerSafe:true,clockMS:90_000)
+    check(C.timestamps(answer,duration:600,watchedMS:prior) == [45,120] &&
+          C.timestamps(answer,duration:600,watchedMS:rewound) == [45] &&
+          C.timestamps(answer,duration:600,watchedMS:0).isEmpty &&
+          C.timestamps(answer,duration:600) == [45,120,123,210],
+          "710 防剧透回答只显示提问时已播放的位置，回拖后收紧")
+    check(!C.allowsTimestamp(91,watchedMS:rewound) && C.allowsTimestamp(90,watchedMS:rewound) &&
+          C.watchedLimit(protectedUntilMS:nil,spoilerSafe:true,clockMS:nil) == 0 &&
+          C.watchedLimit(protectedUntilMS:120_000,spoilerSafe:false,clockMS:nil) == 120_000,
+          "710 点击历史高能按钮时重看当前防剧透边界")
+}
+checkCompanionSampling710c()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

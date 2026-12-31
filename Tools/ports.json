@@ -5540,5 +5540,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/SubtitlePositionTimelineTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/BiliSubtitlePolicyTest.kt"
+  ],
+  "CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoCompanionSnapshotModels.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsights.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightLoader.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightPreview.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }

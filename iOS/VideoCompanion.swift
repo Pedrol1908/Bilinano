@@ -36,6 +36,7 @@ import AVFoundation
         var insightSummary:String?
         var peaks:[CompanionInsightPolicy.Peak] = []
         var spoilerSafe = false
+        var protectedUntilMS:Int?
     }
     private(set) var visit:Visit?
     private(set) var turns:[Turn] = []
@@ -64,6 +65,7 @@ import AVFoundation
     private(set) var currentTurn:UUID?
     private(set) var activePermission:Policy.Permission?
     private(set) var activeCutoffMS:Int?
+    private(set) var finishedInsight:UUID?
     @ObservationIgnored private var runner:Task<Void,Never>?
 
     func open(_ next:Visit,position:Int) {
@@ -107,6 +109,7 @@ import AVFoundation
             turns[index].answer = ""
             turns[index].status = .stopped
         }
+        if let id = activePermission?.insight { finishedInsight = id }
         currentTurn = nil
         activePermission = nil
         activeCutoffMS = nil
@@ -139,6 +142,12 @@ import AVFoundation
               permission.model == destination.revision,permission.spoilerSafe == spoilerSafe,
               (permission.insight != nil) == (sample != nil),spoilerSafe == (cutoffMS != nil),
               !spoilerSafe || photos.isEmpty else { return nil }
+        if let sample {
+            guard finishedInsight != permission.insight,sample.authorized(for:visit,permission:permission) else {
+                message = "样本来源已变化，请重新读取后预览。"
+                return nil
+            }
+        }
         let item = visit.item
         let draft = question.trimmed
         let text = draft.isEmpty ? (sample?.kind.prompt ?? "") : draft
@@ -176,6 +185,7 @@ import AVFoundation
     }
     func send(_ approved:Preview,authorized:@escaping @MainActor @Sendable () -> Bool) {
         guard let visit,currentTurn == nil,approved.permission.visit == visit.id else { return }
+        if let insight = approved.permission.insight,insight == finishedInsight { return }
         guard authorized(),let destination,destination == approved.destination,
               CompanionModel.active(scope:visit.scope) == destination,
               question.trimmed.utf8.elementsEqual(approved.draft.utf8),turns.last?.id == approved.previous,
@@ -187,7 +197,8 @@ import AVFoundation
         let request = approved.request
         let turn = Turn(question:approved.question,position:approved.position,
                         usedSkillName:approved.skillName,imageCount:photos.count,
-                        insightSummary:approved.insightSummary,peaks:approved.peaks,spoilerSafe:approved.permission.spoilerSafe)
+                        insightSummary:approved.insightSummary,peaks:approved.peaks,spoilerSafe:approved.permission.spoilerSafe,
+                        protectedUntilMS:approved.cutoffMS)
         photos.removeAll()
         turns.append(turn)
         currentTurn = turn.id
@@ -204,6 +215,7 @@ import AVFoundation
                         self.turns[index].answer = ""
                         self.turns[index].status = .stopped
                     }
+                    if let id = approved.permission.insight { self.finishedInsight = id }
                     self.currentTurn = nil
                     self.activePermission = nil
                     self.activeCutoffMS = nil
@@ -334,6 +346,10 @@ struct VideoCompanionSheet:View {
         if let insight {
             guard insight.visit.id == visit.id,insight.privacy == privateMode,
                   insight.spoilerSafe == chat.spoilerSafe else { return false }
+            if let sample,sample.source != insight.source { return false }
+            if insight.kind.needsDanmaku {
+                guard let source = insight.bulletSource,source == engine.companionBulletSource else { return false }
+            }
             switch insight.kind {
             case .comments,.compare:if insight.rules != rules { return false }
             case .memes:if insight.words != words { return false }
@@ -358,6 +374,11 @@ struct VideoCompanionSheet:View {
         clearInsight(skip:kind == nil)
         chat.message = nil
         guard let kind,kind.allowed(spoilerSafe:chat.spoilerSafe) else { return }
+        let bulletSource = kind.needsDanmaku ? engine.companionBulletSource : nil
+        if kind.needsDanmaku,bulletSource?.offline != false {
+            chat.message = engine.companionBulletRestriction?.message ?? "当前分 P 暂时无法读取在线弹幕。"
+            return
+        }
         let timed = kind == .memes || chat.spoilerSafe
         let anchor = timed ? clockMS : nil
         guard !timed || anchor != nil else {
@@ -367,16 +388,27 @@ struct VideoCompanionSheet:View {
         if let ms = clockMS { chat.position = ms/1000 }
         insight = .init(visit:visit,kind:kind,durationMS:durationMS,anchorMS:anchor,
                         spoilerSafe:chat.spoilerSafe,privacy:privateMode,
-                        rules:kind == .comments || kind == .compare ? rules : Data(),words:kind == .memes ? words : "")
+                        rules:kind == .comments || kind == .compare ? rules : Data(),words:kind == .memes ? words : "",
+                        bulletSource:bulletSource)
     }
     private func loadInsight(_ request:CompanionInsightLoader.Request?) async {
         guard let request,request.id == insight?.id,sample == nil,current,contextValid,!Task.isCancelled else { return }
         do {
-            let value = try await CompanionInsightLoader.load(request)
-            guard !Task.isCancelled,request.id == insight?.id,current,contextValid,phase != .background else { return }
+            let value = try await CompanionInsightLoader.load(request) {
+                request.id == insight?.id && current && contextValid && phase != .background
+            }
+            guard !Task.isCancelled,request.id == insight?.id,current,contextValid,phase != .background,
+                  value.source == request.source else { return }
             sample = value
         } catch {
             guard !Task.isCancelled,request.id == insight?.id,current else { return }
+            if let target = request.bulletSource,target == engine.companionBulletSource,
+               let refusal = Danmaku.restriction(error) {
+                clearInsight()
+                engine.noteBulletRefusal(error,target:target)
+                chat.message = refusal.message
+                return
+            }
             clearInsight()
             chat.message = "本次读取已取消，请按当前位置重新选择。"
         }
@@ -414,6 +446,11 @@ struct VideoCompanionSheet:View {
         }
     }
     private func seek(_ seconds:Int,session:UUID?) {
+        let watched = Policy.watchedLimit(protectedUntilMS:nil,spoilerSafe:chat.spoilerSafe,clockMS:clockMS)
+        guard Policy.allowsTimestamp(seconds,watchedMS:watched) else {
+            chat.message = "防剧透已阻止跳到未播放的位置。"
+            return
+        }
         guard current,phase == .active,engine.surfaceSeekable,session == engine.dlna.sessionID,
               !engine.storySwitching,!engine.controlsLocked,engine.storyPrompt == nil,
               let target = VideoSummaryPolicy.target(seconds,duration:engine.surfaceDuration) else {
@@ -590,9 +627,13 @@ struct VideoCompanionSheet:View {
                 }.font(.footnote)
             case .complete:
                 Text(verbatim:turn.answer).textSelection(.enabled).lineSpacing(3)
-                let markers:[Int] = turn.spoilerSafe || turn.insightSummary != nil ? [] : Policy.timestamps(turn.answer,duration:duration)
+                let watched = Policy.watchedLimit(protectedUntilMS:turn.protectedUntilMS,spoilerSafe:chat.spoilerSafe,
+                                                 clockMS:chat.spoilerSafe ? clockMS : nil)
+                let markers:[Int] = turn.insightSummary != nil ? [] :
+                    Policy.timestamps(turn.answer,duration:duration,watchedMS:watched)
+                let visible = turn.peaks.filter { Policy.allowsTimestamp($0.second,watchedMS:watched) }
                 let session = engine.dlna.sessionID
-                CompanionPeakButtons(peaks:turn.peaks,seek:{ seek($0,session:session) })
+                CompanionPeakButtons(peaks:visible,seek:{ seek($0,session:session) })
                 if !markers.isEmpty {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack {
@@ -762,7 +803,8 @@ struct VideoCompanionSheet:View {
     private var readyToSend:Bool {
         imageTicket == nil && chat.destination != nil && !fetching && contextValid &&
             (!chat.spoilerSafe || clockMS != nil) &&
-            (insight == nil ? !chat.question.trimmed.isEmpty : sample?.ready == true) &&
+            (insight == nil ? !chat.question.trimmed.isEmpty :
+                sample?.ready == true && chat.finishedInsight != insight?.id) &&
             (!chat.attachSubtitles || selected == nil || (loaded == selection && captionIssue == nil))
     }
     private func review(_ preview:VideoCompanionSession.Preview) -> some View {
@@ -865,8 +907,10 @@ struct VideoCompanionSheet:View {
                 .onChange(of:insight?.id) {
                     if let id = insight?.id { scroll.scrollTo(id,anchor:.top) }
                 }
-                .onChange(of:chat.turns.last?.status) { _,status in
-                    if status != .pending,chat.currentTurn == nil { clearInsight() }
+                .onChange(of:chat.finishedInsight) {
+                    // A fast reply can pass through pending before SwiftUI
+                    // renders. Retire only the sample consumed by this turn.
+                    if let id = chat.finishedInsight,id == insight?.id { clearInsight() }
                 }
                 .onChange(of:chat.currentTurn) {
                     if let last = chat.turns.last { scroll.scrollTo(last.id,anchor:.top) }
@@ -904,9 +948,10 @@ struct VideoCompanionSheet:View {
         .onChange(of:contextValid) {
             guard !contextValid,current else { return }
             if case .review? = sheet { sheet = nil }
+            let refusal = insight?.kind.needsDanmaku == true ? engine.companionBulletRestriction : nil
             chat.stop()
             clearInsight()
-            chat.message = "播放位置或过滤设置已变化，请按当前位置重新选择样本。"
+            chat.message = refusal?.message ?? "播放位置或过滤设置已变化，请按当前位置重新选择样本。"
         }
         .onChange(of:privateMode) {
             clearInsight()

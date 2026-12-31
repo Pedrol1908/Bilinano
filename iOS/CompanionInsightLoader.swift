@@ -6,6 +6,7 @@ import Foundation
 enum CompanionInsightLoader {
     typealias Policy = CompanionInsightPolicy
     typealias Sample = Policy.Sample
+    typealias Authorization = @MainActor @Sendable () -> Bool
     struct Request:Identifiable,Sendable {
         let id = UUID()
         let visit:VideoSummaryPolicy.Visit
@@ -15,9 +16,15 @@ enum CompanionInsightLoader {
         let spoilerSafe,privacy:Bool
         let rules:Data
         let words:String
+        let bulletSource:BulletWindow.Source?
+        var source:Policy.Source {
+            .init(request:id,visit:visit,kind:kind,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe)
+        }
         var empty:Sample { Sample(kind:kind,anchorMS:anchorMS) }
 
-        func check() throws {
+        func check(_ authorized:Authorization) async throws {
+            try Task.checkCancellation()
+            guard await authorized() else { throw CancellationError() }
             try Task.checkCancellation()
             let defaults = UserDefaults.standard
             guard defaults.bool(forKey:CompanionChatPolicy.enabledKey),
@@ -31,26 +38,35 @@ enum CompanionInsightLoader {
                 guard (defaults.string(forKey:"dmWords") ?? "") == words else { throw CancellationError() }
             case .peaks:break
             }
+            if kind.needsDanmaku {
+                guard let bulletSource,!bulletSource.offline,bulletSource.scope == visit.scope,
+                      bulletSource.key == visit.item.key,bulletSource.aid == visit.item.aid,
+                      bulletSource.cid == visit.item.cid else { throw CancellationError() }
+            }
         }
     }
-    static func load(_ request:Request) async throws -> Sample {
-        try request.check()
+    static func load(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
+        try await request.check(authorized)
         var sample = request.empty
         do {
             switch request.kind {
-            case .comments,.compare:sample = try await comments(request)
-            case .memes,.peaks:sample = try await danmaku(request)
+            case .comments,.compare:sample = try await comments(request,authorized:authorized)
+            case .memes,.peaks:sample = try await danmaku(request,authorized:authorized)
             }
         } catch {
-            try request.check()
+            try await request.check(authorized)
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             if request.kind == .comments || request.kind == .compare {
-                sample.notice = VideoCommentPolicy.readBlock((error as? Failure)?.code ?? 0) ?? "评论读取失败，请检查网络后重试。"
+                sample.notice = Policy.commentRestriction(error) ?? "评论读取失败，请检查网络后重试。"
             } else {
+                // The owning player records a server-side closure or denial
+                // for this exact CID. A post-only restriction is not a read ban.
+                if let reason = Danmaku.restriction(error),reason != .postingDisabled { throw error }
                 sample.notice = Danmaku.restriction(error)?.message ?? "弹幕读取失败，请检查网络后重试。"
             }
         }
-        try request.check()
+        try await request.check(authorized)
+        sample.source = request.source
         return sample
     }
 
@@ -58,38 +74,39 @@ enum CompanionInsightLoader {
         let empty:Bool
         let lines:[String]
     }
-    private static func page(_ request:Request,recent:Bool) async throws -> Page? {
+    private static func page(_ request:Request,recent:Bool,authorized:@escaping Authorization) async throws -> Page? {
         if recent,request.kind != .compare { return nil }
-        try request.check()
+        try await request.check(authorized)
         let visit = request.visit
         let aid = visit.item.aid
         do {
             let batch = try await Service.shared.commentPage(Subject(id:String(aid),type:1),
                 root:nil,sort:recent ? 0 : 1,cursor:[:],scope:visit.scope,followGoods:false,locations:false)
-            try request.check()
+            try await request.check(authorized)
             if batch.header?.disabled == true { throw Failure("评论区已关闭",12002) }
+            guard !recent || batch.replyIDs != nil else { return nil }
             let rows = batch.items.compactMap { row -> CommentContent? in
-                if recent,let ids = batch.replyIDs,!ids.contains(row.id) { return nil }
+                if recent,batch.replyIDs?.contains(row.id) != true { return nil }
                 return row.content
             }
             let excerpts = Policy.excerpts(rows,aid:aid,rules:.read(request.rules),
                                             creator:visit.item.mid,viewer:visit.scope.primary)
             return Page(empty:rows.isEmpty,lines:excerpts)
         } catch {
-            try request.check()
+            try await request.check(authorized)
             guard recent,!(error is CancellationError),(error as? URLError)?.code != .cancelled,
-                  VideoCommentPolicy.readBlock((error as? Failure)?.code ?? 0) == nil else { throw error }
+                  Policy.commentRestriction(error) == nil else { throw error }
             return nil
         }
     }
-    private static func comments(_ request:Request) async throws -> Sample {
+    private static func comments(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
         var result = request.empty
         guard request.visit.item.aid > 0 else {
             result.notice = "当前视频没有可用的评论区。"
             return result
         }
-        async let hot = page(request,recent:false)
-        async let latest = page(request,recent:true)
+        async let hot = page(request,recent:false,authorized:authorized)
+        async let latest = page(request,recent:true,authorized:authorized)
         guard let first = try await hot else { throw Failure("热评获取失败") }
         let second = try await latest
         if request.kind == .compare {
@@ -107,14 +124,14 @@ enum CompanionInsightLoader {
         var counts = [Int:Int]()
         var lines = [String]()
     }
-    private static func segment(_ request:Request,number:Int,end:Int) async throws -> Segment? {
-        try request.check()
+    private static func segment(_ request:Request,number:Int,end:Int,authorized:@escaping Authorization) async throws -> Segment? {
+        try await request.check(authorized)
         let start = (number-1)*Policy.segmentMS
         let stop = min(start+Policy.segmentMS,end)
         do {
             let raw = try await Service.shared.segmentPayload(cid:request.visit.item.cid,number:number,
                 scope:request.visit.scope,requireWeights:false)
-            try request.check()
+            try await request.check(authorized)
             let bullets = try Danmaku.parseOnline(raw.bytes)
             var result = Segment(number:number,coveredMS:max(0,stop-start))
             let memes = request.kind == .memes
@@ -131,12 +148,12 @@ enum CompanionInsightLoader {
             }
             return result
         } catch {
-            try request.check()
+            try await request.check(authorized)
             if Danmaku.stopRequests(error) { throw error }
             return nil
         }
     }
-    private static func danmaku(_ request:Request) async throws -> Sample {
+    private static func danmaku(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
         var result = request.empty
         let memes = request.kind == .memes
         let end:Int
@@ -155,7 +172,7 @@ enum CompanionInsightLoader {
             indices = Policy.indices(result.total)
         }
         guard end > 0,!indices.isEmpty else {
-            result.notice = "请先播放一段，再分析已看部分的弹幕。"
+            result.notice = memes ? "请先播放一段，再解读当前片段的弹幕梗。" : "请先播放一段，再分析已看部分的弹幕。"
             return result
         }
         let segments = try await withThrowingTaskGroup(of:Segment?.self) { group in
@@ -164,23 +181,25 @@ enum CompanionInsightLoader {
             // Replenish one slot at a time. A closed or denied response
             // terminates all siblings instead of keeping a partial sample.
             for number in indices.prefix(next) {
-                group.addTask { try await segment(request,number:number,end:end) }
+                group.addTask { try await segment(request,number:number,end:end,authorized:authorized) }
             }
             while let reply = try await group.next() {
                 if let reply { output.append(reply) }
                 if next < indices.count {
-                    try request.check()
+                    try await request.check(authorized)
                     let number = indices[next]
-                    group.addTask { try await segment(request,number:number,end:end) }
+                    group.addTask { try await segment(request,number:number,end:end,authorized:authorized) }
                     next += 1
                 }
             }
             return output.sorted { $0.number < $1.number }
         }
-        try request.check()
+        try await request.check(authorized)
         result.loaded = segments.count
+        let fetched = Set(segments.map(\.number))
+        result.missingSegments = indices.filter { !fetched.contains($0) }
         if segments.isEmpty {
-            result.notice = "弹幕分段读取失败，请稍后重试。"
+            result.notice = memes ? "未能读取当前片段的弹幕，请重试。" : "弹幕分段读取失败，请稍后重试。"
         } else if memes {
             result.sayings = Policy.sayings(segments.flatMap(\.lines))
             if result.sayings.isEmpty { result.notice = "这段时间没有可用弹幕。可播放到出现弹幕的位置再试。" }

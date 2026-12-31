@@ -10522,6 +10522,11 @@ private final class StereoTap {
         guard let identity = bulletSource,bulletRestriction?.source != identity else { return nil }
         return identity
     }
+    var companionBulletSource:BulletWindow.Source? { permittedBulletSource }
+    var companionBulletRestriction:Danmaku.Restriction? {
+        guard let current = bulletSource,bulletRestriction?.source == current else { return nil }
+        return bulletRestriction?.reason
+    }
     private var bulletsDisabled:Bool { UserDefaults.standard.object(forKey:"danmaku") as? Bool == false }
     @ObservationIgnored private var maskMetadata:(target:OfficialMask.Target,source:OfficialMask.Source?)?
     @ObservationIgnored private var maskCache = OfficialMask.SessionCache()

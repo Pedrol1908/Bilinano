@@ -94,7 +94,20 @@ enum CompanionChatPolicy {
             : ["根据标题和简介说说这个视频讲什么","帮我识别画面里的内容","帮我起草一条互动评论"]
     }
 
-    static func timestamps(_ text: String, duration: Int) -> [Int] {
+    // VideoFreeAiChatController records the watched boundary on the turn.
+    // A rewind tightens the current seek boundary, and playback advancing
+    // cannot grant an older protected answer access to later timestamps.
+    static func watchedLimit(protectedUntilMS:Int?,spoilerSafe:Bool,clockMS:Int?) -> Int? {
+        guard spoilerSafe else { return protectedUntilMS }
+        let now = max(0,clockMS ?? 0)
+        return min(protectedUntilMS ?? now,now)
+    }
+    static func allowsTimestamp(_ seconds:Int,watchedMS:Int?) -> Bool {
+        guard seconds >= 0 else { return false }
+        guard let watchedMS else { return true }
+        return watchedMS >= 1000 && seconds <= watchedMS/1000
+    }
+    static func timestamps(_ text: String, duration: Int,watchedMS:Int? = nil) -> [Int] {
         let pattern = #"(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         var found: [Int] = []
@@ -110,6 +123,7 @@ enum CompanionChatPolicy {
                 seconds = seconds * 60 + third
             }
             if duration > 0 && seconds - duration > 5 { continue }
+            guard allowsTimestamp(seconds,watchedMS:watchedMS) else { continue }
             if !found.contains(seconds) { found.append(seconds) }
             if found.count == 8 { break }
         }

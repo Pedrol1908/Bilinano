@@ -58,6 +58,9 @@ struct CompanionInsightPreview:View {
                 if sample.ready || sample.total > 0 {
                     Text(sample.summary).font(.subheadline.weight(.medium))
                 }
+                if let coverage = sample.coverageNotice {
+                    Label(coverage,systemImage:"info.circle").foregroundStyle(.secondary)
+                }
                 if let notice = sample.notice { Text(notice) }
                 if sample.ready { excerpts(sample) }
                 if sample.notice != nil || sample.kind == .compare || sample.anchorMS != nil || sample.loaded < sample.total {
