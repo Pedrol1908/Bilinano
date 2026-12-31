@@ -352,7 +352,7 @@ struct VideoCompanionSheet:View {
             }
             switch insight.kind {
             case .comments,.compare:if insight.rules != rules { return false }
-            case .memes:if insight.words != words { return false }
+            case .memes:if !insight.words.utf8.elementsEqual(words.utf8) { return false }
             case .peaks:break
             }
         }
@@ -364,6 +364,7 @@ struct VideoCompanionSheet:View {
         return true
     }
     private func clearInsight(skip:Bool = false) {
+        if let insight { CompanionInsightLoader.revoke(insight) }
         skipped = skip ? insight?.kind : nil
         sample = nil
         insight = nil

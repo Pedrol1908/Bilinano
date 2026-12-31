@@ -686,12 +686,14 @@ ports["VideoCommentPolicy.swift Discussion.swift CommentLayoutPolicy.swift Comme
 ports["SubtitleUI.swift SubtitlePolicy.swift CaptionClockPolicy.swift"] = "PiliSubtitleTools PlayerSubtitleSettingsPanel PiliSubtitleSession BiliSubtitlePolicy SubtitlePositionTimeline SubtitleDocumentCodec"
 ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift Transport.swift"] = "CompanionInsights CompanionInsightLoader CompanionInsightPreview VideoFreeAiChatController VideoFreeAiChatSheet VideoCompanionSnapshotModels"
 ports["SponsorLibraryPolicy.swift SponsorBlockSettings.swift PlayerSurface.swift Transport.swift"] = "SponsorBlockPlaybackSession VideoPlaybackViewModel VideoPlaybackPolicies VideoAbLoopPolicy PlayerSponsorSegmentsPanel PiliSponsorMenuSession"
+ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift VideoCompanion.swift"] = "OnDemandRequestCache CompanionInsightLoader CompanionInsights VideoFreeAiChatController"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CompanionInsightPolicy.swift CompanionInsightLoader.swift VideoCompanion.swift": ["OnDemandRequestCacheTest","VideoFreeAiChatPolicyTest"],
     "SponsorLibraryPolicy.swift SponsorBlockSettings.swift PlayerSurface.swift Transport.swift": ["SponsorBlockPlaybackSessionTest","PlayerSponsorSegmentsPanelTest","PiliSponsorMenuSessionTest","VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift Transport.swift": ["VideoFreeAiChatPolicyTest"],
     "SubtitleUI.swift SubtitlePolicy.swift CaptionClockPolicy.swift": ["SubtitleDocumentCodecTest","PiliSubtitleSessionTest","SubtitlePositionTimelineTest","BiliSubtitlePolicyTest"],

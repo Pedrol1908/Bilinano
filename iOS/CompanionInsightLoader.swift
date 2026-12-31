@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // BiliPai CompanionInsightLoader.kt. Read public samples on demand through
-// the same scoped services as the current video. No model traffic or cache.
+// the same scoped services as the current video. No model traffic or saved
+// results. OnDemandRequestCache shares only the currently running work.
 import Foundation
 
 enum CompanionInsightLoader {
@@ -17,6 +18,11 @@ enum CompanionInsightLoader {
         let rules:Data
         let words:String
         let bulletSource:BulletWindow.Source?
+        var key:Policy.ReadKey {
+            .init(scope:visit.scope,bv:visit.item.bv,cid:visit.item.cid,aid:visit.item.aid,author:visit.item.mid,
+                  kind:kind,durationMS:durationMS,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe,
+                  rules:rules,words:Data(words.utf8),bulletSession:bulletSource?.session)
+        }
         var source:Policy.Source {
             .init(request:id,visit:visit,kind:kind,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe)
         }
@@ -35,7 +41,7 @@ enum CompanionInsightLoader {
             case .comments,.compare:
                 guard (defaults.data(forKey:LocalCommentRules.storage) ?? Data()) == rules else { throw CancellationError() }
             case .memes:
-                guard (defaults.string(forKey:"dmWords") ?? "") == words else { throw CancellationError() }
+                guard (defaults.string(forKey:"dmWords") ?? "").utf8.elementsEqual(words.utf8) else { throw CancellationError() }
             case .peaks:break
             }
             if kind.needsDanmaku {
@@ -45,7 +51,93 @@ enum CompanionInsightLoader {
             }
         }
     }
+    @MainActor private final class SharedReads {
+        static let shared = SharedReads()
+        private struct Reader {
+            let selection:UUID
+            let authorized:Authorization
+            let reply:CheckedContinuation<Sample,Error>
+        }
+        private var pending = Policy.InFlight<Reader>()
+        private var jobs:[UUID:Task<Void,Never>] = [:]
+
+        private func leave(_ key:Policy.ReadKey,id:UUID) {
+            guard let removed = pending.leave(key,id:id) else { return }
+            if let last = removed.stop { jobs.removeValue(forKey:last)?.cancel() }
+            removed.reader.reply.resume(throwing:CancellationError())
+        }
+        func revoke(_ request:Request) {
+            let key = request.key
+            for (id,reader) in pending.readers(key) where reader.selection == request.id {
+                leave(key,id:id)
+            }
+        }
+        // The first reader can close before the last segment arrives. Never
+        // let its permission stand for the others, in either direction.
+        @discardableResult private func prune(_ key:Policy.ReadKey,generation:UUID) -> Bool {
+            guard pending.generation(key) == generation else { return false }
+            for (id,reader) in pending.readers(key) where !reader.authorized() {
+                leave(key,id:id)
+            }
+            return pending.generation(key) == generation
+        }
+        private func finish(_ key:Policy.ReadKey,generation:UUID,result:Result<Sample,Error>) {
+            jobs[generation] = nil
+            let waiting = pending.finish(key,generation:generation)
+            for reader in waiting {
+                if reader.authorized() { reader.reply.resume(with:result) }
+                else { reader.reply.resume(throwing:CancellationError()) }
+            }
+        }
+        func get(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
+            try Task.checkCancellation()
+            let key = request.key
+            let id = UUID()
+            return try await withTaskCancellationHandler(operation:{
+                try await withCheckedThrowingContinuation { (reply:CheckedContinuation<Sample,Error>) in
+                    guard !Task.isCancelled,authorized() else {
+                        reply.resume(throwing:CancellationError())
+                        return
+                    }
+                    if let owner = pending.generation(key) { prune(key,generation:owner) }
+                    let reader = Reader(selection:request.id,authorized:authorized,reply:reply)
+                    let (generation,starts) = pending.join(key,id:id,reader:reader)
+                    guard starts else { return }
+                    jobs[generation] = Task { @MainActor [self] in
+                        let result:Result<Sample,Error>
+                        do {
+                            let sample = try await CompanionInsightLoader.fetch(request) { [self] in
+                                self.prune(key,generation:generation)
+                            }
+                            try Task.checkCancellation()
+                            result = .success(sample)
+                        } catch { result = .failure(error) }
+                        finish(key,generation:generation,result:result)
+                    }
+                }
+            },onCancel:{
+                Task { @MainActor in self.leave(key,id:id) }
+            })
+        }
+    }
+    @MainActor static func revoke(_ request:Request) { SharedReads.shared.revoke(request) }
     static func load(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
+        try await request.check(authorized)
+        var sample:Sample
+        do {
+            sample = try await SharedReads.shared.get(request,authorized:authorized)
+        } catch {
+            // A late failure must not record a refusal on a replacement CID.
+            try await request.check(authorized)
+            throw error
+        }
+        try await request.check(authorized)
+        // Bind only after fan-out. Shared work has no right to supply a
+        // different reader's request ID, visit, or permission to the model.
+        sample.source = request.source
+        return sample
+    }
+    private static func fetch(_ request:Request,authorized:@escaping Authorization) async throws -> Sample {
         try await request.check(authorized)
         var sample = request.empty
         do {
@@ -66,7 +158,6 @@ enum CompanionInsightLoader {
             }
         }
         try await request.check(authorized)
-        sample.source = request.source
         return sample
     }
 

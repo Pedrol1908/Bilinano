@@ -28,6 +28,52 @@ enum CompanionInsightPolicy {
         let second,count:Int
         var label:String { VideoNote.stamp(second) + " · \(count) 条" }
     }
+    // CompanionInsightLoader.InsightRequest. Two sheets may use one public
+    // read, never one another's preview permission. Include the account
+    // generation, audience filters and the player's danmaku refusal scope.
+    struct ReadKey:Hashable,Sendable {
+        let scope:HistoryScope
+        let bv:String
+        let cid,aid,author:Int
+        let kind:Kind
+        let durationMS:Int
+        let anchorMS:Int?
+        let privacy,spoilerSafe:Bool
+        let rules,words:Data
+        let bulletSession:UUID?
+    }
+    // OnDemandRequestCache(maxEntries = 2, maxAgeMs = 0). The size limit
+    // applies to completed entries, of which this consumer retains none.
+    // Each generation is removed before waking its last reader, even if a
+    // cancelled worker is still unwinding its child requests.
+    struct InFlight<Reader> {
+        private struct Entry {
+            let generation = UUID()
+            var readers:[UUID:Reader]
+        }
+        private var entries:[ReadKey:Entry] = [:]
+        func generation(_ key:ReadKey) -> UUID? { entries[key]?.generation }
+        func readers(_ key:ReadKey) -> [UUID:Reader] { entries[key]?.readers ?? [:] }
+        mutating func join(_ key:ReadKey,id:UUID,reader:Reader) -> (generation:UUID,starts:Bool) {
+            if let existing = entries[key]?.generation {
+                entries[key]?.readers[id] = reader
+                return (existing,false)
+            }
+            let entry = Entry(readers:[id:reader])
+            entries[key] = entry
+            return (entry.generation,true)
+        }
+        mutating func leave(_ key:ReadKey,id:UUID) -> (reader:Reader,stop:UUID?)? {
+            guard let reader = entries[key]?.readers.removeValue(forKey:id) else { return nil }
+            guard entries[key]?.readers.isEmpty == true else { return (reader,nil) }
+            return (reader,entries.removeValue(forKey:key)?.generation)
+        }
+        mutating func finish(_ key:ReadKey,generation:UUID) -> [Reader] {
+            guard entries[key]?.generation == generation,
+                  let entry = entries.removeValue(forKey:key) else { return [] }
+            return Array(entry.readers.values)
+        }
+    }
     // CompanionInsightTarget also binds the data account and its generation.
     // Keep this identity local. A time change does not supersede a selected
     // sample, but a different visit or another read of the same kind does.

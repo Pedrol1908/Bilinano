@@ -29557,5 +29557,59 @@ private func sponsorPriority710d() {
 }
 sponsorPriority710d()
 
+private func checkCompanionCoalescing710d() {
+    typealias I = CompanionInsightPolicy
+    let account = HistoryScope(primary:21,history:64)
+    let playback = UUID()
+    func key(scope:HistoryScope? = nil,bv:String = "BV1234567890",cid:Int = 25,aid:Int = 43,author:Int = 335,
+             kind:I.Kind = .memes,duration:Int = 760_000,anchor:Int? = 360_001,privacy:Bool = false,
+             spoiler:Bool = false,rules:Data = Data(),words:String = "屏蔽",session:UUID? = nil) -> I.ReadKey {
+        .init(scope:scope ?? account,bv:bv,cid:cid,aid:aid,author:author,kind:kind,durationMS:duration,
+              anchorMS:anchor,privacy:privacy,spoilerSafe:spoiler,rules:rules,words:Data(words.utf8),
+              bulletSession:session ?? playback)
+    }
+    let target = key()
+    let a = UUID(),b = UUID(),c = UUID()
+    var pending = I.InFlight<String>()
+    let first = pending.join(target,id:a,reader:"甲")
+    let duplicate = pending.join(key(),id:b,reader:"乙")
+    check(first.starts && !duplicate.starts && duplicate.generation == first.generation &&
+          pending.readers(target).count == 2,"710 伴读同一时刻相同目标只读取一次，两位使用者分别持有资格")
+    let detached = pending.leave(target,id:a)
+    check(detached?.reader == "甲" && detached?.stop == nil && pending.generation(target) == first.generation &&
+          pending.leave(target,id:a) == nil,"710 撤回第一个使用者时不取消其余授权，反复取消不重复唤醒")
+    let delivered = pending.finish(target,generation:first.generation)
+    check(delivered == ["乙"] && pending.generation(target) == nil && pending.readers(target).isEmpty,
+          "710 应答只交付尚有授权的页面，唤醒之前已经移除本次读取")
+    let retry = pending.join(target,id:c,reader:"丙")
+    check(retry.starts && retry.generation != first.generation &&
+          pending.finish(target,generation:first.generation).isEmpty && pending.readers(target)[c] == "丙",
+          "710 伴读不留已完成样本，旧读取迟到不会触碰下一次重试")
+    let last = pending.leave(target,id:c)
+    check(last?.stop == retry.generation && pending.generation(target) == nil &&
+          pending.finish(target,generation:retry.generation).isEmpty,
+          "710 最后一位退出时只取消本次任务，迟到的拒绝不能分发")
+    let old = pending.join(target,id:a,reader:"原账号")
+    let changed = key(scope:HistoryScope(primary:21,history:64))
+    let fresh = pending.join(changed,id:b,reader:"重登")
+    check(old.starts && fresh.starts && old.generation != fresh.generation &&
+          pending.leave(target,id:a)?.stop == old.generation &&
+          pending.finish(changed,generation:fresh.generation) == ["重登"],
+          "710 同一账号重登也要隔离采样和取消")
+    let distinct = [key(bv:"BV2234567890"),key(cid:26),key(aid:44),key(author:334),key(kind:.peaks),
+                    key(duration:800_000),key(anchor:360_002),key(privacy:true),key(spoiler:true),
+                    key(rules:Data([7])),key(words:"屏蔽词"),key(session:UUID()),
+                    key(scope:HistoryScope(primary:33,history:64,session:account.session)),
+                    key(scope:HistoryScope(primary:21,history:85,session:account.session))]
+    check(Set(distinct + [target]).count == distinct.count+1,
+          "710 分 P、作者、锚点、无痕、防剧透、筛选规则、弹幕访问批次和两类账号均参与合并判定")
+    let x = pending.join(target,id:a,reader:"第一份")
+    let y = pending.join(target,id:b,reader:"第二份")
+    check(Set(pending.finish(target,generation:y.generation)) == Set(["第一份","第二份"]) &&
+          pending.finish(target,generation:x.generation).isEmpty &&
+          pending.leave(target,id:b) == nil,"710 一次成功或拒绝只唤醒现有使用者一次")
+}
+checkCompanionCoalescing710d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
