@@ -30549,5 +30549,82 @@ private func checkSponsorLoop711() {
 }
 checkSponsorLoop711()
 
+private func checkDetailMouse711a() {
+    typealias Mouse = DetailMousePolicy
+    check(Mouse.primary(pointer:true,contacts:1,buttons:1) &&
+          Mouse.primary(pointer:true,contacts:1,buttons:0,ending:true),
+          "711 primary mouse down and released button mask")
+    check(!Mouse.primary(pointer:false,contacts:1,buttons:1) &&
+          !Mouse.primary(pointer:true,contacts:1,buttons:0) &&
+          !Mouse.primary(pointer:true,contacts:1,buttons:2) &&
+          !Mouse.primary(pointer:true,contacts:1,buttons:3) &&
+          !Mouse.primary(pointer:true,contacts:2,buttons:1),
+          "711 pass through finger, hover, secondary or combined buttons, and additional contacts")
+    check(Mouse.vertical(CGPoint(x:1,y:-20)) && !Mouse.vertical(CGPoint(x:20,y:-1)) &&
+          !Mouse.vertical(CGPoint(x:12,y:12)),"711 horizontal detail controls retain ownership")
+    let owner = UUID()
+    let frame = InlineScrollFrame(width:500,height:800,top:20,bottom:16)
+    guard let drag = Mouse.Drag(owner:owner,frame:frame,offset:0),
+          let lower = Mouse.Drag(owner:owner,frame:frame,offset:60) else {
+        check(false,"711 valid detail mouse fixture")
+        return
+    }
+    check(Mouse.Drag(owner:nil,frame:frame,offset:0) == nil &&
+          Mouse.Drag(owner:owner,frame:nil,offset:100) == nil &&
+          Mouse.Drag(owner:owner,frame:frame,offset:-4) == nil &&
+          !drag.frame.accepts(InlineScrollFrame(width:500,height:570,top:20,bottom:16)),
+          "711 ignore stale list, active overscroll and changed keyboard geometry")
+    check(drag.offset(translation:-140,limit:600,pull:false) == 140 &&
+          lower.offset(translation:-1600,limit:600,pull:false) == 600 &&
+          lower.offset(translation:400,limit:600,pull:true) == 0 &&
+          drag.offset(translation:250,limit:600,pull:false) == 0 &&
+          drag.offset(translation:.infinity,limit:600,pull:false) == nil,
+          "711 local drag clamps offsets and cannot arm refresh from below top")
+    let pulled = drag.offset(translation:200,limit:600,pull:true) ?? 0
+    check(pulled < -InlineCommentRefreshPolicy.threshold && pulled > -200,
+          "711 only a top pull can exceed the damped comment refresh threshold")
+    guard var fast = Mouse.Coast(velocity:1000,rate:0.998,reduced:false),
+          var slow = Mouse.Coast(velocity:1000,rate:0.998,reduced:false) else {
+        check(false,"711 valid mouse velocity")
+        return
+    }
+    let single = slow.delta(seconds:1.0/60) ?? 0
+    let half = fast.delta(seconds:1.0/120) ?? 0
+    let other = fast.delta(seconds:1.0/120) ?? 0
+    check(single > 0 && abs(single-half-other) < 0.0001 && fast.speed < 1000,
+          "711 stable mouse coasting at 60 and 120 Hz")
+    check(Mouse.Coast(velocity:1000,rate:0.998,reduced:true) == nil &&
+          Mouse.Coast(velocity:.nan,rate:0.998,reduced:false) == nil && fast.delta(seconds:2) == nil,
+          "711 suppress kinetic scroll after a stall or reduced motion request")
+    var wheel = Mouse.Wheel()
+    wheel.observe(-80)
+    check(wheel.ticket == nil && Mouse.Wheel.delay == 200,
+          "711 ordinary pull cannot arm wheel release; debounce is 200ms")
+    wheel.event(pressed:false)
+    let start = wheel.ticket
+    wheel.observe(-50)
+    let first = wheel.ticket
+    wheel.observe(-90)
+    let second = wheel.ticket
+    check(start != nil && first != start && first != second,
+          "711 smooth wheel overpull extends release generation")
+    guard let first,let second else { check(false,"711 wheel generation"); return }
+    wheel.observe(-76)
+    check(wheel.ticket == second && wheel.take(first,enabled:true,refreshing:false) == nil &&
+          wheel.take(second,enabled:true,refreshing:false) == -76 &&
+          wheel.take(second,enabled:true,refreshing:false) == nil,
+          "711 stale release rejected, receding pull keeps last measured offset, valid release consumed once")
+    for (pressed,enabled,refreshing,y) in [(true,true,false,-80.0),(false,false,false,-80.0),
+                                          (false,true,true,-80.0),(false,true,false,0.0)] {
+        wheel.event(pressed:false)
+        wheel.observe(y)
+        let id = wheel.ticket ?? UUID()
+        if pressed { wheel.event(pressed:true) }
+        check(wheel.take(id,enabled:enabled,refreshing:refreshing) == nil && wheel.ticket == nil,
+              "711 press, disabled, busy refresh or a settled list suppresses wheel release")
+    }
+}
+checkDetailMouse711a()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -509,6 +509,9 @@ struct DiscussionPosition:ViewModifier {
     var allowRefresh = false
     var tabTarget:VideoCommentPolicy.TabTaps.Target? = nil
     var tabReturn:VideoCommentPolicy.TabTaps.Request? = nil
+    var mouseEnabled = false
+    @State private var mouseLease:UUID?
+    @State private var wheel = DetailMousePolicy.Wheel()
     @State private var readingMount = DetailReadingMount()
     @State private var position = ScrollPosition(edge:.top)
     @State private var scrolling:Destination?
@@ -604,9 +607,62 @@ struct DiscussionPosition:ViewModifier {
             InlineCommentRefreshPolicy.expanded(pane?.progress ?? 1)
     }
     private func retireRefresh() {
+        wheel.cancel()
         pull.reset()
         refreshing = nil
         refreshHint = nil
+    }
+    private func interruptMouse() {
+        if wheel.ticket != nil { pull.reset() }
+        wheel.cancel()
+        guard let id = mouseLease else { return }
+        mouseLease = nil
+        guard owns(id) else { return }
+        pane?.motion.holdForNavigation()
+        scrolling = nil
+        touchingComments = false
+        token = nil
+        dragFrame = nil
+        pull.reset()
+    }
+    private func mouse(_ event:DetailMouseEvent,lease id:UUID?,destination:Destination,
+                       session:CommentScrollMemory.Session?) {
+        guard let id,let pane,owns(id),mounted == destination,!holdInline,!frozenInline,
+              memory?.positions.session(commentHost) === session else { return }
+        switch event {
+        case .press:
+            if wheel.ticket != nil { wheel.cancel(); pull.reset() }
+        case .wheel:
+            if pullEnabled,mouseLease == nil { wheel.event(pressed:false) }
+        case .begin(let y):
+            mouseLease = id
+            lease.touch(id)
+            readingMount.touch(id)
+            session?.layout.touch(commentOwner)
+            touchingComments = session != nil
+            scrolling = destination
+            dragFrame = nil
+            token = pane.motion.begin(id,at:y,engine:pane.engine)
+            refreshPhase(.tracking,offset:y,lease:id,destination:destination)
+        case .pull(let y):
+            if mouseLease == id,scrolling == destination { pull.observe(offset:y,allowed:pullEnabled) }
+        case .release(let y,let speed):
+            guard mouseLease == id,scrolling == destination,let token else { return }
+            if let list = pane.motion.follow(token,y:max(0,y)) { store(list,session:session) }
+            pane.motion.release(token,speed:speed)
+            refreshPhase(.decelerating,offset:y,lease:id,destination:destination)
+        case .finish(let y):
+            guard mouseLease == id,scrolling == destination,let token else { interruptMouse(); return }
+            mouseLease = nil
+            touchingComments = false
+            scrolling = nil
+            self.token = nil
+            pane.motion.finish(token,y:y,engine:pane.engine,reduced:pane.reduced) { result in
+                store(result.listOffset,session:session)
+                if abs(result.y-y) > 0.5 { position.scrollTo(y:CGFloat(result.y)) }
+            }
+        case .cancel:interruptMouse()
+        }
     }
     private func requestRefresh(_ id:UUID?,destination:Destination) {
         guard let id,owns(id),mounted == destination,pullEnabled else { return }
@@ -735,6 +791,7 @@ struct DiscussionPosition:ViewModifier {
     }
     private func restore(_ session:CommentScrollMemory.Session?,destination:Destination) async {
         guard !Task.isCancelled else { return }
+        interruptMouse()
         mounted = nil
         retireRefresh()
         interruptedList = nil
@@ -790,8 +847,28 @@ struct DiscussionPosition:ViewModifier {
             panelWidth:panelWidth)
         let activeCommentOwner = mounted == destination ? commentOwner : nil
         let activeLease = attached
+        let mouseOwner = mouseEnabled && pane != nil && mounted == destination && !holdInline &&
+            !frozenInline && coveredByFloor == nil ? activeLease : nil
         let revision = motionRevision
         content.scrollPosition($position)
+            .gesture(DetailMouseScroll(owner:mouseOwner,pull:pullEnabled,reduced:reduceReturn || steadyReturn) { event in
+                mouse(event,lease:mouseOwner,destination:destination,session:session)
+            })
+            .onChange(of:mouseOwner) { _,next in
+                if next == nil || mouseLease != nil && next != mouseLease { interruptMouse() }
+            }
+            .task(id:wheel.ticket) {
+                guard let ticket = wheel.ticket,let mouseOwner else { return }
+                do { try await Task.sleep(for:.milliseconds(DetailMousePolicy.Wheel.delay)) } catch { return }
+                guard !Task.isCancelled,owns(mouseOwner),mounted == destination,ticket == wheel.ticket else { return }
+                guard let y = wheel.take(ticket,enabled:pullEnabled,refreshing:refreshing != nil) else {
+                    if scrolling == nil { pull.reset() }
+                    return
+                }
+                if pull.release(offset:y,allowed:pullEnabled) {
+                    requestRefresh(mouseOwner,destination:destination)
+                }
+            }
             .environment(\.sideReplyColumn,sideReplies)
             .environment(\.commentOwner,activeCommentOwner)
             .environment(\.detailReadingOwner,reading == nil ? nil : activeLease)
@@ -827,6 +904,7 @@ struct DiscussionPosition:ViewModifier {
             }
             .task(id:destination) { await restore(session,destination:destination) }
             .onDisappear {
+                interruptMouse()
                 retireRefresh()
                 interruptedList = nil
                 deferredMount = nil
@@ -878,7 +956,7 @@ struct DiscussionPosition:ViewModifier {
                 if !Task.isCancelled,refreshHint == hint { refreshHint = nil }
             }
             .onScrollPhaseChange { _,phase,context in
-                guard owns(activeLease),!holdInline,!frozenInline,mounted == destination else { return }
+                guard mouseLease == nil,owns(activeLease),!holdInline,!frozenInline,mounted == destination else { return }
                 let geo = context.geometry
                 let frame = GeometrySample(geo).frame
                 if phase != .tracking,phase != .interacting,
@@ -891,6 +969,7 @@ struct DiscussionPosition:ViewModifier {
                           panelWidth == 0 || sample.width == panelWidth else { return }
                 }
                 refreshPhase(phase,offset:offset,lease:activeLease,destination:destination)
+                if phase == .idle || phase == .decelerating { wheel.cancel() }
                 let y = max(0,offset)
                 if session != nil {
                     touchingComments = phase == .tracking || phase == .interacting || phase == .decelerating
@@ -925,7 +1004,7 @@ struct DiscussionPosition:ViewModifier {
             }
             .onScrollGeometryChange(for:GeometrySample.self) { geometry in
                 GeometrySample(geometry)
-            } action: { _,reading in
+            } action: { previous,reading in
                 guard let sample = reading.position else { return }
                 if let session {
                     guard destination.panelWidth == panelWidth,memory?.positions.session(commentHost) === session,
@@ -941,7 +1020,15 @@ struct DiscussionPosition:ViewModifier {
                 let y = sample.y
                 guard !holdInline,!frozenInline,owns(activeLease),mounted == destination,
                       acceptsFrame(reading.frame,owner:activeLease,destination:destination,session:session) else { return }
-                if refreshEnabled,scrolling == destination {
+                if mouseOwner != nil,wheel.ticket != nil,mouseLease == nil,pullEnabled {
+                    let offset = Double(sample.signed)
+                    wheel.observe(offset)
+                    if scrolling == nil,let prior = previous.position {
+                        pull.begin(offset:Double(prior.signed),collapse:pane?.progress ?? 1,allowed:true,tracking:false)
+                        pull.observe(offset:offset,allowed:true)
+                    }
+                }
+                if refreshEnabled,scrolling == destination,mouseLease == nil {
                     pull.observe(offset:Double(sample.signed),allowed:pullEnabled)
                 }
                 if scrolling == nil {

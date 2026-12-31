@@ -5732,5 +5732,12 @@
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPluginPipelineTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/PluginEffectHintPolicyTest.kt"
+  ],
+  "DetailMousePolicy.swift DetailMouseScroll.swift Discussion.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/core/ui/adaptive/PrimaryMouseTouchScrollAdapter.kt",
+    "design-system/src/main/java/com/android/purebilibili/core/ui/PullToRefreshMouseWheelRelease.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/VideoActivity.kt",
+    "app/src/test/java/com/android/purebilibili/core/ui/adaptive/PrimaryMouseTouchScrollAdapterTest.kt",
+    "design-system/src/test/java/com/android/purebilibili/core/ui/PullToRefreshMouseWheelReleaseTest.kt"
   ]
 }

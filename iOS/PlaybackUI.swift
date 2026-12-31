@@ -5319,7 +5319,8 @@ struct DetailPlayer: View {
         // recommendation list is the sole recipient of row return anchors.
         let tracker = DiscussionPosition(memory:nil,section:0,mediaKey:entry.key,
             related:combined ? restoreScroll : nil,pane:pane,reading:combined ? readingHost : pinnedIntroHost,
-            holdInline:holdInlineReading)
+            holdInline:holdInlineReading,mouseEnabled:entryActive && acceptsInput && phase == .active &&
+                !holdInlineReading && detailPagingHold == nil)
         return InlineScrollingContent(pane:pane,tracker:tracker) {
             VStack(alignment:.leading,spacing:14) {
                 detailIntroduction
@@ -5345,7 +5346,9 @@ struct DetailPlayer: View {
             mediaKey:entry.key,related:showFeed ? restoreScroll : nil,pane:pane,wide:mode.side,
             reading:showFeed ? readingHost : (area == 0 ? pinnedIntroHost : nil),
             holdInline:holdInlineReading || detailPagingHold != nil,allowRefresh:area == 1 && mayRefreshComments,
-            tabTarget:detailTapTarget(area,mode:mode),tabReturn:detailTabTaps.request)
+            tabTarget:detailTapTarget(area,mode:mode),tabReturn:detailTabTaps.request,
+            mouseEnabled:entryActive && acceptsInput && phase == .active && !holdInlineReading &&
+                detailPagingHold == nil && (area != 1 || !commentSuppressesReturn))
         return VStack(spacing:0) {
             controlBar(covered:pane.folded,mode:mode,selected:area)
                 .onChange(of:detailTapTarget(area,mode:mode)) { _,current in
