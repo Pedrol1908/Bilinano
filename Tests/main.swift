@@ -30866,5 +30866,52 @@ private func checkTransferEvents711() {
 }
 checkTransferEvents711()
 
+private func checkBulletProjection711c() throws {
+    typealias Pool = FullscreenBulletPool
+    let popular = Bullet(start:1,text:"【翻译】热词",userID:"ABC-42",id:"91",likes:90)
+    let kept = Bullet(start:1.2,text:"保留",userID:"other",id:"92",likes:15)
+    let snapshot = BulletSnapshot(rows:[popular,kept])
+    var config = ContentFilterBackup()
+    config.feedFilterConfig.danmakuBlockedUserIds = "abc-"
+    let raw = try ContentFilterPolicy.encode(config,enabled:true)
+    let original = BulletOptions(merge:false)
+    let changed = BulletOptions(merge:false,plugins:.init(contentFilter:raw,activeRules:""))
+    let before = original.presentation(snapshot.rows)
+    let after = changed.presentation(snapshot.rows)
+    check(before.hot.select(ms:1300).map(\.id) == ["91","92"] &&
+          after.hot.select(ms:1300).map(\.id) == ["92"] && after.visible == [kept],
+          "711 rule changes rebuild hot candidates from the current filtered window")
+    var invisible = popular
+    DanmakuFilterStyle(json:Wire(["color":"#00000000"])).apply(to:&invisible)
+    let noInk = original.presentation([invisible,kept])
+    check(invisible.pluginOpacity == 0 && noInk.visible == [kept] &&
+          noInk.hot.select(ms:1300).map(\.id) == ["92"],"711 invisible JSON text cannot take a lane or hot action")
+    for offline in [false,true] {
+        let source = BulletWindow.Source(session:UUID(),key:"BVfixture#1",cid:1,offline:offline)
+        let page = Pool.Page(source:source,generation:UUID(),revision:snapshot.revision,segments:[1])
+        let hidden = Pool.rows(snapshot,options:changed,query:"热词",hot:true,page:page)
+        let again = Pool.rows(snapshot,options:original,query:"热词",hot:true,page:page)
+        check(hidden.isEmpty && again == [popular] && snapshot.rows == [popular,kept],
+              "711 cached and online search reproject the same source without modifying it")
+    }
+    let hits = BulletHitMap()
+    let size = CGSize(width:240,height:180)
+    let point = CGPoint(x:30,y:20)
+    let first = hits.replaceWindow()
+    let box = BulletHitMap.Hit(rect:CGRect(x:10,y:10,width:120,height:24),row:popular)
+    hits.publish([box],at:1.3,revision:snapshot.revision,size:size,owner:first,issued:1)
+    guard let touch = hits.capture(point,at:1.3,revision:snapshot.revision,size:size) else {
+        check(false,"711 freeze pre-filter fixture")
+        return
+    }
+    let second = hits.replaceWindow()
+    hits.publish([box],at:1.3,revision:snapshot.revision,size:size,owner:first,issued:9)
+    check(hits.confirm(touch,revision:snapshot.revision,size:size) == nil &&
+          hits.frozen(revision:snapshot.revision,size:size,owner:second) == nil &&
+          hits.capture(point,at:1.3,revision:snapshot.revision,size:size) == nil,
+          "711 same-revision settings change cancels frozen press and rejects late old paint")
+}
+try checkBulletProjection711c()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

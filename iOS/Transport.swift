@@ -3207,6 +3207,10 @@ private final class StereoTap {
             if oldValue != nil && selectedBullet == nil { bulletHits = BulletHitMap() }
         }
     }
+    func invalidateBulletProjection() {
+        poolFocus = nil
+        invalidateBulletTouch()
+    }
     func invalidateBulletTouch() {
         // Pending recognizers compare map identity. Detached canvases can
         // finish a draw but cannot write into the replacement map.

@@ -1205,42 +1205,30 @@ struct FullscreenPoolView:View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @AppStorage("dmWords") private var words = ""
+    var displayFilters = DanmakuDisplayFilters()
     @State private var query = ""
     @State private var hot = false
     @State private var refresh = 0
     let requestLogin:() -> Void
     @AppStorage("danmaku") private var poolEnabled = true
-    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
-    @AppStorage("activeRules") private var activeRules = ""
     @AppStorage("privateMode") private var privateMode = false
     @State private var selection:BulletSelection?
     @State private var rows:[Bullet] = []
     @State private var votes:[String:DanmakuVote] = [:]
     @State private var completed:Search?
     private struct Search:Equatable,Sendable {
-        let query,words:String
+        let query:String
         let hot:Bool
         let refresh:Int
         let page:FullscreenBulletPool.Page?
-        let plugins:DanmakuPluginPolicy
+        let options:BulletOptions
     }
     private var search:Search {
-        Search(query:query,words:words,hot:hot,refresh:refresh,page:engine.poolPage,
-               plugins:.init(contentFilter:contentFilter,activeRules:activeRules))
+        Search(query:query,hot:hot,refresh:refresh,page:engine.poolPage,options:displayFilters.options())
     }
     private func current(_ result:Search) -> Bool {
         phase == .active && poolEnabled && selection == nil && result == completed &&
             result == search && result.page != nil && tool.current(engine,library)
-    }
-    private func filters(_ words:String,plugins:DanmakuPluginPolicy) -> BulletOptions {
-        let defaults = UserDefaults.standard
-        return BulletOptions(words:words,top:defaults.bool(forKey:"dmTop"),bottom:defaults.bool(forKey:"dmBottom"),
-            scroll:defaults.bool(forKey:"dmScroll"),color:defaults.bool(forKey:"dmColor"),
-            merge:defaults.object(forKey:"dmMerge") as? Bool ?? true,
-            seconds:defaults.object(forKey:"dmWindow") as? Int ?? 15,count:defaults.object(forKey:"dmCount") as? Int ?? 2,
-            suppress:defaults.integer(forKey:"dmSuppress"),advanced:defaults.object(forKey:"dmAdvanced") as? Bool ?? true,
-            weight:defaults.integer(forKey:"dmWeight"),plugins:plugins)
     }
     private func open(_ bullet:Bullet,_ result:Search) {
         guard current(result),let page = result.page else { return }
@@ -1291,7 +1279,7 @@ struct FullscreenPoolView:View {
             if let rule = DanmakuInteractionPolicy.sender(bullet,mid:library.account?.id ?? 0) {
                 Button("屏蔽该用户的弹幕",role:.destructive) {
                     guard current(result) else { return }
-                    words = DanmakuRules.append(words,rule:rule)
+                    displayFilters.block(rule)
                 }
             }
         }
@@ -1342,15 +1330,20 @@ struct FullscreenPoolView:View {
         .onChange(of:result.page) { _,next in
             if selection?.pool != next { invalidate() }
         }
+        .onChange(of:result.options) {
+            invalidate()
+            completed = nil
+            rows = []
+            votes = [:]
+        }
         .task(id:result) {
             guard allowed,let page = result.page,page == engine.poolPage else { return }
             let snapshot = engine.bullets
             let known = engine.poolVotes(for:page)
             if !result.query.isEmpty { try? await Task.sleep(for:.milliseconds(160)) }
             guard !Task.isCancelled,page == engine.poolPage else { return }
-            let options = filters(result.words,plugins:result.plugins)
             let worker = Task.detached(priority:.userInitiated) {
-                FullscreenBulletPool.rows(snapshot,options:options,query:result.query,hot:result.hot,page:page,votes:known)
+                FullscreenBulletPool.rows(snapshot,options:result.options,query:result.query,hot:result.hot,page:page,votes:known)
             }
             let filtered = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled,poolEnabled,tool.current(engine,library),result == search else { return }
@@ -1482,8 +1475,7 @@ struct BulletMenu:View {
 }
 
 struct BulletOverlay: View {
-    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
-    @AppStorage("activeRules") private var activeRules = ""
+    var displayFilters = DanmakuDisplayFilters()
     let snapshot:BulletSnapshot
     let time:Double
     var videoBounds:CGRect = .zero
@@ -1510,16 +1502,12 @@ struct BulletOverlay: View {
     var lightBackground = false
     var livePresentation:BulletPresentation? = nil
     var liveStyle:LiveBulletStyle? = nil
+    var filtersChanged:((BulletHitMap?) -> Void)? = nil
     @AppStorage("dmTextColor") private var configuredColor = DanmakuContrast.original
     @AppStorage("dmDarkBgAdaptiveStroke") private var adaptiveStroke = false
     @AppStorage("dmStrokeWidth") private var strokeWidth = DanmakuContrast.defaultWidth
     @Environment(\.displayScale) private var displayScale
     @AppStorage("opacity") private var opacity = 0.9
-    @AppStorage("dmWords") private var words = ""
-    @AppStorage("dmTop") private var top = false
-    @AppStorage("dmBottom") private var bottom = false
-    @AppStorage("dmScroll") private var scroll = false
-    @AppStorage("dmColor") private var color = false
     @AppStorage("dmScale") private var scale = 1.0
     @AppStorage("dmFontWeight") private var typeWeight = DanmakuTypeface.standard
     @AppStorage("dmDuration") private var duration = DanmakuFlow.defaultScroll
@@ -1528,12 +1516,6 @@ struct BulletOverlay: View {
     @AppStorage("dmFixedVelocity") private var fixedVelocity = false
     @AppStorage("dmStaticToScroll") private var staticToScroll = false
     @AppStorage("dmArea") private var area = 1.0
-    @AppStorage("dmMerge") private var merge = true
-    @AppStorage("dmWindow") private var window = 15
-    @AppStorage("dmCount") private var count = 2
-    @AppStorage("dmSuppress") private var suppress = 0
-    @AppStorage("dmAdvanced") private var advanced = true
-    @AppStorage("dmWeight") private var weight = 0
     @AppStorage("dmTap") private var tap = true
     @State private var prepared:BulletPresentation?
     @State private var hitWindow:(map:BulletHitMap,owner:UUID,key:WindowKey)?
@@ -1566,9 +1548,7 @@ struct BulletOverlay: View {
         prepared = nil
     }
     var body: some View {
-        let options = BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
-            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight,
-            plugins:livePresentation == nil ? .init(contentFilter:contentFilter,activeRules:activeRules) : .disabled)
+        let options = displayFilters.options(live:livePresentation != nil)
         let showHot = hotBar && hotVotes != nil && opacity > 0
         let animateCounts = paint && showHot && !hotReduceMotion && !hotQuiet
         let acceptsTap = tap && opacity > 0
@@ -1592,7 +1572,7 @@ struct BulletOverlay: View {
         // callback would accidentally publish with the new window's owner.
         let currentOwner = current && hitWindow?.map === hits && hitWindow?.key == windowKey ? hitWindow?.owner : nil
         let owner = acceptsTap ? currentOwner : nil
-        let buttonOwner = acceptsTap && advanced ? currentOwner : nil
+        let buttonOwner = acceptsTap && options.advanced ? currentOwner : nil
         let hot = showHot ? HotDanmakuBar.Settings(owner:currentOwner,votes:hotVotes ?? [:],
             revision:hotVoteRevision,canSend:hotCanSend,counts:animateCounts ? hotCounts : nil) : nil
         let videoTimeline = current || rolling ? prepared : nil
@@ -1613,8 +1593,13 @@ struct BulletOverlay: View {
         }
         .overlay {
             if animateCounts,let timeline {
-                HotDanmakuCountView(board:hotCounts,revision:timeline.revision)
+                HotDanmakuCountView(board:hotCounts,revision:timeline.projection)
             }
+        }
+        .onChange(of:options) {
+            guard livePresentation == nil else { return }
+            hotCounts.clear()
+            filtersChanged?(hits)
         }
         .onChange(of:animateCounts) { if !animateCounts { hotCounts.clear() } }
         .overlay(alignment:.top) {
@@ -1673,7 +1658,7 @@ struct BulletOverlay: View {
                                      width:Double(size.width),line:25*fontScale,context:context)
         // Empty layouts retire exited numbers and their animation tasks.
         // The two hit targets retain the original fixed-width geometry.
-        hot?.counts?.publish(.init(revision:timeline.revision,size:size,labels:bar.labels),issued:issued)
+        hot?.counts?.publish(.init(revision:timeline.projection,size:size,labels:bar.labels),issued:issued)
         if let hotOwner = hot?.owner ?? owner {
             hits?.publishHot(bar.hits,at:clock.media,revision:timeline.revision,size:size,owner:hotOwner,issued:issued)
         }

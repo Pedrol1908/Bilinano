@@ -970,7 +970,9 @@ struct BulletOptions:Equatable,Sendable {
         source.reserveCapacity(rows.count)
         for original in rows {
             if Task.isCancelled { return [] }
-            guard let row = pipeline.project(original,hint:&hint) else { continue }
+            // Preserve a JSON #00000000 style in the plugin result, but
+            // invisible ink has no lane, tap target or hot-bar substitute.
+            guard let row = pipeline.project(original,hint:&hint),row.pluginOpacity > 0 else { continue }
             if allows(row,filter:filter,minimum:minimum) { source.append(row) }
         }
         return source
@@ -1024,6 +1026,9 @@ struct BulletOptions:Equatable,Sendable {
 
 struct BulletPresentation:Sendable {
     let revision:UUID
+    // The same source revision can be projected with different block rules.
+    // Only counters belong to this projection; media taps retain source IDs.
+    let projection = UUID()
     let options:BulletOptions
     let standard:[Bullet]
     let hot:HotDanmakuPolicy.Index

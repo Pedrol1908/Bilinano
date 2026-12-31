@@ -7,6 +7,31 @@ import QuartzCore
 import CoreImage
 import CoreVideo
 
+// A single settings snapshot drives the visible timeline and its pool.
+// Read before dispatching filtering to the worker, including for local media.
+struct DanmakuDisplayFilters:DynamicProperty {
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
+    @AppStorage("activeRules") private var activeRules = ""
+    @AppStorage("dmWords") private var words = ""
+    @AppStorage("dmTop") private var top = false
+    @AppStorage("dmBottom") private var bottom = false
+    @AppStorage("dmScroll") private var scroll = false
+    @AppStorage("dmColor") private var color = false
+    @AppStorage("dmMerge") private var merge = true
+    @AppStorage("dmWindow") private var window = 15
+    @AppStorage("dmCount") private var count = 2
+    @AppStorage("dmSuppress") private var suppress = 0
+    @AppStorage("dmAdvanced") private var advanced = true
+    @AppStorage("dmWeight") private var weight = 0
+
+    func options(live:Bool = false) -> BulletOptions {
+        BulletOptions(words:words,top:top,bottom:bottom,scroll:scroll,color:color,
+            merge:merge,seconds:window,count:count,suppress:suppress,advanced:advanced,weight:weight,
+            plugins:live ? .disabled : .init(contentFilter:contentFilter,activeRules:activeRules))
+    }
+    func block(_ rule:String) { words = DanmakuRules.append(words,rule:rule) }
+}
+
 // Canvas may render off the main thread. Report the actual count after lane
 // assignment and clipping, independently of whether tap hit-testing is enabled.
 final class DanmakuRenderProbe:@unchecked Sendable {
@@ -403,7 +428,13 @@ private struct DanmakuCanvas:View {
             hotVoteRevision:engine.hotVoteRevision,
             hotCanSend:!engine.offline && engine.bulletSendingRestriction == nil && !engine.inPictureInPicture,
             paint:!hidden && !state.release && !state.scrubbing,renderProbe:probe,playback:clock,
-            specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light)
+            specialTime:nil,playbackRate:state.rate,officialMask:drawing,videoFlip:engine.videoFlip,lightBackground:light,
+            filtersChanged:{ map in
+                guard engine.bulletHits === map,engine.bullets.revision == state.revision else { return }
+                probe.reset()
+                pulse = SpecialDanmakuSchedule()
+                engine.invalidateBulletProjection()
+            })
             .task(id:sample) { await sampleContrast(sample) }
             .environment(\.specialDanmakuTimes,times)
             .onChange(of:state.motion) { pulse = SpecialDanmakuSchedule() }

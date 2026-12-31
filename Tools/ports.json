@@ -5780,5 +5780,15 @@
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnTransferPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnAutoConcurrencyControllerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSourceTest.kt"
+  ],
+  "Danmaku.swift DanmakuRenderView.swift PlaybackUI.swift Transport.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/danmaku/DanmakuSettingsStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicy.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuPluginPipelineTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/HotDanmakuPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuClickPolicyTest.kt"
   ]
 }
