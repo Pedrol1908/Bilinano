@@ -33672,5 +33672,49 @@ private func checkSponsorSelection711n() {
 }
 checkSponsorSelection711n()
 
+private func checkCompanionResume711o() {
+    typealias P = CompanionHistoryPolicy
+    let model = UUID()
+    let scope = P.Scope(primary:7,bvid:"BV1xx411c7mD",cid:101,conversation:model)
+    let a = P.Turn(question:"开头讲了什么？",answer:"00:30 介绍了背景。",position:30)
+    let b = P.Turn(question:"为什么？",answer:"第二段补充了依据。",position:48)
+    var archive = P.Archive(primary:7)
+    let saved = archive.apply(.save([a]),in:scope)
+    guard saved,let record = archive.visible(in:scope).first else { check(false,"伴读保存历史样例"); return }
+    let firstID = UUID(),skippedID = UUID(),nextID = UUID()
+    let empty = P.Selection(record:record,replacing:[])
+    check(!empty.requiresConfirmation && empty.matches(scope,live:[]),"伴读空对话可直接继续")
+    let selection = P.Selection(record:record,replacing:[firstID,skippedID])
+    check(selection.requiresConfirmation && selection.matches(scope,live:[firstID,skippedID]),"伴读切换已有对话需确认")
+    check(!selection.matches(scope,live:[firstID,nextID]),"伴读确认期间原对话变化不替换")
+    let incompatible = [P.Scope(primary:8,bvid:scope.bvid,cid:101,conversation:model),
+                        P.Scope(primary:7,bvid:"BV1xx411c7mE",cid:101,conversation:model),
+                        P.Scope(primary:7,bvid:scope.bvid,cid:202,conversation:model),
+                        P.Scope(primary:7,bvid:scope.bvid,cid:101,conversation:UUID())]
+    for other in incompatible {
+        check(!selection.matches(other,live:[firstID,skippedID]),"伴读不同账号、视频、分 P 或模型不得恢复")
+    }
+    let anchor = P.Active(record:record,through:skippedID)
+    check(anchor.nextIndex(in:[firstID,skippedID,nextID]) == 2,"伴读追加越过不保存的轮次")
+    check(anchor.nextIndex(in:[firstID,nextID]) == nil,"伴读切换对话后旧记录不得追加")
+    let alternate = archive.apply(.save([b]),in:scope)
+    let updated = archive.apply(.append(record,[b]),in:scope)
+    guard let current = archive.visible(in:scope).first else { check(false,"伴读更新历史样例"); return }
+    check(alternate && updated && archive.sessions.count == 2 && current.id == record.id &&
+          current.turns == [a,b],"伴读更新原会话不产生额外记录，最近更新排首位")
+    let stale = archive.apply(.append(record,[a]),in:scope)
+    check(!stale,"伴读拒绝其他窗口覆盖已更新历史")
+    let unsafe = archive.apply(.append(current,[.init(question:" ",answer:"空问题",position:50)]),in:scope)
+    check(!unsafe,"伴读更新原记录仍执行内容过滤")
+    let more = (1...P.turnLimit).map { P.Turn(question:"问题\($0)",answer:"回答\($0)",position:$0) }
+    let rolled = archive.apply(.append(current,more),in:scope)
+    guard let latest = archive.visible(in:scope).first else { check(false,"伴读更新轮次样例"); return }
+    check(rolled && latest.turns == more && latest.id == record.id && archive.valid(for:scope.primary),"伴读保留最近 24 轮且会话编号不变")
+    let removed = archive.apply(.delete(latest),in:scope)
+    let revived = archive.apply(.append(latest,[a]),in:scope)
+    check(removed && !revived,"伴读不能通过旧窗口追加恢复已删除的记录")
+}
+checkCompanionResume711o()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -47,8 +47,30 @@ enum CompanionHistoryPolicy {
             return String(line.prefix(28)) + (line.count > 28 ? "…" : "")
         }
     }
+    // VideoFreeAiChatController.selectSession. Bind the user's selection to
+    // the exact displayed record and live turn IDs, never to the input draft.
+    struct Selection:Sendable {
+        let record:Session
+        let replacing:[UUID]
+        var requiresConfirmation:Bool { !replacing.isEmpty }
+        func matches(_ scope:Scope,live:[UUID]) -> Bool {
+            scope.valid && record.scope == scope && live == replacing &&
+                (1...turnLimit).contains(record.turns.count) && record.turns.allSatisfy(\.safe)
+        }
+    }
+    // Runtime-only watermark. Ineligible turns can occur anywhere in a
+    // conversation, so the length of the saved array is not a live offset.
+    struct Active:Sendable,Equatable {
+        let record:Session
+        let through:UUID
+        func nextIndex(in live:[UUID]) -> Int? {
+            guard let index = live.lastIndex(of:through) else { return nil }
+            return index + 1
+        }
+    }
     enum Change:Sendable {
         case save([Turn])
+        case append(Session,[Turn])
         case delete(Session)
     }
     struct Archive:Codable,Sendable {
@@ -84,6 +106,15 @@ enum CompanionHistoryPolicy {
                 }
                 sessions.insert(Session(id:UUID(),scope:scope,saved:now,turns:turns),at:0)
                 sessions = Array(sessions.prefix(sessionLimit))
+            case .append(let expected,let extra):
+                // SettingsAssistantHistoryStore.upsertPersistedSession. A
+                // stale view must not revive a deleted or replaced record.
+                guard expected.scope == scope,let index = sessions.firstIndex(of:expected),
+                      (1...turnLimit).contains(extra.count),extra.allSatisfy(\.safe) else { return false }
+                let turns = Array((expected.turns + extra).suffix(turnLimit))
+                guard !sessions.contains(where:{ $0.scope == scope && $0.turns == turns }) else { return false }
+                sessions.remove(at:index)
+                sessions.insert(Session(id:expected.id,scope:scope,saved:now,turns:turns),at:0)
             case .delete(let expected):
                 guard expected.scope == scope,let index = sessions.firstIndex(of:expected) else { return false }
                 sessions.remove(at:index)

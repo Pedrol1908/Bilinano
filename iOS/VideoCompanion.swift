@@ -42,6 +42,7 @@ import AVFoundation
     }
     private(set) var visit:Visit?
     private(set) var turns:[Turn] = []
+    private(set) var activeHistory:CompanionHistoryPolicy.Active?
     private(set) var destination:CompanionModel.Destination?
     var attachInfo = true
     var attachSubtitles = true
@@ -120,19 +121,31 @@ import AVFoundation
     func reset() {
         stop()
         turns.removeAll()
+        activeHistory = nil
         photos.removeAll()
         question = ""
         message = nil
     }
-    func restoreHistory(_ saved:[Turn],for source:Visit) -> Bool {
+    func trackHistory(_ record:CompanionHistoryPolicy.Session?) {
+        guard let record,let last = turns.last else { activeHistory = nil; return }
+        activeHistory = .init(record:record,through:last.id)
+    }
+    func restoreHistory(_ choice:CompanionHistoryPolicy.Selection,for source:Visit) -> Bool {
         guard source.id == visit?.id,let destination,CompanionModel.active(scope:source.scope) == destination,
-              !UserDefaults.standard.bool(forKey:"privateMode"),!spoilerSafe,currentTurn == nil,turns.isEmpty,
-              question.isEmpty,photos.isEmpty,!saved.isEmpty,saved.allSatisfy({
-                  $0.status == .complete && !$0.privateTurn && !$0.spoilerSafe && $0.protectedUntilMS == nil &&
-                  $0.imageCount == 0 && $0.insightSummary == nil && $0.peaks.isEmpty
-              }) else { return false }
-        turns = saved
-        message = "已在本机恢复对话。下次预览会列出将发送的历史问答。"
+              !UserDefaults.standard.bool(forKey:"privateMode"),!spoilerSafe,currentTurn == nil,
+              photos.isEmpty,choice.matches(.init(primary:source.scope.primary,bvid:source.item.bv,
+                  cid:source.item.cid,conversation:destination.conversation),live:turns.map(\.id)) else { return false }
+        // Keep the unsent question. Regenerate live IDs so old previews,
+        // note insertions and timestamp actions cannot target a new turn.
+        turns = choice.record.turns.map { saved in
+            var turn = Turn(question:saved.question,position:saved.position)
+            turn.answer = saved.answer
+            turn.status = .complete
+            return turn
+        }
+        trackHistory(choice.record)
+        message = (question.isEmpty ? "已恢复本机对话。" : "已恢复本机对话，保留了正在写的问题。") +
+            "发送前可预览将附带的问答。"
         return true
     }
     func forget() {
@@ -1037,10 +1050,11 @@ struct VideoCompanionSheet:View {
                 if canBrowseHistory {
                     CompanionHistory(visit:visit,chat:chat,authorized:{
                         canBrowseHistory && phase == .active && sheet?.id == "history"
-                    },restore:{ saved in
+                    },restore:{ choice in
                         guard canBrowseHistory,phase == .active,sheet?.id == "history",
-                              chat.restoreHistory(saved,for:visit) else { return }
+                              chat.restoreHistory(choice,for:visit) else { return false }
                         sheet = nil
+                        return true
                     })
                 }
             case .note(let input):
