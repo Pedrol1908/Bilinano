@@ -5630,5 +5630,23 @@
     "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
     "app/src/test/java/com/android/purebilibili/feature/download/DownloadAssetPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/subtitle/PiliSubtitleSessionTest.kt"
+  ],
+  "OfflinePlaylist.swift OfflinePlaylistPolicy.swift EpisodePanel.swift PlaybackUI.swift Transport.swift FullscreenTools.swift PlayerSurface.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadListQueryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/DownloadMultiPartGroupItem.kt",
+    "app/src/test/java/com/android/purebilibili/feature/download/OfflineEpisodeQueuePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/download/DownloadListQueryPolicyTest.kt"
+  ],
+  "OfflinePlaylistGesture.swift OfflinePlaylistGesturePolicy.swift ChapterControls.swift PlayerSurface.swift Preferences.swift VideoCommentPolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/store/SettingsManager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/download/OfflineVideoPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBar.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentSortFilterBarPolicyTest.kt"
   ]
 }

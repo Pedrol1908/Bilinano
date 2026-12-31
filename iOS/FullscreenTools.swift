@@ -156,7 +156,7 @@ private extension FullscreenMenu.Selection {
               current.scope == origin.scope,current.seat == origin.seat,
               current.key == origin.key,current.aid == origin.aid,
               engine.outputRevision == output else { return false }
-        if episodes { return current == origin && engine.episodeGuide.available }
+        if episodes { return current == origin && engine.hasEpisodePanel }
         return playback != nil && playback == engine.trackMenu?.visit && !engine.checkingMP4
     }
     private func accepts(_ selection:NativeSelection) -> Bool {
@@ -165,7 +165,9 @@ private extension FullscreenMenu.Selection {
     var body:some View {
         Group {
             if valid {
-                if episodes { EpisodePanel(engine:engine) }
+                if episodes,engine.offline {
+                    CachedEpisodePanel(engine:engine,active:{ valid && active() },close:{ dismiss() })
+                } else if episodes { EpisodePanel(engine:engine) }
                 else { tracks }
             } else { Color.clear }
         }
@@ -702,6 +704,11 @@ private extension FullscreenMenu.Selection {
         }
         let bullets = UserDefaults.standard.object(forKey:"danmaku") as? Bool ?? true
         result.append(action(bullets ? "关闭弹幕" : "开启弹幕") { _ in UserDefaults.standard.set(!bullets,forKey:"danmaku") })
+        if engine.offline,engine.hasEpisodePanel,let visit = selection.visit {
+            result.append(action("缓存播放列表") { [weak self] _ in
+                self?.presentSelection(visit,episodes:true)
+            })
+        }
         if let source = engine.source,engine.episodeGuide.available {
             let current = engine.episodeGuide.location(source,collection:true)
             let request = engine.pendingPartToken
@@ -741,7 +748,7 @@ private extension FullscreenMenu.Selection {
                 }
                 return pagedMenu(section.name,rows)
             }
-            if let visit = selection.visit {
+            if !engine.offline,let visit = selection.visit {
                 let browse = action("搜索与定位选集") { [weak self] _ in
                     self?.presentSelection(visit,episodes:true)
                 }
@@ -945,7 +952,7 @@ private extension FullscreenMenu.Selection {
               host.presentedViewController == nil,chapterSheet == nil,
               engine.fullscreenTools === self,engine.nativeToolVisit == visit,
               let library = engine.nativeToolOwner,
-              (episodes ? engine.episodeGuide.available : (engine.trackMenu != nil && !engine.checkingMP4)) else { return }
+              (episodes ? engine.hasEpisodePanel : (engine.trackMenu != nil && !engine.checkingMP4)) else { return }
         let token = UUID()
         nativePanelID = token
         let screen = NativeSelectionPanel(engine:engine,origin:visit,playback:engine.trackMenu?.visit,

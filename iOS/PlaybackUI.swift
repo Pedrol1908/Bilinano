@@ -5108,7 +5108,7 @@ struct DetailPlayer: View {
             if engine.storyPrompt == nil,!engine.inFullScreen { MissingSoundMenu(engine:engine).padding(8) }
         }
         .overlay(alignment:.topTrailing) {
-            if !custom && landscape && engine.episodeGuide.available && engine.storyPrompt == nil {
+            if !custom && landscape && engine.hasEpisodePanel && engine.storyPrompt == nil {
                 Button {
                     showCollection = !engine.episodeGuide.hasParts
                     selectingEpisode = true
@@ -6200,6 +6200,13 @@ struct DetailPlayer: View {
         }
     }
     @ViewBuilder private var partList: some View {
+        if let visit = engine.cachedListVisit {
+            Button("缓存播放列表",systemImage:"list.bullet.rectangle") {
+                guard phase == .active,engine.cachedListVisit?.id == visit.id else { return }
+                showCollection = false
+                selectingEpisode = true
+            }.buttonStyle(.bordered).accessibilityIdentifier("offline-open-playlist")
+        }
         if let resume = engine.resumeSuggestion,
            ResumePlayback.shouldPrompt(resume, enabled: true, prompted: { ResumePromptStore.prompted($0) }) {
             Button("继续观看 \(resume.label) · \(Format.clock(resume.positionMs / 1000))") {

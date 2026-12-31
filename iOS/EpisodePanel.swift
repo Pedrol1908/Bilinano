@@ -267,6 +267,41 @@ struct CollectionButton:View {
 
 // PlayerEpisodeSelectionHost. A full-screen side panel reserves space in
 // the existing playback layout. Neither direction replaces the AVPlayer.
+struct CachedEpisodePanel:View {
+    let engine:Transport
+    let active:()->Bool
+    let close:()->Void
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @State private var message:String?
+    var body:some View {
+        let visit = engine.cachedListVisit
+        VStack(spacing:6) {
+            HStack {
+                Label("缓存播放列表",systemImage:"arrow.down.circle").font(.headline)
+                Spacer()
+                Button("关闭",systemImage:"xmark.circle.fill",action:close)
+                    .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
+            }.padding(.horizontal)
+            if let visit {
+                OfflinePlaylistPanel(current:visit.copy,rows:library.stored,select:{ selection in
+                    guard phase == .active,active() else { return }
+                    if engine.selectCached(selection,visit:visit) { close() }
+                    else { message = "缓存或播放状态已变化，请重新选择。" }
+                },remove:{ selection in
+                    guard phase == .active,active() else { return }
+                    if !engine.removeCached(selection,visit:visit) {
+                        message = "该缓存正在使用、已变更或暂时无法删除。"
+                    }
+                }).id(visit.id)
+            }
+        }
+        .onChange(of:visit?.id) { _,_ in close() }
+        .onChange(of:library.historyScope) { close() }
+        .problem($message)
+    }
+}
+
 struct EpisodePanelOverlay:View {
     let engine:Transport
     let collection:Bool
@@ -284,7 +319,11 @@ struct EpisodePanelOverlay:View {
                         .frame(maxWidth:.infinity,minHeight:22).contentShape(Rectangle())
                         .gesture(dismissGesture).accessibilityHidden(true)
                 }
-                EpisodePanel(engine:engine,collection:collection,panelDismiss:close)
+                if engine.offline {
+                    CachedEpisodePanel(engine:engine,active:{ engine.cachedListVisit != nil },close:close)
+                } else {
+                    EpisodePanel(engine:engine,collection:collection,panelDismiss:close)
+                }
             }
             .frame(width:panel.width,height:panel.height)
             .background(.regularMaterial)
@@ -303,7 +342,7 @@ struct EpisodePanelOverlay:View {
         }
         .onChange(of:engine.source?.key) { close() }
         .onChange(of:engine.inPictureInPicture) { if engine.inPictureInPicture { close() } }
-        .onChange(of:engine.episodeGuide.available) { if !engine.episodeGuide.available { close() } }
+        .onChange(of:engine.hasEpisodePanel) { if !engine.hasEpisodePanel { close() } }
     }
     private var dismissGesture:some Gesture {
         DragGesture(minimumDistance:8,coordinateSpace:.global)

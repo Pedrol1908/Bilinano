@@ -28,14 +28,14 @@ enum ConfigProfile {
             + FullscreenActionCountPolicy.allCases.map(\.rawValue)
             + [PlaybackBandwidthPolicy.presetKey,PlaybackBandwidthPolicy.scopeKey,PlaybackBandwidthPolicy.capacityKey,
                PlaybackParallelPolicy.modeKey,PlaybackParallelPolicy.poolKey,
-               PlaybackParallelPolicy.capKey,PlaybackParallelPolicy.cellularKey,
+               PlaybackParallelPolicy.capKey,PlaybackParallelPolicy.cellularKey,OfflinePlaylistGesturePolicy.key,
                InlineTheater.buttonKey,InlineTheater.phoneKey,InlineTheater.tabletKey,PortraitMenu.key,SpeedHint.styleKey],
         "subtitles":[CaptionPlacementPolicy.lockKey,CaptionPlacementPolicy.normalKey,CaptionPlacementPolicy.portraitKey,"captionAuto","captionBig","captionScale","captionFullScale","captionOpacity","captionPadding","captionBottom","captionWeight","captionStroke","captionTop","captionYellow","captionWords",CaptionPalette.textKey,CaptionPalette.strokeKey],
         "danmaku":["danmaku","opacity","dmTop","dmBottom","dmScroll","dmColor","dmScale","dmFontWeight","dmDuration","dmArea",
             "dmTextColor","dmStrokeWidth","dmDarkBgAdaptiveStroke","dmLineHeight","liveDanmaku",LiveBulletProfiles.key,
             "dmMerge","dmWindow","dmCount","dmSuppress","dmWeight","dmAdvanced","dmInteractiveCommands","dmOffset","dmTap","dmHotBar",
             "dmSpeed","dmStaticDuration","dmFixedVelocity","dmStaticToScroll","dmRefreshMode","dmPortraitArea","dmOfficialMask"],
-        "comments":["commentPreviewVisible","commentPreviewLimit","subReplyPreviewLikesEnabled","subReplyThreadedEnabled","showVideoDetailCommentCount","videoBackToTop","commentIpLocationEnabled","commentSexEnabled"],
+        "comments":["commentPreviewVisible","commentPreviewLimit","subReplyPreviewLikesEnabled","subReplyThreadedEnabled","showVideoDetailCommentCount","videoBackToTop","commentIpLocationEnabled","commentSexEnabled",VideoCommentPolicy.MainOrder.preference],
         "navigation":["channels","tabActivity","tabHistory","tabListen","shrinkTab"]]
     static let allowed = Set(sections.values.flatMap { $0 })
     private static let ranges: [String:ClosedRange<Double>] = ["storyVerticalRatio":0.8...1.5,"style":0...2,"coverRatio":0...2,"fullFrame":0...4,"completionChoice":0...4,"chapterPosition":0...2,"tabletCommentPanelWidth":0...3,"speedGesture":0...2,"holdSlide":0...2,"fixedSwipeSeconds":0...600,"jumpSeconds":5...60,"compactColumns":0...4,
@@ -56,6 +56,10 @@ enum ConfigProfile {
                 values[PlaybackParallelPolicy.poolKey] = parallel.pool.rawValue
                 values[PlaybackParallelPolicy.capKey] = parallel.preset
                 values[PlaybackParallelPolicy.cellularKey] = parallel.cellular
+                values[OfflinePlaylistGesturePolicy.key] = defaults.object(forKey:OfflinePlaylistGesturePolicy.key) as? Bool ?? true
+            } else if section == "comments" {
+                let key = VideoCommentPolicy.MainOrder.preference
+                values[key] = VideoCommentPolicy.MainOrder(preferred:defaults.integer(forKey:key)).rawValue
             }
             groups[section] = values
         }
@@ -158,7 +162,12 @@ enum ConfigProfile {
                     // JSON false must never select the numeric auto preset (0).
                     if let number = group.valueMap?[key] as? NSNumber,CFGetTypeID(number) != CFBooleanGetTypeID(),
                        let n = Int(number.stringValue),PlaybackParallelPolicy.caps.contains(n) { values[key] = n }
-                } else if key == PlaybackParallelPolicy.cellularKey {
+                } else if key == VideoCommentPolicy.MainOrder.preference {
+                    if let number = group.valueMap?[key] as? NSNumber,CFGetTypeID(number) != CFBooleanGetTypeID(),
+                       let value = Int(number.stringValue),VideoCommentPolicy.MainOrder(rawValue:value) != nil {
+                        values[key] = value
+                    }
+                } else if key == PlaybackParallelPolicy.cellularKey || key == OfflinePlaylistGesturePolicy.key {
                     if let flag = group.valueMap?[key] as? NSNumber,CFGetTypeID(flag) == CFBooleanGetTypeID() {
                         values[key] = flag.boolValue
                     }

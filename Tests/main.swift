@@ -30008,5 +30008,116 @@ private func checkCacheCaption710e() {
 }
 checkCacheCaption710e()
 
+// 710 · OfflineEpisodeQueuePolicy / OfflineEpisodePickerSheet (pure policy only)
+private func checkOfflineList710f() {
+    typealias Picker = OfflinePlaylistPolicy
+    func stored(_ cid: Int, _ title: String, _ when: Double, bv: String = "BV1234567890",
+                ep: Int = 0, season: Int = 0, dual: Bool = false) -> SavedVideo {
+        var item = longClip
+        item.bv = bv
+        item.cid = cid
+        item.title = title
+        item.episode = ep
+        item.season = season
+        return SavedVideo(item: item, separateAudio: dual, bytes: 50, createdAt: when)
+    }
+    let now = stored(10, "视频 · P2 继续", 8)
+    let replacement = stored(10, "视频 · P2 继续", 10)
+    let a = stored(11, "视频 · 第1讲", 2)
+    let b = stored(12, "视频 · EP 3", 11)
+    let c = stored(13, "片尾", 3)
+    let d = stored(14, "片头", 4)
+    let newer = stored(12, "视频 · P9 更新", 12, dual: true)
+    let other = stored(7, "单集", 5, bv: "BV0000001234")
+    let pgc = stored(10, "番剧 · 第1话", 4, ep: 7, season: 99)
+    let pgc2 = stored(9, "番剧 · 第2话", 2, bv: "", ep: 8, season: 99)
+    let invalid = stored(0, "无效", 22)
+    let rows = [replacement, other, d, now, pgc, a, c, newer, b, pgc2, invalid]
+    let list = Picker.build(current: now, rows: rows) { !$0.separateAudio }
+    check(list.group.map(\.id) == [a.id, now.id, b.id, c.id, d.id], "group uses episode number, ascending date and available audio")
+    check(list.all.prefix(5).map(\.id) == [a.id, now.id, b.id, d.id, c.id], "all keeps group first with descending creation date")
+    check(list.all.count == 8 && list.hasTabs && !list.displaysAll(false) && list.displaysAll(true), "both tabs only for multiple parts plus other caches")
+    check(Picker.matches(list.group[1], now) && !Picker.matches(now, replacement), "current variant wins and replacement invalidates old actions")
+    check(!Picker.matches(b, newer) && !Picker.matches(now, pgc), "different split track and PGC do not match")
+    check(Picker.build(current: now, rows: rows) { _ in true }.all.first(where: { $0.id == b.id })?.createdAt == 12, "latest playable copy wins for noncurrent parts")
+    check(Picker.build(current: now, rows: [replacement, b, other]) { _ in true }.all.isEmpty, "no fallback when the exact current copy is absent")
+    check(Picker.build(current: now, rows: rows) { $0.id != now.id }.group.isEmpty, "broken current file closes playlist")
+    let only = Picker.build(current: now, rows: [a, now]) { _ in true }
+    check(!only.hasTabs && !only.displaysAll(true), "no redundant all tab")
+    let single = Picker.build(current: other, rows: rows) { _ in true }
+    check(!single.hasTabs && single.displaysAll(false), "single current episode opens full library")
+    check(Picker.build(current: pgc, rows: rows) { _ in true }.group.map(\.id) == [pgc.id, pgc2.id], "explicit season groups PGC independently from BV")
+    let anonymous = stored(11, "番剧", 4, ep: 9)
+    check(!Picker.sameGroup(anonymous.item, pgc.item) && !Picker.sameGroup(a.item, anonymous.item), "unknown season is isolated")
+    check(!Picker.searchable(Array(list.all.prefix(6))) && Picker.searchable(Array(list.all.prefix(7))), "search appears above six entries")
+    check(Picker.visibleIndices(list.group, query: "zzz") == Array(list.group.indices), "shrinking the list clears invisible filters")
+    check(Picker.visibleIndices(list.all, query: " bv0000001234 ").map { list.all[$0].id } == [other.id], "BV search preserves source indices")
+    check(Picker.visibleIndices(list.all, query: "  pianwei  ") == [4], "full pinyin and original episode index")
+    check(Picker.visibleIndices(list.all, query: "P2 继续") == [1], "part label narrows results")
+    check(Picker.title(DownloadListRow(stored: now), index: 1, collection: false) == "P2 继续", "part title uses leaf")
+    check(Picker.title(DownloadListRow(stored: now), index: 1, collection: true) == now.item.title, "all caches keep the parent title")
+    check(Picker.title(DownloadListRow(stored: c), index: 4, collection: false) == "P5 · 片尾", "fallback number uses original index")
+}
+checkOfflineList710f()
+
+private func checkOfflineSwipe710f() {
+    typealias Policy = OfflinePlaylistGesturePolicy
+    let size = CGSize(width:846,height:390)
+    let output = UUID()
+    let owner = Policy.Owner(key:"cached1",output:output,seek:3,size:size)
+    func start(_ x:CGFloat,_ y:CGFloat) -> Policy.Track? {
+        Policy.Track(owner:owner,down:CGPoint(x:x,y:y))
+    }
+    check(Policy.key == "fullscreen_swipe_up_more_enabled","710 offline episode sheet preference key")
+    check(start(263,334) != nil && start(583,365.9) != nil,"offline bottom swipe includes 56pt and both 160pt edges")
+    check(start(262.9,350) == nil && start(583.1,350) == nil,"offline bottom swipe outside center")
+    check(start(423,333.9) == nil && start(423,366) == nil && start(423,389) == nil,"offline bottom swipe excludes system area and above strip")
+    check(start(.nan,336) == nil && start(423,.infinity) == nil,"offline bottom swipe invalid coordinates")
+    guard var track = start(423,350) else { check(false,"offline bottom swipe origin"); return }
+    let origin = track
+    let lift = CGPoint(x:423,y:329)
+    check(track.move(CGPoint(x:423,y:330),current:owner,contacts:1,pressed:true,consumed:false) == .wait,
+          "offline bottom swipe requires more than 20")
+    check(track.move(CGPoint(x:444,y:329),current:owner,contacts:1,pressed:true,consumed:false) == .wait,
+          "offline bottom swipe requires vertical dominance")
+    check(track.move(lift,current:owner,contacts:1,pressed:true,consumed:false) == .open &&
+          track.move(lift,current:owner,contacts:1,pressed:true,consumed:false) == .yield,
+          "offline bottom swipe opens once on move")
+    for stale:Policy.Owner? in [nil,
+        Policy.Owner(key:"cached2",output:output,seek:3,size:size),
+        Policy.Owner(key:"cached1",output:UUID(),seek:3,size:size),
+        Policy.Owner(key:"cached1",output:output,seek:4,size:size),
+        Policy.Owner(key:"cached1",output:output,seek:3,size:CGSize(width:390,height:846))] {
+        var sample = origin
+        check(sample.move(lift,current:stale,contacts:1,pressed:true,consumed:false) == .yield &&
+              sample.move(lift,current:owner,contacts:1,pressed:true,consumed:false) == .yield,
+              "offline bottom swipe invalidated by owner or eligibility change")
+    }
+    for (contacts,pressed,consumed) in [(2,true,false),(1,false,false),(1,true,true)] {
+        var sample = origin
+        check(sample.move(lift,current:owner,contacts:contacts,pressed:pressed,consumed:consumed) == .yield &&
+              sample.move(lift,current:owner,contacts:1,pressed:true,consumed:false) == .yield,
+              "offline bottom swipe yields to multitouch, release, or claimed sequence")
+    }
+}
+checkOfflineSwipe710f()
+
+private func offlinePreferences710f() throws {
+    let suite = "offline.list." + UUID().uuidString
+    guard let local = UserDefaults(suiteName:suite) else { throw Failure("缓存播放设置样本不可用") }
+    defer { local.removePersistentDomain(forName:suite) }
+    let swipe = OfflinePlaylistGesturePolicy.key
+    let mode = VideoCommentPolicy.MainOrder.preference
+    let fresh = try ConfigProfile.inspect(ConfigProfile.make(local))
+    check(fresh[swipe] as? Bool == true && fresh[mode] as? Int == 3,
+          "710 初始设置可恢复缓存上划开关和默认最热排序")
+    local.set(false,forKey:swipe)
+    local.set(2,forKey:mode)
+    let restored = try ConfigProfile.inspect(ConfigProfile.make(local))
+    check(restored[swipe] as? Bool == false && restored[mode] as? Int == 2,
+          "710 上划关闭和默认最新排序均保留值与类型")
+}
+try offlinePreferences710f()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

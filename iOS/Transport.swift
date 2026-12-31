@@ -5634,6 +5634,70 @@ private final class StereoTap {
         episodeGuide = EpisodeGuide(Wire(),media:current,parts:parts)
         if audioOnly { library.refreshOfflineQueue(rows,current:current) }
     }
+    struct CachedListVisit {
+        let id:UUID
+        let playback:UUID
+        let scope:HistoryScope
+        let copy:SavedVideo
+    }
+    var cachedListVisit:CachedListVisit? {
+        guard offline,ready,!busy,error == nil,!audioOnly,!live,!controlsLocked,
+              !inPictureInPicture,!requestingPicture,!usingProjection,!dlna.active,!dlna.busy,
+              !player.isExternalPlaybackActive,!storySwitching,storyPrompt == nil,
+              !interruption.active,displacedIntent == nil,seat.detail != nil,
+              let library,library.ready,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              owner == library.account?.id,let copy = localCopy,source?.key == copy.id,
+              let main = player.currentItem?.asset as? AVURLAsset,
+              main.url.isFileURL,main.url.standardizedFileURL == copy.video.standardizedFileURL else { return nil }
+        if let file = copy.audio {
+            guard let audio = sound.currentItem?.asset as? AVURLAsset,
+                  audio.url.isFileURL,audio.url.standardizedFileURL == file.standardizedFileURL else { return nil }
+        } else if sound.currentItem != nil { return nil }
+        return .init(id:failurePair,playback:iteration,scope:scope,copy:copy)
+    }
+    var hasEpisodePanel:Bool {
+        offline && !audioOnly ? cachedListVisit != nil : episodeGuide.available
+    }
+    private func cachedTarget(_ selection:SavedVideo,visit:CachedListVisit) -> (Library,SavedVideo)? {
+        guard UIApplication.shared.applicationState == .active,!queuedAudioPause,!sleepDeadlinePassed,
+              !scrubbingTimeline,partSelection == nil,let library,let current = cachedListVisit,
+              current.id == visit.id,current.playback == visit.playback,current.scope == visit.scope,
+              OfflinePlaylistPolicy.matches(visit.copy,current.copy),selection.id != current.copy.id,
+              library.stored.contains(where:{ OfflinePlaylistPolicy.matches(current.copy,$0) }),
+              !library.downloading.contains(selection.id),!library.discarding.contains(selection.id) else { return nil }
+        let candidates = library.stored.filter { $0.id == selection.id }
+        guard candidates.count == 1,let target = candidates.first,
+              OfflinePlaylistPolicy.matches(selection,target) else { return nil }
+        return (library,target)
+    }
+    func selectCached(_ selection:SavedVideo,visit:CachedListVisit) -> Bool {
+        guard let (library,target) = cachedTarget(selection,visit:visit),target.playableFiles else { return false }
+        // A choice from All Downloads doesn't inherit a watch-later list,
+        // remote playlist or a network continuation belonging to the old BV.
+        cachedAdvance?.cancel()
+        cachedAdvance = nil
+        watchLater = false
+        playlist = []
+        start(target.item,library:library,part:target.item.cid,continuing:true,forcedPlay:true,
+              cacheOnly:true,selectedEpisode:true)
+        return true
+    }
+    func removeCached(_ selection:SavedVideo,visit:CachedListVisit) -> Bool {
+        guard let (library,target) = cachedTarget(selection,visit:visit),
+              library.listener.source?.key != target.id,library.mini?.engine.source?.key != target.id,
+              library.pictureOwner?.delegate.engine.source?.key != target.id else { return false }
+        // Use the same cache manager as the download list. It owns the
+        // folder, index and listening queue. No player deletes a path itself.
+        library.removeDownload(target)
+        guard !library.stored.contains(where:{ $0.id == target.id }) else { return false }
+        if OfflinePlaylistPolicy.sameGroup(visit.copy.item,target.item) {
+            parts.removeAll { $0.id == target.item.cid }
+            episodeGuide = EpisodeGuide(Wire(),media:visit.copy.item,parts:parts)
+        }
+        playlist.removeAll { $0.key == target.id }
+        return true
+    }
     var canLeaveCache:Bool {
         guard offline,!busy,!live,!audioOnly,!inPictureInPicture,!usingProjection,!storySwitching,
               !controlsLocked,let source,let library,!library.privacy.locked,

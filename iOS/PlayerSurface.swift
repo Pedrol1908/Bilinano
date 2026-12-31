@@ -1367,6 +1367,7 @@ struct PlayerSurface: View {
     @AppStorage(SponsorBlockConfig.key) private var savedSponsor:Data?
     @State private var portraitSponsor = SponsorBlockConfig()
     @AppStorage("playerDrawerHint") private var hintEnabled = true
+    @AppStorage(OfflinePlaylistGesturePolicy.key) private var swipeUpMore = true
     @AppStorage(RelatedVisibility.key) private var showRelated = true
     @AppStorage(PlayerHeaderItem.send.rawValue) private var showComposer = true
     @AppStorage("nextVideoPrompt") private var prompt = 2
@@ -1549,7 +1550,7 @@ struct PlayerSurface: View {
             items.formUnion([.danmaku,.style])
             if engine.ready,!engine.offline,item.aid > 0,item.cid > 0,item.episode == 0 { items.insert(.send) }
         }
-        if engine.episodeGuide.available || engine.externalDrawerSession != nil { items.insert(.episodes) }
+        if engine.hasEpisodePanel || engine.externalDrawerSession != nil { items.insert(.episodes) }
         if engine.menuEpisode(next:false) != nil { items.insert(.previous) }
         if engine.menuEpisode(next:true) != nil { items.insert(.next) }
         if engine.ready,!engine.live,!engine.audioOnly {
@@ -1607,7 +1608,11 @@ struct PlayerSurface: View {
         case .settings:
             portraitActionButton(slot,visit,slot.title,"slider.horizontal.3") { portraitPanel = .settings }
         case .episodes:
-            if engine.externalDrawerSession != nil,engine.episodeGuide.hasParts {
+            if engine.offline {
+                portraitActionButton(slot,visit,"缓存播放列表","list.bullet.rectangle") {
+                    if engine.cachedListVisit != nil { parts() }
+                }
+            } else if engine.externalDrawerSession != nil,engine.episodeGuide.hasParts {
                 Menu(slot.title,systemImage:"list.number") {
                     portraitActionButton(slot,visit,"视频分 P","rectangle.stack") { parts() }
                     portraitActionButton(slot,visit,engine.externalDrawerTitle,"list.bullet") { fullActions.perform(.related) }
@@ -1774,8 +1779,9 @@ struct PlayerSurface: View {
     }
     private var quality:some View { SurfaceQualityMenu(engine:engine,named:false,reveal:reveal) }
     @ViewBuilder private var partAndBulletActions:some View {
-        if engine.episodeGuide.available {
-            Button("选集",action:parts).font(.caption.bold()).frame(minHeight:34)
+        if engine.hasEpisodePanel {
+            Button(engine.offline ? "缓存" : "选集",action:parts).font(.caption.bold()).frame(minHeight:34)
+                .accessibilityLabel(engine.offline ? "缓存播放列表" : "选集")
         }
         if expanded,!remote {
             Button { danmaku.toggle(); reveal() } label: {
@@ -1812,7 +1818,7 @@ struct PlayerSurface: View {
                 }
             } else { Spacer(minLength:0) }
             if (compactTheater && theaterAction != nil) || bar.menuSkips || (bar.menuRate && !expanded && !remote) ||
-                (bar.menuActions && ((expanded && !remote) || engine.episodeGuide.available || (!expanded && hasQuality))) {
+                (bar.menuActions && ((expanded && !remote) || engine.hasEpisodePanel || (!expanded && hasQuality))) {
                 Menu {
                     if compactTheater,let theaterAction {
                         Button(theaterOn ? "退出影院模式" : "影院模式",systemImage:"rectangle.expand.vertical",action:theaterAction)
@@ -1822,7 +1828,7 @@ struct PlayerSurface: View {
                         skipButton(forward:true)
                     }
                     if bar.menuActions {
-                        if engine.episodeGuide.available { Button("选集",action:parts) }
+                        if engine.hasEpisodePanel { Button(engine.offline ? "缓存播放列表" : "选集",action:parts) }
                         if expanded,!remote { Toggle("弹幕",isOn:$danmaku) }
                         if !expanded { quality }
                     }
@@ -2159,6 +2165,10 @@ struct PlayerSurface: View {
             let layout = preview == nil ? nil : PlayerShots.Layout(size:geo.size,strip:strip)
             let request = layout == nil ? nil : shotOwner
             display(geo.size,layout:layout,request:request)
+            .modifier(OfflinePlaylistGesture(engine:engine,key:item.key,size:geo.size,
+                enabled:swipeUpMore && expanded && !showing && !drawerOpen && !watchCovered &&
+                    !nearbyPresented && portraitPanel == nil && phase == .active && preview == nil &&
+                    drag == nil && !remote && !voiceOver && engine.cachedListVisit != nil,open:parts))
             // Keep the system menu/share presenter attached across auto-hide.
             .overlay(alignment:.top) {
                 if expanded {
