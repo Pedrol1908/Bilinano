@@ -153,6 +153,61 @@ struct CaptionTrack: Identifiable, Codable, Equatable, Sendable {
 
 enum CaptionDocument {
     enum Format:String,CaseIterable,Sendable { case json, vtt, srt }
+    // ExternalDropTargetPolicy.isSupportedSubtitleDropFileName (711).
+    // Only expose the local file's display name. A URI or another app's
+    // file path must never become a subtitle track or an export filename.
+    enum Drop {
+        static let extensions = ["srt","vtt","ass","ssa","json","bcc"]
+        static let mime = ["application/x-subrip":"srt","text/vtt":"vtt","text/x-ssa":"ssa",
+                           "text/x-ass":"ass","application/json":"json"]
+        static func name(_ supplied:String?,mimeType:String?) -> String? {
+            let raw = (supplied ?? "").trimmed
+            guard raw.utf8.count <= 1024,!raw.contains("://"),raw.rangeOfCharacter(from:.controlCharacters) == nil
+            else { return nil }
+            let name = (raw.replacingOccurrences(of:"\\",with:"/") as NSString).lastPathComponent.trimmed
+            let ext = (name as NSString).pathExtension.trimmed.lowercased()
+            if extensions.contains(ext) { return name }
+            guard let suffix = mime[(mimeType ?? "").trimmed.lowercased()] else { return nil }
+            let stem = name.trimmingCharacters(in:CharacterSet(charactersIn:" ."))
+            return stem.or("拖入字幕") + "." + suffix
+        }
+        // The receiving view is the window-local subscriber. Do not route
+        // a provider through a global player when another window is active.
+        struct Target:Equatable,Sendable {
+            let mount,session,voice:UUID
+            let offline:UUID?
+            let scope:HistoryScope
+            let part:CaptionClockPolicy.Part
+            let privacy:Bool
+        }
+        struct Request:Identifiable,Equatable,Sendable {
+            let id = UUID()
+            let target:Target
+            let selection:UUID
+            func destination(_ current:Target?,selection:UUID) -> CaptionReselectionPolicy.Destination? {
+                guard current == target else { return nil }
+                return self.selection == selection ? .primary : .list
+            }
+        }
+        // loadFileRepresentation invalidates its temporary file when the
+        // completion returns. Take only bounded data, never retain the URL.
+        static func read(_ file:URL,displayName:String?,mimeType:String?) throws -> (String,Data) {
+            guard file.isFileURL,
+                  let label = name(displayName ?? file.lastPathComponent,mimeType:mimeType) else {
+                throw Failure("请拖入 SRT、WebVTT、ASS、SSA、BCC 或 JSON 字幕文件。")
+            }
+            let access = file.startAccessingSecurityScopedResource()
+            defer { if access { file.stopAccessingSecurityScopedResource() } }
+            let info = try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard info.isRegularFile == true,info.isSymbolicLink != true,
+                  (info.fileSize ?? 0) <= CaptionDocument.limit else { throw Failure("字幕文件无效或超过 8 MB。") }
+            let handle = try FileHandle(forReadingFrom:file)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount:CaptionDocument.limit+1) ?? Data()
+            guard !data.isEmpty,data.count <= CaptionDocument.limit else { throw Failure("字幕为空或超过 8 MB。") }
+            return (label,data)
+        }
+    }
     // PiliSubtitleTools.writeDocument and subtitleDocumentResultBelongsTo.
     // A retry can preserve the format, never a URL, cue list or old write.
     struct Export:Equatable,Sendable {

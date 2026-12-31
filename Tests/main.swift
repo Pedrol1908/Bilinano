@@ -33716,5 +33716,61 @@ private func checkCompanionResume711o() {
 }
 checkCompanionResume711o()
 
+private func checkCaptionDrop711o() {
+    typealias Drop = CaptionDocument.Drop
+    check(["srt","VTT","ASS","ssa","Json","bcc"].allSatisfy {
+        Drop.name("字幕." + $0,mimeType:nil) == "字幕." + $0
+    },"字幕拖放识别上游六种后缀，大小写不敏感")
+    check(Drop.name("unknown",mimeType:" APPLICATION/X-SUBRIP ") == "unknown.srt" &&
+          Drop.name(nil,mimeType:"text/vtt") == "拖入字幕.vtt" &&
+          Drop.name("台词",mimeType:"text/x-ssa") == "台词.ssa" &&
+          Drop.name("台词",mimeType:"text/x-ass") == "台词.ass" &&
+          Drop.name("台词",mimeType:"application/json") == "台词.json",
+          "提供者没有后缀时按上游支持的 MIME 类型恢复字幕文件名")
+    check(Drop.name("photo.png",mimeType:"image/png") == nil && Drop.name(nil,mimeType:nil) == nil &&
+          Drop.name("https://media.example.com/track.srt",mimeType:"application/x-subrip") == nil &&
+          Drop.name("file:///tmp/foo.srt",mimeType:nil) == nil && Drop.name("bad\nname.srt",mimeType:nil) == nil &&
+          Drop.name("字幕/中文.srt",mimeType:nil) == "中文.srt","拒绝非字幕、链接和控制字符，目录名不得进入轨道标题")
+    guard var video = Media(Wire(["bvid":"BV1234567890","aid":123,"cid":456,"title":"拖放字幕"])) else {
+        check(false,"应能构造字幕拖放的视频样本");return
+    }
+    let scope = HistoryScope(primary:7)
+    let mount = UUID(),session = UUID(),voice = UUID(),selection = UUID(),offline = UUID()
+    func owner(_ host:UUID,_ view:UUID,_ language:UUID,_ revision:UUID?,_ account:HistoryScope,
+               _ part:Media,_ hidden:Bool = false) -> Drop.Target {
+        .init(mount:host,session:view,voice:language,offline:revision,scope:account,
+              part:CaptionClockPolicy.Part(part),privacy:hidden)
+    }
+    let active = owner(mount,session,voice,offline,scope,video)
+    let request = Drop.Request(target:active,selection:selection)
+    check(request.destination(active,selection:selection) == .primary &&
+          request.destination(active,selection:UUID()) == .list,"当前窗口默认启用拖入字幕，手动切轨后只加入列表")
+    let retired = [
+        owner(UUID(),session,voice,offline,scope,video),owner(mount,UUID(),voice,offline,scope,video),
+        owner(mount,session,UUID(),offline,scope,video),owner(mount,session,voice,UUID(),scope,video),
+        owner(mount,session,voice,offline,HistoryScope(primary:7),video),
+        owner(mount,session,voice,offline,scope,video,true)
+    ]
+    check(request.destination(nil,selection:selection) == nil &&
+          retired.allSatisfy { request.destination($0,selection:selection) == nil },
+          "目标消失、换窗口、重新登录、隐私变化和切换音轨或缓存后拒收旧文件")
+    video.cid += 1
+    check(request.destination(owner(mount,session,voice,offline,scope,video),selection:selection) == nil,
+          "同一 BV 切换分 P 后拒收上一集的拖入结果")
+    let data = Data("1\n00:00:01,000 --> 00:00:03,000\n拖入字幕\n".utf8)
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt")
+    do {
+        try data.write(to:temp,options:.withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at:temp) }
+        let (name,bytes) = try Drop.read(temp,displayName:"自定义.srt",mimeType:"application/x-subrip")
+        let cues = try CaptionDocument.decode(bytes,name:name)
+        check(name == "自定义.srt" && cues.count == 1 && cues.first?.text == "拖入字幕",
+              "拖入文件读取真实字幕，保留外部显示名而非临时文件路径")
+        try Data().write(to:temp)
+        check((try? Drop.read(temp,displayName:"空.srt",mimeType:nil)) == nil,"拒绝空字幕")
+    } catch { check(false,"临时字幕读写或解析失败") }
+}
+checkCaptionDrop711o()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -91,6 +91,16 @@ enum SubtitleFontRegistry {
 
     private(set) var identity = UUID()
     private(set) var part:CaptionClockPolicy.Part?
+    private(set) var dropID:UUID?
+    func beginDrop(_ request:CaptionDocument.Drop.Request) -> Bool {
+        guard dropID == nil,request.target.session == identity,request.target.part == part,
+              !loadingDirectory,accepts(trackMenu) else { return false }
+        dropID = request.id
+        return true
+    }
+    func endDrop(_ id:UUID) {
+        if dropID == id { dropID = nil }
+    }
     private(set) var voiceRevision = UUID()
     private(set) var documentRevisions = CaptionLoadPolicy.DocumentRevisions()
     private(set) var tracks:[CaptionTrack] = [] {
@@ -243,6 +253,7 @@ enum SubtitleFontRegistry {
         }
         forgetDocument()
         part = nil
+        dropID = nil
         loadPart = nil
         loadScope = nil
         sourceLibrary = nil
@@ -812,6 +823,130 @@ struct CaptionRegionProbe:View {
     }
 }
 
+// ExternalSubtitleDropBridge / rememberPiliSubtitleTools. A drop belongs
+// to exactly one mounted player or subtitle sheet. A representation from
+// Files is read while its temporary access is still valid.
+private struct CaptionFileDrop:ViewModifier {
+    typealias Drop = CaptionDocument.Drop
+    let engine:Transport
+    let media:String
+    let seat:UUID?
+    let suspended:Bool
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("privateMode") private var privacy = false
+    @State private var mount = UUID()
+    @State private var receiving = false
+    @State private var pending:Drop.Request?
+    @State private var progress:Progress?
+    @State private var message:String?
+    private var session:CaptionSession { engine.subtitles }
+    private var target:Drop.Target? {
+        guard !suspended,phase == .active,!library.privacy.locked,!library.showLogin,
+              !engine.controlsLocked,!engine.live,!engine.audioOnly,!engine.inPictureInPicture,
+              !engine.requestingPicture,!engine.dlna.active,!engine.storySwitching,engine.storyPrompt == nil,
+              seat == nil || (engine.seat.detail == seat && !engine.portraitPager),
+              let item = engine.source,item.key == media,!item.bv.trimmed.isEmpty,item.cid > 0,
+              let part = session.part,part == CaptionClockPolicy.Part(item),!session.loadingDirectory,
+              session.accepts(session.trackMenu) else { return nil }
+        return .init(mount:mount,session:session.identity,voice:session.voiceRevision,
+                     offline:session.offlineCaptionRevision,scope:library.historyScope,part:part,privacy:privacy)
+    }
+    private func cancel() {
+        if let pending { session.endDrop(pending.id) }
+        pending = nil
+        receiving = false
+        progress?.cancel()
+        progress = nil
+    }
+    private func finish(_ request:Drop.Request,_ result:Result<(String,[Subtitle]),Failure>) {
+        guard pending == request else { return }
+        defer {
+            pending = nil
+            progress = nil
+            session.endDrop(request.id)
+        }
+        guard session.dropID == request.id,
+              let destination = request.destination(target,selection:session.trackMenu.selection) else { return }
+        switch result {
+        case .failure(let problem):message = problem.message
+        case .success(let (name,cues)):
+            session.install(cues,name:name,into:destination)
+            message = destination == .primary ? "已载入主字幕 · " + name : "选轨已变化，拖入的字幕已加入列表。"
+        }
+    }
+    // Keep provider callbacks away from the UI actor. File representations
+    // are ephemeral, so copy the bytes before this callback returns.
+    nonisolated private static func receiver(name:String,mime:String?,
+        deliver:@escaping @MainActor @Sendable (Result<(String,[Subtitle]),Failure>) -> Void)
+        -> @Sendable (URL?,Error?) -> Void {
+        { file,error in
+            let result:Result<(String,[Subtitle]),Failure>
+            do {
+                guard error == nil,let file else { throw Failure("无法读取拖入的字幕，请从文件导入。") }
+                let (label,data) = try Drop.read(file,displayName:name,mimeType:mime)
+                result = .success((label,try CaptionDocument.decode(data,name:label)))
+            } catch {
+                result = .failure((error as? Failure) ?? Failure("字幕读取失败，请从文件导入。"))
+            }
+            Task { @MainActor in deliver(result) }
+        }
+    }
+    private func receive(_ items:[NSItemProvider]) -> Bool {
+        guard let target,pending == nil,session.dropID == nil,let first = items.first else { return false }
+        // Never ask for a file URL or load a dropped link as text. A generic
+        // file provider must advertise a supported subtitle filename.
+        let types = first.registeredTypeIdentifiers.compactMap { UTType($0) }.filter {
+            $0.conforms(to:.data) && !$0.conforms(to:.url)
+        }
+        let known = types.first { Drop.mime[$0.preferredMIMEType ?? ""] != nil }
+        guard let type = known ?? types.first,
+              let name = Drop.name(first.suggestedName,mimeType:type.preferredMIMEType) else { return false }
+        let request = Drop.Request(target:target,selection:session.trackMenu.selection)
+        guard session.beginDrop(request) else { return false }
+        pending = request
+        message = nil
+        let reply = Self.receiver(name:name,mime:type.preferredMIMEType) { result in
+            finish(request,result)
+        }
+        progress = first.loadFileRepresentation(forTypeIdentifier:type.identifier,completionHandler:reply)
+        return true
+    }
+    func body(content:Content) -> some View {
+        let active = target
+        let types:[UTType] = active != nil && session.dropID == nil ? [.data] : []
+        content
+            .onDrop(of:types,isTargeted:$receiving,perform:receive)
+            .overlay(alignment:.top) {
+                if active != nil {
+                    if pending != nil {
+                        HStack {
+                            ProgressView()
+                            Text("正在读取字幕")
+                            Button("取消",action:cancel).buttonStyle(.borderless)
+                        }.padding(12).background(.regularMaterial,in:Capsule()).padding()
+                    } else if receiving || message != nil {
+                        Label(receiving ? "松开以导入字幕文件" : (message ?? ""),
+                              systemImage:"captions.bubble")
+                            .font(.callout).lineLimit(2).padding(12)
+                            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
+                            .padding().privacySensitive().allowsHitTesting(false)
+                    }
+                }
+            }
+            .task(id:message) {
+                guard let message else { return }
+                do { try await Task.sleep(for:.seconds(3)) } catch { return }
+                if self.message == message { self.message = nil }
+            }
+            .onChange(of:active) { _,current in
+                if let pending,pending.target != current { cancel() }
+                message = nil
+            }
+            .onDisappear { cancel(); message = nil }
+    }
+}
+
 struct CaptionViewportReader:ViewModifier {
     let engine:Transport
     let seat:UUID
@@ -845,6 +980,7 @@ struct CaptionViewportReader:ViewModifier {
                     }
             }
             .onDisappear { engine.subtitles.reserve(nil,for:mount) }
+            .modifier(CaptionFileDrop(engine:engine,media:media,seat:seat,suspended:false))
     }
 }
 
@@ -1432,7 +1568,7 @@ struct CaptionPanel:View {
                                 importing = true
                             }
                         }
-                    }.disabled(reading || exporting || (engine.offline && session.loadingDirectory))
+                    }.disabled(reading || exporting || session.dropID != nil || (engine.offline && session.loadingDirectory))
                     if reading {
                         HStack {
                             ProgressView(progress)
@@ -1445,7 +1581,7 @@ struct CaptionPanel:View {
                         }
                     }
                     exporter(token)
-                } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
+                } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。可将单个字幕文件拖到播放页或此面板用作主字幕。导入仅对当前分集有效。导出保留原时间轴。") }
                 importOrder(token)
                 transcript(token,proxy:proxy)
               }
@@ -1459,6 +1595,8 @@ struct CaptionPanel:View {
                           .id(track?.id)
                   }
               }
+              .modifier(CaptionFileDrop(engine:engine,media:item.key,seat:nil,
+                                        suspended:reading || importing || exporting || !current(token)))
             }.navigationTitle("字幕").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { close() } }
             .problem($failure)
