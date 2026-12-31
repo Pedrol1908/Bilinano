@@ -15,16 +15,16 @@ enum CompanionInsightLoader {
         let durationMS:Int
         let anchorMS:Int?
         let spoilerSafe,privacy:Bool
-        let rules:Data
-        let words:String
+        let filters:Policy.Filters
+        let unified:ContentFilterPolicy
         let bulletSource:BulletWindow.Source?
         var key:Policy.ReadKey {
             .init(scope:visit.scope,bv:visit.item.bv,cid:visit.item.cid,aid:visit.item.aid,author:visit.item.mid,
                   kind:kind,durationMS:durationMS,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe,
-                  rules:rules,words:Data(words.utf8),bulletSession:bulletSource?.session)
+                  rules:filters.rules,words:filters.words,bulletSession:bulletSource?.session,contentFilter:filters.unified)
         }
         var source:Policy.Source {
-            .init(request:id,visit:visit,kind:kind,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe)
+            .init(request:id,visit:visit,kind:kind,anchorMS:anchorMS,privacy:privacy,spoilerSafe:spoilerSafe,filters:filters)
         }
         var empty:Sample { Sample(kind:kind,anchorMS:anchorMS) }
 
@@ -37,13 +37,7 @@ enum CompanionInsightLoader {
                   defaults.bool(forKey:"privateMode") == privacy,kind.allowed(spoilerSafe:spoilerSafe) else {
                 throw CancellationError()
             }
-            switch kind {
-            case .comments,.compare:
-                guard (defaults.data(forKey:LocalCommentRules.storage) ?? Data()) == rules else { throw CancellationError() }
-            case .memes:
-                guard (defaults.string(forKey:"dmWords") ?? "").utf8.elementsEqual(words.utf8) else { throw CancellationError() }
-            case .peaks:break
-            }
+            guard filters.kind == kind,filters.current(in:defaults) else { throw CancellationError() }
             if kind.needsDanmaku {
                 guard let bulletSource,!bulletSource.offline,bulletSource.scope == visit.scope,
                       bulletSource.key == visit.item.key,bulletSource.aid == visit.item.aid,
@@ -180,8 +174,9 @@ enum CompanionInsightLoader {
                 if recent,batch.replyIDs?.contains(row.id) != true { return nil }
                 return row.content
             }
-            let excerpts = Policy.excerpts(rows,aid:aid,rules:.read(request.rules),
-                                            creator:visit.item.mid,viewer:visit.scope.primary)
+            let excerpts = Policy.excerpts(rows,aid:aid,rules:.read(request.filters.rules),
+                                            creator:visit.item.mid,viewer:visit.scope.primary,unified:request.unified)
+            try await request.check(authorized)
             return Page(empty:rows.isEmpty,lines:excerpts)
         } catch {
             try await request.check(authorized)
@@ -226,17 +221,19 @@ enum CompanionInsightLoader {
             let bullets = try Danmaku.parseOnline(raw.bytes)
             var result = Segment(number:number,coveredMS:max(0,stop-start))
             let memes = request.kind == .memes
-            let filter = BulletFilter(memes ? request.words : "",top:false,bottom:false,scroll:false,color:false)
+            let filter = BulletFilter(String(decoding:request.filters.words,as:UTF8.self),
+                                      top:false,bottom:false,scroll:false,color:false)
             let lower = memes ? max(start,end-30_000) : start
             for row in bullets {
                 try Task.checkCancellation()
                 guard (1...6).contains(row.mode),!row.special,!row.rawText.trimmed.isEmpty,
                       let ms = Int(exactly:(row.start*1000).rounded()),ms >= lower,ms < start+Policy.segmentMS else { continue }
                 if memes {
-                    guard ms <= end,filter.allows(row),let text = Policy.clean(row.rawText,limit:64) else { continue }
+                    guard ms <= end,let text = Policy.memeExcerpt(row,local:filter,unified:request.unified) else { continue }
                     result.lines.append(text)
                 } else if ms < stop { result.counts[ms/1000,default:0] += 1 }
             }
+            try await request.check(authorized)
             return result
         } catch {
             try await request.check(authorized)

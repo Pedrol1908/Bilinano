@@ -28,6 +28,35 @@ enum CompanionInsightPolicy {
         let second,count:Int
         var label:String { VideoNote.stamp(second) + " · \(count) 条" }
     }
+    // ContentFilterRules.commentSnapshots / blocksText(DANMAKU). These bytes
+    // stay local. Never serialize them as part of the model's message body.
+    // Peak counts have no text payload and do not depend on display filters.
+    struct Filters:Equatable,Sendable {
+        let kind:Kind
+        let rules,words,unified:Data
+        init(kind:Kind,rules:Data,words:String,contentFilter:String) {
+            self.kind = kind
+            self.rules = kind == .comments || kind == .compare ? rules : Data()
+            self.words = kind == .memes ? Data(words.utf8) : Data()
+            unified = kind == .peaks ? Data() : Data(contentFilter.utf8)
+        }
+        func matches(rules:Data,words:String,contentFilter:String) -> Bool {
+            guard kind != .peaks else { return true }
+            guard unified.elementsEqual(contentFilter.utf8) else { return false }
+            return kind == .memes ? self.words.elementsEqual(words.utf8) : self.rules == rules
+        }
+        func current(in defaults:UserDefaults = .standard) -> Bool {
+            if kind == .peaks { return true }
+            return matches(rules:kind == .memes ? Data() : (defaults.data(forKey:LocalCommentRules.storage) ?? Data()),
+                           words:kind == .memes ? (defaults.string(forKey:"dmWords") ?? "") : "",
+                           contentFilter:defaults.string(forKey:ContentFilterPolicy.storage) ?? "")
+        }
+        // Invalid stored rules must not silently become an unfiltered sample.
+        func policy() throws -> ContentFilterPolicy {
+            if !rules.isEmpty { _ = try JSONDecoder().decode(LocalCommentRules.self,from:rules) }
+            return try ContentFilterPolicy.decoded(String(decoding:unified,as:UTF8.self))
+        }
+    }
     // CompanionInsightLoader.InsightRequest. Two sheets may use one public
     // read, never one another's preview permission. Include the account
     // generation, audience filters and the player's danmaku refusal scope.
@@ -41,6 +70,7 @@ enum CompanionInsightPolicy {
         let privacy,spoilerSafe:Bool
         let rules,words:Data
         let bulletSession:UUID?
+        var contentFilter:Data = Data()
     }
     // OnDemandRequestCache(maxEntries = 2, maxAgeMs = 0). The size limit
     // applies to completed entries, of which this consumer retains none.
@@ -85,7 +115,9 @@ enum CompanionInsightPolicy {
         let kind:Kind
         let anchorMS:Int?
         let privacy,spoilerSafe:Bool
-        init(request:UUID,visit:VideoSummaryPolicy.Visit,kind:Kind,anchorMS:Int?,privacy:Bool,spoilerSafe:Bool) {
+        let filters:Filters?
+        init(request:UUID,visit:VideoSummaryPolicy.Visit,kind:Kind,anchorMS:Int?,privacy:Bool,spoilerSafe:Bool,
+             filters:Filters? = nil) {
             self.request = request
             self.visit = visit.id
             scope = visit.scope
@@ -96,11 +128,13 @@ enum CompanionInsightPolicy {
             self.anchorMS = anchorMS
             self.privacy = privacy
             self.spoilerSafe = spoilerSafe
+            self.filters = filters
         }
         func accepts(_ current:VideoSummaryPolicy.Visit,permission:CompanionChatPolicy.Permission) -> Bool {
             request == permission.insight && visit == permission.visit && visit == current.id &&
                 scope == current.scope && bv == current.item.bv && aid == current.item.aid && cid == current.item.cid &&
-                privacy == permission.privacy && spoilerSafe == permission.spoilerSafe && kind.allowed(spoilerSafe:spoilerSafe)
+                privacy == permission.privacy && spoilerSafe == permission.spoilerSafe && kind.allowed(spoilerSafe:spoilerSafe) &&
+                filters == permission.filters && (filters == nil || filters?.kind == kind)
         }
     }
     // Only reduced values reach the preview. Never retain a Remark, Bullet,
@@ -207,7 +241,8 @@ enum CompanionInsightPolicy {
         value = CompanionChatPolicy.limited(value.split(whereSeparator:\.isWhitespace).joined(separator:" "),to:limit)
         return value.isEmpty ? nil : value
     }
-    static func excerpts(_ rows:[CommentContent],aid:Int,rules:LocalCommentRules,creator:Int,viewer:Int) -> [String] {
+    static func excerpts(_ rows:[CommentContent],aid:Int,rules:LocalCommentRules,creator:Int,viewer:Int,
+                         unified:ContentFilterPolicy = .disabled) -> [String] {
         var ids = Set<String>()
         let visible = rows.filter { row in
             !row.invisible && row.rootID.isEmpty && (row.parentID.isEmpty || row.parentID == "0") &&
@@ -219,12 +254,16 @@ enum CompanionInsightPolicy {
         var seen = Set<String>()
         var lines = [String]()
         for row in visible {
-            guard !filter.blocks(row),projection.decision(row) == .visible,
+            guard !unified.hidesComment(text:row.body,mid:row.mid),!filter.blocks(row),projection.decision(row) == .visible,
                   let text = clean(row.body),seen.insert(text).inserted else { continue }
             lines.append(text)
             if lines.count == 20 { break }
         }
         return lines
+    }
+    static func memeExcerpt(_ row:Bullet,local:BulletFilter,unified:ContentFilterPolicy) -> String? {
+        guard local.allows(row),!unified.hidesDanmaku(text:row.rawText,userID:row.userID) else { return nil }
+        return clean(row.rawText,limit:64)
     }
     static func comparison(_ hot:[String],recent:[String]?) -> Sample {
         var result = Sample(kind:.compare,anchorMS:nil)

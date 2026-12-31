@@ -5739,5 +5739,16 @@
     "app/src/main/java/com/android/purebilibili/feature/video/VideoActivity.kt",
     "app/src/test/java/com/android/purebilibili/core/ui/adaptive/PrimaryMouseTouchScrollAdapterTest.kt",
     "design-system/src/test/java/com/android/purebilibili/core/ui/PullToRefreshMouseWheelReleaseTest.kt"
+  ],
+  "CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift CompanionModel.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPlugin.kt",
+    "core-data/src/main/java/com/android/purebilibili/core/store/ContentFilterRules.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/AiVideoCompanionHost.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsights.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightLoader.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/CompanionInsightPreview.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/BiliPaiFeedFilterPluginTest.kt"
   ]
 }

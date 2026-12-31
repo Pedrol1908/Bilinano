@@ -31,10 +31,12 @@ enum CompanionChatPolicy {
         let session,revision:UUID?
         let track:String?
         let insight:UUID?
+        let filters:CompanionInsightPolicy.Filters?
         let spoilerSafe:Bool
         let privacy:Bool
         init(visit:UUID,model:UUID,info:Bool,subtitles:Bool,session:UUID,revision:UUID,track:String?,
-             insight:UUID? = nil,spoilerSafe:Bool = false,privacy:Bool = false) {
+             insight:UUID? = nil,spoilerSafe:Bool = false,privacy:Bool = false,
+             filters:CompanionInsightPolicy.Filters? = nil) {
             self.visit = visit
             self.model = model
             self.info = info
@@ -43,8 +45,17 @@ enum CompanionChatPolicy {
             self.revision = subtitles && track != nil ? revision : nil
             self.track = subtitles ? track : nil
             self.insight = insight
+            self.filters = filters
             self.spoilerSafe = spoilerSafe
             self.privacy = privacy
+        }
+        // Re-read storage on submission and response. Other windows can commit
+        // before SwiftUI has propagated their new AppStorage values here.
+        func permitsTransfer(in defaults:UserDefaults = .standard) -> Bool {
+            guard defaults.bool(forKey:CompanionChatPolicy.enabledKey),
+                  defaults.bool(forKey:"privateMode") == privacy else { return false }
+            guard let filters else { return insight == nil }
+            return insight != nil && filters.kind.allowed(spoilerSafe:spoilerSafe) && filters.current(in:defaults)
         }
     }
 

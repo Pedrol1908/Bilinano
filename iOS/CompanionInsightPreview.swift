@@ -63,9 +63,7 @@ struct CompanionInsightPreview:View {
                 }
                 if let notice = sample.notice { Text(notice) }
                 if sample.ready { excerpts(sample) }
-                if sample.notice != nil || sample.kind == .compare || sample.anchorMS != nil || sample.loaded < sample.total {
-                    Button("重新读取",systemImage:"arrow.clockwise") { select(kind) }
-                }
+                Button("重新读取",systemImage:"arrow.clockwise") { select(kind) }
                 Button("返回对话，不附带样本") { select(nil) }
             } else {
                 HStack {

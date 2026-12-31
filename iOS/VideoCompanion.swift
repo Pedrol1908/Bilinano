@@ -71,6 +71,7 @@ import AVFoundation
     func open(_ next:Visit,position:Int) {
         if let prior = visit,prior.item.key != next.item.key || prior.item.aid != next.item.aid ||
             prior.scope != next.scope || prior.seat != next.seat { forget() }
+        if let previous = visit,previous.id != next.id { stop() }
         visit = next
         self.position = position
         useSkills(CompanionSkillStore.read(next.scope))
@@ -139,6 +140,7 @@ import AVFoundation
     func preview(part:String,duration:Int,cues:[Policy.Cue],permission:Policy.Permission,
                  sample:CompanionInsightPolicy.Sample?,cutoffMS:Int?) -> Preview? {
         guard let visit,currentTurn == nil,let destination,permission.visit == visit.id,
+              permission.permitsTransfer(),
               permission.model == destination.revision,permission.spoilerSafe == spoilerSafe,
               (permission.insight != nil) == (sample != nil),spoilerSafe == (cutoffMS != nil),
               !spoilerSafe || photos.isEmpty else { return nil }
@@ -186,7 +188,7 @@ import AVFoundation
     func send(_ approved:Preview,authorized:@escaping @MainActor @Sendable () -> Bool) {
         guard let visit,currentTurn == nil,approved.permission.visit == visit.id else { return }
         if let insight = approved.permission.insight,insight == finishedInsight { return }
-        guard authorized(),let destination,destination == approved.destination,
+        guard authorized(),approved.permission.permitsTransfer(),let destination,destination == approved.destination,
               CompanionModel.active(scope:visit.scope) == destination,
               question.trimmed.utf8.elementsEqual(approved.draft.utf8),turns.last?.id == approved.previous,
               approved.request.last?.images == photos,!reloadSkillsIfChanged() else {
@@ -222,29 +224,30 @@ import AVFoundation
                     self.runner = nil
                 }
             }
-            guard authorized(),self.visit?.id == visit.id else { return }
+            guard authorized(),approved.permission.permitsTransfer(),self.visit?.id == visit.id else { return }
             do {
                 let value = try await CompanionModel.answer(scope:visit.scope,messages:request,
                     expected:destination.revision,authorized:{ [weak self] in
                         guard let self else { return false }
                         return self.currentTurn == turn.id && self.visit?.id == visit.id &&
-                            self.destination == destination && authorized()
+                            self.destination == destination && authorized() && approved.permission.permitsTransfer()
                     }) { [weak self] partial in
                     guard let self,!Task.isCancelled,self.currentTurn == turn.id,
-                          self.visit?.id == visit.id,self.destination == destination,authorized(),
+                          self.visit?.id == visit.id,self.destination == destination,authorized(),approved.permission.permitsTransfer(),
                           let index = self.turns.firstIndex(where:{ $0.id == turn.id }),
                           self.turns[index].status == .pending else { return }
                     self.turns[index].answer = partial
                 }
                 try Task.checkCancellation()
-                guard self.currentTurn == turn.id,self.visit?.id == visit.id,authorized(),
+                guard self.currentTurn == turn.id,self.visit?.id == visit.id,self.destination == destination,
+                      authorized(),approved.permission.permitsTransfer(),
                       let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
                 self.turns[index].answer = value
                 self.turns[index].status = .complete
             } catch {
                 guard self.currentTurn == turn.id,self.visit?.id == visit.id,!Task.isCancelled,
                       let index = self.turns.firstIndex(where:{ $0.id == turn.id }) else { return }
-                guard authorized() else { return }
+                guard authorized(),approved.permission.permitsTransfer(),self.destination == destination else { return }
                 self.turns[index].answer = ""
                 self.turns[index].status = .failed
                 self.turns[index].failure = (error as? Failure)?.message ?? "伴读请求未完成，请稍后再试。"
@@ -268,7 +271,9 @@ struct VideoCompanionSheet:View {
     @AppStorage("privateMode") private var privateMode = false
     @AppStorage(LocalCommentRules.storage) private var rules = Data()
     @AppStorage("dmWords") private var words = ""
+    @AppStorage(ContentFilterPolicy.storage) private var contentFilter = ""
     @State private var insight:CompanionInsightLoader.Request?
+    @State private var reread:Insight.Kind?
     @State private var sample:Insight.Sample?
     @State private var skipped:Insight.Kind?
     @State private var sheet:Panel?
@@ -332,7 +337,7 @@ struct VideoCompanionSheet:View {
         guard current,contextValid,let destination = chat.destination else { return nil }
         return .init(visit:visit.id,model:destination.revision,info:chat.attachInfo,subtitles:chat.attachSubtitles,
                      session:engine.subtitles.identity,revision:engine.subtitles.timingRevision,track:selected?.id,
-                     insight:insight?.id,spoilerSafe:chat.spoilerSafe,privacy:privateMode)
+                     insight:insight?.id,spoilerSafe:chat.spoilerSafe,privacy:privateMode,filters:insight?.filters)
     }
     private var durationMS:Int {
         let actual = engine.surfaceDuration > 0 ? engine.surfaceDuration : Double(visit.item.duration)
@@ -350,11 +355,7 @@ struct VideoCompanionSheet:View {
             if insight.kind.needsDanmaku {
                 guard let source = insight.bulletSource,source == engine.companionBulletSource else { return false }
             }
-            switch insight.kind {
-            case .comments,.compare:if insight.rules != rules { return false }
-            case .memes:if !insight.words.utf8.elementsEqual(words.utf8) { return false }
-            case .peaks:break
-            }
+            guard insight.filters.matches(rules:rules,words:words,contentFilter:contentFilter) else { return false }
         }
         if chat.spoilerSafe {
             var cutoff = chat.activeCutoffMS ?? insight?.anchorMS
@@ -365,9 +366,23 @@ struct VideoCompanionSheet:View {
     }
     private func clearInsight(skip:Bool = false) {
         if let insight { CompanionInsightLoader.revoke(insight) }
+        reread = nil
         skipped = skip ? insight?.kind : nil
         sample = nil
         insight = nil
+    }
+    private func invalidateSample() {
+        guard current else { return }
+        let sending = chat.activePermission?.insight != nil
+        let refusal = insight?.kind.needsDanmaku == true ? engine.companionBulletRestriction : nil
+        let retry = insight?.kind
+        if case .review? = sheet { sheet = nil }
+        chat.stop()
+        clearInsight()
+        if refusal == nil,let retry,retry.allowed(spoilerSafe:chat.spoilerSafe) { reread = retry }
+        chat.message = refusal?.message ?? (sending ?
+            "样本授权已变化，已停止本轮生成。已经发送的内容无法撤回。" :
+            "播放位置或过滤设置已变化，已移除本轮样本。")
     }
     private func selectInsight(_ kind:Insight.Kind?) {
         guard current,phase == .active,chat.currentTurn == nil else { return }
@@ -387,9 +402,15 @@ struct VideoCompanionSheet:View {
             return
         }
         if let ms = clockMS { chat.position = ms/1000 }
+        let filters = Insight.Filters(kind:kind,rules:rules,words:words,contentFilter:contentFilter)
+        guard filters.current(),let unified = try? filters.policy() else {
+            reread = kind
+            chat.message = "过滤设置已更改或暂时无法读取，请检查后重试。"
+            return
+        }
         insight = .init(visit:visit,kind:kind,durationMS:durationMS,anchorMS:anchor,
                         spoilerSafe:chat.spoilerSafe,privacy:privateMode,
-                        rules:kind == .comments || kind == .compare ? rules : Data(),words:kind == .memes ? words : "",
+                        filters:filters,unified:unified,
                         bulletSource:bulletSource)
     }
     private func loadInsight(_ request:CompanionInsightLoader.Request?) async {
@@ -400,9 +421,11 @@ struct VideoCompanionSheet:View {
             }
             guard !Task.isCancelled,request.id == insight?.id,current,contextValid,phase != .background,
                   value.source == request.source else { return }
+            guard request.filters.current() else { invalidateSample(); return }
             sample = value
         } catch {
             guard !Task.isCancelled,request.id == insight?.id,current else { return }
+            guard contextValid,request.filters.current() else { invalidateSample(); return }
             if let target = request.bulletSource,target == engine.companionBulletSource,
                let refusal = Danmaku.restriction(error) {
                 clearInsight()
@@ -580,7 +603,19 @@ struct VideoCompanionSheet:View {
             if let insight,contextValid {
                 let session = engine.dlna.sessionID
                 CompanionInsightPreview(kind:insight.kind,sample:sample,host:chat.destination?.host,
-                    select:selectInsight,seek:{ seek($0,session:session) }).id(insight.id)
+                    select:{ kind in
+                        guard self.insight?.id == insight.id else { return }
+                        selectInsight(kind)
+                    },seek:{ time in
+                        guard self.insight?.id == insight.id,contextValid else { return }
+                        seek(time,session:session)
+                    }).id(insight.id)
+            } else if let reread,reread.allowed(spoilerSafe:chat.spoilerSafe) {
+                Button("重新读取\(reread.rawValue)",systemImage:"arrow.clockwise") {
+                    guard insight == nil,self.reread == reread else { return }
+                    selectInsight(reread)
+                }
+                .accessibilityIdentifier("companion-insight-reread")
             }
         } header: {
             Text("本轮样本")
@@ -854,7 +889,7 @@ struct VideoCompanionSheet:View {
                     Button("发送一次") {
                         guard phase == .active,sheet?.id == preview.id,permission == expected,readyToSend else { return }
                         sheet = nil
-                        chat.send(preview,authorized:{ permission == expected })
+                        chat.send(preview,authorized:{ phase != .background && permission == expected })
                     }.disabled(permission != expected || !readyToSend || phase != .active)
                         .accessibilityIdentifier("companion-send-confirmed")
                 }
@@ -948,11 +983,7 @@ struct VideoCompanionSheet:View {
         .onChange(of:chat.question) { skipped = nil }
         .onChange(of:contextValid) {
             guard !contextValid,current else { return }
-            if case .review? = sheet { sheet = nil }
-            let refusal = insight?.kind.needsDanmaku == true ? engine.companionBulletRestriction : nil
-            chat.stop()
-            clearInsight()
-            chat.message = refusal?.message ?? "播放位置或过滤设置已变化，请按当前位置重新选择样本。"
+            invalidateSample()
         }
         .onChange(of:privateMode) {
             clearInsight()

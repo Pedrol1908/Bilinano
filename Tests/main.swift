@@ -30626,5 +30626,106 @@ private func checkDetailMouse711a() {
 }
 checkDetailMouse711a()
 
+// 711 · CompanionInsightLoader, ContentFilterRules and one-shot preview authorization.
+private func checkCompanionFilters711() throws {
+    typealias I = CompanionInsightPolicy
+    typealias C = CompanionChatPolicy
+    var config = ContentFilterBackup()
+    config.feedFilterConfig.danmakuBlockedUserIds = "abc"
+    config.sharedRules.keywords = ["新规则+样本"]
+    config.sharedRules.scopes = ["COMMENT","DANMAKU"]
+    config.sharedRules.legacyDanmakuKeywords = ["旧版词"]
+    config.blockedUsers = [.init(mid:104,name:"本机备注")]
+    let raw = try ContentFilterPolicy.encode(config,enabled:true)
+    let comments = I.Filters(kind:.compare,rules:Data(),words:"ignored",contentFilter:raw)
+    let updated = I.Filters(kind:.compare,rules:Data(),words:"",contentFilter:"")
+    let memes = I.Filters(kind:.memes,rules:Data([1]),words:"独立词",contentFilter:raw)
+    let peaks = I.Filters(kind:.peaks,rules:Data([2]),words:"ignored",contentFilter:raw)
+    check(!comments.matches(rules:Data([2]),words:"",contentFilter:raw) &&
+          comments.matches(rules:Data(),words:"任意",contentFilter:raw) &&
+          !comments.matches(rules:Data(),words:"",contentFilter:""),
+          "711 评论样本同时绑定本机和统一规则，不因弹幕独立词改变失效")
+    check(!memes.matches(rules:Data(),words:"独立词",contentFilter:"") &&
+          !memes.matches(rules:Data(),words:"",contentFilter:raw) &&
+          memes.matches(rules:Data(),words:"独立词",contentFilter:raw) &&
+          peaks.matches(rules:Data(),words:"",contentFilter:"") && peaks.unified.isEmpty,
+          "711 弹幕梗绑定双份规则，高峰只计数不持有过滤内容")
+    let malformed = I.Filters(kind:.comments,rules:Data([0]),words:"",contentFilter:raw)
+    let unreadable = I.Filters(kind:.memes,rules:Data(),words:"",contentFilter:"{bad")
+    check((try? malformed.policy()) == nil && (try? unreadable.policy()) == nil,
+          "711 规则损坏时禁止无过滤采样")
+    let policy = try comments.policy()
+    var local = LocalCommentRules()
+    _ = local.add(.keyword,"独立词")
+    func row(_ id:Int,_ body:String) -> CommentContent {
+        CommentContent(Wire(["rpid":id,"oid":77,"mid":100+id,"content":["message":body]]))
+    }
+    let candidates = [row(1,"保留"),row(2,"这个样本命中了新规则"),row(3,"独立词"),row(4,"被屏蔽的用户")]
+    check(I.excerpts(candidates,aid:77,rules:local,creator:0,viewer:0,unified:policy) == ["保留"],
+          "711 采样前应用共享屏蔽词、独立规则及本地屏蔽 UID")
+    let bullets = BulletFilter("独立词",top:false,bottom:false,scroll:false,color:false)
+    func excerpt(_ text:String,_ hash:String = "") -> String? {
+        I.memeExcerpt(Bullet(text:text,userID:hash),local:bullets,unified:policy)
+    }
+    check(excerpt("这段新规则要排除样本") == nil && excerpt("内容","ffAbC12") == nil &&
+          excerpt("旧版词") == nil && excerpt("独立词") == nil && excerpt("可见") == "可见",
+          "711 弹幕梗在统计、排序和截断前排除被屏蔽的内容")
+    let account = HistoryScope(primary:93)
+    let request = UUID(),seat = UUID(),model = UUID()
+    guard let item = Media(Wire(["bvid":"BV1234567890","aid":77,"cid":18])),
+          let visit = VideoSummaryPolicy.Visit(item,scope:account,seat:seat),
+          let relogin = VideoSummaryPolicy.Visit(item,scope:HistoryScope(primary:93),seat:seat) else {
+        check(false,"711 伴读样本测试需要普通视频与分 P"); return
+    }
+    func permission(_ filters:I.Filters?) -> C.Permission {
+        .init(visit:visit.id,model:model,info:false,subtitles:false,session:UUID(),revision:UUID(),
+              track:nil,insight:request,filters:filters)
+    }
+    var sample = I.comparison(["可见"],recent:["其他"])
+    sample.source = .init(request:request,visit:visit,kind:.compare,anchorMS:nil,privacy:false,
+                          spoilerSafe:false,filters:comments)
+    check(sample.authorized(for:visit,permission:permission(comments)) &&
+          !sample.authorized(for:visit,permission:permission(updated)) &&
+          !sample.authorized(for:visit,permission:permission(nil)) &&
+          !sample.authorized(for:relogin,permission:permission(comments)),
+          "711 过滤变化、无授权与同账号重登使原样本失效")
+    let messages = C.messages(question:"对比",history:[],title:"",description:"",part:"",position:0,duration:10,
+                              cues:[],attachInfo:false,attachSubtitles:false,insight:sample)
+    let joined = messages.map(\.content).joined()
+    check(joined.contains("可见") && !joined.contains("本机备注") && !joined.contains("新规则") &&
+          !joined.contains("contentFilter") && !joined.contains(request.uuidString),
+          "711 样本上下文只含允许的节选，不发送过滤原文、名单和本机标识")
+    let a = I.ReadKey(scope:account,bv:item.bv,cid:item.cid,aid:item.aid,author:item.mid,kind:.compare,durationMS:1000,
+                      anchorMS:nil,privacy:false,spoilerSafe:false,rules:Data(),words:Data(),bulletSession:nil,
+                      contentFilter:comments.unified)
+    var b = a
+    b.contentFilter = updated.unified
+    var pending = I.InFlight<String>()
+    let old = pending.join(a,id:request,reader:"旧规则")
+    let fresh = pending.join(b,id:UUID(),reader:"新规则")
+    check(old.starts && fresh.starts && old.generation != fresh.generation &&
+          pending.leave(a,id:request)?.stop == old.generation &&
+          pending.finish(a,generation:old.generation).isEmpty &&
+          pending.finish(b,generation:fresh.generation) == ["新规则"],
+          "711 规则更换后仅撤销旧批次，旧响应不得填充新读取")
+    let suite = "BiliPai.tests.insight." + UUID().uuidString
+    guard let store = UserDefaults(suiteName:suite) else { check(false,"711 需要独立设置域"); return }
+    defer { store.removePersistentDomain(forName:suite) }
+    store.set(true,forKey:C.enabledKey)
+    store.set(raw,forKey:ContentFilterPolicy.storage)
+    let confirmed = permission(comments)
+    check(confirmed.permitsTransfer(in:store) && !permission(nil).permitsTransfer(in:store),
+          "711 确认后检查当前配置与样本的一次性权限")
+    store.set("",forKey:ContentFilterPolicy.storage)
+    check(!confirmed.permitsTransfer(in:store),"711 界面尚未重绘时也不能继续发送过期样本")
+    store.set(raw,forKey:ContentFilterPolicy.storage)
+    store.set(true,forKey:"privateMode")
+    check(!confirmed.permitsTransfer(in:store),"711 无痕状态变化使旧授权失效")
+    store.set(false,forKey:"privateMode")
+    store.set(false,forKey:C.enabledKey)
+    check(!confirmed.permitsTransfer(in:store),"711 关闭伴读后拒绝迟到的确认与回复")
+}
+try checkCompanionFilters711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

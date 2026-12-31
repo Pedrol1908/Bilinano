@@ -177,7 +177,12 @@ import SwiftUI
         authorize(&request,key:slot.key)
         do {
             guard authorized?() != false else { throw CancellationError() }
-            let value = try await send(request,key:slot.key,preview:onText != nil,answerBudget:answerBudget) { text in
+            let value = try await send(request,key:slot.key,preview:onText != nil,answerBudget:answerBudget,
+                                       validate:{
+                try Task.checkCancellation()
+                guard authorized?() != false else { throw CancellationError() }
+                guard try read(scope).revision == expected else { throw Failure("模型设置已更改，本次回答已取消") }
+            }) { text in
                 try Task.checkCancellation()
                 guard authorized?() != false else { throw CancellationError() }
                 guard try read(scope).revision == expected else { throw Failure("模型设置已更改，本次回答已取消") }
@@ -254,9 +259,10 @@ import SwiftUI
         }
     }
     private nonisolated static func send(_ request:URLRequest,key:String,preview:Bool,answerBudget:Int?,
+                                         validate:@escaping @MainActor @Sendable () throws -> Void,
                                          publish:@MainActor @Sendable (String) throws -> Void) async throws -> String {
         // A JSON response is another encoding of this one call. Never replay a billable POST.
-        try await readResponse(request) { bytes,limit in
+        try await readResponse(request,validate:validate) { bytes,limit in
             var stream = CompanionStreamPolicy()
             stream.answerBudget = answerBudget
             for try await byte in bytes {
@@ -275,6 +281,7 @@ import SwiftUI
         }
     }
     private nonisolated static func readResponse<T:Sendable>(_ request:URLRequest,
+        validate:(@MainActor @Sendable () throws -> Void)? = nil,
         consume:@Sendable (URLSession.AsyncBytes,Int) async throws -> T) async throws -> T {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -286,8 +293,14 @@ import SwiftUI
         let client = URLSession(configuration:config)
         defer { client.invalidateAndCancel() }
         return try await withTaskCancellationHandler(operation:{
+            // Actor hops and session creation are suspension boundaries. Check
+            // the live visit and selection again before starting the one POST
+            // and before accepting any response, including an HTTP failure.
+            try await validate?()
             try Task.checkCancellation()
             let (bytes,raw) = try await client.bytes(for:request,delegate:NoExternalRedirect())
+            try Task.checkCancellation()
+            try await validate?()
             try Task.checkCancellation()
             let limit = try responseLimit(request,raw)
             return try await consume(bytes,limit)
