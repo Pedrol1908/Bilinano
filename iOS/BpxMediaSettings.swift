@@ -1,5 +1,5 @@
 // GPL-3.0 · BpxWorkshopComponents, BpxInstallAuditSheet, BpxSourceAuditSheet
-// and external-vod-template.bpx.js. The picker never installs on selection.
+// and both official media templates. The picker never installs on selection.
 import SwiftUI
 import UniformTypeIdentifiers
 import CryptoKit
@@ -80,13 +80,42 @@ private struct BpxMediaAudit:View {
                 .foregroundStyle(.secondary).textSelection(.enabled)
         }
     }
-    private func slot(_ key:String) -> String {
-        switch key {
-        case "channel.feed":return "频道"
-        case "search.source":return "搜索"
-        case "media.detail":return "剧集详情"
-        case "media.resolve":return "播放地址解析"
-        default:return key
+    @ViewBuilder private var networkSummary:some View {
+        if item.usesHTTP {
+            if item.declaresUserDomains {
+                Label("userDomains · 由你填写公开 HTTPS 地址",systemImage:"link")
+            }
+            if !item.networkDomains.isEmpty {
+                Text("脚本声明的主机").font(.subheadline)
+                ForEach(item.networkDomains.sorted(),id:\.self) { host in
+                    Text(verbatim:host).font(.callout.monospaced()).fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            Text("启用后可按入口和主机授权 HTTPS GET 查询。脚本可将已填写的设置和入口收到的信息发送到所选主机。请求不附带 B 站登录信息。")
+                .font(.footnote).foregroundStyle(.secondary)
+            if !review.inspecting {
+                Text("安装或替换后默认关闭，未授权任何主机。请先保存设置，启用后再到「设置与查询授权」选择主机。")
+                    .font(.footnote)
+            }
+        } else {
+            if item.declaresUserDomains {
+                Label("userDomains · 此离线示例不启用自定义端点",systemImage:"network.slash")
+            }
+            Text("脚本只在本机离线运行，不能访问站内账号、网络或持久存储。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+    @ViewBuilder private var iptvSummary:some View {
+        if item.officialIPTV {
+            Section("官方 IPTV 模板 · M3U / TXT") {
+                Text("可填写主订阅和附加订阅。同名频道合并为多条线路。地址都留空时展示演示频道，播放公开测试流仍需确认。")
+                Text("频道、搜索和播放解析可分别查询订阅。请只为需要的入口授权。模板没有剧集详情入口。")
+                Label("storage · 本机分片缓存",systemImage:"internaldrive")
+                Text("默认缓存频道列表 15 分钟，也可选不缓存、1 小时或 6 小时。缓存可能包含订阅地址和播放链接。保存新设置或停用时清除。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("可设置分组或频道屏蔽关键词和 User-Agent。只使用有权访问的公开来源。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
     @ViewBuilder private var summary:some View {
@@ -102,12 +131,11 @@ private struct BpxMediaAudit:View {
         }
         Section("声明的权限") {
             Label("externalPlayback · 外部媒体播放",systemImage:"play.rectangle")
-            if item.declaresUserDomains {
-                Label("userDomains · 已声明，未授权",systemImage:"network.slash")
-            }
-            Text("脚本只在本机离线运行，不能访问站内账号、网络或持久存储。加载外部封面需逐张确认，播放第三方媒体前会另行询问。")
+            networkSummary
+            Text("加载外部封面需逐张确认，播放第三方媒体前会另行询问。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+        iptvSummary
         Section("提供的功能") {
             if !item.searches.isEmpty {
                 Text("点击主搜索页的扩展搜入口后，所选来源会收到已提交的关键词。输入建议和站内搜索结果不会传给脚本。")
@@ -115,9 +143,14 @@ private struct BpxMediaAudit:View {
             }
             ForEach(item.mounts,id:\.self) { mount in
                 VStack(alignment:.leading,spacing:4) {
-                    Text(verbatim:slot(mount.slot) + " · " + mount.title)
+                    Text(verbatim:BpxMediaPermissionLabels.title(mount.slot) + " · " + mount.title)
                     Text(verbatim:mount.slot + " / " + mount.id + " / " + mount.entry)
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    if review.inspecting,item.usesHTTP {
+                        let hosts = (review.previous?.grants[mount.slot] ?? []).sorted()
+                        Text(verbatim:hosts.isEmpty ? "未授权查询主机" : "已授权查询 " + hosts.joined(separator:"、"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -136,7 +169,7 @@ private struct BpxMediaAudit:View {
                         }
                     }
                     Section {
-                        Button(review.previous == nil ? "确认安装" : "继续替换") {
+                        Button(review.previous == nil ? (item.usesHTTP ? "安装并保持关闭" : "确认安装") : "继续替换") {
                             if review.previous == nil { accept() }
                             else { confirming = true }
                         }
@@ -160,7 +193,7 @@ private struct BpxMediaAudit:View {
         } message: {
             if let old = review.previous?.source {
                 Text(verbatim:old.title + " " + old.version + " → " + item.title + " " + item.version +
-                    "。替换将覆盖原脚本，包括相同版本或更低版本。")
+                    "。替换将覆盖原脚本，包括相同版本或更低版本。旧设置、授权和缓存不会转交给新版。")
             }
         }
         .problem($problem)
@@ -174,6 +207,7 @@ struct BpxMediaSettings:View {
     @AppStorage("privateMode") private var privateMode = false
     private static let limit = 192 * 1024
     private static let sample = "external-vod-template.bpx.js"
+    private static let iptv = "iptv-live-template.bpx.js"
     private struct Session:Equatable {
         let scope:HistoryScope
         let revision:String
@@ -293,6 +327,33 @@ struct BpxMediaSettings:View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }.disabled(phase != .active)
+            if row.source.usesHTTP || row.source.form.fields.contains(where:{
+                $0.editable && !row.source.urlKeys.contains($0.key)
+            }) {
+                NavigationLink {
+                    if current(owner),row.scope == owner.scope {
+                        PrivacyGate {
+                            BpxMediaPermissions(row:row,revision:owner.revision)
+                                .id(row.installation)
+                        }
+                    } else { Text("视频来源已变更。") }
+                } label: {
+                    Label(row.source.usesHTTP ? "设置与查询授权" : "来源设置",systemImage:"slider.horizontal.3")
+                }.accessibilityIdentifier("bpx-media-permissions-" + row.id)
+            }
+            if row.source.usesHTTP {
+                let count = row.grants.values.reduce(0) { $0 + $1.count }
+                if !row.enabled {
+                    Text("已停用。可先保存设置，启用后再按入口授权。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if row.source.officialIPTV,row.values["m3uUrl",default:""].trimmed.isEmpty,
+                          row.values["backupUrl",default:""].trimmed.isEmpty {
+                    Text("未设置订阅地址，仅展示演示频道。").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("已授权 \(count) 组入口和主机。停用将撤回全部查询权限。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             if row.enabled {
                 ForEach(row.source.mounts.filter { $0.slot == "channel.feed" || $0.slot == "search.source" },
                         id:\.self) { mount in
@@ -309,7 +370,7 @@ struct BpxMediaSettings:View {
             }
             Button("查看来源与权限",systemImage:"doc.text.magnifyingglass") {
                 guard current(owner) else { return }
-                review = .init(candidate:row.source,previous:nil,origin:"本机已安装",inspecting:true,
+                review = .init(candidate:row.source,previous:row,origin:"本机已安装",inspecting:true,
                     scope:owner.scope,revision:owner.revision)
             }
             Button("从本地文件更新",systemImage:"arrow.triangle.2.circlepath") { choose(in:owner,updating:row) }
@@ -323,15 +384,22 @@ struct BpxMediaSettings:View {
             Section {
                 Button("导入本地脚本",systemImage:"doc.badge.plus") { choose(in:owner) }
                 if let sample = Pai.samples[Self.sample] {
-                    Button("预览 BiliPai 点播示例",systemImage:"film.stack") {
+                    Button("预览 BiliPai 离线点播示例",systemImage:"film.stack") {
                         guard phase == .active,current(owner) else { return }
                         do { try preview(sample,origin:"内置示例 · " + Self.sample,in:owner) }
                         catch { problem = (error as? Failure)?.message ?? "无法解析内置示例。" }
                     }
                 }
+                if let sample = Pai.samples[Self.iptv] {
+                    Button("预览 BiliPai 直播频道模板",systemImage:"tv") {
+                        guard phase == .active,current(owner) else { return }
+                        do { try preview(sample,origin:"内置示例 · " + Self.iptv,in:owner) }
+                        catch { problem = (error as? Failure)?.message ?? "无法解析内置直播模板。" }
+                    }.accessibilityIdentifier("bpx-media-iptv-preview")
+                }
                 if reading != nil { ProgressView("正在读取脚本…") }
             } footer: {
-                Text("只接受 192 KiB 内的 UTF-8 .js 脚本。示例需确认后才会安装。脚本离线运行，外部媒体播放另行询问。")
+                Text("只接受 192 KiB 内的 UTF-8 .js 脚本。预览和安装不会运行脚本。直播模板支持主备订阅和缓存，需单独授权查询主机。播放外部媒体前会另行询问。")
             }
             if items.isEmpty { Text("还没有安装视频来源").foregroundStyle(.secondary) }
             ForEach(items) { row in section(row,owner:owner) }
@@ -380,7 +448,7 @@ struct BpxMediaSettings:View {
                 ContentUnavailableView(privateMode ? "无痕模式下暂停视频来源" : "视频来源已锁定",systemImage:"lock")
             } else { Button("重新读取视频来源") { reload() } }
         }
-        .navigationTitle("BPX 离线视频来源")
+        .navigationTitle("BPX 视频来源")
         .onChange(of:session,initial:true) { reload() }
         .onDisappear { if reading != nil { clearSelection() } }
         .problem($problem)

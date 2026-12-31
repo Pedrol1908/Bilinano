@@ -33077,5 +33077,316 @@ private func checkExternalWindow711m() {
 }
 checkExternalWindow711m()
 
+private func checkMediaSourceGrants711n() {
+    typealias Media = BpxMediaSource
+    guard let sample = Pai.samples["iptv-live-template.bpx.js"],let iptv = try? Media(sample) else {
+        check(false,"原作者 IPTV 模板应保留前置常量、处理函数和尾部助手");return
+    }
+    check(iptv.officialIPTV && iptv.usesHTTP && iptv.declaresUserDomains && iptv.networkDomains.isEmpty &&
+          iptv.source.utf8.elementsEqual(sample.utf8) && iptv.urlKeys == ["m3uUrl","backupUrl"] &&
+          iptv.mounts.map(\.slot) == ["channel.feed","search.source","media.resolve"],
+          "官方 IPTV 模板需保留原始脚本、三种挂载与两个 URL 设置")
+    check(iptv.settings["cacheMinutes"] as? String == "15" && (try? iptv.allowedDomains([:]))?.isEmpty == true,
+          "模板 defaultValue 生效，演示模式不授权主机")
+    let pair = ["m3uUrl":" https://a.example.com/list.m3u ","backupUrl":"https://b.example.com/list.txt","unused":"wrong"]
+    let saved = try? iptv.validatedValues(pair)
+    check(saved?["m3uUrl"] == "https://a.example.com/list.m3u" && saved?["unused"] == nil &&
+          (try? iptv.allowedDomains(pair)) == Set(["a.example.com","b.example.com"]),
+          "仅用户实际填写的主备地址进入域名清单")
+    check((try? Media(sample + " ")) == nil && (try? Media(sample.replacingOccurrences(of:"1.1.0",with:"1.1.1"))) == nil,
+          "同 ID 的修改版不得继承模板的语法与缓存权限")
+    check((try? iptv.validatedValues(["cacheMinutes":"45"])) == nil &&
+          (try? iptv.validatedValues(["userAgent":"Agent\r\nInjected: yes"])) == nil,
+          "拒绝非法缓存时长与多行 User-Agent")
+    let unsafe = ["http://a.example.com/x","https://host.local/x","https://127.0.0.1/x","https://user:pwd@a.example.com/x",
+                  "https://a.example.com/?api_key=test","https://a.example.com:8443/x"]
+    check(unsafe.allSatisfy { (try? iptv.allowedDomains(["backupUrl":$0])) == nil },
+          "附加地址同样拒绝私网、非 HTTPS、凭据及异常端口")
+    let fixture = """
+    globalThis.BPX = {
+      manifest:{
+        bpxVersion:2,id:"test.media",name:"表单",author:{name:"测试"},
+        permissions:{externalPlayback:true,userDomains:true,networkDomains:[" API.Example.com "]},
+        settings:[{type:"switch",key:"enabled",defaultValue:false},
+                  {type:"url",key:"url",visibleWhen:{key:"enabled",equals:"true"},required:true},
+                  {type:"text",key:"other"}],
+        mounts:[{slot:"channel.feed"},{slot:"search.source"},{slot:"media.detail"},{slot:"media.resolve"}]
+      },
+      handlers:{
+        async loadChannelFeed(ctx,settings){return BiliPai.http.request(settings.url,{method:'GET'})},
+        search(){return {items:[]}},loadMediaDetail(){return {title:"片名"}},resolveMedia(){return {streams:[]}}
+      }
+    };
+    """
+    guard let media = try? Media(fixture) else { check(false,"显式 GET 的四挂载媒体源应可导入");return }
+    let hidden = ["url":"https://user.example.com/list","other":"https://text.example.com"]
+    let shown = ["enabled":"true","url":"https://user.example.com/list","other":"https://text.example.com"]
+    check(media.usesHTTP && !media.officialIPTV && media.networkDomains == ["api.example.com"] &&
+          (try? media.allowedDomains(shown)) == Set(["api.example.com","user.example.com"]),
+          "固定域和可见 URL 授权取并集，普通文本框不增权")
+    check((try? media.validatedValues(hidden))?["url"] == "" && (try? media.allowedDomains(hidden)) == Set(["api.example.com"]) &&
+          (try? media.validatedValues(["enabled":"true"])) == nil,
+          "隐藏的必填 URL 自动清空且撤销授权，显示时需实际填写")
+    func variant(_ from:String,_ to:String) -> Media? { try? Media(fixture.replacingOccurrences(of:from,with:to)) }
+    let call = "BiliPai.http.request(settings.url,{method:'GET'})"
+    check(variant(call,"BiliPai.http.get(settings.url)")?.usesHTTP == true &&
+          variant(call,"BiliPai.http.request(settings.url,{\"method\":\"get\"})")?.usesHTTP == true,
+          "支持 get 与请求选项中的 GET")
+    check(variant(call,"/* " + call + " */ null") == nil && variant(call,"\"" + call + "\"") == nil &&
+          variant(call,"null") == nil && variant("'GET'","'POST'") == nil &&
+          variant("method:'GET'","\"method\":\"POST\"") == nil,
+          "注释、字符串、无显式调用及非 GET 均不可申请联网")
+    check(variant("userDomains:true,networkDomains:[\" API.Example.com \"]","userDomains:false") == nil &&
+          variant(" API.Example.com ","*.example.com") == nil &&
+          variant("key:\"url\"","key:\"url\",defaultValue:\"https://a.example.com/\"") == nil &&
+          variant("type:\"url\"","type:\"text\"") == nil && variant("externalPlayback:true","externalPlayback:false") == nil,
+          "声明必须包含外播权限及有效精确域或手填 URL，禁止内置端点")
+    let fixed = variant("userDomains:true","userDomains:false")
+    check(fixed != nil && (try? fixed?.allowedDomains(shown)) == nil &&
+          (try? fixed?.allowedDomains(["enabled":"true","url":"https://api.example.com/"])) == Set(["api.example.com"]),
+          "没有 userDomains 声明时，URL 仅可引用固定域")
+    let impersonation = fixture.replacingOccurrences(of:"test.media",with:"official.template.iptv_live")
+        .replacingOccurrences(of:"externalPlayback:true",with:"storage:true,externalPlayback:true")
+    check((try? Media(impersonation)) == nil,"仅复制官方 ID 不允许申请缓存")
+    if let local = Pai.samples["external-vod-template.bpx.js"].flatMap({ try? Media($0) }) {
+        let raw = ["apiBase":"https://api.example.com/list"]
+        check(!local.usesHTTP && !local.officialIPTV && (try? local.allowedDomains(raw))?.isEmpty == true &&
+              (try? local.validatedValues(raw))?["apiBase"] == "","离线点播模板不启用手填域")
+    } else { check(false,"应保留上游离线点播模板") }
+}
+checkMediaSourceGrants711n()
+
+private func checkMediaPlaylist711n() {
+    typealias Row = [String:Any]
+    guard let template = Pai.samples["iptv-live-template.bpx.js"],let media = try? BpxMediaSource(template),
+          let feed = media.mounts.first(where:{ $0.slot == "channel.feed" }),
+          let search = media.mounts.first(where:{ $0.slot == "search.source" }),
+          let resolve = media.mounts.first(where:{ $0.slot == "media.resolve" }) else {
+        check(false,"直播模板三个挂载应均可用");return
+    }
+    func channel(_ number:String,_ group:String,_ title:String,_ cover:String) -> Row {
+        ["id":number,"mediaId":number,"badge":group,"title":title,"coverUrl":cover,
+         "playable":true,"mediaKind":"live","isLive":true]
+    }
+    let bad = channel("ch_2","新闻","频道一","https://host.local/logo.jpg")
+    let other = channel("ch_4","体育","频道一","https://img.example.com/logo.jpg")
+    let page:Row = ["items":[bad,other],"hasMore":true,"total":81]
+    guard let listed = try? media.output(Wire(page),for:feed,input:[:]),
+          let row = listed["items"].list.first,let second = listed["items"].list.last,
+          let entry = BpxMediaRoutePolicy.groups(row,source:media).first?.episodes.first,
+          let request = entry.resolver?.valueMap,
+          let fields = try? media.handlerInput(request,for:resolve) else {
+        check(false,"频道页应能恢复脚本要求的原始频道号");return
+    }
+    check(listed["items"].list.count == 2 && listed["hasMore"].yes &&
+          !row["coverUrl"].exists && second["coverUrl"].exists,"仅移除不合法封面，保留同页其余频道和翻页")
+    check(entry.id != "ch_2" && entry.id != second["mediaId"].text &&
+          fields["mediaId"] as? String == "ch_2" && fields["meta"] == nil,
+          "同名异组频道独立，传入原始脚本的频道号仍为 ch_N")
+    let shifted = channel("ch_99","新闻","频道一","")
+    let updated = try? media.output(Wire(["items":[shifted]]),for:feed,input:[:])
+    check(updated?["items"].list.first?["mediaId"].text == entry.id,"列表重排后同组同名频道保留收藏身份")
+    let matches = try? media.output(Wire(page),for:search,input:["query":"频道","page":1])
+    check(matches?["hasMore"].yes == false && matches?["total"].int == 81 &&
+          matches?["items"].list.first?["mediaId"].text == entry.id,
+          "模板搜索无翻页且保留总数和频道标识")
+    let good:Row = ["id":"line_4","url":"https://media.example.com/live.m3u8","isLive":true,
+                    "headers":["User-Agent":"BiliPai"],"mimeType":"application/x-mpegURL"]
+    let routes:[Row] = [["url":"http://192.168.1.1/x"],["url":"https://media.example.com/x.flv"],
+                        ["url":"https://media.example.com/x","mimeType":"application/dash+xml"],good]
+    var resolved:Row = ["title":"频道一","subtitle":"新闻 · 4 条线路","isLive":true,
+                        "coverUrl":"http://localhost/x","streams":routes]
+    let output = try? media.output(Wire(resolved),for:resolve,input:request)
+    check(output?["streams"].list.count == 1 && output?["streams"].list.first?["id"].text == "line_4" &&
+          output?["subtitle"].text == "新闻 · 1 条线路" && output?["coverUrl"].exists == false,
+          "不支持或危险线路不影响同频道可用 HLS，线路编号保留且计数更新")
+    func changed(_ key:String,_ value:Any) -> Bool {
+        var reply = resolved
+        reply[key] = value
+        do { _ = try media.output(Wire(reply),for:resolve,input:request);return false }
+        catch is BpxMediaChannelChanged { return true }
+        catch { return false }
+    }
+    check(changed("title","频道二") && changed("subtitle","体育 · 4 条线路") && changed("isLive",false),
+          "频道消失回退第一项、同名异组以及直播标记变化都必须中断播放")
+    var stale = request
+    stale["itemTitle"] = "已变更"
+    check((try? media.handlerInput(stale,for:resolve)) == nil,"请求标题与频道身份不符不能传入脚本")
+    resolved["subtitle"] = "新闻 · 1 条线路"
+    resolved["streams"] = [["url":"https://localhost/live.m3u8"]]
+    check((try? media.output(Wire(resolved),for:resolve,input:request)) == nil,"过滤后无可用线路必须拒绝播放")
+    let invalid:Row = ["url":"https://media.example.com/live.m3u8","headers":["Cookie":"invalid"]]
+    resolved["streams"] = [invalid]
+    check((try? media.output(Wire(resolved),for:resolve,input:request)) == nil,"原件仍执行请求头限制")
+    if let sample = Pai.samples["external-vod-template.bpx.js"],let vod = try? BpxMediaSource(sample),
+       let slot = vod.mounts.first(where:{ $0.slot == "channel.feed" }) {
+        check((try? vod.output(Wire(page),for:slot,input:[:])) == nil,"普通扩展不得继承直播模板的输出适配")
+    } else { check(false,"离线视频模板缺少频道挂载") }
+}
+checkMediaPlaylist711n()
+
+private func checkMediaHTTPBridge711n() {
+    typealias Policy = BpxHTTPPolicy
+    typealias Request = Policy.ScriptRequest
+    let simple = #"{"url":"https://api.bgm.tv/search/subject/test","headers":{"Accept":"application/json"}}"#
+    let media = #"{"url":"https://list.example.org/primary.m3u","init":{"method":"GET","headers":{"User-Agent":"Player/1.0"},"followRedirects":true}}"#
+    check(Request(simple,media:false)?.followRedirects == false && Request(simple,media:true)?.followRedirects == false,
+          "详情和媒体的 BiliPai.http.get 默认不跟随跳转")
+    check(Request(media,media:false) == nil &&
+          Request(#"{"url":"https://list.example.org","init":{}}"#,media:false) == nil,
+          "详情挂载不能使用媒体 request 接口")
+    guard let call = Request(media,media:true),call.followRedirects,call.headers["User-Agent"] == "Player/1.0",
+          let access = try? Policy.Access(declared:["list.example.org"],authorized:["list.example.org"]),
+          let target = try? access.target(call.url),let data = try? Policy.request(target,headers:call.headers,access:access),
+          let wire = String(data:data,encoding:.utf8) else {
+        check(false,"IPTV 711 的 GET 订阅参数应能创建宿主请求")
+        return
+    }
+    check(wire.hasPrefix("GET /primary.m3u HTTP/1.1\r\n") && wire.contains("Accept: */*\r\n") &&
+          wire.contains("User-Agent: Player/1.0\r\n") && !wire.contains("Cookie:") && !wire.contains("Authorization:"),
+          "媒体订阅兼容 M3U 与 TXT，宿主不会自动携带凭据")
+    func options(_ fields:String) -> Request? {
+        Request(#"{"url":"https://list.example.org/list","init":{"# + fields + "}}",media:true)
+    }
+    check(options("")?.followRedirects == false &&
+          options(#""method":"get","followRedirects":false"#)?.followRedirects == false,
+          "媒体 request 缺省方法为 GET，跟随跳转必须显式开启")
+    let invalid = [#""method":"POST""#,#""method":"PUT""#,#""method":"HEAD""#,#""method":"DELETE""#,
+                   #""method":"PATCH""#,#""method":false"#,#""body":"sensitive""#,#""credentials":"include""#,
+                   #""headers":{"Cookie":"SESSDATA=example"}"#,#""headers":{"Authorization":"Bearer example"}"#,
+                   #""headers":{"User-Agent":"SESSDATA=example"}"#,#""headers":{"X-Auth":"private"}"#,
+                   #""headers":{"Referer":"https://example.org"}"#,#""headers":{"Host":"other.example.org"}"#,
+                   #""followRedirects":1"#,#""followRedirects":"true""#,#""headers":{"User-Agent":42}"#]
+    check(invalid.allSatisfy { options($0) == nil },"媒体 GET 拒绝非 GET 方法、请求体、附加指令、伪造凭据和非布尔跳转参数")
+    let redirect = Data("HTTP/1.1 302 Found\r\nLocation: https://other.example.org/sub.m3u\r\nContent-Length: 0\r\n\r\n".utf8)
+    check((try? Policy.reply(redirect,from:target,access:access,followRedirects:call.followRedirects)) == nil,
+          "媒体模板开启跳转后，未授权主机仍不可访问")
+    var two = Policy.ScriptBudget(media:true)
+    let first = two.begin() && two.deliver(Policy.maxBytes)
+    let second = two.begin() && two.deliver(Policy.maxBytes)
+    check(first && second && !two.begin(),"媒体主备订阅各 6 MiB，共享 12 MiB 结果上限")
+    var detail = Policy.ScriptBudget(media:false)
+    check(detail.begin() && detail.deliver(Policy.maxBytes) && !detail.begin(),"详情 GET 总量仍是 6 MiB")
+    var small = Policy.ScriptBudget(media:true)
+    check(small.begin() && small.begin() && small.begin() && !small.begin(),"媒体运行最多提交三次请求，失败也占次数")
+    var large = Policy.ScriptBudget(media:true)
+    check(large.begin() && !large.deliver(Policy.maxBytes + 1) && !large.begin(),"媒体单次响应不能占用备用订阅额度")
+}
+checkMediaHTTPBridge711n()
+
+private func checkIPTVStorage711n() {
+    typealias C = BpxStoragePolicy.IPTV
+    let installation = UUID()
+    let primary = HistoryScope(primary:42,history:7)
+    let subscription = "https://live.example.org/main.m3u"
+    let settings:[String:Any] = ["m3uUrl":subscription,"backupUrl":subscription,
+                                 "userAgent":"Demo/1.0","excludeKeywords":" A，B\n购物","cacheMinutes":"15"]
+    func policy(_ scope:HistoryScope,domains:Set<String> = ["live.example.org"],
+                provider:String = "bpx.test",overrides:[String:Any] = [:]) -> C? {
+        C(scope:scope,installation:installation,scriptID:"official.template.iptv_live",
+          provider:provider,domains:domains,settings:settings.merging(overrides) { _,new in new })
+    }
+    guard let cache = policy(primary) else { check(false,"IPTV 常规订阅可启用缓存"); return }
+    let second = policy(HistoryScope(primary:42,history:7))
+    let changedHistory = policy(HistoryScope(primary:42,history:8))
+    let changedDomains = policy(primary,domains:["live.example.org","other.example.org"])
+    let changedProvider = policy(primary,provider:"bpx.other")
+    check(second?.partition == cache.partition,"IPTV 同一历史账号可复用缓存分区")
+    check(changedHistory != nil && changedHistory?.partition != cache.partition,"IPTV 切换历史账号隔离缓存")
+    check(changedDomains != nil && changedDomains?.partition != cache.partition,"IPTV 生效域名集合分区")
+    check(changedProvider != nil && changedProvider?.partition != cache.partition,"IPTV 来源隔离")
+    check(policy(primary,domains:[]) == nil,"IPTV 无授权域不可读写")
+    check(policy(primary,overrides:["backupUrl":"https://other.example.org/live"]) == nil,"IPTV 未授权备用源不可读写")
+    check(policy(primary,overrides:["cacheMinutes":"0"]) == nil,"IPTV 关闭缓存")
+    check(policy(primary,overrides:["cacheMinutes":false]) == nil,"IPTV 非法缓存设置不能启用默认值")
+    func meta(_ count:Any) -> String {
+        let value:[String:Any] = ["key":subscription+"::Demo/1.0::a,b,购物","ts":1000,"chunks":count]
+        let data = (try? JSONSerialization.data(withJSONObject:value)) ?? Data()
+        return String(decoding:data,as:UTF8.self)
+    }
+    func wire(_ rows:[String:String]) -> [[String]] {
+        rows.map { [$0.key,Data($0.value.utf8).base64EncodedString()] }
+    }
+    let payload = #"[{"i":"ch_0","n":"新闻","g":"央视","l":"","u":[{"u":"https://cdn.example.org/live.m3u8"}]}]"#
+    let first = C.prefix+"0"
+    let rows = [C.metadata:meta(1),first:payload]
+    check(cache.snapshot(rows,now:901000) == rows,"IPTV 关键词归一化、相同订阅去重与有效期上界")
+    check(cache.snapshot(rows,now:901001) == nil,"IPTV 过期缓存拒绝")
+    check(cache.snapshot(rows,now:999) == nil,"IPTV 未来缓存拒绝")
+    check(cache.snapshot([C.metadata:meta(1)],now:1000) == nil,"IPTV 缺片不发布")
+    check(cache.snapshot([C.metadata:meta(1),first:"[]"],now:1000) == nil,"IPTV 不缓存空列表")
+    let noRoute = #"[{"i":"ch_0","n":"新闻","u":[]}]"#
+    check(cache.snapshot([C.metadata:meta(1),first:noRoute],now:1000) == nil,"IPTV 不缓存无线频道")
+    for count:Any in [0,33,true] as [Any] {
+        check(cache.snapshot([C.metadata:meta(count),first:payload],now:1000) == nil,"IPTV 非法分片数量")
+    }
+    let otherAgent = policy(primary,overrides:["userAgent":"Demo/2.0"])
+    check(otherAgent?.snapshot(rows,now:1000) == nil,"IPTV 请求标识变更后缓存不匹配")
+    let written = try? cache.updated(wire(rows),seed:[:],now:1000)
+    check(written == rows,"IPTV 完整写回")
+    let partial = try? cache.updated(wire([first:payload]),seed:[:],now:1000)
+    check(partial == nil,"IPTV 元数据写回前不可发布")
+    for extra in [C.prefix+"32",C.prefix+"01","unrelated"] {
+        let invalid = try? cache.updated(wire(rows)+wire([extra:"x"]),seed:[:],now:1000)
+        check(invalid == nil,"IPTV 不接收越界、非规范或外来键")
+    }
+    let pad = String(repeating:" ",count:C.chunkSize)
+    var full = [C.metadata:meta(32),C.prefix+"31":payload]
+    for i in 0..<31 { full[C.prefix+String(i)] = pad }
+    check(cache.snapshot(full,now:1000) == full,"IPTV 第 32 片边界")
+    let shorter = try? cache.updated(wire(rows),seed:full,now:1000)
+    check(shorter == rows,"IPTV 刷新后删除旧尾片")
+    full[C.prefix+"17"] = nil
+    check(cache.snapshot(full,now:1000) == nil,"IPTV 中间缺片整页舍弃")
+}
+checkIPTVStorage711n()
+
+private func mediaInvocation711n() {
+    typealias P = BpxMediaSessionPolicy
+    guard let js = Pai.samples["iptv-live-template.bpx.js"],let media = try? BpxMediaSource(js),
+          let feed = media.mounts.first(where:{ $0.slot == "channel.feed" }),
+          let search = media.mounts.first(where:{ $0.slot == "search.source" }),
+          let resolve = media.mounts.first(where:{ $0.slot == "media.resolve" }) else {
+        check(false,"缺少上游内置直播模板或入口");return
+    }
+    let values = ["m3uUrl":"https://a.example.com/play.m3u","backupUrl":"https://b.example.com/play.txt"]
+    let approved:P.Grants = [feed.slot:["a.example.com"],search.slot:["b.example.com"]]
+    let demo = try? P.plan(source:media,mount:feed,values:[:],grants:[:])
+    check(demo != nil && demo?.http == nil && demo?.persistent == false,"无订阅的演示不获得联网和读写能力")
+    check((try? P.plan(source:media,mount:resolve,values:values,grants:approved)) == nil,
+          "列表和搜索许可不可带入播放解析")
+    let channel = try? P.plan(source:media,mount:feed,values:values,grants:approved)
+    let query = try? P.plan(source:media,mount:search,values:values,grants:approved)
+    check(channel?.domains == ["a.example.com"] && channel?.settings["backupUrl"] as? String == "" &&
+          channel?.settings["m3uUrl"] as? String == values["m3uUrl"] && channel?.persistent == true &&
+          channel?.lifetime == 60 && channel?.timeout == 15,"频道只接收已授权地址和本挂载预算")
+    check(query?.domains == ["b.example.com"] && query?.settings["m3uUrl"] as? String == "" &&
+          query?.settings["backupUrl"] as? String == values["backupUrl"] &&
+          query?.lifetime == 30 && query?.timeout == 10,"搜索可仅授权附加源")
+    let rules:P.Grants = [resolve.slot:["a.example.com","b.example.com"]]
+    let play = try? P.plan(source:media,mount:resolve,values:values,grants:rules)
+    check(play?.lifetime == 0 && play?.domains.count == 2 && play?.timeout == 15 && play?.persistent == true,
+          "不缓存解析结果，可读取同一授权集合的上游订阅分片")
+    var fresh = values
+    fresh["cacheMinutes"] = "0"
+    let uncached = try? P.plan(source:media,mount:feed,values:fresh,grants:approved)
+    check(uncached?.lifetime == 0 && uncached?.persistent == false,"用户关闭缓存同时停用频道快照与结果缓存")
+    let bad:[P.Grants] = [["media.detail":["a.example.com"]],["channel.feed":["x.example.com"]],["search.source":[]]]
+    check(bad.allSatisfy { (try? P.validate($0,source:media,values:values,enabled:true)) == nil } &&
+          (try? P.validate(approved,source:media,values:values,enabled:false)) == nil,
+          "未装挂载、空主机、越权和已停用记录均不能授予网络许可")
+    let scope = HistoryScope(primary:77),installation = UUID()
+    func key(_ scope:HistoryScope,_ install:UUID,_ mount:BpxMediaSource.Mount,_ revision:String,_ text:String) -> P.Key {
+        P.Key(scope:scope,installation:install,provider:media.provider,revision:revision,mount:mount,fields:Data(text.utf8))
+    }
+    let original = key(scope,installation,feed,"r","1")
+    check(original == key(scope,installation,feed,"r","1") &&
+          original != key(HistoryScope(primary:77),installation,feed,"r","1") &&
+          original != key(scope,UUID(),feed,"r","1") && original != key(scope,installation,search,"r","1") &&
+          original != key(scope,installation,feed,"s","1") && original != key(scope,installation,feed,"r","2"),
+          "同账号重登、更改设置、撤权、切挂载及翻页后不复用旧结果")
+}
+mediaInvocation711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -159,6 +159,9 @@ struct BpxMediaChannel:View {
     @State private var pinned:Channel.Layout?
     @State private var active:Load?
     @State private var failed:Load?
+    @State private var failureMessage:String?
+    @State private var confirming:SearchApproval?
+    @State private var showing = false
     @State private var favoritesOnly = false
     @State private var resumeOnly = false
     @FocusState private var typing:Bool
@@ -167,6 +170,12 @@ struct BpxMediaChannel:View {
         let mount:BpxMediaSource.Mount
         let request:Channel.Request
         let base:Channel.Feed
+    }
+    private struct SearchApproval:Identifiable {
+        let id = UUID()
+        let job:Load
+        let revision:String
+        let hosts:[String]
     }
     private struct Locate:Identifiable {
         let id = UUID()
@@ -217,6 +226,8 @@ struct BpxMediaChannel:View {
     private func reset() {
         active = nil
         failed = nil
+        failureMessage = nil
+        confirming = nil
         results = nil
         feed = .init(channel:mount.id)
         keyword = ""
@@ -231,20 +242,79 @@ struct BpxMediaChannel:View {
         resumeOnly = false
         typing = false
     }
+    private func resumeReading() {
+        guard showing,phase == .active,allowed else { return }
+        records()
+        guard active == nil,failed == nil,confirming == nil,results == nil else { return }
+        if mount.slot == "channel.feed",feed.page == 0 { begin(feed) }
+        else { firstSearch() }
+    }
+    private func pauseReading() {
+        typing = false
+        confirming = nil
+        if let active {
+            failed = active
+            failureMessage = "读取已暂停，可从上次请求继续。"
+            self.active = nil
+        }
+        if locating != nil {
+            locating = nil
+            lookupMessage = "查找已暂停，已保留找到的内容。"
+        }
+    }
     private func begin(_ base:Channel.Feed) {
-        guard allowed,let request = base.next else { return }
-        locating = nil
-        lookupMessage = nil
+        guard showing,phase == .active,allowed,confirming == nil,let request = base.next else { return }
         let source = request.query.isEmpty ? mount : searchMount
         guard let source,source.slot == (request.query.isEmpty ? "channel.feed" : "search.source") else { return }
+        let job = Load(mount:source,request:request,base:base)
+        if !request.query.isEmpty {
+            switch BpxMediaQueryStatus(access,slot:source.slot) {
+            case .blocked:
+                route.issue = BpxMediaQueryStatus.denied
+                return
+            case .online(let hosts):
+                pauseReading()
+                confirming = SearchApproval(job:job,revision:revision,hosts:hosts)
+                return
+            case .offline,.demo:break
+            }
+        }
+        start(job)
+    }
+    private func approve(_ approval:SearchApproval) {
+        guard confirming?.id == approval.id else { return }
+        confirming = nil
+        guard showing,phase == .active,allowed,approval.revision == revision,
+              (UserDefaults.standard.string(forKey:BpxMediaStore.revisionKey) ?? "") == revision,
+              approval.job.mount == searchMount,approval.job.mount.slot == "search.source",
+              BpxMediaQueryStatus(access,slot:"search.source") == .online(approval.hosts) else { return }
+        start(approval.job)
+    }
+    private func start(_ job:Load) {
+        locating = nil
+        lookupMessage = nil
         failed = nil
-        active = Load(mount:source,request:request,base:base)
+        failureMessage = nil
+        if !job.request.query.isEmpty,job.request.page == 1 {
+            favoritesOnly = false
+            resumeOnly = false
+            if results?.query != job.request.query { results = job.base }
+        }
+        active = job
+    }
+    private func fail(_ job:Load,message:String? = nil) {
+        guard allowed,phase == .active,active?.id == job.id,!Task.isCancelled else { return }
+        failureMessage = message
+        failed = job
+        active = nil
     }
     private func load(_ job:Load) async {
-        guard allowed,active?.id == job.id,!Task.isCancelled else { return }
+        guard allowed,phase == .active,active?.id == job.id,!Task.isCancelled else { return }
         do {
-            let value = try await access.call(job.mount,input:job.request.input,library:library)
-            guard allowed,active?.id == job.id,!Task.isCancelled else { return }
+            let value = try await access.call(job.mount,input:job.request.input,library:library) {
+                active?.id == job.id && phase == .active && allowed
+            }
+            guard allowed,phase == .active,active?.id == job.id,!Task.isCancelled else { return }
             var output = job.base
             guard output.accept(value,for:job.request) else { failed = job; active = nil; return }
             if job.request.query.isEmpty {
@@ -255,27 +325,23 @@ struct BpxMediaChannel:View {
             }
             else { results = output }
             active = nil
-        } catch {
-            guard allowed,active?.id == job.id,!Task.isCancelled else { return }
-            failed = job
-            active = nil
-        }
+        } catch is BpxMediaPermissionError { fail(job,message:BpxMediaQueryStatus.denied) }
+        catch { fail(job) }
     }
     private func submit() {
         let query = keyword.trimmed
         guard allowed,phase == .active,!query.isEmpty,let searchMount else { return }
         initialSearch = nil
         typing = false
-        favoritesOnly = false
-        resumeOnly = false
-        results = .init(channel:searchMount.id,query:query)
-        if let results { begin(results) }
+        begin(.init(channel:searchMount.id,query:query))
     }
     private func leaveSearch() {
         typing = false
         initialSearch = nil
         active = nil
         failed = nil
+        failureMessage = nil
+        confirming = nil
         keyword = ""
         results = nil
         if feed.page == 0,mount.slot == "channel.feed" { begin(feed) }
@@ -341,20 +407,29 @@ struct BpxMediaChannel:View {
             active == nil && results == nil && lookup.saved == work.records &&
             (!work.across || otherCategories?.valid(feed,saved:work.records) == true)
     }
+    private func denied(_ work:Locate) {
+        if owns(work) { lookupMessage = BpxMediaQueryStatus.denied }
+    }
     private func acrossCategories(_ work:Locate) async {
         var pages = 0,details = 0
         var attempted = [Channel.Request]()
         while owns(work),remaining > 0 {
             if let row = otherCategories?.detail {
                 guard details < 12 else { break }
-                let result = try? await access.detail(row,library:library)
+                let result:Wire?
+                do { result = try await access.detail(row,library:library) { owns(work) } }
+                catch is BpxMediaPermissionError { denied(work); return }
+                catch { result = nil }
                 guard owns(work),row.id == otherCategories?.detail?.id else { return }
                 otherCategories?.resolve(result,seed:row,source:access.source)
                 details += 1
             } else if pages < 4,let request = otherCategories?.next,!attempted.contains(request) {
                 attempted.append(request)
                 pages += 1
-                let value = try? await access.call(mount,input:request.input,library:library)
+                let value:Wire?
+                do { value = try await access.call(mount,input:request.input,library:library) { owns(work) } }
+                catch is BpxMediaPermissionError { denied(work); return }
+                catch { value = nil }
                 guard owns(work),otherCategories?.next == request else { return }
                 if let value,otherCategories?.receive(value,for:request,source:access.source) == true {
                     await Task.yield()
@@ -374,7 +449,7 @@ struct BpxMediaChannel:View {
     private func openAcross(_ work:Locate,target:Channel.Match) async {
         guard let ref = otherCategories?.found[target.id],ref.match == target else { return }
         do {
-            let raw = try await access.call(mount,input:ref.request.input,library:library)
+            let raw = try await access.call(mount,input:ref.request.input,library:library) { owns(work) }
             guard owns(work) else { return }
             records()
             guard owns(work),match(target.id) == target else { return }
@@ -389,12 +464,13 @@ struct BpxMediaChannel:View {
                 route.open(seed,among:rows,access:access)
                 return
             }
-            let detail = try await access.detail(seed,library:library)
+            let detail = try await access.detail(seed,library:library) { owns(work) }
             guard owns(work) else { return }
             records()
             guard owns(work),match(target.id) == target else { return }
             openEpisode(detail,for:target)
-        } catch {
+        } catch is BpxMediaPermissionError { denied(work) }
+        catch {
             if owns(work) { lookupMessage = "无法重新打开该分类的内容，请稍后重试。" }
         }
     }
@@ -426,12 +502,13 @@ struct BpxMediaChannel:View {
             // original detail and rebuild exactly one season at tap time.
             guard lookup.matches[target.id] == target,let row = feed.rows.first(where:{ $0.id == target.row }) else { return }
             do {
-                let raw = try await access.detail(row,library:library)
+                let raw = try await access.detail(row,library:library) { owns(work) }
                 guard owns(work) else { return }
                 records()
                 guard owns(work),lookup.matches[target.id] == target else { return }
                 openEpisode(raw,for:target)
-            } catch {
+            } catch is BpxMediaPermissionError { denied(work) }
+            catch {
                 if owns(work) { lookupMessage = "无法重新打开分集，请稍后重试。" }
             }
             return
@@ -443,7 +520,7 @@ struct BpxMediaChannel:View {
         while owns(work),remaining > 0 {
             if pages < 4,let request = feed.next {
                 do {
-                    let raw = try await access.call(mount,input:request.input,library:library)
+                    let raw = try await access.call(mount,input:request.input,library:library) { owns(work) }
                     guard owns(work),feed.next == request else { return }
                     guard feed.accept(raw,for:request) else {
                         lookupMessage = "频道页无法读取，已保留找到的条目。"
@@ -451,16 +528,18 @@ struct BpxMediaChannel:View {
                     }
                     pages += 1
                     syncSaved()
-                } catch {
+                } catch is BpxMediaPermissionError { denied(work); return }
+                catch {
                     if owns(work) { lookupMessage = "读取下一页失败，可从当前页继续查找。" }
                     return
                 }
             } else if details < 12,let seed = uncheckedDetail {
                 do {
-                    let raw = try await access.detail(seed,library:library)
+                    let raw = try await access.detail(seed,library:library) { owns(work) }
                     guard owns(work),feed.rows.contains(seed) else { return }
                     lookup.include(raw,seed:seed,source:access.source)
-                } catch {
+                } catch is BpxMediaPermissionError { denied(work); return }
+                catch {
                     guard owns(work) else { return }
                     lookup.failed(seed.id)
                 }
@@ -543,13 +622,41 @@ struct BpxMediaChannel:View {
         }
     }
     private var search:some View {
-        HStack {
-            TextField("在此来源中搜索",text:$keyword)
-                .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .focused($typing).submitLabel(.search).onSubmit(submit)
-            Button("搜索",action:submit).disabled(keyword.trimmed.isEmpty)
-            if results != nil { Button(mount.slot == "channel.feed" ? "返回频道" : "取消",action:leaveSearch) }
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                TextField("在此来源中搜索",text:$keyword)
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .focused($typing).submitLabel(.search).onSubmit(submit)
+                Button("搜索",action:submit).disabled(keyword.trimmed.isEmpty)
+                if results != nil { Button(mount.slot == "channel.feed" ? "返回频道" : "取消",action:leaveSearch) }
+            }
+            let status = BpxMediaQueryStatus(access,slot:"search.source")
+            Text(verbatim:status.searchHint).font(.footnote).foregroundStyle(.secondary)
         }
+    }
+    private func searchReview(_ request:SearchApproval) -> some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text("允许此来源查询搜索词？").font(.headline)
+            Text(verbatim:access.source.title + " · 第 \(request.job.request.page) 页").lineLimit(2)
+            if !request.job.request.query.contains("://") {
+                Text(verbatim:"搜索词 · " + request.job.request.query).font(.callout).lineLimit(2)
+            }
+            Text("脚本可以将本次搜索词和来源设置发送给下列主机。查询不附带 B 站登录信息。")
+                .font(.footnote).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment:.leading,spacing:5) {
+                    ForEach(request.hosts,id:\.self) { host in
+                        Text(verbatim:host).font(.callout.monospaced()).fixedSize(horizontal:false,vertical:true)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.frame(maxHeight:112)
+            HStack {
+                Button("取消",role:.cancel) { if confirming?.id == request.id { confirming = nil } }
+                Spacer()
+                Button("确认查询本页") { approve(request) }.buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("bpx-search-approve")
+            }
+        }.padding().background(.regularMaterial).privacySensitive()
     }
     @ViewBuilder private var filters:some View {
         if results == nil,!feed.categories.isEmpty {
@@ -580,6 +687,10 @@ struct BpxMediaChannel:View {
                 Label(favoritesOnly || (remember && resumeOnly) ? "已筛选" : "筛选",systemImage:"line.3.horizontal.decrease.circle")
             }
         }.font(.subheadline).foregroundStyle(.secondary)
+        if access.source.officialIPTV,let results,!results.query.isEmpty,
+           (results.total ?? 0) > results.rows.count {
+            Text("仅展示前 50 个匹配项，可缩小搜索范围。").font(.footnote).foregroundStyle(.secondary)
+        }
     }
     @ViewBuilder private var cards:some View {
         let selection = page.rows.filter { item in
@@ -614,14 +725,20 @@ struct BpxMediaChannel:View {
                 Text("已载入的条目中没有符合筛选条件的内容。").foregroundStyle(.secondary)
             } else if mount.slot == "search.source",results == nil {
                 Text("提交搜索后，此来源会收到关键词。").foregroundStyle(.secondary)
+            } else if access.source.usesHTTP {
+                Text(page.query.isEmpty ? "此频道暂无内容。" : "没有匹配的搜索结果。").foregroundStyle(.secondary)
             } else { Text(verbatim:page.hint).foregroundStyle(.secondary) }
         }
     }
     @ViewBuilder private var footer:some View {
         if active != nil {
-            ProgressView("正在获取内容").frame(maxWidth:.infinity)
+            HStack {
+                ProgressView("正在获取内容")
+                Spacer()
+                Button("停止",action:pauseReading)
+            }
         } else if let failed {
-            Text(failed.request.query.isEmpty ? "频道加载失败，请重试。" : "搜索失败，请重试。")
+            Text(failureMessage ?? (failed.request.query.isEmpty ? "频道加载失败，请重试。" : "搜索失败，请重试。"))
                 .font(.callout).foregroundStyle(.secondary)
             Button("重试") { begin(failed.base) }.buttonStyle(.bordered)
         } else if locating == nil,page.page > 0,page.next != nil {
@@ -637,6 +754,10 @@ struct BpxMediaChannel:View {
             if current {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:14) {
+                        if mount.slot == "channel.feed" && results == nil {
+                            Text(verbatim:BpxMediaQueryStatus(access,slot:mount.slot).notice)
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         if searchMount != nil { search }
                         filters
                         savedItems
@@ -644,12 +765,16 @@ struct BpxMediaChannel:View {
                         footer
                     }.padding()
                 }.scrollDismissesKeyboard(.interactively)
+                    .disabled(confirming != nil || phase != .active)
+                    .safeAreaInset(edge:.bottom,spacing:0) {
+                        if let confirming { searchReview(confirming) }
+                    }
             } else { ContentUnavailableView("来源已停用或授权已变化",systemImage:"lock") }
         }
         .background(Color(uiColor:.systemGroupedBackground))
         .navigationTitle(mount.title.trimmed.or(access.source.title)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if current {
+            if current,confirming == nil {
                 ToolbarItemGroup(placement:.topBarTrailing) {
                     Button("刷新",systemImage:"arrow.clockwise") { begin(page.refreshing()) }
                         .disabled(active != nil || (mount.slot == "search.source" && results == nil))
@@ -663,23 +788,21 @@ struct BpxMediaChannel:View {
             }
         }
         .modifier(ChannelDestinations(access:access,route:$route,allowed:current,returned:records))
-        .onAppear(perform:records)
+        .onAppear { showing = true; resumeReading() }
         .onChange(of:current,initial:true) {
             guard allowed else { reset(); return }
-            records()
-            if mount.slot == "channel.feed",feed.page == 0,results == nil,active == nil { begin(feed) }
-            else { firstSearch() }
+            resumeReading()
         }
         .onChange(of:phase) {
-            if phase == .active { firstSearch(); records() }
-            else { locating = nil }
+            if phase == .active { resumeReading() }
+            else { pauseReading() }
         }
         .onChange(of:remember) {
             locating = nil
             if !remember { resumeOnly = false }
             records()
         }
-        .onDisappear { locating = nil }
+        .onDisappear { showing = false; pauseReading() }
         .task(id:work?.id) { if let work { await perform(work) } }
         .task(id:job?.id) { if let job { await load(job) } }
     }
@@ -703,6 +826,7 @@ private struct BpxChannelRecovery:View {
     @State private var shelf = ExternalMediaPolicy.Shelf()
     @State private var scan:Scan?
     @State private var job:Job?
+    @State private var paused:Job?
     @State private var confirmed:UUID?
     @State private var route = ChannelNavigation()
     @State private var message:String?
@@ -729,6 +853,7 @@ private struct BpxChannelRecovery:View {
             scan = nil
             confirmed = nil
             job = nil
+            paused = nil
             message = nil
             return
         }
@@ -739,6 +864,15 @@ private struct BpxChannelRecovery:View {
             message = "本机记录已有变动，请重新选择频道。"
         }
         if let job,job.scan.saved != saved { self.job = nil }
+        if let paused,paused.scan.saved != saved { self.paused = nil }
+    }
+    private func pause() {
+        if let job {
+            paused = job
+            self.job = nil
+            message = "读取已暂停，已保留上一页结果。"
+        }
+        confirmed = nil
     }
     private func start(_ value:Scan?,detail:Channel.Item? = nil) {
         guard allowed,phase == .active,job == nil,let value,channels.contains(value.mount) else { return }
@@ -748,6 +882,7 @@ private struct BpxChannelRecovery:View {
             guard scan?.mount == value.mount,scan?.details.contains(detail) == true else { return }
         } else if value.feed.next == nil { return }
         confirmed = nil
+        paused = nil
         message = nil
         job = Job(scan:value,detail:detail)
     }
@@ -763,14 +898,14 @@ private struct BpxChannelRecovery:View {
             let accepted:Bool
             if let seed = pending.detail {
                 guard next.details.contains(seed) else { return }
-                let raw = try await access.detail(seed,library:library)
+                let raw = try await access.detail(seed,library:library) { current(pending) }
                 guard current(pending) else { return }
                 reload()
                 guard current(pending) else { return }
                 accepted = next.receive(raw,detail:seed,source:access.source)
             } else {
                 guard let request = next.feed.next else { return }
-                let raw = try await access.call(next.mount,input:request.input,library:library)
+                let raw = try await access.call(next.mount,input:request.input,library:library) { current(pending) }
                 guard current(pending) else { return }
                 reload()
                 guard current(pending) else { return }
@@ -778,6 +913,8 @@ private struct BpxChannelRecovery:View {
             }
             guard accepted else { message = "内容已变化，请重新读取。"; return }
             scan = next
+        } catch is BpxMediaPermissionError {
+            if current(pending) { message = BpxMediaQueryStatus.denied }
         } catch {
             if current(pending) { message = "本次读取失败，已保留上次的结果。可以点击原入口重试。" }
         }
@@ -879,10 +1016,14 @@ private struct BpxChannelRecovery:View {
                         HStack {
                             ProgressView(pending.detail == nil ? "正在读取一页内容" : "正在读取详情")
                             Spacer()
-                            Button("停止") { job = nil }
+                            Button("停止",action:pause)
                         }
                     }
                     if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
+                    if let paused,job == nil {
+                        Button("继续上次读取") { start(paused.scan,detail:paused.detail) }
+                            .disabled(phase != .active)
+                    }
                     Group {
                         Section {
                             ForEach(channels) { channel in
@@ -892,6 +1033,12 @@ private struct BpxChannelRecovery:View {
                             }
                         } header: { Text(verbatim:access.source.title) }
                         footer: {
+                            if access.source.usesHTTP {
+                                Text(verbatim:"频道列表 · " + BpxMediaQueryStatus(access,slot:"channel.feed").notice)
+                                if access.source.mounts.contains(where:{ $0.slot == "media.detail" }) {
+                                    Text(verbatim:"剧集详情 · " + BpxMediaQueryStatus(access,slot:"media.detail").notice)
+                                }
+                            }
                             Text("每次仅读取所选页面或详情。只在本机按媒体标识匹配，切换页面会替换上次结果。请确认频道和分集后再打开。")
                         }
                         if let scan { page(scan) }
@@ -903,12 +1050,12 @@ private struct BpxChannelRecovery:View {
         .modifier(ChannelDestinations(access:access,route:$route,allowed:available,returned:reload))
         .onAppear(perform:reload)
         .onChange(of:available) { reload() }
-        .onChange(of:remember) { job = nil; confirmed = nil; reload() }
+        .onChange(of:remember) { job = nil; paused = nil; confirmed = nil; reload() }
         .onChange(of:phase) {
             if phase == .active { reload() }
-            else { job = nil; confirmed = nil }
+            else { pause() }
         }
-        .onDisappear { job = nil; confirmed = nil }
+        .onDisappear(perform:pause)
         .task(id:pending?.id) { if let pending { await fetch(pending) } }
     }
 }
@@ -926,7 +1073,8 @@ private struct BpxChannelDetail:View {
     @State private var selected = 0
     @State private var active:UUID?
     @State private var model:Detail?
-    @State private var failed = false
+    @State private var failed:String?
+    @State private var showing = false
     private struct Detail {
         let id = UUID()
         let raw:Wire
@@ -943,24 +1091,40 @@ private struct BpxChannelDetail:View {
         shelf = ExternalMediaLibrary.read(library.historyScope)
     }
     private func reload() {
-        guard allowed else { return }
-        failed = false
+        guard showing,allowed,phase == .active,active == nil else { return }
+        failed = nil
         active = UUID()
     }
+    private func pause() {
+        guard active != nil else { return }
+        active = nil
+        failed = "详情读取已暂停，可重新获取。"
+    }
+    private func resumeReading() {
+        guard showing,allowed,phase == .active else { return }
+        records()
+        if model == nil,active == nil,failed == nil { reload() }
+    }
     private func read(_ token:UUID) async {
-        guard allowed,active == token,!Task.isCancelled else { return }
+        guard allowed,phase == .active,active == token,!Task.isCancelled else { return }
         do {
-            let raw = try await access.detail(seed,library:library)
-            guard allowed,active == token,!Task.isCancelled else { return }
+            let raw = try await access.detail(seed,library:library) {
+                active == token && phase == .active && allowed
+            }
+            guard allowed,phase == .active,active == token,!Task.isCancelled else { return }
             let groups = BpxMediaRoutePolicy.groups(raw,source:access.source).filter { !$0.episodes.isEmpty }
             let related = raw["related"].list.compactMap(Channel.Item.init).filter { $0.detailID != seed.detailID }
             model = Detail(raw:raw,groups:groups,related:related,epg:Channel.Program.list(raw))
             let positions = Channel.locations(raw,groups:groups,provider:access.source.provider)
             selected = remember ? shelf.history.lazy.compactMap { positions[$0.key]?.group }.first ?? 0 : 0
             active = nil
+        } catch is BpxMediaPermissionError {
+            guard allowed,phase == .active,active == token,!Task.isCancelled else { return }
+            failed = BpxMediaQueryStatus.denied
+            active = nil
         } catch {
-            guard allowed,active == token,!Task.isCancelled else { return }
-            failed = true
+            guard allowed,phase == .active,active == token,!Task.isCancelled else { return }
+            failed = "媒体详情加载失败。"
             active = nil
         }
     }
@@ -1080,9 +1244,19 @@ private struct BpxChannelDetail:View {
         let token = active
         return List {
             if current {
-                if token != nil { ProgressView("正在获取详情") }
-                if failed {
-                    Text("媒体详情加载失败").foregroundStyle(.secondary)
+                if access.source.usesHTTP {
+                    Text(verbatim:BpxMediaQueryStatus(access,slot:"media.detail").notice)
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if token != nil {
+                    HStack {
+                        ProgressView("正在获取详情")
+                        Spacer()
+                        Button("停止",action:pause)
+                    }
+                }
+                if let failed {
+                    Text(failed).foregroundStyle(.secondary)
                     Button("重试",action:reload)
                 }
                 if let model {
@@ -1102,15 +1276,18 @@ private struct BpxChannelDetail:View {
             }
         }
         .modifier(ChannelDestinations(access:access,route:$route,allowed:current,returned:records))
-        .onAppear(perform:records)
+        .onAppear { showing = true; resumeReading() }
         .onChange(of:current,initial:true) {
             if !allowed {
                 active = nil
+                failed = nil
                 model = nil
                 route = .init()
                 shelf = .init()
-            } else if model == nil,token == nil { reload() }
+            } else { resumeReading() }
         }
+        .onChange(of:phase) { if phase == .active { resumeReading() } else { pause() } }
+        .onDisappear { showing = false; pause() }
         .task(id:token) { if let token { await read(token) } }
     }
 }

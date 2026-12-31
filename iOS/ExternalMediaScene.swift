@@ -58,6 +58,8 @@ struct ExternalMediaScene:View {
     @State private var query = ""
     @State private var lastSaved:Double?
     @State private var didStart = false
+    @State private var resolvingIndex:Int?
+    @State private var resolvingSelection:BpxMediaRoutePolicy.Selection?
     @State private var advance = true
     @State private var expanded = false
     @State private var orientation = ExternalMediaOrientation()
@@ -139,6 +141,8 @@ struct ExternalMediaScene:View {
         requestID = UUID()
         resolving?.cancel()
         resolving = nil
+        resolvingIndex = nil
+        resolvingSelection = nil
         confirm = nil
         alternatives = nil
         recovery = nil
@@ -188,12 +192,22 @@ struct ExternalMediaScene:View {
                          selected:BpxMediaRoutePolicy.Selection?) {
         let token = requestID
         let generation = visit
+        resolvingIndex = row
+        resolvingSelection = selected
         resolving = Task { @MainActor in
-            defer { if requestID == token { resolving = nil } }
+            defer {
+                if requestID == token {
+                    resolving = nil
+                    resolvingIndex = nil
+                    resolvingSelection = nil
+                }
+            }
             var count = attempt
             while !Task.isCancelled,requestID == token,generation == visit,valid,phase == .active {
                 do {
-                    let payload = try await access.call(mount,input:input,library:library)
+                    let payload = try await access.call(mount,input:input,library:library) {
+                        requestID == token && generation == visit && valid && phase == .active
+                    }
                     guard !Task.isCancelled,requestID == token,generation == visit,valid,phase == .active else { return }
                     let result = try BpxMediaRoutePolicy.resolved(payload,for:media)
                     if let fallback = result.initialRoute() {
@@ -217,7 +231,15 @@ struct ExternalMediaScene:View {
                 } catch is CancellationError { return }
                 catch {
                     if requestID == token,generation == visit,!Task.isCancelled,valid,phase == .active {
-                        stopped(row,media:media,selected:selected,message:"无法获取可用线路，请稍后重试或返回来源检查配置。")
+                        let message:String
+                        if error is BpxMediaPermissionError {
+                            message = "请在来源设置中为「播放地址解析」授权订阅主机，再重新打开频道。"
+                        } else if error is BpxMediaChannelChanged {
+                            message = "直播列表已变化，请返回来源刷新后重新选台。"
+                        } else {
+                            message = "无法获取可用线路，请稍后重试或返回来源检查配置。"
+                        }
+                        stopped(row,media:media,selected:selected,message:message)
                     }
                     return
                 }
@@ -833,11 +855,20 @@ struct ExternalMediaScene:View {
             if let access,!access.current(library) { retire(); close() }
         }
         .onChange(of:phase) {
-            if phase != .active { save(finished:engine.ended) }
+            if phase != .active {
+                save(finished:engine.ended)
+                // Never let an in-flight lookup continue after focus loss.
+                // Remember the pending episode, not its URLs or permission.
+                if let row = resolvingIndex,items.indices.contains(row) {
+                    let selection = resolvingSelection
+                    cancelResolution()
+                    stopped(row,media:items[row],selected:selection,message:"播放地址查询已中断，返回后可重新获取。")
+                }
+            }
             if phase == .active { engine.setSceneHidden(false) }
             if phase == .background {
                 engine.setSceneHidden(true)
-                cancelResolution()
+                if recovery == nil { cancelResolution() }
                 trackSession.reset()
                 if tracks.track(captions)?.remote != nil { captions = nil }
             }

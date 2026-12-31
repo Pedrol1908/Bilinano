@@ -109,7 +109,7 @@ struct TrackManifestReader {
         guard value is NSNull || (value as? NSNumber)?.doubleValue.isFinite == true else { throw problem }
         return value
     }
-    mutating func manifest(allowDetailHTTP:Bool = false) throws -> [String:Any] {
+    mutating func manifest(allowDetailHTTP:Bool = false,allowMediaHTTP:Bool = false) throws -> [String:Any] {
         guard try name() == "globalThis" else { throw problem }
         try require(46)
         guard try name() == "BPX" else { throw problem }
@@ -133,9 +133,10 @@ struct TrackManifestReader {
         let http = #"\bBiliPai\s*\.\s*http\b"#
         usesHTTP = handlers.range(of:http,options:.regularExpression) != nil
         if usesHTTP {
-            guard allowDetailHTTP,
-                  handlers.range(of:http + #"(?!\s*\.\s*get\s*\()"#,options:.regularExpression) == nil else {
-                throw Failure("仅支持经授权的 BPX 2 详情面板调用 BiliPai.http.get。")
+            let method = allowMediaHTTP ? "(?:get|request)" : "get"
+            guard allowDetailHTTP != allowMediaHTTP,
+                  handlers.range(of:http + #"(?!\s*\.\s*"# + method + #"\s*\()"#,options:.regularExpression) == nil else {
+                throw Failure("只允许授权后的详情面板或媒体来源发起只读查询。")
             }
         }
         if handlers.range(of:#"\bBiliPai\s*\.\s*storage\b"#,options:.regularExpression) != nil {

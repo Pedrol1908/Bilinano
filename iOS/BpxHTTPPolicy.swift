@@ -54,9 +54,57 @@ enum BpxHTTPPolicy {
     }
     enum Reply:Sendable,Equatable { case response(Response),redirect(URL) }
 
-    static func request(_ url:URL,headers:[String:String],access:Access) throws -> Data {
-        guard try access.target(url.absoluteString) == url,let host = url.host,
-              let parts = URLComponents(url:url,resolvingAgainstBaseURL:false) else { throw denied }
+    // The host selects the mount. Plain http.get never follows redirects.
+    // Only a media invocation may submit the GET subset of http.request.
+    struct ScriptRequest:Sendable {
+        let url:String
+        let headers:[String:String]
+        let followRedirects:Bool
+        init?(_ raw:String,media:Bool) {
+            guard raw.utf8.count <= 8192,
+                  let fields = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any],
+                  fields.count == 2,let address = fields["url"] as? String,
+                  !address.isEmpty,address.utf8.count <= 4096 else { return nil }
+            var values:[String:String]
+            if let simple = fields["headers"] as? [String:String] {
+                values = simple
+                followRedirects = false
+            } else {
+                guard media,let options = fields["init"] as? [String:Any],
+                      options.keys.allSatisfy({ ["method","headers","followRedirects"].contains($0) }),
+                      let method = (options["method"] ?? "GET") as? String,method.trimmed.uppercased() == "GET",
+                      let proposed = (options["headers"] ?? [String:String]()) as? [String:String] else { return nil }
+                values = proposed
+                if let rawFlag = options["followRedirects"] {
+                    guard let flag = rawFlag as? NSNumber,CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+                    followRedirects = flag.boolValue
+                } else { followRedirects = false }
+            }
+            // IPTV sources can return either M3U or a plain text channel list.
+            if media,!values.keys.contains(where:{ $0.lowercased() == "accept" }) { values["Accept"] = "*/*" }
+            guard (try? BpxHTTPPolicy.representation(values)) != nil else { return nil }
+            url = address
+            headers = values
+        }
+    }
+
+    struct ScriptBudget:Sendable {
+        private var calls = 3
+        private var bytes:Int
+        init(media:Bool) { bytes = BpxHTTPPolicy.maxBytes * (media ? 2 : 1) }
+        mutating func begin() -> Bool {
+            guard calls > 0,bytes > 0 else { return false }
+            calls -= 1
+            return true
+        }
+        mutating func deliver(_ count:Int) -> Bool {
+            guard count >= 0,count <= BpxHTTPPolicy.maxBytes,count <= bytes else { bytes = 0; return false }
+            bytes -= count
+            return true
+        }
+    }
+
+    private static func representation(_ headers:[String:String]) throws -> (agent:String,accept:String) {
         let badHeader = Failure("扩展只允许不含凭据的 Accept 和 User-Agent 请求头。")
         guard headers.count <= 2 else { throw badHeader }
         var agent = "BiliPai-BPX-iOS/2.0"
@@ -76,6 +124,12 @@ enum BpxHTTPPolicy {
             default:throw badHeader
             }
         }
+        return (agent,accept)
+    }
+    static func request(_ url:URL,headers:[String:String],access:Access) throws -> Data {
+        guard try access.target(url.absoluteString) == url,let host = url.host,
+              let parts = URLComponents(url:url,resolvingAgainstBaseURL:false) else { throw denied }
+        let (agent,accept) = try representation(headers)
         var path = parts.percentEncodedPath
         if path.isEmpty { path = "/" }
         if let query = parts.percentEncodedQuery { path += "?" + query }

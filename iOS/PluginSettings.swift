@@ -109,8 +109,14 @@ struct PluginSettings: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                NavigationLink("BPX 视频来源") {
+                NavigationLink {
                     BpxMediaSettings().id(aiLibrary.historyScope)
+                } label: {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("BPX 视频来源")
+                        Text("离线点播示例、IPTV 直播模板与各入口的主机授权")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }.disabled(aiLibrary.privacy.locked)
                 NavigationLink("IPTV 播单与频道") {
                     IPTVLibraryView().id(aiLibrary.historyScope)

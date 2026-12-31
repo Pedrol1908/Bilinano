@@ -818,6 +818,7 @@
     "plugins/bpx-cookbook/menu-notes.bpx.js",
     "plugins/bpx-cookbook/comment-formatter.bpx.js",
     "plugins/bpx-cookbook/external-vod-template.bpx.js",
+    "plugins/bpx-cookbook/iptv-live-template.bpx.js",
     "plugins/bpx-cookbook/bangumi-wiki.bpx.js"
   ],
   "ScriptModule.swift ScriptPage.swift": [
@@ -5965,5 +5966,29 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoComposerDraftStateTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/components/CommentInputDialogLayoutPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentThreadRecoveryTest.kt"
+  ],
+  "BpxMediaSessionPolicy.swift BpxMediaSourcePolicy.swift BpxMediaStore.swift BpxMediaPermissions.swift BpxMediaSettings.swift BpxMediaChannel.swift BpxSearchSourcesBar.swift ScriptModule.swift BpxLocalTrackPolicy.swift BpxHTTPBridge.swift BpxHTTPPolicy.swift BpxStorage.swift BpxStoragePolicy.swift ExternalMediaScene.swift PluginSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSandboxRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxOfflineCodec.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxInstaller.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxInstallAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxSettingsPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSettingsRenderer.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxNetworkGuard.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngine.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxExternalMediaStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxIptvPlaylistImporter.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceAuditSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceSheets.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxQuickJsEngineTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxV2CorePolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxCompatibilityTest.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxIptvPlaylistImporterTest.kt",
+    "plugins/bpx-cookbook/iptv-live-template.bpx.js"
   ]
 }

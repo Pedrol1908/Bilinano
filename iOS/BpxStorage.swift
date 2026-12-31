@@ -25,7 +25,7 @@ import Foundation
             .appendingPathComponent(installation.uuidString,isDirectory:true)
     }
     private static func file(_ partition:Policy.Partition) throws -> URL {
-        // digest is computed from the installed source by BpxLocalTrack.
+        // The host computes the digest from the source and its storage scope.
         // An extension identifier or JS storage key is never a path component.
         guard partition.primary >= 0,partition.digest.utf8.count == 64,
               partition.digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -92,6 +92,56 @@ import Foundation
         let (owner,page) = try access(scope:scope,installation:installation,script:script,
                                       revision:revision,permitted:permitted)
         return Session(owner,page?.entries ?? [:])
+    }
+
+    private static func iptvAccess(scope:HistoryScope,installation:UUID,script:BpxMediaSource,
+                                   revision:String,domains:Set<String>) throws -> (Policy.Owner,Policy.IPTV,Page?) {
+        try Task.checkCancellation()
+        guard script.officialIPTV,!domains.isEmpty,!UserDefaults.standard.bool(forKey:"privateMode"),
+              (UserDefaults.standard.string(forKey:BpxMediaStore.revisionKey) ?? "") == revision,
+              let row = try BpxMediaStore.installed(scope).first(where:{
+                  $0.enabled && $0.scope == scope && $0.installation == installation &&
+                  $0.source.officialIPTV && $0.source.provider == script.provider && $0.id == script.id
+              }) else { throw CancellationError() }
+        for mount in script.mounts {
+            guard let plan = try? BpxMediaSessionPolicy.plan(source:script,mount:mount,values:row.values,grants:row.grants),
+                  plan.persistent,plan.domains == domains,
+                  let cache = Policy.IPTV(scope:scope,installation:installation,scriptID:script.id,
+                                          provider:script.provider,domains:domains,settings:plan.settings)
+            else { continue }
+            let grant = grants[installation] ?? UUID()
+            grants[installation] = grant
+            let page = try read(cache.partition)
+            let owner = Policy.Owner(partition:cache.partition,scope:scope,revision:revision,grant:grant,
+                                     generation:page?.generation)
+            return (owner,cache,page)
+        }
+        throw CancellationError()
+    }
+
+    static func openIPTV(scope:HistoryScope,installation:UUID,script:BpxMediaSource,
+                         revision:String,domains:Set<String>) throws -> Session {
+        let (owner,cache,page) = try iptvAccess(scope:scope,installation:installation,script:script,
+                                               revision:revision,domains:domains)
+        // Expired or incomplete playlists supply an empty seed. Keep the
+        // on-disk generation so another reader's refresh cannot be overwritten.
+        let seed = page.flatMap { cache.snapshot($0.entries,now:Int64(Date.now.timeIntervalSince1970 * 1000)) }
+        return Session(owner,seed ?? [:])
+    }
+
+    static func commitIPTV(_ session:Session,changes:Any?,scope:HistoryScope,installation:UUID,
+                           script:BpxMediaSource,revision:String,domains:Set<String>) throws {
+        guard !session.used else { throw CancellationError() }
+        session.used = true
+        guard session.owner.scope == scope,session.owner.revision == revision,
+              session.owner.partition.installation == installation,grants[installation] == session.owner.grant
+        else { throw CancellationError() }
+        let (owner,cache,_) = try iptvAccess(scope:scope,installation:installation,script:script,
+                                            revision:revision,domains:domains)
+        guard session.owner.accepts(owner,permitted:script.officialIPTV) else { throw CancellationError() }
+        let seed = Dictionary(uniqueKeysWithValues:session.seed.map { ($0[0],$0[1]) })
+        guard let entries = try cache.updated(changes,seed:seed,now:Int64(Date.now.timeIntervalSince1970 * 1000)) else { return }
+        try store(Page(partition:owner.partition,generation:UUID(),entries:entries))
     }
 
     static func result(_ envelope:Wire,session:Session?) throws -> Wire {
@@ -197,10 +247,10 @@ import Foundation
         }
         return rows;
       }
-      // Keep the reply port and pending promise in this closure. It is only
-      // supplied for a reviewed detail handler, never to a storage worker.
+      // Keep the reply port and pending promise inside the host closure.
+      // The native bridge independently enforces which mount can use request.
       let executing = false;
-      function detailHTTP(port) {
+      function readHTTP(port,media) {
         const send = port.postMessage.bind(port);
         const Result = Promise;
         let pending = null;
@@ -211,26 +261,40 @@ import Foundation
           if (event.data === null) call.reject(Error("BPX GET failed"));
           else call.resolve(event.data);
         };
-        return Object.freeze({
-          get: (url,headers) => new Result((resolve,reject) => {
+        function transmit(url,options,isRequest) {
+          return new Result((resolve,reject) => {
             if (!executing || pending) throw Error("BPX GET unavailable");
-            const raw = stringify({url:stringifyInput(url),headers:headers || {}});
-            if (raw.length > 8192 || encode(raw).length > 8192) throw Error("BPX GET too large");
             pending = {resolve,reject};
-            try { send(raw); } catch (error) { pending = null; reject(error); }
-          })
-        });
+            try {
+              const payload = create(null);
+              payload.url = stringifyInput(url);
+              payload[isRequest ? "init" : "headers"] = options ?? {};
+              const raw = stringify(payload);
+              if (raw.length > 8192 || encode(raw).length > 8192) throw Error("BPX GET too large");
+              send(raw);
+            } catch (error) { pending = null; reject(error); }
+          });
+        }
+        const http = create(null);
+        http.get = (url,headers) => transmit(url,headers,false);
+        if (media) http.request = (url,init) => transmit(url,init,true);
+        return Object.freeze(http);
       }
       Object.defineProperty(self,"postMessage",{value:undefined,writable:false,configurable:false});
       self.addEventListener("message",async event => {
         event.stopImmediatePropagation();
         try {
-          const {entry,video,defaults,bpxSeed,lifecycle} = event.data;
+          const {entry,video,defaults,bpxSeed,lifecycle,mediaGet,iptvCache} = event.data;
           active = Array.isArray(bpxSeed);
           const api = {log:()=>{},storage};
           if (event.ports.length) {
-            if (active || lifecycle || event.ports.length !== 1) throw Error("Invalid port");
-            api.http = detailHTTP(event.ports[0]);
+            // Only the exact built-in IPTV package can get both capabilities.
+            // With no configured URL its demo uses the seed without a port.
+            const media = mediaGet === true;
+            if (lifecycle || event.ports.length !== 1 || (active && !(media && iptvCache === true))) {
+              throw Error("Invalid port");
+            }
+            api.http = readHTTP(event.ports[0],media);
           }
           Object.defineProperty(self,"BiliPai",{value:Object.freeze(api),writable:false,configurable:false});
           if (active) {

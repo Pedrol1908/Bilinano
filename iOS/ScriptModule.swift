@@ -205,7 +205,7 @@ import WebKit
                             "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
                             "bpxSeed":session?.seed as Any? ?? NSNull(),
                             "video":callback?.merging(into:context) ?? context,
-                            "defaults":settings,"allowDetailGet":access != nil]
+                            "defaults":settings,"allowDetailGet":access != nil,"mediaGet":false,"iptvCache":false]
         runner.body = offlineWorker
         let envelope = try await runner.runDocument()
         try Task.checkCancellation()
@@ -263,8 +263,8 @@ import WebKit
             worker.onerror=()=>reject(Error("Track failure"));
             worker.onmessageerror=()=>reject(Error("Track failure"));
             worker.onmessage=e=>typeof e.data==="string" ? resolve(e.data) : reject(Error("Track failure"));
-            const input={entry,video,defaults,bpxSeed,lifecycle};
-            if (!allowDetailGet) { worker.postMessage(input); return; }
+            const input={entry,video,defaults,bpxSeed,lifecycle,mediaGet,iptvCache};
+            if (!allowDetailGet && !mediaGet) { worker.postMessage(input); return; }
             const bridge=window.webkit.messageHandlers.bpxDetailGet;
             channel=new MessageChannel();
             let busy=false,count=0;
@@ -287,22 +287,47 @@ import WebKit
           URL.revokeObjectURL(url);
         }
         """#
-    static func mediaSource(_ script:BpxMediaSource,mount:BpxMediaSource.Mount,
-                            fields:[String:Any]) async throws -> Wire {
-        guard script.mounts.contains(mount),!UserDefaults.standard.bool(forKey:"privateMode") else {
-            throw CancellationError()
+    static func mediaSource(_ row:BpxMediaAccess,mount:BpxMediaSource.Mount,
+                            fields:[String:Any],plan:BpxMediaSessionPolicy.Plan,revision:String,
+                            owner:@escaping @MainActor () -> Bool) async throws -> Wire {
+        let script = row.source
+        let current:@MainActor () -> Bool = {
+            row.enabled && owner() && BpxMediaStore.revision == revision &&
+                !UserDefaults.standard.bool(forKey:"privateMode")
+        }
+        try Task.checkCancellation()
+        guard script.mounts.contains(mount),current() else { throw CancellationError() }
+        let input = try script.handlerInput(fields,for:mount)
+        var session:BpxStorage.Session?
+        if script.officialIPTV,plan.persistent {
+            // Cache loss should only cost a fresh subscription read. No seed
+            // and no write capability go to an arbitrary media package.
+            session = try? BpxStorage.openIPTV(scope:row.scope,installation:row.installation,script:script,
+                                                revision:revision,domains:plan.domains)
         }
         let runner = ScriptRuntime()
-        runner.offlineLimit = 12
+        runner.offlineLimit = plan.timeout
+        if let access = plan.http {
+            guard script.usesHTTP,access.domains == row.grants[mount.slot],current() else { throw CancellationError() }
+            runner.http = BpxHTTPBridge(access:access,media:true,owner:current)
+        }
         runner.arguments = ["scriptSource":script.source,"entry":mount.entry,"lifecycle":false,
                             "bpxPrefix":BpxStorage.workerPrefix,"bpxSuffix":BpxStorage.workerSuffix,
-                            "bpxSeed":NSNull(),"video":fields,"defaults":script.settings,"allowDetailGet":false]
+                            "bpxSeed":session?.seed as Any? ?? NSNull(),"video":input,"defaults":plan.settings,
+                            "allowDetailGet":false,"mediaGet":plan.http != nil,"iptvCache":session != nil]
         runner.body = offlineWorker
         let envelope = try await runner.runDocument()
         try Task.checkCancellation()
-        let result = try BpxStorage.result(envelope,session:nil)
-        try script.validate(result,for:mount)
-        return result
+        guard current() else { throw CancellationError() }
+        let result = try BpxStorage.result(envelope,session:session)
+        let output = try script.output(result,for:mount,input:fields)
+        try Task.checkCancellation()
+        guard current() else { throw CancellationError() }
+        if let session {
+            try? BpxStorage.commitIPTV(session,changes:envelope.valueMap?["changes"],scope:row.scope,
+                                       installation:row.installation,script:script,revision:revision,domains:plan.domains)
+        }
+        return output
     }
     private var offlineLimit:Double?
     private func runDocument() async throws -> Wire {

@@ -1609,6 +1609,7 @@
     "plugins/bpx-cookbook/desc-chapters.bpx.js": "0426fa56b894a1b7012fbe33129e3d6ae974fe1462f2dd1b751f7ccad87a5858",
     "plugins/bpx-cookbook/external-vod-template.bpx.js": "855a5ee0cd44548ec0e0f35d08239d5bedbf9077110e0d5fb986488a659b4435",
     "plugins/bpx-cookbook/hidden-gems-lens.bpx.js": "314c050c1b9119cc76e1b15a92e4a85a8e5315e52f7533f640d80422a9d7f8ec",
+    "plugins/bpx-cookbook/iptv-live-template.bpx.js": "045401f6ca74920a8d4ea1fa0fe7665d71e737949a11026e7f5d7f26bbd52f1c",
     "plugins/bpx-cookbook/menu-notes.bpx.js": "9f2f920e5e0444b76bc5c72de0e8abdcf7d78b9aa19b2ba931f44491ea922789",
     "plugins/bpx-cookbook/smart-player-control.bpx.js": "06cb3efa6acdb82ceaf38481ac401d1f73e3ef63c1d163ed2b93b39e04510a46",
     "plugins/bpx-cookbook/three-material-skin.bpx.json": "e31d7279fa79c4dd364e8fca1414959b26c78e2be6714e182044b9cb859277d7",
