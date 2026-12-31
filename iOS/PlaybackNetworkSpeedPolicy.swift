@@ -5,6 +5,7 @@ enum PlaybackNetworkSpeedPolicy {
     struct Telemetry:Sendable,Equatable {
         let speed,limit:Int
         let network,cached:Int
+        var tracks = PlaybackParallelPolicy.Tracks()
         var hitRate:Int? {
             guard network >= 0,cached >= 0,network > 0 || cached > 0 else { return nil }
             return Int(100 * Double(cached) / (Double(cached) + Double(network)))

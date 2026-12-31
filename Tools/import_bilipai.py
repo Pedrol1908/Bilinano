@@ -709,12 +709,14 @@ ports["DetailMousePolicy.swift DetailMouseScroll.swift Discussion.swift Playback
 ports["CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift CompanionModel.swift"] = "CompanionInsights CompanionInsightLoader CompanionInsightPreview VideoFreeAiChatController AiVideoCompanionHost BiliPaiFeedFilterPlugin ContentFilterRules"
 ports["PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift"] = "PortraitMainPlayerSyncPolicy PortraitVideoPager PortraitProgressSyncPolicy PlaylistManager"
 ports["BpxMediaChannelPolicy.swift BpxMediaChannel.swift ExternalMediaPolicy.swift"] = "BpxChannelScreen BpxMediaDetailSheet BpxMediaNavigation BpxExternalMediaStore BpxModels BpxSandboxRuntime"
+ports["PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift PlaybackNetworkSpeedPolicy.swift PlaybackInformation.swift PlaybackNetworkSettings.swift"] = "CdnPlaybackDataSource CdnTransferPolicy CdnTransferRuntime CdnAutoConcurrencyController CdnMirrorPoolPolicy PlaybackMediaCache PlaybackBandwidthLimiter"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift PlaybackNetworkSpeedPolicy.swift PlaybackInformation.swift PlaybackNetworkSettings.swift": ["CdnTransferPolicyTest","CdnAutoConcurrencyControllerTest","CdnPlaybackDataSourceTest"],
     "BpxMediaChannelPolicy.swift BpxMediaChannel.swift ExternalMediaPolicy.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "PortraitMainPlayerSyncPolicy.swift ShortVideo.swift Transport.swift": ["PortraitMainPlayerSyncPolicyTest","PortraitProgressSyncPolicyTest","PlaylistManagerShufflePolicyTest"],
     "CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift CompanionChatPolicy.swift VideoCompanion.swift CompanionModel.swift": ["VideoFreeAiChatPolicyTest","BiliPaiFeedFilterPluginTest"],

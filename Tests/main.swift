@@ -30843,5 +30843,28 @@ private func checkBpxCategories711() {
 }
 checkBpxCategories711()
 
+private func checkTransferEvents711() {
+    var tracks = PlaybackParallelPolicy.Tracks()
+    tracks[voice:false].fallback(nil)
+    tracks[voice:true].deliver(1200,resuming:true,cached:true)
+    check(tracks == .init(),"设置变化取消旧并发窗口和磁盘命中不产生回退或续读记录")
+    tracks[voice:false].fallback(.short)
+    tracks[voice:true].deliver(8192,resuming:true,cached:false)
+    tracks[voice:true].deliver(0,resuming:true,cached:false)
+    tracks[voice:true].denied(429)
+    check(tracks.picture.fallbacks == 1 && tracks.picture.resumed == 0 &&
+          tracks.picture.event?.contains("分片不完整") == true && tracks.picture.refusal == nil &&
+          tracks.sound.fallbacks == 0 && tracks.sound.delivered == 8192 &&
+          tracks.sound.resumed == 1 && tracks.sound.event?.contains("429") == true,
+          "视频和音频的续读、回退原因和限流分别显示")
+    tracks[voice:true].denied(200)
+    tracks[voice:false].fallback(.timeout)
+    check(tracks.sound.refusal == 429 && tracks.picture.recent == .timeout &&
+          tracks.picture.fallbacks == 2,"仅允许服务端明确拒绝的状态，最新回退不覆盖另一条轨")
+    tracks[voice:true].deliver(Int.max,resuming:false,cached:false)
+    check(tracks.sound.delivered == Int.max,"累计有效读取避免整数溢出")
+}
+checkTransferEvents711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -4,6 +4,50 @@
 import Foundation
 
 enum PlaybackParallelPolicy {
+    // CdnTransferRuntime has separate network and delivered byte counters.
+    // Events are finite categories. No URL, media key or response text can
+    // enter a view, an error message or persistent storage through them.
+    enum Fallback:String,Equatable,Sendable {
+        case timeout = "分片等待超时"
+        case range = "分片范围无效"
+        case representation = "备用线路文件不一致"
+        case redirect = "备用线路重定向"
+        case short = "分片不完整"
+        case network = "分片连接中断"
+    }
+    struct Diagnostics:Equatable,Sendable {
+        private(set) var fallbacks = 0
+        private(set) var resumed = 0
+        private(set) var delivered = 0
+        private(set) var recent:Fallback?
+        private(set) var refusal:Int?
+        var event:String? {
+            if let refusal { return "服务器返回 \(refusal)，已停止本次读取" }
+            return recent.map { $0.rawValue + "，已切回单连接" }
+        }
+        mutating func fallback(_ problem:Fallback?) {
+            guard let problem else { return }
+            fallbacks += 1
+            recent = problem
+            refusal = nil
+        }
+        mutating func denied(_ code:Int) {
+            if [401,403,412,429,451].contains(code) { refusal = code }
+        }
+        mutating func deliver(_ count:Int,resuming:Bool,cached:Bool) {
+            guard count > 0,!cached else { return }
+            delivered = delivered > Int.max-count ? Int.max : delivered+count
+            if resuming { resumed += 1 }
+        }
+    }
+    struct Tracks:Equatable,Sendable {
+        var picture = Diagnostics()
+        var sound = Diagnostics()
+        subscript(voice isAudio:Bool) -> Diagnostics {
+            get { isAudio ? sound : picture }
+            set { if isAudio { sound = newValue } else { picture = newValue } }
+        }
+    }
     static let modeKey = "cdn_acceleration_mode"
     static let capKey = "cdn_parallel_concurrency"
     static let cellularKey = "cdn_parallel_allow_cellular"

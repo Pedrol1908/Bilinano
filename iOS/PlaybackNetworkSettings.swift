@@ -3,6 +3,35 @@
 // acceleration controls in PlaybackNetworkSettingsScreen / CdnTransferControls.
 import SwiftUI
 
+struct PlaybackTrackMetrics:View {
+    let tracks:PlaybackParallelPolicy.Tracks
+    @AppStorage("privateMode") private var hidden = false
+
+    @ViewBuilder private func row(_ value:PlaybackParallelPolicy.Diagnostics,title:String) -> some View {
+        if value.delivered > 0 || value.event != nil || value.resumed > 0 {
+            let amount = ByteCountFormatter.string(fromByteCount:Int64(value.delivered),countStyle:.binary)
+            VStack(alignment:.leading,spacing:4) {
+                LabeledContent(title + "有效读取",value:amount)
+                if value.fallbacks > 0 || value.resumed > 0 {
+                    Text("退回单连接 \(value.fallbacks) 次 · 断点续读 \(value.resumed) 次")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if let event = value.event {
+                    Text("最近一次 · " + event).font(.caption).foregroundStyle(.secondary)
+                }
+            }.accessibilityElement(children:.combine)
+        }
+    }
+    var body:some View {
+        if !hidden,tracks != PlaybackParallelPolicy.Tracks() {
+            row(tracks.picture,title:"视频轨")
+            row(tracks.sound,title:"音频轨")
+            Text("有效读取只统计当前网络下已交给播放器的数据，不含缓存命中和未采用的补片。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct PlaybackNetworkSettings:View {
     @AppStorage(PlaybackBandwidthPolicy.presetKey) private var preset = 0
     @AppStorage(PlaybackBandwidthPolicy.scopeKey) private var scope = 0
@@ -94,6 +123,7 @@ struct PlaybackNetworkSettings:View {
             .monospacedDigit().accessibilityIdentifier("playback-parallel-active")
         LabeledContent("本次慢速补片",value:"\(value.parallelHedges) 次")
             .monospacedDigit().accessibilityIdentifier("playback-parallel-hedges")
+        PlaybackTrackMetrics(tracks:value.tracks)
     }
     private var parallel:some View {
         Section {

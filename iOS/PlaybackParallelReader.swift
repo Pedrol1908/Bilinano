@@ -8,7 +8,8 @@ final class PlaybackParallelReader {
     typealias Entity = PlaybackBandwidthPolicy.Entity
     enum Outcome {
         case piece(Int64,Data,last:Bool)
-        case serial
+        // Policy changes interrupt a window without reporting a CDN error.
+        case serial(Policy.Fallback?)
         case changed
         case refused(Int,URL)
     }
@@ -86,7 +87,7 @@ final class PlaybackParallelReader {
             latencies.removeAll(); measurements.removeAll(); cooling.removeAll()
             exploreCursor = 0; hedges = 0; slowStart = false
         }
-        for window in pending { window.outcome(.serial) }
+        for window in pending { window.outcome(.serial(nil)) }
     }
     func cancel(_ id:ObjectIdentifier) {
         guard let window = windows.removeValue(forKey:id) else { return }
@@ -159,7 +160,8 @@ final class PlaybackParallelReader {
     private func pulse(_ window:Window) {
         let timer = DispatchWorkItem { [weak self,weak window] in
             guard let self,let window,self.windows[window.id] === window else { return }
-            guard window.current(),self.now < window.deadline else { self.end(window,.serial); return }
+            guard window.current() else { self.end(window,.serial(nil)); return }
+            guard self.now < window.deadline else { self.end(window,.serial(.timeout)); return }
             self.hedge(window)
             self.pulse(window)
         }
@@ -186,7 +188,7 @@ final class PlaybackParallelReader {
     }
     // A redirect, malformed range, or changed representation on a *mirror*
     // retires only that URL. A change on the primary retires the whole asset.
-    private func failed(_ attempt:Attempt,avoid:Bool) {
+    private func failed(_ attempt:Attempt,avoid:Bool,reason:Policy.Fallback) {
         let window = attempt.window
         retire(attempt)
         if let host = attempt.url.host?.lowercased() { cooling[host] = now+30 }
@@ -194,14 +196,14 @@ final class PlaybackParallelReader {
         if active.values.contains(where:{ $0.piece === attempt.piece }) { return }
         if attempt.piece.tried.count < 3,window.current(),now < window.deadline,
            let url = alternate(attempt),launch(window,attempt.piece,url:url) { return }
-        end(window,.serial)
+        end(window,.serial(window.current() ? reason : nil))
     }
     func accept(_ task:URLSessionDataTask,response:URLResponse) -> Bool {
         guard let item = active[task.taskIdentifier],item.task === task else { return false }
         let window = item.window
-        guard window.current() else { end(window,.serial); return false }
+        guard window.current() else { end(window,.serial(nil)); return false }
         guard let http = response as? HTTPURLResponse,http.url == item.url else {
-            failed(item,avoid:true); return false
+            failed(item,avoid:true,reason:.redirect); return false
         }
         let status = http.statusCode
         if [401,403,412,429,451].contains(status) {
@@ -214,14 +216,14 @@ final class PlaybackParallelReader {
             declared:http.value(forHTTPHeaderField:"Content-Length"),expected:http.expectedContentLength,
             encoding:http.value(forHTTPHeaderField:"Content-Encoding")) else {
             if item.url == window.primary && (status == 200 || status == 416) { end(window,.changed) }
-            else { failed(item,avoid:true) }
+            else { failed(item,avoid:true,reason:(300...399).contains(status) ? .redirect : .range) }
             return false
         }
         let entity = Entity(length:span.total,etag:http.value(forHTTPHeaderField:"ETag"),
                             modified:http.value(forHTTPHeaderField:"Last-Modified"))
         guard entity == window.entity,span.last == range.upperBound-1 else {
             if item.url == window.primary { end(window,.changed) }
-            else { failed(item,avoid:true) }
+            else { failed(item,avoid:true,reason:.representation) }
             return false
         }
         if http.value(forHTTPHeaderField:"Cache-Control")?.lowercased().contains("no-store") == true {
@@ -232,9 +234,9 @@ final class PlaybackParallelReader {
     }
     func received(_ data:Data,for task:URLSessionDataTask) {
         guard !data.isEmpty,let item = active[task.taskIdentifier],item.task === task else { return }
-        guard item.window.current() else { end(item.window,.serial); return }
+        guard item.window.current() else { end(item.window,.serial(nil)); return }
         guard item.accepted,data.count <= item.piece.range.count-item.data.count else {
-            failed(item,avoid:true); return
+            failed(item,avoid:true,reason:.range); return
         }
         item.last = now
         if item.data.isEmpty {
@@ -249,9 +251,10 @@ final class PlaybackParallelReader {
     func completed(_ task:URLSessionTask,error:Error?) {
         guard let item = active[task.taskIdentifier],item.task === task else { return }
         let window = item.window,piece = item.piece
-        guard window.current() else { end(window,.serial); return }
+        guard window.current() else { end(window,.serial(nil)); return }
         guard error == nil,item.accepted,item.data.count == piece.range.count else {
-            failed(item,avoid:false); return
+            let reason:Policy.Fallback = error == nil ? .short : (error as? URLError)?.code == .timedOut ? .timeout : .network
+            failed(item,avoid:false,reason:reason); return
         }
         active[task.taskIdentifier] = nil
         for other in Array(active.values) where other.piece === piece { retire(other) }

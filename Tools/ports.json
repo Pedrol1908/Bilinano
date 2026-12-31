@@ -5768,5 +5768,17 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
     "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
     "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
+  ],
+  "PlaybackParallelPolicy.swift PlaybackParallelReader.swift PlaybackMediaTransfer.swift PlaybackNetworkSpeedPolicy.swift PlaybackInformation.swift PlaybackNetworkSettings.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferRuntime.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnTransferPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackBandwidthLimiter.kt",
+    "app/src/main/java/com/android/purebilibili/core/player/PlaybackMediaCache.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnMirrorPoolPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSource.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/CdnAutoConcurrencyController.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnTransferPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnAutoConcurrencyControllerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/CdnPlaybackDataSourceTest.kt"
   ]
 }

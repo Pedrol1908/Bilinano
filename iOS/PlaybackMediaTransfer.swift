@@ -23,6 +23,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         let limit,speed,used,capacity,network,cached,ignored:Int
         let parallelWidth,parallelActive,parallelHedges:Int
         let parallelReason:String
+        let tracks:PlaybackParallelPolicy.Tracks
         var hitRate:Int? {
             guard network > 0 || cached > 0 else { return nil }
             return Int(Double(cached)*100/(Double(network)+Double(cached)))
@@ -33,6 +34,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         let account:UUID
         let identity:String
         let wifiOnly:Bool
+        let voice:Bool
         let privateMode:Bool
         let assetID = UUID()
         var routes = [URL]()
@@ -51,6 +53,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             self.account = account
             self.identity = identity
             self.wifiOnly = wifiOnly
+            self.voice = voice
             privateMode = hidden
             type = (voice ? UTType.mpeg4Audio : UTType.mpeg4Movie).identifier
         }
@@ -82,6 +85,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         }
         var access:Policy.CacheAccess
         var attempts = 0
+        var resumedPrefix = false
         var started:Double = 0
         var retryAt:Double?
         var serialUntil:Int64 = 0
@@ -110,6 +114,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
     private var controller = PlaybackParallelPolicy.Controller()
     private var visiblePair:UUID?
     private var installedIDs = Set<UUID>()
+    private var trackEvents = PlaybackParallelPolicy.Tracks()
     private var lastSample = -Double.infinity
     private var lastPath:NWPath?
     private var limitedUntil = -Double.infinity
@@ -202,6 +207,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
             visiblePair != nil && now-lastSample <= 2.5
     }
     private func resetParallel(clearStats:Bool) {
+        if clearStats || visiblePair == nil { trackEvents = .init() }
         controller = .init()
         lastSample = -Double.infinity
         parallel.capacity = 1
@@ -242,6 +248,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 speed += voice.meter.speed(now:now)
             }
             if visiblePair != pair || installedIDs != ids || routesChanged {
+                if visiblePair != pair || installedIDs != ids { trackEvents = .init() }
                 visiblePair = pair; installedIDs = ids
                 resetParallel(clearStats:false)
             }
@@ -283,8 +290,9 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                    track.account == picture.account,!track.privateMode,!track.direct { active.append(track) }
                 let stamp = now
                 let speed = active.reduce(0) { $0 + min(Int.max/2,$1.meter.speed(now:stamp)) }
+                let samePair = visiblePair != nil && Set(active.map(\.assetID)) == installedIDs
                 reply.resume(returning:.init(speed:speed,limit:limit,network:active.reduce(0){ $0+$1.network },
-                    cached:active.reduce(0){ $0+$1.cached }))
+                    cached:active.reduce(0){ $0+$1.cached },tracks:samePair ? trackEvents : .init()))
             }
         }
     }
@@ -295,7 +303,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                                      network:network,cached:cached,ignored:ignored,
                                      parallelWidth:permitsParallel ? controller.width : 1,
                                      parallelActive:parallel.count,parallelHedges:parallel.hedges,
-                                     parallelReason:parallelReason)
+                                     parallelReason:parallelReason,tracks:hidden ? .init() : trackEvents)
                 reply.resume(returning:value)
             }
         }
@@ -427,13 +435,29 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         info.contentType = job.source.type
         info.isByteRangeAccessSupported = true
     }
-    private func deliver(_ data:Data,to job:Job,moreInWindow:Bool = false) {
+    private func reportable(_ job:Job) -> Bool {
+        visiblePair != nil && installedIDs.contains(job.source.assetID) &&
+            !job.infoOnly && !job.resource.isCancelled && !job.resource.isFinished &&
+            !job.source.invalidated && !job.source.privateMode && job.access.permits(generation,hidden:hidden)
+    }
+    private func deliver(_ data:Data,to job:Job,moreInWindow:Bool = false,cached:Bool = false) {
+        guard !job.resource.isCancelled,!job.resource.isFinished else { finish(job,cancelled:true); return }
         guard let total = job.source.total else { finish(job,error:URLError(.badServerResponse)); return }
         describe(job)
         let end = min(total,job.upper ?? total)
         let count = min(data.count,Int(max(0,end-job.position)))
         guard count > 0 else { finish(job); return }
-        if !job.infoOnly { job.resource.dataRequest?.respond(with:Data(data.prefix(count))) }
+        if !job.infoOnly,let request = job.resource.dataRequest {
+            let publish = !cached && reportable(job)
+            request.respond(with:Data(data.prefix(count)))
+            if publish {
+                trackEvents[voice:job.source.voice].deliver(count,resuming:job.resumedPrefix,cached:false)
+                // Count only the bytes delivered in order, not the slower
+                // copy of a hedge, an aborted chunk, or a disk hit.
+                controller.record(count,now:now)
+            }
+            job.resumedPrefix = false
+        }
         job.position += Int64(count)
         if job.infoOnly || job.position >= end { finish(job) }
         else if !moreInWindow { queue.async { [weak self,weak job] in if let job { self?.advance(job) } } }
@@ -451,7 +475,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 let count = min(data.count,Int(end-job.position))
                 cached += count
                 job.source.cached += count
-                deliver(data,to:job)
+                deliver(data,to:job,cached:true)
                 return
             }
         }
@@ -468,6 +492,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         job.last = last
         job.started = now
         job.attempts = 0
+        job.resumedPrefix = false
         job.buffer = Data()
         submit(job)
     }
@@ -515,13 +540,19 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                     self.disk.store(data,key:key,offset:start,limit:self.capacity)
                 }
                 self.deliver(data,to:job,moreInWindow:!last)
-            case .serial:
+            case .serial(let reason):
+                if self.visiblePair == pair,self.reportable(job) {
+                    self.trackEvents[voice:job.source.voice].fallback(reason)
+                }
                 // Resume at the first missing byte. Do not restart a failed
                 // race for every subsequent fragment in the same window.
                 job.serialUntil = end
                 self.queue.async { [weak self,weak job] in if let job { self?.advance(job) } }
             case .changed:self.rejectEntity(job)
             case .refused(let code,let url):
+                if self.visiblePair == pair,self.reportable(job) {
+                    self.trackEvents[voice:job.source.voice].denied(code)
+                }
                 job.source.failure = .init(code:code,uri:url.absoluteString)
                 self.finish(job,error:URLError(code == 401 ? .userAuthenticationRequired : .badServerResponse))
                 self.pushback(code)
@@ -541,7 +572,6 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
         network += count
         job.source.meter.add(count,now:stamp)
         job.source.network += count
-        if installedIDs.contains(job.source.assetID) { controller.record(count,now:stamp) }
     }
     private func submit(_ job:Job) {
         guard jobs[job.id] === job,job.task == nil else { return }
@@ -629,6 +659,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 // No native redirect can safely continue an existing entity.
                 rejectEntity(job)
             } else if code >= 400 {
+                if reportable(job) { trackEvents[voice:source.voice].denied(code) }
                 pushback(code)
                 source.failure = .init(code:code,uri:http.url?.absoluteString)
                 finish(job,error:URLError(code == 401 ? .userAuthenticationRequired : .badServerResponse))
@@ -721,6 +752,7 @@ final class PlaybackMediaTransfer:NSObject,AVAssetResourceLoaderDelegate,URLSess
                 finish(job,error:error ?? URLError(.networkConnectionLost))
                 return
             }
+            job.resumedPrefix = retry.prefix > 0
             if retry.prefix == 0 { job.buffer.removeAll(keepingCapacity:true) }
             job.attempts += 1
             job.retryAt = stamp + retry.delay

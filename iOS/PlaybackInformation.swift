@@ -142,6 +142,7 @@ struct PlaybackTransferReadout:View {
             }
         } else {
             LabeledContent("双轨下载速率",value:sample.speedText)
+            PlaybackTrackMetrics(tracks:sample.tracks)
             LabeledContent("当前限速",value:sample.limitText ?? "未限速")
             LabeledContent("已缓冲",value:String(format:"%.1f 秒",ahead))
             if let hit = sample.hitRate { LabeledContent("当前音视频缓存命中率",value:"\(hit)%") }
