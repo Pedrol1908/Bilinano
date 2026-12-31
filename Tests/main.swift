@@ -32777,5 +32777,40 @@ private func checkBpxHTTPDetail711m() {
 }
 checkBpxHTTPDetail711m()
 
+private func checkCaptionExport711m() {
+    typealias Export = CaptionDocument.Export
+    let session = UUID()
+    guard let first = Export(session:session,bv:"BVone",cid:12,format:.vtt),
+          let next = Export(session:session,bv:"BVone",cid:12,format:first.format) else {
+        check(false,"PiliSubtitleTools 允许当前视频当前分 P 导出")
+        return
+    }
+    check(first.belongs(to:session,bv:"BVone",cid:12) &&
+          !first.belongs(to:session,bv:"BVone",cid:13) &&
+          !first.belongs(to:session,bv:"BVtwo",cid:12) &&
+          !first.belongs(to:UUID(),bv:"BVone",cid:12),"字幕导出结果仅归属原视频、分 P 和本次播放会话")
+    check(Export(session:session,bv:"",cid:12,format:.srt) == nil &&
+          Export(session:session,bv:"  ",cid:12,format:.json) == nil &&
+          Export(session:session,bv:"BVone",cid:0,format:.vtt) == nil &&
+          Export(session:session,bv:"BVone",cid:-1,format:.vtt) == nil,"字幕导出拒绝空标识和无效 CID")
+    check(first.id != next.id && next.format == .vtt,"重选同一分 P 的同一格式仍须新建导出，旧回调不能接管")
+    let cues = [Subtitle(start:1.25,end:3.5,text:"原轨道")]
+    let fresh = [Subtitle(start:2.25,end:4.5,text:"重选后的字幕")]
+    for style in CaptionDocument.Format.allCases {
+        do {
+            let old = CaptionDocument.ExportBuffer(try CaptionDocument.encode(cues,format:style))
+            let copy = old
+            let new = CaptionDocument.ExportBuffer(try CaptionDocument.encode(fresh,format:style))
+            old.withdraw()
+            old.withdraw()
+            check((try? copy.contents()) == nil,"字幕来源撤回后，仍在等待写出的文档副本不可再次读取")
+            let name = CaptionDocument.filename(bv:"BVone",cid:12,label:"重选",format:style)
+            let decoded = try CaptionDocument.decode(new.contents(),name:name)
+            check(decoded == fresh && name.hasSuffix("." + style.rawValue),"重新准备导出只写新轨道，保留用户所选格式和原时间轴")
+        } catch { check(false,"字幕重选导出各格式往返") }
+    }
+}
+checkCaptionExport711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

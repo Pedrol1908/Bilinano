@@ -1260,10 +1260,12 @@ private struct CaptionOffsetControls:View {
 
 private struct CaptionFile:FileDocument {
     static var readableContentTypes:[UTType] { [.data,.json,.plainText] }
-    let data:Data
-    init(_ data:Data) { self.data = data }
-    init(configuration:ReadConfiguration) throws { self.data = configuration.file.regularFileContents ?? Data() }
-    func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents:data) }
+    let buffer:CaptionDocument.ExportBuffer
+    init(_ data:Data) { buffer = .init(data) }
+    init(configuration:ReadConfiguration) throws { self.init(configuration.file.regularFileContents ?? Data()) }
+    func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents:try buffer.contents())
+    }
 }
 
 // Keep the playback clock in a leaf, so scrolling a long transcript does
@@ -1317,9 +1319,18 @@ struct CaptionPanel:View {
     @State private var cacheNotice:String?
     @State private var importing = false
     @State private var exporting = false
-    @State private var file:CaptionFile?
-    @State private var filename = ""
-    @State private var format:CaptionDocument.Format = .srt
+    private struct ExportRun {
+        let plan:CaptionDocument.Export
+        let request:CaptionSession.DocumentRequest
+        var file:CaptionFile?
+        var cues:[Subtitle] = []
+        var filename:String {
+            CaptionDocument.filename(bv:plan.bv,cid:plan.cid,label:request.track.label,format:plan.format)
+        }
+    }
+    @State private var exportRun:ExportRun?
+    @State private var retryExport:CaptionDocument.Export?
+    @State private var exportNotice:String?
     @State private var task:Task<Void,Never>?
     @State private var directoryTask:Task<Void,Never>?
     @State private var readingDocument:CaptionSession.DocumentRequest?
@@ -1344,6 +1355,7 @@ struct CaptionPanel:View {
 
     var body:some View {
         let token = session.identity
+        let picker = exportRun
         let offset = Binding<Double>(get:{ session.offset },set:{ value in
             if current(token) { session.offset = value }
         })
@@ -1420,8 +1432,18 @@ struct CaptionPanel:View {
                                 importing = true
                             }
                         }
-                    }.disabled(reading || (engine.offline && session.loadingDirectory))
-                    if reading { ProgressView(progress) }
+                    }.disabled(reading || exporting || (engine.offline && session.loadingDirectory))
+                    if reading {
+                        HStack {
+                            ProgressView(progress)
+                            if let run = exportRun {
+                                Spacer()
+                                Button("取消准备",role:.cancel) {
+                                    finishExport(run,retry:true,notice:"已取消准备，未打开保存窗口。")
+                                }.buttonStyle(.borderless).accessibilityIdentifier("caption-export-cancel")
+                            }
+                        }
+                    }
                     exporter(token)
                 } footer: { Text("支持 JSON、BCC、SRT、WebVTT、ASS 和 SSA。导入仅对当前分集有效。导出保留原时间轴。") }
                 importOrder(token)
@@ -1445,14 +1467,35 @@ struct CaptionPanel:View {
                 guard let url = try? result.get(),let plan = importPlan,plan.menu.session == token,current(token) else { return }
                 open(url,into:plan.destination,menu:plan.menu)
             }
-            .fileExporter(isPresented:$exporting,document:file,contentType:format == .json ? .json : .data,
-                          defaultFilename:filename) { result in
-                if current(token),case .failure(let error) = result { failure = error.localizedDescription }
-                file = nil
+            .fileExporter(isPresented:$exporting,document:picker?.file,
+                          contentTypes:[picker?.plan.format == .json ? UTType.json : UTType.data],
+                          defaultFilename:picker?.filename) { result in
+                guard let picker,exportRun?.plan.id == picker.plan.id else { return }
+                guard validExport(picker) else { withdrawExport(picker); return }
+                switch result {
+                case .success(let url):
+                    finishExport(picker,retry:false,notice:"字幕已保存 · " + url.lastPathComponent)
+                case .failure(let error):
+                    finishExport(picker,retry:true,notice:"字幕未保存。")
+                    if !(error is CancellationError) { failure = error.localizedDescription }
+                }
+            } onCancellation: {
+                if let picker { finishExport(picker,retry:true,notice:"已取消保存。") }
             }
         }
         .onAppear { if presentedSession == nil { presentedSession = token } }
-        .onChange(of:session.identity) { directoryTask?.cancel(); task?.cancel(); close() }
+        .onChange(of:session.identity) {
+            if let run = exportRun { withdrawExport(run) }
+            directoryTask?.cancel(); task?.cancel(); close()
+        }
+        .onChange(of:exportRun.map { validExport($0) }) { _,valid in
+            if valid == false,let run = exportRun { withdrawExport(run) }
+        }
+        .onChange(of:session.timingRevision) {
+            guard let run = exportRun,run.file != nil else { return }
+            let latest = session.rows(run.request.track)
+            if !latest.isEmpty,latest != run.cues { withdrawExport(run) }
+        }
         .onChange(of:phase) { _,next in
             if next == .background,engine.offline { directoryTask?.cancel() }
         }
@@ -1481,7 +1524,10 @@ struct CaptionPanel:View {
             reading = false
             preview = nil
         }
-        .onDisappear { directoryTask?.cancel(); task?.cancel() }
+        .onDisappear {
+            if let run = exportRun,!exporting { finishExport(run,retry:true,notice:"字幕导出准备已中断。") }
+            directoryTask?.cancel(); task?.cancel()
+        }
     }
 
     @ViewBuilder private func pending(_ waiting:CaptionLoadPolicy.Choice,token:UUID) -> some View {
@@ -1754,24 +1800,86 @@ struct CaptionPanel:View {
                            value:chosen.map { Reselection.title($0,in:session.tracks) } ?? empty)
         }.accessibilityIdentifier(primary ? "caption-select-primary" : "caption-select-secondary")
     }
-    @ViewBuilder private func exporter(_ token:UUID) -> some View {
+    private func validExport(_ run:ExportRun) -> Bool {
+        current(run.plan.session) && run.plan.belongs(to:session.identity,bv:item.bv,cid:item.cid) &&
+            session.acceptsDocument(run.request)
+    }
+    private func finishExport(_ run:ExportRun,retry:Bool,notice:String) {
+        // A cancelled picker may report back after a new choice of the same
+        // track and format. Only its own request can close the active export.
+        guard let active = exportRun,active.plan.id == run.plan.id else { return }
+        if readingDocument == active.request {
+            task?.cancel()
+            readingDocument = nil
+            reading = false
+        }
+        active.file?.buffer.withdraw()
+        exporting = false
+        exportRun = nil
+        guard current(active.plan.session),active.plan.belongs(to:session.identity,bv:item.bv,cid:item.cid) else {
+            retryExport = nil
+            exportNotice = nil
+            return
+        }
+        retryExport = retry ? active.plan : nil
+        exportNotice = notice
+    }
+    private func withdrawExport(_ run:ExportRun) {
+        finishExport(run,retry:true,notice:"字幕来源已变化，已停止本次导出。请从最新列表重选。")
+    }
+    private func formatLabel(_ style:CaptionDocument.Format) -> String {
+        style == .vtt ? "WebVTT" : style.rawValue.uppercased()
+    }
+    @ViewBuilder private func exportOptions(_ token:UUID,retry:CaptionDocument.Export? = nil) -> some View {
         let voice = session.voiceRevision
         let menu = session.trackMenu
-        if !session.tracks.isEmpty {
-            Menu("导出字幕",systemImage:"square.and.arrow.up") {
-                ForEach(session.tracks) { track in
-                    let prefix = track == session.primary ? "主字幕 · " : track == session.secondary ? "副字幕 · " : ""
-                    Menu(prefix + Reselection.title(track,in:session.tracks)) {
-                        ForEach(CaptionDocument.Format.allCases,id:\.rawValue) { style in
-                            Button(style == .vtt ? "WebVTT" : style.rawValue.uppercased()) {
-                                prepare(track,sessionID:token,voice:voice,menu:menu,style:style)
+        ForEach(Reselection.Source.allCases,id:\.rawValue) { source in
+            let options = session.tracks.filter { Reselection.Source($0) == source }
+            if !options.isEmpty {
+                Section(source.rawValue) {
+                    ForEach(options) { track in
+                        let prefix = track == session.primary ? "主字幕 · " : track == session.secondary ? "副字幕 · " : ""
+                        let name = prefix + Reselection.title(track,in:session.tracks)
+                        if let retry {
+                            Button {
+                                guard retryExport?.id == retry.id,retry.belongs(to:token,bv:item.bv,cid:item.cid) else { return }
+                                prepare(track,sessionID:token,voice:voice,menu:menu,style:retry.format)
+                            } label: { Text(verbatim:name) }
+                        } else {
+                            Menu(name) {
+                                ForEach(CaptionDocument.Format.allCases,id:\.rawValue) { style in
+                                    Button(formatLabel(style)) {
+                                        prepare(track,sessionID:token,voice:voice,menu:menu,style:style)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            .disabled(reading || exporting || (engine.offline && session.loadingDirectory))
-            .accessibilityIdentifier("caption-export-tracks")
+        }
+    }
+    @ViewBuilder private func exporter(_ token:UUID) -> some View {
+        let unavailable = reading || exporting || importing || (engine.offline && session.loadingDirectory)
+        if !session.tracks.isEmpty {
+            Menu("导出字幕",systemImage:"square.and.arrow.up") { exportOptions(token) }
+                .disabled(unavailable)
+                .accessibilityIdentifier("caption-export-tracks")
+        }
+        if let exportNotice { Text(verbatim:exportNotice).font(.footnote).foregroundStyle(.secondary) }
+        if let retry = retryExport,retry.belongs(to:token,bv:item.bv,cid:item.cid) {
+            if !session.tracks.isEmpty {
+                Menu("重选字幕轨道 · \(formatLabel(retry.format))",systemImage:"arrow.clockwise") {
+                    exportOptions(token,retry:retry)
+                }.disabled(unavailable).accessibilityIdentifier("caption-export-reselect")
+            } else {
+                Text("暂时没有字幕轨道，可刷新列表或导入文件后再选。").font(.footnote)
+            }
+            Button("结束本次导出") {
+                guard retryExport?.id == retry.id else { return }
+                retryExport = nil
+                exportNotice = nil
+            }.disabled(unavailable).accessibilityIdentifier("caption-export-end")
         }
     }
     private func prepare(_ track:CaptionTrack,sessionID:UUID,voice:UUID,menu:Reselection.Menu,style:CaptionDocument.Format?) {
@@ -1783,9 +1891,20 @@ struct CaptionPanel:View {
         guard let trackRevision = session.documentRevisions.token(track) else { return }
         let request = CaptionSession.DocumentRequest(session:sessionID,voice:voice,
             trackRevision:trackRevision,revision:session.offlineCaptionRevision,track:track)
-        guard current(sessionID),!reading,!exporting,!engine.offline || !session.loadingDirectory,
+        guard current(sessionID),!reading,!exporting,!importing,exportRun == nil,!engine.offline || !session.loadingDirectory,
               session.acceptsDocument(request) else { return }
+        let run:ExportRun?
+        if let style {
+            guard let plan = CaptionDocument.Export(session:sessionID,bv:item.bv,cid:item.cid,format:style) else {
+                failure = "无法确认当前视频和分 P，请重新打开视频后再导出。"
+                return
+            }
+            run = ExportRun(plan:plan,request:request)
+            retryExport = nil
+            exportNotice = nil
+        } else { run = nil }
         task?.cancel()
+        exportRun = run
         readingDocument = request
         sourceNotice = nil
         reading = true
@@ -1800,35 +1919,40 @@ struct CaptionPanel:View {
                 if cached.isEmpty { cues = try await session.document(request) }
                 else { cues = cached }
                 try Task.checkCancellation()
-                guard current(sessionID),session.acceptsDocument(request) else { return }
-                guard let style else {
+                guard current(sessionID),session.acceptsDocument(request) else { throw CancellationError() }
+                guard let run else {
                     preview = Preview(request:request,cues:cues)
                     return
                 }
                 let revision = session.timingRevision
                 let worker = Task.detached(priority:.userInitiated) {
                     try Task.checkCancellation()
-                    return try CaptionDocument.encode(cues,format:style)
+                    return try CaptionDocument.encode(cues,format:run.plan.format)
                 }
                 let output = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
-                guard current(sessionID),session.acceptsDocument(request) else { return }
+                guard exportRun?.plan.id == run.plan.id,validExport(run) else { throw CancellationError() }
                 // Another reader can finish while the file is being encoded.
                 // Only reject a replacement of this particular track.
                 if session.timingRevision != revision {
                     let latest = session.rows(track)
                     if !latest.isEmpty,latest != cues { throw Failure("字幕内容已更新，请重新导出") }
                 }
-                file = CaptionFile(output)
-                filename = CaptionDocument.filename(bv:item.bv,cid:item.cid,label:track.label,format:style)
-                format = style
+                var ready = run
+                ready.file = CaptionFile(output)
+                ready.cues = cues
+                exportRun = ready
                 exporting = true
             } catch {
-                if !Task.isCancelled,current(sessionID),session.acceptsDocument(request) {
-                    failure = error.localizedDescription
+                guard !Task.isCancelled,current(sessionID) else { return }
+                if let run {
+                    guard exportRun?.plan.id == run.plan.id else { return }
+                    if !validExport(run) { withdrawExport(run); return }
+                    finishExport(run,retry:true,notice:"导出未完成，可保留格式并重选轨道。")
                 }
+                if session.acceptsDocument(request),!(error is CancellationError) { failure = error.localizedDescription }
             }
         }
     }

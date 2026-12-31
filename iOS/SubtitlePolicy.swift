@@ -153,6 +153,43 @@ struct CaptionTrack: Identifiable, Codable, Equatable, Sendable {
 
 enum CaptionDocument {
     enum Format:String,CaseIterable,Sendable { case json, vtt, srt }
+    // PiliSubtitleTools.writeDocument and subtitleDocumentResultBelongsTo.
+    // A retry can preserve the format, never a URL, cue list or old write.
+    struct Export:Equatable,Sendable {
+        let id = UUID()
+        let session:UUID
+        let bv:String
+        let cid:Int
+        let format:Format
+        init?(session:UUID,bv:String,cid:Int,format:Format) {
+            guard !bv.trimmed.isEmpty,cid > 0 else { return nil }
+            self.session = session
+            self.bv = bv
+            self.cid = cid
+            self.format = format
+        }
+        func belongs(to session:UUID,bv:String,cid:Int) -> Bool {
+            self.session == session && self.bv == bv && self.cid == cid
+        }
+    }
+    // FileDocument may be copied and serialized away from the main actor.
+    // Revoke every still-pending copy when the exact source is withdrawn.
+    final class ExportBuffer:@unchecked Sendable {
+        private let lock = NSLock()
+        private var data:Data?
+        init(_ data:Data) { self.data = data }
+        func withdraw() {
+            lock.lock()
+            defer { lock.unlock() }
+            data = nil
+        }
+        func contents() throws -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let data else { throw CancellationError() }
+            return data
+        }
+    }
     static let limit = 8 * 1024 * 1024
     static func row(_ cues:[Subtitle],at position:Double,delay:Double = 0) -> Subtitle? {
         guard let i = index(cues,at:position,delay:delay) else { return nil }
@@ -300,10 +337,12 @@ enum CaptionDocument {
             (format == .srt ? "," : ".") + String(format:"%03ld",ms%1000)
     }
     static func encode(_ cues:[Subtitle],format:Format) throws -> Data {
+        try Task.checkCancellation()
         let rows = CacheInventory.filter(cues)
         guard !rows.isEmpty else { throw Failure("没有可导出的字幕") }
         if format == .json {
-            let values:[[String:Any]] = rows.map { row in
+            let values:[[String:Any]] = try rows.map { row in
+                try Task.checkCancellation()
                 var item:[String:Any] = ["from":row.start,"to":row.end,"content":row.text]
                 if let words = row.words, !words.isEmpty {
                     let spans:[[String:Any]] = words.map { ["word":$0.text,"start":$0.start,"end":$0.end] }
@@ -315,6 +354,7 @@ enum CaptionDocument {
         }
         var output = format == .vtt ? "WEBVTT\n\n" : ""
         for (index, row) in rows.enumerated() {
+            if index % 256 == 0 { try Task.checkCancellation() }
             if format == .srt { output += "\(index+1)\n" }
             output += "\(timestamp(row.start,format)) --> \(timestamp(row.end,format))\n"
             let text = format == .vtt ? row.text.replacingOccurrences(of:"&",with:"&amp;")
