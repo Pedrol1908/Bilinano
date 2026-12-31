@@ -39,6 +39,41 @@ enum BpxMediaRoutePolicy {
         }
     }
 
+    // The in-player switch is temporary. Keep only a position within the
+    // current immutable result and the metadata needed to match a new one.
+    // The previous signed video/audio addresses must never be replayed.
+    struct Previous:Sendable {
+        private let selection:Selection
+        private let inventory:UUID
+        private let index:Int
+        init?(_ entry:ExternalMediaEntry,index:Int,inventory:UUID,advanced:Bool) {
+            guard advanced,let saved = Selection(entry,index:index) else { return nil }
+            selection = saved
+            self.inventory = inventory
+            self.index = index
+        }
+        func available(in entry:ExternalMediaEntry,inventory:UUID,now:Date = .now) -> Int? {
+            guard selection.media == entry.identity else { return nil }
+            guard self.inventory == inventory else { return selection.match(entry,now:now) }
+            guard entry.streams.indices.contains(index),entry.streams[index].valid,
+                  !entry.streams[index].expired(now) else { return nil }
+            return index
+        }
+    }
+    static func alternate(_ entry:ExternalMediaEntry,from index:Int,now:Date = .now) -> Int? {
+        let routes = entry.streams
+        guard routes.indices.contains(index),routes.count > 1 else { return nil }
+        let old = routes[index]
+        for offset in 1..<routes.count {
+            let next = (index+offset) % routes.count
+            let route = routes[next]
+            guard route.valid,!route.expired(now),
+                  route.url != old.url || route.audio != old.audio || route.userAgent != old.userAgent else { continue }
+            return next
+        }
+        return nil
+    }
+
     static func groups(_ item:Wire,source:BpxMediaSource) -> [ExternalMediaPolicy.Group] {
         let canResolve = source.mounts.contains { $0.slot == "media.resolve" }
         let identifier = item.first("id","detailId","mediaId","title")

@@ -9,6 +9,7 @@ import UIKit
 @MainActor @Observable final class ExternalMediaEngine {
     private(set) var player = AVPlayer()
     private(set) var playing = false
+    private(set) var advanced = false
     private(set) var buffering = false
     private(set) var clock:Double = 0
     private(set) var duration:Double = 0
@@ -38,6 +39,7 @@ import UIKit
     @ObservationIgnored private var lastProgress:Double = 0
     @ObservationIgnored private var lastCorrection:Double = 0
     @ObservationIgnored private var lastPicture:Double = 0
+    @ObservationIgnored private var observedPicture = false
     @ObservationIgnored private var lastAudio:Double = 0
     private var now:Double { ProcessInfo.processInfo.systemUptime }
 
@@ -104,6 +106,7 @@ import UIKit
 
     func close() {
         releaseItems()
+        advanced = false
         clock = 0
         duration = 0
         error = nil
@@ -134,6 +137,7 @@ import UIKit
         initialPosition = nil
         lastCorrection = 0
         lastPicture = 0
+        observedPicture = false
         lastAudio = 0
         playing = false
         buffering = false
@@ -202,7 +206,8 @@ import UIKit
         reposition(CMTime(seconds:target,preferredTimescale:600))
     }
     func jumpToLiveEdge() {
-        guard live,ready else { return }
+        guard live,ready,!suspended,error == nil else { return }
+        wantsPlay = true
         reposition(.positiveInfinity)
     }
     private func reposition(_ time:CMTime) {
@@ -244,6 +249,7 @@ import UIKit
         guard ready,move == nil,!suspended else { return }
         let position = player.currentTime().seconds
         guard valid(position) else { return }
+        observedPicture = false
         clock = position
         if fromControls,player.rate == 0,player.timeControlStatus == .paused {
             wantsPlay = false
@@ -427,7 +433,11 @@ import UIKit
                 lastAudio = actual
             }
         }
-        if synced,position != lastPicture { lastProgress = time }
+        if synced,position != lastPicture {
+            lastProgress = time
+            if observedPicture,position > lastPicture { advanced = true }
+        }
+        observedPicture = synced
         lastPicture = position
         playing = synced
         buffering = !synced

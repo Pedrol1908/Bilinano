@@ -31910,5 +31910,56 @@ private func checkNoteMediaJump711g() throws {
 }
 try checkNoteMediaJump711g()
 
+// 711 · ExternalMediaPlayerScreen: manual alternate, temporary route restoration.
+private func checkExternalSwitches711h() {
+    typealias P = BpxMediaRoutePolicy
+    typealias Route = ExternalMediaRoute
+    let now = Date(timeIntervalSince1970:100)
+    guard let a = URL(string:"https://v.example.org/1.mp4"),let b = URL(string:"https://v.example.org/2.mp4"),
+          let c = URL(string:"https://v.example.org/3.mp4"),let audio = URL(string:"https://a.example.org/1.m4a"),
+          let local = URL(string:"file:///tmp/movie") else {
+        check(false,"711 缺少外部媒体构造地址"); return
+    }
+    let first = Route(title:"主线路",url:a,audio:audio,expiresAtMs:120_000,streamID:"primary",quality:"1080P")
+    let alias = Route(title:"另一名称",url:a,audio:audio,expiresAtMs:120_000,streamID:"duplicate")
+    let expired = Route(title:"失效",url:b,expiresAtMs:100_000)
+    let bad = Route(title:"不可用",url:local)
+    let second = Route(title:"备用",url:c,streamID:"spare")
+    func media(_ routes:[Route],id:String = "7",provider:String = "example") -> ExternalMediaEntry {
+        ExternalMediaEntry(provider:provider,id:id,title:"第七集",subtitle:"",live:false,streams:routes)
+    }
+    let original = media([first,expired,bad,alias,second])
+    check(P.alternate(original,from:0,now:now) == 4 && P.alternate(original,from:4,now:now) == 0,
+          "711 一键换线跳过过期、不可用、同一音画地址，末尾回到首条")
+    check(P.alternate(original,from:-1,now:now) == nil && P.alternate(original,from:5,now:now) == nil &&
+          P.alternate(media([first,alias,expired,bad]),from:0,now:now) == nil &&
+          P.alternate(media([first]),from:0,now:now) == nil,"711 无备用或索引错误不重复打开同一线路")
+    let version = UUID(),renewed = UUID()
+    check(P.Previous(original,index:0,inventory:version,advanced:false) == nil &&
+          P.Previous(original,index:99,inventory:version,advanced:true) == nil,
+          "711 只有实际播通过的有效序号才是返回候选")
+    guard let saved = P.Previous(original,index:0,inventory:version,advanced:true) else {
+        check(false,"711 未记住当前集已播放线路"); return
+    }
+    check(saved.available(in:original,inventory:version,now:now) == 0 &&
+          saved.available(in:original,inventory:version,now:Date(timeIntervalSince1970:120)) == nil,
+          "711 同一列表允许返回先前线路，正好过期也不可回放")
+    let updated = Route(title:"更新地址",url:b,audio:audio,streamID:"primary",quality:"1080P")
+    let noSound = Route(title:"少音轨",url:b,streamID:"primary",quality:"1080P")
+    check(saved.available(in:media([second,updated]),inventory:renewed,now:now) == 1 &&
+          saved.available(in:media([second,noSound]),inventory:renewed,now:now) == nil &&
+          saved.available(in:media([updated,updated]),inventory:renewed,now:now) == nil,
+          "711 更新后只认可当前清单中唯一匹配的音画线路，不能用旧序号")
+    check(saved.available(in:media([first],id:"8"),inventory:version,now:now) == nil &&
+          saved.available(in:media([updated],provider:"other"),inventory:renewed,now:now) == nil,
+          "711 上一次可播线路不跨分集与提供方")
+    let plain = media([Route(title:"线路 1",url:c),Route(title:"线路 2",url:a)])
+    let anonymous = P.Previous(plain,index:1,inventory:version,advanced:true)
+    check(anonymous?.available(in:plain,inventory:version,now:now) == 1 &&
+          anonymous?.available(in:plain,inventory:renewed,now:now) == nil,
+          "711 无稳定标识的直播线路仅能在同一列表中恢复")
+}
+checkExternalSwitches711h()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

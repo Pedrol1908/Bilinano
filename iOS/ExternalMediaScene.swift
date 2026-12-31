@@ -29,6 +29,9 @@ struct ExternalMediaScene:View {
     @State private var requestID = UUID()
     @State private var attempts = 0
     @State private var chosen:BpxMediaRoutePolicy.Selection?
+    @State private var inventory = UUID()
+    @State private var previous:BpxMediaRoutePolicy.Previous?
+    @State private var recovery:Recovery?
     @State private var alternatives:Alternatives?
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
@@ -60,9 +63,20 @@ struct ExternalMediaScene:View {
     private struct Alternatives {
         let index:Int
         let media:ExternalMediaEntry
+        let wanted:BpxMediaRoutePolicy.Selection
         let retries:Int
         let scope:HistoryScope
         let request,visit:UUID
+    }
+    // Failed resolution can belong to an episode which hasn't opened yet.
+    // Keep the intended identity, never another copy of signed endpoints.
+    private struct Recovery {
+        let index:Int
+        let identity:String
+        let selected:BpxMediaRoutePolicy.Selection?
+        let message:String
+        let request,visit:UUID
+        let scope:HistoryScope
     }
     private struct Choice:Identifiable {
         let id = UUID()
@@ -118,20 +132,39 @@ struct ExternalMediaScene:View {
         resolving = nil
         confirm = nil
         alternatives = nil
+        recovery = nil
     }
-    private func request(_ row:Int,route:Int? = nil,refresh:Bool = false,retries:Int = 0,manual:Bool = false) {
+    private func canResolve(_ item:ExternalMediaEntry) -> Bool {
+        item.resolver?.valueMap != nil && access?.source.provider == item.provider &&
+            access?.source.mounts.contains(where:{ $0.slot == "media.resolve" }) == true
+    }
+    private func stopped(_ row:Int,media:ExternalMediaEntry,selected:BpxMediaRoutePolicy.Selection?,message:String) {
+        guard valid,let scope,items.indices.contains(row),items[row].identity == media.identity else { return }
+        alternatives = nil
+        recovery = Recovery(index:row,identity:media.identity,selected:selected,message:message,
+                            request:requestID,visit:visit,scope:scope)
+    }
+    private func request(_ row:Int,route:Int? = nil,refresh:Bool = false,retries:Int = 0,manual:Bool = false,
+                         restoring:BpxMediaRoutePolicy.Selection? = nil) {
         guard valid,phase == .active,items.indices.contains(row) else { return }
-        cancelResolution()
         let target = row == index ? (playingItem ?? items[row]) : items[row]
-        if let access,access.source.provider != target.provider { return }
-        if let route,!target.streams.indices.contains(route) { return }
-        let explicit = manual ? route.flatMap { BpxMediaRoutePolicy.Selection(target,index:$0) } :
-            (row == index && (refresh || route == stream) ? chosen : nil)
+        if let access,access.source.provider != target.provider {
+            issue = "当前来源与播放列表不一致，请返回来源重新打开。"
+            return
+        }
+        if let route,!target.streams.indices.contains(route) { issue = "所选线路已变化，请重新选择。"; return }
+        if let restoring,restoring.media != target.identity { return }
+        cancelResolution()
+        let explicit = restoring ?? (manual ? route.flatMap { BpxMediaRoutePolicy.Selection(target,index:$0) } :
+            (row == index && (refresh || route == stream) ? chosen : nil))
         let desired = route ?? target.preferred
         let expired = target.streams.indices.contains(desired) && target.streams[desired].expired()
-        if refresh || expired || target.initialRoute() == nil,
-           let input = target.resolver?.valueMap,let access,
-           let mount = access.source.mounts.first(where:{ $0.slot == "media.resolve" }) {
+        if refresh || ((expired || target.initialRoute() == nil) && target.resolver != nil) {
+            guard let input = target.resolver?.valueMap,let access,
+                  let mount = access.source.mounts.first(where:{ $0.slot == "media.resolve" }) else {
+                stopped(row,media:target,selected:explicit,message:"当前来源没有可用的线路解析入口，请返回来源更新。")
+                return
+            }
             resolve(row,media:target,access:access,mount:mount,input:input,attempt:retries,selected:explicit)
             return
         }
@@ -152,10 +185,10 @@ struct ExternalMediaScene:View {
                     let result = try BpxMediaRoutePolicy.resolved(payload,for:media)
                     if let fallback = result.initialRoute() {
                         let matched = selected?.match(result)
-                        if selected != nil,matched == nil,let scope {
+                        if let selected,matched == nil,let scope {
                             // User-selected lines must not turn into another
                             // rendition merely because its old slot was reused.
-                            alternatives = Alternatives(index:row,media:result,retries:count,scope:scope,
+                            alternatives = Alternatives(index:row,media:result,wanted:selected,retries:count,scope:scope,
                                                         request:token,visit:generation)
                             return
                         }
@@ -164,14 +197,14 @@ struct ExternalMediaScene:View {
                         return
                     }
                     guard BpxMediaRoutePolicy.retry(media,attempts:count) else {
-                        issue = "来源返回的播放线路已过期，请稍后重试"
+                        stopped(row,media:media,selected:selected,message:"来源连续返回过期线路，已停止自动更新。")
                         return
                     }
                     count += 1
                 } catch is CancellationError { return }
                 catch {
-                    if requestID == token,!Task.isCancelled,valid {
-                        issue = (error as? Failure)?.message ?? "无法解析外部媒体，请稍后重试"
+                    if requestID == token,generation == visit,!Task.isCancelled,valid,phase == .active {
+                        stopped(row,media:media,selected:selected,message:"无法获取可用线路，请稍后重试或返回来源检查配置。")
                     }
                     return
                 }
@@ -182,7 +215,8 @@ struct ExternalMediaScene:View {
         guard let scope,valid,phase == .active else { return }
         guard let choice = route ?? target.initialRoute(),target.streams.indices.contains(choice),
               target.streams[choice].valid,!target.streams[choice].expired() else {
-            issue = "没有可用线路，请更新来源或选择其他线路"
+            let selection = manual ? route.flatMap { BpxMediaRoutePolicy.Selection(target,index:$0) } : nil
+            stopped(row,media:target,selected:selection,message:"没有可用线路，请更新来源或选择其他线路。")
             return
         }
         let action = Choice(index:row,stream:choice,route:target.streams[choice],media:target,
@@ -201,13 +235,14 @@ struct ExternalMediaScene:View {
         if action.route.expired() {
             // A consent dialog can outlive both signed track URLs.
             // Do not grant those origins or begin buffering stale media.
+            let selected = action.manual ? BpxMediaRoutePolicy.Selection(action.media,index:action.stream) : nil
             guard let access,BpxMediaRoutePolicy.retry(action.media,attempts:action.retries),
                   let input = action.media.resolver?.valueMap,
                   let mount = access.source.mounts.first(where:{ $0.slot == "media.resolve" }) else {
-                issue = "确认期间线路已过期，请重新获取"
+                stopped(action.index,media:action.media,selected:selected,
+                        message:"等待确认时线路再次过期，未连接媒体服务器。")
                 return
             }
-            let selected = action.manual ? BpxMediaRoutePolicy.Selection(action.media,index:action.stream) : nil
             cancelResolution()
             resolve(action.index,media:action.media,access:access,mount:mount,input:input,
                     attempt:action.retries+1,selected:selected)
@@ -224,6 +259,14 @@ struct ExternalMediaScene:View {
         let handoff = ExternalMediaPolicy.Handoff(same:same,wasLive:isLive,live:live,ended:engine.ended,
             position:engine.resumePosition,saved:saved,playing:engine.resumeIntent)
         let muted = same && engine.player.isMuted
+        let nextInventory = same && !action.fresh ? inventory : UUID()
+        if !same { previous = nil }
+        else if let current,let stream,
+                let old = BpxMediaRoutePolicy.Previous(current,index:stream,inventory:inventory,advanced:engine.advanced),
+                old.available(in:target,inventory:nextInventory) != action.stream {
+            previous = old
+        }
+        inventory = nextInventory
         if !same { save(finished:engine.ended) }
         visit = UUID()
         loading?.cancel()
@@ -233,6 +276,7 @@ struct ExternalMediaScene:View {
         playingItem = target
         chosen = action.manual ? BpxMediaRoutePolicy.Selection(target,index:action.stream) : nil
         alternatives = nil
+        recovery = nil
         attempts = action.retries
         stream = action.stream
         lastSaved = nil
@@ -254,6 +298,8 @@ struct ExternalMediaScene:View {
         cancelResolution()
         playingItem = nil
         chosen = nil
+        previous = nil
+        inventory = UUID()
         visit = UUID()
         trackSession.reset()
         selectedEpisode = nil
@@ -304,7 +350,8 @@ struct ExternalMediaScene:View {
               items.indices.contains(candidate.index),items[candidate.index].identity == candidate.media.identity,
               candidate.media.streams.indices.contains(route),candidate.media.streams[route].valid else { return }
         guard !candidate.media.streams[route].expired() else {
-            issue = "此线路也已过期，请重新获取线路"
+            let selected = BpxMediaRoutePolicy.Selection(candidate.media,index:route)
+            stopped(candidate.index,media:candidate.media,selected:selected,message:"所选新线路已过期，请重新获取。")
             return
         }
         propose(candidate.index,target:candidate.media,route:route,fresh:true,retries:candidate.retries,manual:true)
@@ -324,14 +371,28 @@ struct ExternalMediaScene:View {
     @ViewBuilder private var replacements:some View {
         if let candidate = alternatives,candidate.request == requestID,candidate.visit == visit,valid {
             Section {
+                Text(verbatim:candidate.media.title).font(.headline)
                 Text("没有找到与手选线路和音轨完全匹配的结果，请重新选择。").font(.footnote)
-                ForEach(candidate.media.streams.indices,id:\.self) { i in
-                    let route = candidate.media.streams[i]
-                    if route.valid,!route.expired() {
-                        Button { selectReplacement(candidate,route:i) } label: {
-                            routeDescription(route)
-                        }.accessibilityIdentifier("external-media-renewed-route-\(i)")
+                TimelineView(.periodic(from:.now,by:1)) { context in
+                    VStack(alignment:.leading,spacing:12) {
+                        if candidate.media.initialRoute(now:context.date) == nil {
+                            Text("新线路也已过期，请重新获取。").foregroundStyle(.secondary)
+                        }
+                        ForEach(candidate.media.streams.indices,id:\.self) { i in
+                            let route = candidate.media.streams[i]
+                            if route.valid,!route.expired(context.date) {
+                                Button { selectReplacement(candidate,route:i) } label: {
+                                    routeDescription(route)
+                                }.accessibilityIdentifier("external-media-renewed-route-\(i)")
+                            }
+                        }
                     }
+                    .buttonStyle(.borderless)
+                }
+                Button("重新获取这些线路",systemImage:"arrow.clockwise") {
+                    guard candidate.request == requestID,candidate.visit == visit,scope == candidate.scope,
+                          alternatives?.request == candidate.request else { return }
+                    request(candidate.index,refresh:true,restoring:candidate.wanted)
                 }
                 Button("取消更换",role:.cancel) {
                     if candidate.request == requestID { cancelResolution() }
@@ -339,18 +400,87 @@ struct ExternalMediaScene:View {
             } header: { Text("重新选择播放线路") }
         }
     }
+    @ViewBuilder private var recoveryControls:some View {
+        if let target = recovery,target.request == requestID,target.visit == visit,target.scope == scope,
+           valid,items.indices.contains(target.index),items[target.index].identity == target.identity {
+            let item = items[target.index]
+            Section {
+                Text(verbatim:item.title).font(.headline)
+                Text(target.message).font(.footnote).foregroundStyle(.secondary)
+                if canResolve(item) {
+                    Button("重新获取此项线路",systemImage:"arrow.clockwise") {
+                        guard recovery?.request == target.request,requestID == target.request,
+                              visit == target.visit,scope == target.scope else { return }
+                        request(target.index,refresh:true,restoring:target.selected)
+                    }
+                    .accessibilityIdentifier("external-media-retry-target")
+                } else if let direct = item.initialRoute(),target.index != index {
+                    Button("选择此项的其他可用线路",systemImage:"arrow.triangle.branch") {
+                        guard recovery?.request == target.request,requestID == target.request,
+                              visit == target.visit,scope == target.scope else { return }
+                        request(target.index,route:direct,manual:true)
+                    }
+                } else if item.initialRoute() == nil {
+                    Text("此来源无法在播放器内更新，请返回频道或详情页刷新。").font(.footnote)
+                }
+                Button("关闭提示",role:.cancel) {
+                    if recovery?.request == target.request { cancelResolution() }
+                }
+            } header: { Text("线路未更新") }
+        }
+    }
+    @ViewBuilder private func switches(_ media:ExternalMediaEntry,at date:Date) -> some View {
+        let generation = visit
+        if let stream {
+            let back = previous?.available(in:media,inventory:inventory,now:date)
+            let next = BpxMediaRoutePolicy.alternate(media,from:stream,now:date)
+            if let back,back != stream {
+                Button("返回上次可播线路 · \(media.streams[back].title)",systemImage:"arrow.uturn.backward") {
+                    guard visit == generation,current?.identity == media.identity,self.stream == stream,
+                          previous?.available(in:media,inventory:inventory) == back else {
+                        issue = "上次线路已失效，请重新选择。"
+                        return
+                    }
+                    request(index,route:back,manual:true)
+                }.accessibilityIdentifier("external-media-return-route")
+            }
+            if let next,back != next {
+                Button("切换备用线路 · \(media.streams[next].title)",systemImage:"arrow.triangle.branch") {
+                    guard visit == generation,current?.identity == media.identity,self.stream == stream else { return }
+                    request(index,route:next,manual:true)
+                }.accessibilityIdentifier("external-media-alternate")
+            } else if next == nil,engine.error != nil,back == nil || back == stream {
+                Text("没有其他可用线路。").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
     @ViewBuilder private func controls(_ media:ExternalMediaEntry) -> some View {
+        recoveryControls
         replacements
         Section {
             if resolving != nil {
                 ProgressView("正在解析播放线路")
                 Button("取消解析") { cancelResolution() }
-            } else if media.resolver != nil {
-                Button("重新获取线路",systemImage:"arrow.clockwise") { request(index,refresh:true) }
+            } else if media.resolver != nil,alternatives == nil,recovery == nil {
+                if canResolve(media) {
+                    Button("重新获取线路",systemImage:"arrow.clockwise") { request(index,refresh:true) }
+                } else {
+                    Text("此来源缺少媒体解析入口，请返回来源更新。").font(.footnote)
+                }
             }
             if let message = engine.error {
                 Text(message).foregroundStyle(.secondary)
-                Button("重试当前线路") { request(index,route:stream,refresh:media.resolver != nil) }
+                if resolving == nil,alternatives == nil,recovery == nil {
+                    Button("重试当前线路") { request(index,route:stream,refresh:canResolve(media),manual:true) }
+                }
+            }
+            if stream != nil,media.streams.count > 1,resolving == nil,alternatives == nil {
+                if media.streams.contains(where:{ ($0.expiresAtMs ?? 0) > 0 }) {
+                    TimelineView(.periodic(from:.now,by:1)) { context in
+                        VStack(alignment:.leading,spacing:12) { switches(media,at:context.date) }
+                            .buttonStyle(.borderless)
+                    }
+                } else { switches(media,at:.now) }
             }
             if let notice = engine.restartNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
             if stream != nil {
@@ -374,6 +504,13 @@ struct ExternalMediaScene:View {
             }
             if items.count > 1 {
                 Button(isLive ? "换台" : "选集",systemImage:"list.bullet") { list = true }
+                if let next = ExternalMediaPolicy.next(count:items.count,current:index,live:isLive) {
+                    let session = visit
+                    Button("下一集",systemImage:"forward.end.fill") {
+                        guard session == visit,next == ExternalMediaPolicy.next(count:items.count,current:index,live:isLive) else { return }
+                        request(next)
+                    }.disabled(resolving != nil).accessibilityIdentifier("external-media-next")
+                }
                 if !isLive { Toggle("自动播放下一集",isOn:$advance) }
             }
             if !media.provider.hasPrefix("IPTV · "),!hidden {
@@ -391,7 +528,7 @@ struct ExternalMediaScene:View {
             ExternalMediaTrackControls(tracks:tracks,showBullets:$bullets,caption:$captions,
                                        seek:isLive ? nil : { engine.seek($0) })
         }
-        Section("播放线路") {
+        Section {
             let displayedVisit = visit
             ForEach(media.streams.indices,id:\.self) { i in
                 let route = media.streams[i]
@@ -402,10 +539,17 @@ struct ExternalMediaScene:View {
                     HStack {
                         routeDescription(route)
                         Spacer()
-                        if route.expired() { Text(media.resolver == nil ? "已过期" : "重新解析").font(.caption) }
+                        if !route.valid { Text("不可用").font(.caption) }
+                        else if route.expired() { Text(canResolve(media) ? "重新解析" : "已过期").font(.caption) }
                         else if stream == i { Image(systemName:"checkmark") }
                     }
-                }.disabled((route.expired() && media.resolver == nil) || !route.valid)
+                }.disabled((route.expired() && !canResolve(media)) || !route.valid)
+            }
+        } header: { Text("播放线路") }
+        footer: {
+            if media.streams.count > 1 { Text("在这里切换线路仅影响本次播放。") }
+            if !canResolve(media),media.initialRoute() == nil {
+                Text("此项暂无可用线路，请返回频道或详情页刷新。")
             }
         }
     }
@@ -478,11 +622,11 @@ struct ExternalMediaScene:View {
         .onChange(of:engine.ended) { _,ended in
             guard ended,valid else { return }
             save(finished:true)
-            if advance,phase == .active,!list,confirm == nil,resolving == nil,alternatives == nil,
+            if advance,phase == .active,!list,confirm == nil,resolving == nil,alternatives == nil,recovery == nil,
                let next = ExternalMediaPolicy.next(count:items.count,current:index,live:isLive) { request(next) }
         }
         .onChange(of:engine.error) { _,error in
-            guard error != nil,valid,phase == .active,!list,confirm == nil,resolving == nil,alternatives == nil,
+            guard error != nil,valid,phase == .active,!list,confirm == nil,resolving == nil,alternatives == nil,recovery == nil,
                   let current,BpxMediaRoutePolicy.retry(current,attempts:attempts) else { return }
             request(index,refresh:true,retries:attempts+1)
         }
@@ -499,6 +643,7 @@ struct ExternalMediaScene:View {
         }
         .onChange(of:hidden) {
             if access != nil,hidden { retire(); close(); return }
+            previous = nil
             loading?.cancel()
             trackSession.reset()
             if tracks.track(captions)?.remote != nil { captions = nil }
