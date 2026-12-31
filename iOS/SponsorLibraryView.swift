@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct SponsorPlaybackBanner:View {
     let engine:Transport
     let custom:Bool
+    @AppStorage("privateMode") private var privateMode = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     private func button(_ symbol:String,_ title:String,action:@escaping () -> Void) -> some View {
@@ -21,9 +22,11 @@ struct SponsorPlaybackBanner:View {
             Button("跳过") { engine.performSponsor(.skip,prompt:prompt) }
                 .buttonStyle(.borderedProminent).fixedSize()
                 .accessibilityIdentifier("sponsor-offer-skip")
-            if row.allowsFeedback(offline:engine.offline) {
+            if row.allowsFeedback(offline:engine.offline),row.local || !privateMode {
                 button("hand.thumbsup","片段有帮助") { engine.performSponsor(.vote(true),prompt:prompt) }
+                    .disabled(engine.sponsorFeedback.busy)
                 button("hand.thumbsdown","片段没有帮助") { engine.performSponsor(.vote(false),prompt:prompt) }
+                    .disabled(engine.sponsorFeedback.busy)
             }
             button("xmark","关闭提示，继续观看此片段") { engine.performSponsor(.watch,prompt:prompt) }
                 .accessibilityIdentifier("sponsor-offer-dismiss")
@@ -43,10 +46,10 @@ struct SponsorPlaybackBanner:View {
                 }.frame(minHeight:40).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("sponsor-skip-undo")
                 .accessibilityHint("返回片段开头，本次播放不会再次自动跳过该片段")
-            if prompt.row.allowsFeedback(offline:engine.offline) {
+            if prompt.row.allowsFeedback(offline:engine.offline),prompt.row.local || !privateMode {
                 button("hand.thumbsdown",prompt.row.local ? "在本机屏蔽此片段" : "片段没有帮助") {
                     engine.performSponsor(.vote(false),prompt:prompt)
-                }
+                }.disabled(engine.sponsorFeedback.busy)
             }
             button("xmark","关闭撤销提示") { engine.performSponsor(.dismissUndo,prompt:prompt) }
         }

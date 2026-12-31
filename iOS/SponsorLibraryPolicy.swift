@@ -615,6 +615,7 @@ struct SponsorPlaybackPrompt:Equatable {
     let row:SponsorSegment
     let kind:Kind
     var rewind:UInt = 0
+    var feedbackRevision:UUID?
     static func resolve(_ kind:Kind,target:SponsorDraftTarget,playback:UUID,seek:UInt,rewind:UInt,
                         undo:SponsorSegment?,offer:SponsorSegment?,seeking:Bool,
                         rows:[SponsorSegment],config:SponsorBlockConfig,muted:SponsorSegment? = nil) -> Self? {

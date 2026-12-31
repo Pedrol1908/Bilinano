@@ -95,6 +95,7 @@ struct BiliPaiApp: App {
                     if phase == .background { library.privacy.lock() }
                 }
                 .onChange(of:library.historyScope) {
+                    library.activeVideo?.invalidateSponsorFeedback()
                     VideoCommentPreviewCache.shared.clear()
                     CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)
@@ -102,6 +103,7 @@ struct BiliPaiApp: App {
                 .onChange(of:syncHistory) { if !syncHistory { library.playbackReports.clear() } }
                 .onChange(of:remember) { if !remember { library.playbackReports.clear() } }
                 .onChange(of:privateMode) {
+                    library.activeVideo?.invalidateSponsorFeedback()
                     library.playbackReports.clear()
                     library.videoPosts = .init()
                     library.commandBallots = .init()
@@ -113,6 +115,7 @@ struct BiliPaiApp: App {
                     library.discardCaptionShelf()
                 }
                 .onChange(of:library.privacy.locked) {
+                    library.activeVideo?.invalidateSponsorFeedback()
                     VideoCommentPreviewCache.shared.clear()
                     CommentHitHistory.shared.purge()
                     BpxLifecycleHost.hostChanged(library:library)

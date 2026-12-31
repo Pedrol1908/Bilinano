@@ -539,6 +539,7 @@ struct SponsorBlockCompose: View {
         let row:SponsorSegment
         let category:SponsorCategoryInfo
         let settings:SponsorBlockConfig
+        let revision:UUID
     }
     @State private var correction:Correction?
     private var segmentList: some View {
@@ -556,14 +557,16 @@ struct SponsorBlockCompose: View {
                   message:Text(change.row.title + " → " + change.category.title),
                   primaryButton:.default(Text(change.row.local ? "保存" : "提交建议")) {
                       guard phase == .active,engine.draftTarget == target else { return }
-                      engine.changeSponsorCategory(change.row,to:change.category.key,for:target,settings:change.settings)
-                      dismiss()
+                      if engine.changeSponsorCategory(change.row,to:change.category.key,for:target,
+                                                     settings:change.settings,revision:change.revision) { dismiss() }
                   },secondaryButton:.cancel())
         }
     }
     private func segmentEntry(_ info:SponsorSegmentInfo) -> some View {
         let row = info.row
         let categories = info.categories(offline:engine.offline)
+        let revision = engine.sponsorFeedback.revision
+        let settings = config
         return VStack(alignment:.leading,spacing:8) {
             HStack(spacing:8) {
                 Circle().fill(SponsorMarkerPaint.color(row.category,config.markerColors))
@@ -573,6 +576,9 @@ struct SponsorBlockCompose: View {
             Text(info.range).font(.subheadline.monospacedDigit())
             Text(info.detail(offline:engine.offline))
                 .font(.caption).foregroundStyle(.secondary)
+            if !privateMode,let receipt = engine.sponsorFeedback.receipt,receipt.row == row {
+                Text(receipt.message).font(.caption).accessibilityIdentifier("sponsor-feedback-receipt")
+            }
             HStack {
                 if let jump = info.jump {
                     Button(jump.label,systemImage:jump == .skip ? "forward.end" : "scope") {
@@ -580,15 +586,18 @@ struct SponsorBlockCompose: View {
                     }
                 }
                 Spacer()
-                if row.allowsFeedback(offline:engine.offline) {
+                if !row.local && !engine.offline && privateMode {
+                    Text("无痕模式下不发送社区反馈").font(.caption).foregroundStyle(.secondary)
+                } else if row.allowsFeedback(offline:engine.offline) {
                     Menu {
-                        Button(row.local ? "确认本地片段" : "赞") { feedback(row,up:true) }
-                        Button(row.local ? "本机屏蔽" : "踩") { feedback(row,up:false) }
+                        Button(row.local ? "确认本地片段" : "赞") { feedback(row,up:true,revision:revision) }
+                        Button(row.local ? "本机屏蔽" : "踩") { feedback(row,up:false,revision:revision) }
                         if !categories.isEmpty {
                             Menu(row.local ? "更改类别" : "建议更改类别") {
                                 ForEach(categories,id:\.key) { category in
                                     Button {
-                                        correction = Correction(row:row,category:category,settings:config)
+                                        guard revision == engine.sponsorFeedback.revision else { return }
+                                        correction = Correction(row:row,category:category,settings:settings,revision:revision)
                                     } label: {
                                         Label {
                                             Text(category.title)
@@ -601,17 +610,18 @@ struct SponsorBlockCompose: View {
                             }
                         }
                     } label: { Label("反馈",systemImage:"ellipsis.circle") }
+                    .disabled(engine.sponsorFeedback.busy)
                 } else if row.canHideCached(config,offline:engine.offline) {
-                    Button("本机屏蔽") { engine.hideCachedSponsor(row,for:target) }
+                    Button("本机屏蔽") { engine.hideCachedSponsor(row,for:target,revision:revision) }
+                        .disabled(engine.sponsorFeedback.busy)
                         .accessibilityHint("仅在本机隐藏，可在本地片段库恢复")
                 }
             }.buttonStyle(.borderless)
         }.padding(.vertical,4)
     }
-    private func feedback(_ row:SponsorSegment,up:Bool) {
+    private func feedback(_ row:SponsorSegment,up:Bool,revision:UUID) {
         guard phase == .active,target == engine.draftTarget,config == SponsorBlock.config() else { return }
-        engine.voteSponsor(up,row:row)
-        dismiss()
+        if engine.voteSponsor(up,row:row,revision:revision) { dismiss() }
     }
 
     private func submit(_ plan:SponsorSubmission) {

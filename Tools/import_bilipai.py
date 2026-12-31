@@ -716,12 +716,14 @@ ports["VideoPartSwitchPolicy.swift Recovery.swift Transport.swift PlaybackIssueN
 ports["VideoNotePastePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift"] = "VideoNoteSection VideoNoteContentCodec VideoNoteModels VideoNoteEditorStatePolicy VideoNoteTagPolicy"
 ports["ChapterControls.swift ChapterPolicy.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift"] = "ViewPointSegmentBar ViewPointSegmentBarPolicy VideoPlayerZoomGestureModifier VideoPlayerSection CommandDanmakuPolicy CommandDanmakuOverlay CommandDanmakuOverlayState"
 ports["CaptionReselectionPolicy.swift CaptionSessionPolicy.swift SubtitleUI.swift FullscreenTools.swift PlaybackUI.swift"] = "VideoPlaybackViewModel PiliSubtitleSession PiliSubtitleTools BiliSubtitlePolicy VideoPlayerSubtitleControls"
+ports["SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift App.swift"] = "SponsorBlockPlaybackSession SponsorBlockRepository PlayerSponsorSegmentsPanel SponsorSkipUI VideoPlaybackViewModel LocalSponsorStore"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift App.swift": ["SponsorBlockPlaybackSessionTest","PlayerSponsorSegmentsPanelTest","VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "CaptionReselectionPolicy.swift CaptionSessionPolicy.swift SubtitleUI.swift FullscreenTools.swift PlaybackUI.swift": ["BiliSubtitlePolicyTest","PiliSubtitleSessionTest","VideoLoadRequestPolicyTest"],
     "ChapterControls.swift ChapterPolicy.swift CommandDanmakuPolicy.swift CommandDanmakuView.swift": ["ViewPointSegmentBarPolicyTest","CommandDanmakuPolicyTest","CommandDanmakuOverlayPolicyTest","CommandDanmakuOverlayStateTest","CommandDanmakuActionTouchUiRegressionTest"],
     "VideoNotePastePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift": ["VideoNoteTimestampRoundTripTest","VideoNoteContentCodecTest","VideoNoteEditorStatePolicyTest"],

@@ -2824,12 +2824,14 @@ private final class StereoTap {
               !usingProjection,!dlna.active,!dlna.busy,!inPictureInPicture,!requestingPicture,
               let library,!library.privacy.locked,!library.showLogin,library.activeVideo === self,
               owner == library.account?.id else { return nil }
-        return SponsorPlaybackPrompt.resolve(kind,target:target,playback:iteration,seek:seekRevision,
+        var prompt = SponsorPlaybackPrompt.resolve(kind,target:target,playback:iteration,seek:seekRevision,
             rewind:sponsorCursor.rewindRevision,undo:lastSponsorSkip,offer:sponsorMarker,
             seeking:pendingSeek != nil,rows:sponsorSegments,config:sponsorPlaybackConfig,muted:sponsorMutedRow)
+        prompt?.feedbackRevision = sponsorFeedback.revision
+        return prompt
     }
     func performSponsor(_ action:SponsorPlaybackPrompt.Action,prompt:SponsorPlaybackPrompt) {
-        guard UIApplication.shared.applicationState == .active,
+        guard UIApplication.shared.applicationState == .active,sponsorConfig == SponsorBlock.config(),
               prompt.accepts(action,current:sponsorPrompt(prompt.kind),position:player.currentTime().seconds) else { return }
         switch action {
         case .undo:undoSponsorSkip()
@@ -2844,9 +2846,8 @@ private final class StereoTap {
             sponsorCursor.consume(prompt.row,behavior:.manual)
             sponsorMarker = nil
         case .vote(let up):
-            guard prompt.row.allowsFeedback(offline:offline) else { return }
-            if prompt.kind == .undo { dismissSponsorSkip() }
-            voteSponsor(up,row:prompt.row)
+            guard let revision = prompt.feedbackRevision,prompt.row.allowsFeedback(offline:offline) else { return }
+            if voteSponsor(up,row:prompt.row,revision:revision),prompt.kind == .undo { dismissSponsorSkip() }
         }
     }
     func undoSponsorSkip() {
@@ -2858,7 +2859,8 @@ private final class StereoTap {
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     @ObservationIgnored private var sponsorFetchPending = false
-    @ObservationIgnored private var sponsorFeedback = SponsorFeedbackSession()
+    private(set) var sponsorFeedback = SponsorFeedbackSession()
+    func invalidateSponsorFeedback() { sponsorFeedback.invalidate() }
     private var fadeSeconds: Int {
         SleepTimer.normalizeFade(UserDefaults.standard.object(forKey: "sleepFade") as? Int ?? SleepTimer.defaultFade)
     }
@@ -12201,7 +12203,7 @@ private final class StereoTap {
         sponsorConfig = config
         sponsorInput = nil
         if changed { resetSponsorInference() }
-        if changed || reloadRemote { sponsorFeedback = SponsorFeedbackSession() }
+        invalidateSponsorFeedback()
         applySponsorWhitelist(false)
         sponsorMarker = nil
         sponsorTracks = []
@@ -12264,6 +12266,7 @@ private final class StereoTap {
         }
     }
     private func publishSponsorRows(_ rows:[SponsorSegment]) {
+        if rows != sponsorSegments { invalidateSponsorFeedback() }
         sponsorSegments = rows
         if let sponsorMarker,!rows.contains(sponsorMarker) { self.sponsorMarker = nil }
         if let lastSponsorSkip,!rows.contains(lastSponsorSkip) { dismissSponsorSkip() }
@@ -12359,119 +12362,121 @@ private final class StereoTap {
         return "本集空降数据已保存"
     }
 
-    // Unlike a community downvote, hiding a row only writes the local suppression list.
-    func hideCachedSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?) {
-        guard let expected,draftTarget == expected,offline,sponsorSegments.contains(row),
-              let item = source,item.cid > 0,sponsorConfig == SponsorBlock.config(),
-              row.canHideCached(sponsorConfig,offline:offline) else { return }
-        saveSponsorDecision(false,marker:row,item:item,target:expected)
+    private func sponsorContext(_ target:SponsorDraftTarget,revision:UUID,config:SponsorBlockConfig) -> Bool {
+        guard revision == sponsorFeedback.revision,draftTarget == target,sponsorConfig == config,
+              config.enabled,config == SponsorBlock.config(),let library,library.activeVideo === self,
+              !library.privacy.locked,!library.showLogin,owner == library.account?.id,
+              let scope = historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+              !live,!audioOnly,partSelection == nil,!storySwitching else { return false }
+        return true
     }
-
-    private func saveSponsorDecision(_ up:Bool,marker:SponsorSegment,item:Media,target:SponsorDraftTarget) {
-        let length = duration
-        Task { [weak self] in
-            do {
-                try await SponsorStore.shared.edit { value,now in
-                    if up {
-                        // A pinned campaign has a position but no trustworthy
-                        // end. Persist confirmation as a non-skipping highlight.
-                        let point = marker.action == "poi"
-                        let draft = SponsorSegmentDraft(startMs:marker.startMs,endMs:point ? marker.startMs : marker.endMs,
-                            category:point ? "poi_highlight" : marker.category,actionType:marker.action)
-                        try value.save([draft],for:item,duration:length,now:now,confirm:true)
-                    } else {
-                        value.suppress(marker,for:item,now:now)
-                    }
-                }
-                guard let self,self.draftTarget == target else { return }
-                self.refreshSponsor()
-                self.notice = up ? "已在本机确认片段" : "已在本机屏蔽片段"
-            } catch { if self?.draftTarget == target { self?.notice = error.localizedDescription } }
-        }
+    // Unlike a community downvote, hiding a cached row is a local edit.
+    func hideCachedSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?,revision:UUID) {
+        guard let expected,row.canHideCached(sponsorConfig,offline:offline) else { return }
+        _ = editSponsor(.vote(false),row:row,target:expected,config:sponsorConfig,revision:revision)
     }
-
+    @discardableResult
     func changeSponsorCategory(_ row:SponsorSegment,to category:String,for expected:SponsorDraftTarget?,
-                               settings:SponsorBlockConfig) {
-        guard let expected,draftTarget == expected,let item = source,sponsorSegments.contains(row),
-              settings.enabled,settings == sponsorConfig,settings == SponsorBlock.config(),
-              SponsorSegmentInfo(row:row,behavior:settings.behavior(row)).categories(offline:offline)
-                .contains(where:{ $0.key == category }) else { return }
-        if !row.local {
-            submitSponsorFeedback(.category(category),row:row,target:expected,config:settings)
-            return
+                               settings:SponsorBlockConfig,revision:UUID) -> Bool {
+        guard let expected,SponsorSegmentInfo(row:row,behavior:settings.behavior(row)).categories(offline:offline)
+                .contains(where:{ $0.key == category }) else { return false }
+        return editSponsor(.category(category),row:row,target:expected,config:settings,revision:revision)
+    }
+    func voteSponsor(_ up:Bool,row:SponsorSegment,revision:UUID) -> Bool {
+        guard let target = draftTarget,row.allowsFeedback(offline:offline) else { return false }
+        return editSponsor(.vote(up),row:row,target:target,config:sponsorConfig,revision:revision)
+    }
+    private func editSponsor(_ action:SponsorFeedbackAction,row:SponsorSegment,target:SponsorDraftTarget,
+                             config:SponsorBlockConfig,revision:UUID) -> Bool {
+        guard UIApplication.shared.applicationState == .active,let item = source,
+              sponsorContext(target,revision:revision,config:config),sponsorSegments.contains(row) else { return false }
+        let cached = offline && row.canHideCached(config,offline:true) && action == .vote(false)
+        if !row.local && !cached {
+            return submitSponsorFeedback(action,row:row,target:target,config:config)
         }
-        guard settings.localEnabled else { return }
-        let length = duration,token = iteration
-        Task { [weak self] in
-            guard let self,self.iteration == token,self.draftTarget == expected,self.sponsorConfig == settings,
-                  settings == SponsorBlock.config(),self.sponsorSegments.contains(row) else { return }
+        guard config.localEnabled,let ticket = sponsorFeedback.begin(target:target,playback:iteration) else { return false }
+        let length = duration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.sponsorFeedback.end(ticket) }
+            func current() -> Bool {
+                !Task.isCancelled && self.sponsorContext(target,revision:revision,config:config) &&
+                    self.sponsorFeedback.accepts(ticket,target:self.draftTarget,playback:self.iteration) &&
+                    self.sponsorSegments.contains(row)
+            }
+            guard current(),UIApplication.shared.applicationState == .active else { return }
             do {
                 try await SponsorStore.shared.edit { store,now in
-                    try store.correct(row,category:category,item:item,duration:length,now:now)
+                    switch action {
+                    case .category(let category):
+                        try store.correct(row,category:category,item:item,duration:length,now:now)
+                    case .vote(false):
+                        store.suppress(row,for:item,now:now)
+                    case .vote(true):
+                        let point = row.action == "poi"
+                        let draft = SponsorSegmentDraft(startMs:row.startMs,endMs:point ? row.startMs : row.endMs,
+                            category:point ? "poi_highlight" : row.category,actionType:row.action)
+                        try store.save([draft],for:item,duration:length,now:now,confirm:true)
+                    }
                 }
-                guard self.iteration == token,self.draftTarget == expected,self.sponsorConfig == settings else { return }
+                guard current() else { return }
                 self.refreshSponsor()
-                self.notice = "已更新本地片段类别"
-            } catch {
-                if self.iteration == token,self.draftTarget == expected,self.sponsorConfig == settings {
-                    self.notice = error.localizedDescription
+                switch action {
+                case .category:self.notice = "已更新本地片段类别"
+                case .vote(let up):self.notice = up ? "已在本机确认片段" : "已在本机屏蔽片段"
                 }
-            }
+            } catch { if current() { self.notice = error.localizedDescription } }
         }
-    }
-
-    func voteSponsor(_ up: Bool, row: SponsorSegment? = nil) {
-        guard let marker = row ?? sponsorMarker, sponsorSegments.contains(marker),
-              let item = source, let target = draftTarget else { return }
-        let config = SponsorBlock.config()
-        guard config.enabled else { return }
-        if marker.local {
-            guard config.localEnabled else { return }
-            saveSponsorDecision(up,marker:marker,item:item,target:target)
-            return
-        }
-        submitSponsorFeedback(.vote(up),row:marker,target:target,config:config)
-    }
-
-    private func allowsSponsorFeedback(_ ticket:SponsorFeedbackSession.Ticket,row:SponsorSegment,
-                                       config:SponsorBlockConfig) -> Bool {
-        guard sponsorFeedback.accepts(ticket,target:draftTarget,playback:iteration),
-              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
-              owner == library.account?.id,!offline,sponsorConfig == config,config == SponsorBlock.config(),
-              sponsorSegments.contains(row) else { return false }
         return true
     }
 
+    private func currentCommunityRow(_ row:SponsorSegment) -> Bool {
+        !offline && !row.local && SponsorFeedbackSession.current(row,in:sponsorSegments,remote:remoteSegments,
+            duration:duration,privateMode:UserDefaults.standard.bool(forKey:"privateMode"))
+    }
+    private func allowsSponsorFeedback(_ ticket:SponsorFeedbackSession.Ticket,row:SponsorSegment,
+                                       config:SponsorBlockConfig) -> Bool {
+        sponsorFeedback.accepts(ticket,target:draftTarget,playback:iteration) &&
+            sponsorContext(ticket.target,revision:ticket.revision,config:config) && currentCommunityRow(row)
+    }
     private func submitSponsorFeedback(_ action:SponsorFeedbackAction,row:SponsorSegment,
-                                       target:SponsorDraftTarget,config:SponsorBlockConfig) {
-        guard draftTarget == target,config == sponsorConfig,config == SponsorBlock.config(),
-              config.canReadServer(offline:offline) else { return }
-        guard let request = SponsorBlockClient.feedbackRequest(action,row:row,config:config,offline:offline) else {
-            notice = "无法确认片段来源，请刷新社区片段后再试"
-            return
+                                       target:SponsorDraftTarget,config:SponsorBlockConfig) -> Bool {
+        guard currentCommunityRow(row),
+              let request = SponsorBlockClient.feedbackRequest(action,row:row,config:config,offline:offline) else {
+            notice = UserDefaults.standard.bool(forKey:"privateMode") ? "无痕模式下不发送社区反馈" :
+                "无法确认片段来源，请刷新社区片段后再试"
+            return false
         }
         guard let ticket = sponsorFeedback.begin(target:target,playback:iteration) else {
             notice = "上一条片段反馈正在提交，请稍候"
-            return
+            return false
         }
         let reviewed = sponsorPrompt(.offer)
+        // Owned by the playback, not the sheet. Dismissing a menu does not
+        // cancel an accepted write or schedule another copy of its POST.
         Task { @MainActor [weak self] in
             defer { self?.sponsorFeedback.end(ticket) }
-            guard !Task.isCancelled,self?.allowsSponsorFeedback(ticket,row:row,config:config) == true else { return }
-            self?.notice = "正在提交" + action.title
+            guard !Task.isCancelled,UIApplication.shared.applicationState == .active,
+                  self?.allowsSponsorFeedback(ticket,row:row,config:config) == true else { return }
+            let progress = "正在提交" + action.title
+            self?.notice = progress
+            let message:String
             do {
                 _ = try await SponsorSegmentLoader.shared.write(request,kind:.feedback)
                 guard let self,!Task.isCancelled,self.allowsSponsorFeedback(ticket,row:row,config:config) else { return }
-                if action == .vote(false),let reviewed,reviewed.kind == .offer,reviewed.row == row {
+                if action == .vote(false),let reviewed,reviewed.row == row {
                     self.performSponsor(.watch,prompt:reviewed)
                 }
-                self.notice = "已提交" + action.title
+                message = "已提交" + action.title
             } catch {
-                guard let self,!Task.isCancelled,!(error is CancellationError),
-                      self.allowsSponsorFeedback(ticket,row:row,config:config) else { return }
-                self.notice = action.failure(error)
+                guard let self,!Task.isCancelled,self.allowsSponsorFeedback(ticket,row:row,config:config) else { return }
+                message = action.failure(error)
             }
+            guard let self else { return }
+            self.sponsorFeedback.record(message,for:row,ticket:ticket)
+            if self.notice == nil || self.notice == progress { self.notice = message }
         }
+        return true
     }
     // Live quality switch reloads the same room with the requested qn.
     func switchLiveQuality(_ qn:Int) { requestLiveQuality(qn,recovery:false) }

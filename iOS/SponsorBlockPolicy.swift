@@ -47,8 +47,31 @@ enum SponsorFeedbackAction:Equatable,Sendable {
         }
     }
 
+    // A write can reach the community server even when its reply never
+    // reaches this phone. Never treat a timeout as permission to replay it.
+    static func unconfirmed(_ error:Error) -> Bool {
+        if let issue = error as? SponsorLoadError,case .status(let status) = issue {
+            return status == 408 || !(400...499).contains(status)
+        }
+        if let network = error as? URLError {
+            switch network.code {
+            case .notConnectedToInternet,.dataNotAllowed,.cannotFindHost,.cannotConnectToHost,
+                 .dnsLookupFailed,.unsupportedURL,.badURL:return false
+            default:break
+            }
+        }
+        return true
+    }
     // Avoid exposing the server's response body, URL or the community user ID.
     func failure(_ error:Error) -> String {
+        if Self.unconfirmed(error) {
+            let reason:String
+            if (error as? URLError)?.code == .timedOut { reason = "请求超时" }
+            else if let issue = error as? SponsorLoadError,case .status(500...599) = issue {
+                reason = "社区服务器暂不可用"
+            } else { reason = "未收到明确回执" }
+            return title + "结果未确认，" + reason + "。请先查看片段，避免重复提交"
+        }
         let prefix = title + "提交失败，"
         if let issue = error as? SponsorLoadError {
             switch issue {
@@ -78,17 +101,47 @@ struct SponsorFeedbackSession {
     struct Ticket:Equatable {
         let target:SponsorDraftTarget
         let playback:UUID
+        let revision:UUID
         let id = UUID()
     }
+    struct Receipt:Equatable {
+        let row:SponsorSegment
+        let message:String
+    }
+    private(set) var revision = UUID()
+    private(set) var receipt:Receipt?
     private var pending:Ticket?
+    var busy:Bool { pending != nil }
+    // The outstanding POST still occupies its slot while a replacement
+    // catalogue loads. Its late callback cannot alter the new catalogue.
+    mutating func invalidate() {
+        revision = UUID()
+        receipt = nil
+    }
     mutating func begin(target:SponsorDraftTarget,playback:UUID) -> Ticket? {
         guard pending?.target != target || pending?.playback != playback else { return nil }
-        let ticket = Ticket(target:target,playback:playback)
+        let ticket = Ticket(target:target,playback:playback,revision:revision)
+        receipt = nil
         pending = ticket
         return ticket
     }
     func accepts(_ ticket:Ticket,target:SponsorDraftTarget?,playback:UUID) -> Bool {
-        pending == ticket && ticket.target == target && ticket.playback == playback
+        pending == ticket && ticket.revision == revision && ticket.target == target && ticket.playback == playback
+    }
+    mutating func record(_ message:String,for row:SponsorSegment,ticket:Ticket) {
+        guard pending == ticket,ticket.revision == revision else { return }
+        receipt = .init(row:row,message:message)
+    }
+    static func current(_ row:SponsorSegment,in visible:[SponsorSegment],remote:[SponsorSegment],
+                        duration:Double,privateMode:Bool) -> Bool {
+        guard visible.contains(row),!row.uuid.trimmed.isEmpty else { return false }
+        if row.local { return true }
+        guard !privateMode,duration.isFinite,duration > 0,row.server != nil,!row.communityBackup else { return false }
+        let matches = remote.filter { $0.uuid == row.uuid && $0.server == row.server && !$0.local }
+        guard matches.count == 1,var source = matches.first else { return false }
+        // SponsorResolution caps a community interval at the real duration.
+        source.end = min(source.end,duration)
+        return source == row
     }
     mutating func end(_ ticket:Ticket) {
         if pending == ticket { pending = nil }

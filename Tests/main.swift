@@ -31325,5 +31325,47 @@ private func checkCaptionReselection711e() {
 }
 checkCaptionReselection711e()
 
+private func checkSponsorReceipt711d() {
+    var session = SponsorFeedbackSession()
+    let visit = UUID()
+    let target = SponsorDraftTarget(session:UUID(),bv:"BV1234567890",cid:24)
+    var row = SponsorSegment(start:1,end:50,category:"intro",action:"skip",uuid:"hint")
+    row.server = SponsorBlock.defaultBase
+    var visible = row
+    visible.end = 48
+    func allows(_ rows:[SponsorSegment],privateMode:Bool = false) -> Bool {
+        SponsorFeedbackSession.current(visible,in:[visible],remote:rows,duration:48,privateMode:privateMode)
+    }
+    var changed = row
+    changed.category = "sponsor"
+    check(allows([row]) && !allows([row],privateMode:true) && !allows([changed]) &&
+          !allows([row,row]) && !allows([]),"空降反馈需唯一且仍在生效的来源，允许按片长裁尾")
+    guard let prior = session.begin(target:target,playback:visit) else {
+        check(false,"初始化反馈请求"); return
+    }
+    session.invalidate()
+    check(session.busy && session.begin(target:target,playback:visit) == nil &&
+          !session.accepts(prior,target:target,playback:visit),"刷新片段不重复发送未完的请求")
+    session.record("旧回执",for:visible,ticket:prior)
+    session.end(prior)
+    check(session.receipt == nil && !session.busy,"新列表不接收旧结果，原请求结束后可继续")
+    guard let current = session.begin(target:target,playback:visit) else {
+        check(false,"新列表允许用户再次操作"); return
+    }
+    session.record("已提交",for:visible,ticket:current)
+    session.end(current)
+    check(session.receipt?.row == visible && session.receipt?.message == "已提交",
+          "本次反馈结果与对应片段一起显示")
+    session.invalidate()
+    check(session.receipt == nil,"撤权或换目录清掉旧反馈提示")
+    let vote = SponsorFeedbackAction.vote(true)
+    check(vote.failure(URLError(.networkConnectionLost)).contains("未确认") &&
+          vote.failure(SponsorLoadError.status(502)).contains("未确认") &&
+          vote.failure(SponsorLoadError.status(408)).contains("未确认") &&
+          vote.failure(SponsorLoadError.status(403)).contains("拒绝"),
+          "区分不确定的网络回执和明确拒绝，均不自动重发")
+}
+checkSponsorReceipt711d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
