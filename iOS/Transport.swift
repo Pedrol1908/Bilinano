@@ -10080,15 +10080,18 @@ private final class StereoTap {
             // Keep mute boundaries synchronized with the actual picture,
             // but an automatic skip cannot claim the user's scrub or part.
             let advancing = player.timeControlStatus == .playing && player.rate > 0 &&
-                !scrubbingTimeline && partSelection == nil
+                !scrubbingTimeline && partSelection == nil && onlineSeek == nil &&
+                !interruption.active && displacedIntent == nil && !queuedAudioPause &&
+                !sleepDeadlinePassed && storyPrompt == nil && !usingProjection && !dlna.active && !dlna.busy
+            let loop = afterCurrent ? AbLoop() : abLoop
             let step:(skip:SponsorSegment?,marker:SponsorSegment?)?
             if offline {
-                step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorPlaybackConfig,advancing:advancing)
+                step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorPlaybackConfig,advancing:advancing,loop:loop)
             } else {
                 let now = ProcessInfo.processInfo.systemUptime
                 let priorRewind = sponsorCursor.rewindRevision
                 step = sponsorCursor.online(clock,now:now,rows:sponsorSegments,config:sponsorPlaybackConfig,
-                    advancing:advancing,polling:postLoad.remaining(.polling,now:now) == 0)
+                    advancing:advancing,polling:postLoad.remaining(.polling,now:now) == 0,loop:loop)
                 if priorRewind != sponsorCursor.rewindRevision {
                     dismissSponsorSkip()
                     sponsorMarker = nil
@@ -12344,13 +12347,18 @@ private final class StereoTap {
     }
     func jumpToSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?) -> Bool {
         guard let expected,expected == draftTarget,sponsorSegments.contains(row),ready,!busy,!live,
-              !scrubbingTimeline,partSelection == nil,
+              !scrubbingTimeline,partSelection == nil,error == nil,!interruption.active,displacedIntent == nil,
+              !dlna.busy,!queuedAudioPause,!sleepDeadlinePassed,UIApplication.shared.applicationState == .active,
+              let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+              historyScope == library.historyScope,owner == library.account?.id,sponsorConfig == SponsorBlock.config(),
               previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
               let jump = SponsorSegmentInfo(row:row,behavior:sponsorPlaybackConfig.behavior(row)).jump else { return false }
         switch jump {
         case .locate:seek(row.start)
         case .skip:
-            if row.end < clock { sponsorCursor.seek(row.end,rows:sponsorSegments) }
+            guard let action = SponsorSkipTransition(end:row.end,duration:duration,online:!offline,
+                    playing:requestedPlay || player.rate > 0),action.recorded(row) != nil else { return false }
+            if action.target < clock { sponsorCursor.seek(action.target,rows:sponsorSegments) }
             sponsorCursor.consume(row,behavior:sponsorPlaybackConfig.behavior(row))
             seekPastSponsor(row)
         }
@@ -12368,9 +12376,9 @@ private final class StereoTap {
             library?.privacy.locked == false && historyScope == library?.historyScope &&
             (fromPlayback || UIApplication.shared.applicationState == .active)
         movePlayhead(transition.target,automatic:true)
-        if !offline,!live,!audioOnly,let item = source,let scope = historyScope,
+        if !offline,!live,!audioOnly,let item = source,let scope = historyScope,let recorded = transition.recorded(marker),
            let library,library.activeVideo === self {
-            library.recordSponsorSkip(item,row:marker,automatic:fromPlayback,scope:scope)
+            library.recordSponsorSkip(item,row:recorded,automatic:fromPlayback,scope:scope)
             if sponsorConfig.communityTrackingEnabled == true,remoteSegments.contains(marker) {
                 let token = iteration,config = sponsorConfig
                 Task { @MainActor [weak self,weak library] in

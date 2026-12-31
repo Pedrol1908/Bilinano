@@ -4,7 +4,7 @@ import SwiftUI
 enum SponsorMarkerPaint {
     static func color(_ category:String,_ colors:[String:String]) -> Color {
         if let hex = colors[category] { return Color(paiHex:hex) }
-        if category == "sponsor" { return Color(paiHex:"#FF8A65") }
+        if let definition = SponsorBlock.category(category) { return Color(paiHex:definition.color) }
         return Color(paiHex:"#FDE68A").opacity(0.72)
     }
 }
@@ -565,9 +565,13 @@ struct SponsorBlockCompose: View {
         let row = info.row
         let categories = info.categories(offline:engine.offline)
         return VStack(alignment:.leading,spacing:8) {
-            Text(info.title).font(.headline)
+            HStack(spacing:8) {
+                Circle().fill(SponsorMarkerPaint.color(row.category,config.markerColors))
+                    .frame(width:11,height:11).accessibilityHidden(true)
+                Text(info.title).font(.headline)
+            }
             Text(info.range).font(.subheadline.monospacedDigit())
-            Text(row.sourceLabel(offline:engine.offline) + " · " + info.label)
+            Text(info.detail(offline:engine.offline))
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 if let jump = info.jump {
@@ -583,7 +587,16 @@ struct SponsorBlockCompose: View {
                         if !categories.isEmpty {
                             Menu(row.local ? "更改类别" : "建议更改类别") {
                                 ForEach(categories,id:\.key) { category in
-                                    Button(category.title) { correction = Correction(row:row,category:category,settings:config) }
+                                    Button {
+                                        correction = Correction(row:row,category:category,settings:config)
+                                    } label: {
+                                        Label {
+                                            Text(category.title)
+                                        } icon: {
+                                            Image(systemName:"circle.fill")
+                                                .foregroundStyle(SponsorMarkerPaint.color(category.key,config.markerColors))
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -1682,8 +1682,13 @@ struct PlayerSurface: View {
                     guard preparePortrait(.segments,visit) else { return }
                     _ = engine.jumpToSponsor(row,for:target)
                 } label: {
-                    Text(info.title)
-                    Text(info.range + " · " + (info.jump?.label ?? info.label))
+                    Label {
+                        Text(info.title + " · " + (info.jump?.label ?? info.label))
+                    } icon: {
+                        Image(systemName:"circle.fill")
+                            .foregroundStyle(SponsorMarkerPaint.color(row.category,settings.markerColors))
+                    }
+                    Text(info.range + " · " + info.detail(offline:engine.offline))
                 }.disabled(info.jump == nil)
             }
             portraitActionButton(.segments,visit,"管理本集片段","slider.horizontal.3",action:sponsor)

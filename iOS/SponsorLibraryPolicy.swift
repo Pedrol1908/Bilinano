@@ -319,6 +319,22 @@ struct SponsorSkipTransition {
         terminal = known && end >= duration
         resume = online || playing
     }
+    // An explicit A/B range is a request to play at least part of that
+    // range. Suppress an automatic jump that would consume the entire
+    // loop, without marking the segment skipped or spending SKIP_ONCE.
+    static func crossesEntireLoop(_ row:SponsorSegment,_ loop:AbLoop) -> Bool {
+        guard row.action == "skip",loop.isActive,let a = loop.aMs,let b = loop.bMs else { return false }
+        return row.startMs <= a && row.endMs >= b
+    }
+    // The service may advertise a tail longer than the AVPlayerItem. Use
+    // the resolved end for local statistics and keep the original identity
+    // for the undo banner, source comparisons and community feedback.
+    func recorded(_ row:SponsorSegment) -> SponsorSegment? {
+        guard row.action == "skip",row.start.isFinite,row.start >= 0,target > row.start else { return nil }
+        var record = row
+        record.end = target
+        return record
+    }
     struct Completion {
         private(set) var revision:UInt?
         private(set) var handled = false
@@ -396,11 +412,11 @@ struct SponsorCursor {
         playback.relocate(position,afterAutomaticSkipAt:now)
     }
     mutating func online(_ time:Double,now:Double,rows:[SponsorSegment],config:SponsorBlockConfig,
-                         advancing:Bool,polling:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?)? {
+                         advancing:Bool,polling:Bool = true,loop:AbLoop = .init()) -> (skip:SponsorSegment?,marker:SponsorSegment?)? {
         let sample = playback.observe(time,now:now,moving:advancing,polling:polling)
         guard sample.dispatch else { return nil }
         if sample.rearm { rearm(time,rows:rows) }
-        return update(time,rows:rows,config:config,advancing:advancing)
+        return update(time,rows:rows,config:config,advancing:advancing,loop:loop)
     }
     private var consumed = Set<String>()
     private var once = Set<String>()
@@ -473,7 +489,8 @@ struct SponsorCursor {
         if behavior == .skipOnce { once.insert(row.identity) }
         playback.invalidateRows()
     }
-    mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
+    mutating func update(_ time:Double,rows:[SponsorSegment],config:SponsorBlockConfig,advancing:Bool = true,
+                         loop:AbLoop = .init()) -> (skip:SponsorSegment?,marker:SponsorSegment?) {
         var active = Set<String>()
         var skip:SponsorSegment?, marker:SponsorSegment?
         if let watching,time >= watching.upperBound { self.watching = nil }
@@ -504,7 +521,8 @@ struct SponsorCursor {
                 // Pre-mute both tracks before resume without spending a one-time action.
                 active.insert(id)
                 if advancing && behavior == .skipOnce { once.insert(id) }
-            } else if advancing && skip == nil && row.end <= (watching?.lowerBound ?? .infinity) {
+            } else if advancing && skip == nil && row.end <= (watching?.lowerBound ?? .infinity) &&
+                        !SponsorSkipTransition.crossesEntireLoop(row,loop) {
                 skip = row
                 consume(row,behavior:behavior)
             }
@@ -599,6 +617,17 @@ struct SponsorSegmentInfo {
     }
     let row:SponsorSegment
     let behavior:SponsorBehavior
+    var actionName:String {
+        switch row.action {
+        case "poi":return "时间点"
+        case "full":return "整段"
+        case "mute":return "静音"
+        default:return "跳过"
+        }
+    }
+    func detail(offline:Bool) -> String {
+        [row.sourceLabel(offline:offline),actionName,label].joined(separator:" · ")
+    }
     var jump:Jump? {
         if row.action == "full" { return nil }
         return row.action == "poi" || row.action == "mute" || behavior == .marker ? .locate : .skip

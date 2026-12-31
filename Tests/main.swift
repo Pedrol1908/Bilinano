@@ -29520,5 +29520,42 @@ private func checkCompanionSampling710c() {
 }
 checkCompanionSampling710c()
 
+private func sponsorPriority710d() {
+    var settings = SponsorBlockConfig()
+    settings.enabled = true
+    settings.minimumSeconds = 0
+    settings.behaviors["sponsor"] = SponsorBehavior.skipOnce.rawValue
+    let loop = AbLoop(aMs:1500,bMs:5000)
+    let span = SponsorSegment(start:1.5,end:5,category:"sponsor",action:"skip",uuid:"entire")
+    let tail = SponsorSegment(start:3,end:6,category:"sponsor",action:"skip",uuid:"partial")
+    check(SponsorSkipTransition.crossesEntireLoop(span,loop) &&
+          !SponsorSkipTransition.crossesEntireLoop(tail,loop) &&
+          !SponsorSkipTransition.crossesEntireLoop(span,AbLoop(aMs:1500)),
+          "710 完整覆盖 AB 的跳过片段暂缓，单点或局部重叠沿用普通空降")
+    var cursor = SponsorCursor()
+    check(cursor.online(1.5,now:1,rows:[span],config:settings,advancing:true,loop:loop)?.skip == nil,
+          "710 在线跳过不能吞掉整个循环")
+    cursor.loop(to:1.5,rows:[span],config:settings)
+    check(cursor.update(1.5,rows:[span],config:settings,loop:loop).skip == nil &&
+          cursor.update(2,rows:[span],config:settings).skip == span,
+          "710 离线回 A 的保护不消耗仅一次，关闭 AB 后再触发")
+    cursor.seek(2,rows:[span])
+    check(cursor.update(2,rows:[span],config:settings).skip == nil,"710 已触发的仅一次不能由用户回拖重置")
+    var mute = span
+    mute.action = "mute"
+    mute.uuid = "rule"
+    mute.local = true
+    mute.rule = true
+    _ = cursor.update(2,rows:[mute],config:settings,loop:loop)
+    check(cursor.shouldMute && SponsorSegmentInfo(row:mute,behavior:.skipOnce).detail(offline:false) == "UP 规则 · 静音 · 静音一次",
+          "710 循环中的静音依然生效，面板标明来源及实际行为")
+    let transition = SponsorSkipTransition(end:6,duration:4.25,online:true,playing:true)
+    check(transition?.recorded(tail)?.end == 4.25 && transition?.recorded(mute) == nil && tail.end == 6,
+          "710 跳至实际片尾只记录可播放区间，不污染撤销及投票使用的原片段")
+    check(SponsorSkipTransition(end:6,duration:2,online:true,playing:true)?.recorded(tail) == nil,
+          "710 完全越出当前片长的片段不参与统计")
+}
+sponsorPriority710d()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

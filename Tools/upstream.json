@@ -1264,6 +1264,7 @@
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/MiniPlayerOverlayShellPolicyTest.kt": "375556a6e2849a719bc147a7fae914e3b4885a81ca3d77a7f56724b90c8c7279",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/NextWatchPollDelayPolicyTest.kt": "a37c79d6e4d9a8ae5728a8dcc8c8309dbe0ec28799b8e7a1bfe10ddaa2075bd5",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliPlayerMenuPolicyTest.kt": "ce2aef7b6b4aab36e8dbb264a0f48fead04583442e24af40879cc19ed0dcb739",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PiliSponsorMenuSessionTest.kt": "e3126cca015fd91aa3463056e6797986e33fce0aa134181048b6a6ecea68051f",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackNetworkSpeedFormatPolicyTest.kt": "fec333eacd765f68c5c92f5471bed16159911cd746f63950144268fc69c9de45",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderDisplayPolicyTest.kt": "978ffd8d5077fcb952ad382d2de6533753a8626bdb9333f0e43c2f2cfc35848a",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/overlay/PlaybackOrderSelectionSheetPolicyTest.kt": "028b92234bad490b4218a8f44836502c10272dc3aad6fef80a9ea6b33a3daf3a",
