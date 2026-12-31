@@ -5864,8 +5864,27 @@ private final class StereoTap {
         let position:Double
         let revision:Int
 
-        func playable(at now:TimeInterval) -> Bool {
-            routes.active(at:now) != nil
+        func recoverable(at now:TimeInterval) -> Bool {
+            switch routes.availability(at:now) {
+            case .ready: return true
+            case .expired: return streams.isDash && track.id > 0
+            case .unavailable: return false
+            }
+        }
+        func renewed(_ response:Streams,rate:Float,now:TimeInterval) -> Self? {
+            guard streams.isDash,response.isDash,response.language == streams.language,
+                  !streams.castRestricted || response.castRestricted,
+                  !streams.clipRestricted || response.clipRestricted,
+                  response.duration <= 0 || position < Double(response.duration),
+                  let usable = response.compatible(with:VideoCodec.available.subtracting(codecs.failed)),
+                  let renewedVideo = PlaybackReissue.matching(track,in:usable,codecs:codecs) else { return nil }
+            let renewedAudio = usable.selection(request,rate:rate).sound
+            guard sound?.id == renewedAudio?.id,sound?.kind == renewedAudio?.kind,
+                  let eligible = PlaybackReissue.PartRoutes(picture:renewedVideo,sound:renewedAudio,
+                    activeVideo:renewedVideo.urls,activeAudio:renewedAudio?.track.urls ?? [],missing:routes.retired),
+                  eligible.active(at:now) != nil else { return nil }
+            return Self(item:item,streams:usable,mode:mode,codecs:codecs,track:renewedVideo,sound:renewedAudio,
+                request:request,profile:profile,routes:eligible,position:position,revision:revision)
         }
         func allowsReturn(on network:PlaybackQualityMode.Connection?,profile:PlayerRouteAudioPolicy) -> Bool {
             (sound == nil || self.profile == profile) &&
@@ -5904,7 +5923,7 @@ private final class StereoTap {
             // A fast third tap cannot turn an unconfirmed second part into
             // the recovery destination. Retain only the last committed part.
             guard let prior = opening.previous,prior.revision == revision,prior.item.bv == target.bv,
-                  prior.item.cid != target.cid,prior.playable(at:Date.now.timeIntervalSince1970),
+                  prior.item.cid != target.cid,prior.recoverable(at:Date.now.timeIntervalSince1970),
                   opening.guardID.accepts(scope:historyScope,visit:iteration,pair:failurePair,
                       response:streams?.response,output:outputRevision,detail:seat.detail,bv:source?.bv,
                       cid:source?.cid,seek:seekRevision,now:ProcessInfo.processInfo.systemUptime)
@@ -5928,7 +5947,7 @@ private final class StereoTap {
         let snapshot = PartCheckpoint(item:source,streams:streams,mode:effectiveVideoMode,codecs:codecs,
             track:track,sound:currentAudio,request:audioRequest,profile:routeAudio.route,routes:routes,
             position:clock,revision:revision)
-        return snapshot.playable(at:Date.now.timeIntervalSince1970) ? snapshot : nil
+        return snapshot.recoverable(at:Date.now.timeIntervalSince1970) ? snapshot : nil
     }
 
     // A ready AVPlayerItem alone does not mean a separate DASH track
@@ -5982,9 +6001,11 @@ private final class StereoTap {
     // Re-enter the normal detail lifecycle for the old part. Merely swapping
     // AVPlayerItem here would leave history, subtitles and commands on the
     // failed CID. A restored part never receives another return checkpoint.
-    private func restorePreviousPart(revision:Int,videoStatus:Int,audioStatus:Int) -> Bool {
+    private func restorePreviousPart(revision:Int,picture:MissingMediaFiles.Report,secondary:MissingMediaFiles.Report) -> Bool {
         guard let opening = partOpening,partSelection == nil,reportedDenial == nil,
-              VideoPartSwitchPolicy.Opening.permitsReturn(videoStatus:videoStatus,audioStatus:audioStatus),
+              VideoPartSwitchPolicy.Opening.permitsReturn(picture:picture,sound:secondary,
+                  videoURL:(player.currentItem?.asset as? AVURLAsset)?.playbackAddress,
+                  audioURL:(sound.currentItem?.asset as? AVURLAsset)?.playbackAddress,now:Date.now.timeIntervalSince1970),
               let library,library.activeVideo === self,!library.showLogin,!library.privacy.locked,
               owner == library.account?.id,historyScope == library.historyScope,
               opening.guardID.accepts(scope:historyScope,visit:iteration,pair:failurePair,
@@ -6002,7 +6023,7 @@ private final class StereoTap {
         let network = Self.playbackConnection(path)
         guard let prior = opening.previous,prior.revision == revision,prior.item.bv == source?.bv,prior.item.cid != source?.cid,
               prior.allowsReturn(on:network,profile:Self.policyForOutput(AVAudioSession.sharedInstance())),
-              prior.playable(at:Date.now.timeIntervalSince1970),
+              prior.recoverable(at:Date.now.timeIntervalSince1970),
               prior.streams.selection(prior.request,rate:rate).sound == prior.sound,
               opening.detail.parts.contains(where:{ $0.id == prior.item.cid }) else { return false }
         let resume = requestedPlay && !queuedAudioPause
@@ -6021,6 +6042,52 @@ private final class StereoTap {
     }
 
     private var returningRetry:(page:Part,jump:Int?)?
+    // Finish the return in resolve's cancellable load. Once the prior CID
+    // owns the visit it may renew its own DASH pair exactly once. Never
+    // mix a new voice with the previous video or retry as another account.
+    private func returningPart(_ saved:PartCheckpoint,scope:HistoryScope,library:Library,
+                               probe:NWPathMonitor?) async throws -> PartCheckpoint {
+        let visit = iteration,output = outputRevision,seek = seekRevision
+        func ownsReturn() -> Bool {
+            guard !Task.isCancelled,iteration == visit,outputRevision == output,seekRevision == seek,
+                  self.library === library,library.activeVideo === self,source?.key == saved.item.key,
+                  scope == historyScope,scope.accepts(library.historyScope,loggedIn:library.account?.id),
+                  owner == library.account?.id,!library.privacy.locked,!library.showLogin,
+                  !usingProjection,!dlna.active,!dlna.busy,!player.isExternalPlaybackActive,
+                  !requestingPicture,!inPictureInPicture,!interruption.active,displacedIntent == nil,
+                  audioHandoff == nil,!sleepDeadlinePassed,sleepPausedPlayer != iteration,
+                  library.sleepFinished == nil,UIApplication.shared.applicationState == .active,
+                  let path = probe?.currentPath,path.status == .satisfied else { return false }
+            return saved.allowsReturn(on:Self.playbackConnection(path),
+                profile:Self.policyForOutput(AVAudioSession.sharedInstance()))
+        }
+        if let probe {
+            for _ in 0..<6 {
+                if probe.currentPath.status == .satisfied { break }
+                try await Task.sleep(for:.milliseconds(50))
+            }
+        }
+        guard await Service.shared.playbackRevision == saved.revision,ownsReturn() else {
+            throw Failure("网络、播放会话或输出设备已变化，请重新选集")
+        }
+        let now = Date.now.timeIntervalSince1970
+        if saved.routes.active(at:now) != nil { return saved }
+        guard saved.recoverable(at:now),recovery.renewExpired() else {
+            throw Failure("原分 P 暂无可用线路，请重新选集")
+        }
+        notice = "原分 P 的播放地址已过期，正在刷新音视频线路"
+        let media = saved.item,quality = saved.track.id,voice = saved.streams.language,version = saved.revision
+        let preference = saved.codecs.preference(.playback(.standard))
+        let refreshed = try await Self.partRead(8000) {
+            try await Service.shared.replacementStreams(for:media,quality:quality,language:voice,
+                preference:preference,discovering:false,scope:scope,revision:version)
+        }
+        guard await Service.shared.playbackRevision == version,ownsReturn(),
+              let result = saved.renewed(refreshed,rate:rate,now:Date.now.timeIntervalSince1970) else {
+            throw Failure("原分 P 的画质、配音或播放条件发生变化，请重新选集")
+        }
+        return result
+    }
     private struct PreparedPart {
         let items:PartItems?
         let detail:VideoMetadata
@@ -7249,25 +7316,15 @@ private final class StereoTap {
         let preparedSound = pair?.audio ?? (keepWarm && warmAudio == finalAudio ? separate : nil)
         if let video = confirmedNext?.video,preparedVideo?.asset === video { warmPicture = preparedVideo }
         if let audio = confirmedNext?.audio,preparedSound?.asset === audio { warmSound = preparedSound }
-        if let returning {
-            // Reuse the exact last working representation. Never resurrect
-            // earlier mirrors, an expired signature, or another language.
-            // This probe was just started during resolve. Give it the same
-            // short initial window as startupNetwork before deciding there
-            // is no usable path. Recheck the owner and URLs after waiting.
-            if let probe {
-                for _ in 0..<6 {
-                    if probe.currentPath.status == .satisfied { break }
-                    try await Task.sleep(for:.milliseconds(50))
-                }
-            }
-            guard await Service.shared.playbackRevision == returning.revision,!Task.isCancelled,
-                  scope.accepts(library.historyScope,loggedIn:library.account?.id),library.activeVideo === self,
-                  !library.privacy.locked,!library.showLogin,source?.key == returning.item.key,
-                  returning.streams.response == result.response,
+        if let saved = returning {
+            let returning = try await returningPart(saved,scope:scope,library:library,probe:probe)
+            let restored = returning.streams
+            let restoredChoice = restored.selection(returning.request,rate:rate)
+            guard !Task.isCancelled,source?.key == returning.item.key,library.activeVideo === self,
+                  scope.accepts(library.historyScope,loggedIn:library.account?.id),!library.privacy.locked,!library.showLogin,
                   let routes = returning.routes.active(at:Date.now.timeIntervalSince1970),
                   let picture = routes.video.first,
-                  choice.sound == returning.sound,result.selection(returning.request,rate:rate).sound == returning.sound else {
+                  restoredChoice.sound == returning.sound else {
                 throw Failure("原分 P 的播放条件已经变化，请重新选集")
             }
             guard let path = probe?.currentPath,path.status == .satisfied else {
@@ -7277,6 +7334,11 @@ private final class StereoTap {
                                          profile:Self.policyForOutput(AVAudioSession.sharedInstance())) else {
                 throw Failure("省流设置或音频输出已变化，请重新打开原分 P")
             }
+            missingMedia = returning.routes.retired
+            missingMedia.begin(part:item.key,session:scope.session)
+            streams = restored
+            languages = restored.languages
+            if restored.duration > 0 { duration = Double(restored.duration) }
             setVideoMode(returning.mode)
             quality = returning.track.id
             currentVideo = returning.track
@@ -7284,8 +7346,9 @@ private final class StereoTap {
             videoHosts = routes.video
             audioHosts = routes.audio
             chosenMirrors = (picture,routes.audio.first)
-            backupVariants = codecs.alternatives(result,after:returning.track)
-            audioHint = audioMessage(choice)
+            backupVariants = codecs.alternatives(restored,after:returning.track)
+            audioHint = audioMessage(restoredChoice)
+            if saved.streams.response != restored.response { notice = "已刷新原分 P 的音视频线路" }
             install(video:picture,audio:routes.audio.first,jump:returning.position,
                     autoplay:requestedPlay && !queuedAudioPause && !sleepDeadlinePassed)
             return
@@ -7730,7 +7793,7 @@ private final class StereoTap {
             guard !self.stopForRefusal(videoStatus:videoStatus,audioStatus:audioStatus) else { return }
             self.retainSwitchPosition()
             if SourceRecovery.classify(status:0,error:error) != .denied {
-                if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
+                if self.restorePreviousPart(revision:revision,picture:picture,secondary:secondary) { return }
                 let local = SourceRecovery.localDecoder(Self.decoderFailed(error),
                     status:video ? videoStatus : audioStatus,error:error)
                 if !local,self.rememberMissing(main:video ? picture : nil,separate:sound ? secondary : nil) { return }
@@ -9190,7 +9253,7 @@ private final class StereoTap {
                 if self.usesEditedSource { self.restoreEditedSource(failed:true); return }
                 self.samplePosition()
                 self.retainSwitchPosition()
-                if self.restorePreviousPart(revision:revision,videoStatus:videoStatus,audioStatus:audioStatus) { return }
+                if self.restorePreviousPart(revision:revision,picture:picture,secondary:secondary) { return }
                 let localOutput = outputMissing || alignment
                 let localDecoder = SourceRecovery.localDecoder(Self.decoderFailed(playerError),status:status,error:playerError)
                 if !localDecoder,status != 403,

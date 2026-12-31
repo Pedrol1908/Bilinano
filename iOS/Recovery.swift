@@ -119,12 +119,31 @@ struct MissingMediaFiles {
     struct Report:Sendable {
         let code:Int
         fileprivate let file:String?
+        private let deadline:Int64?
         init(code:Int,uri:String?) {
             self.code = code
             if code == 403 || code == 404 || code == 567,
                let uri,let url = URL(string:uri) {
                 file = MissingMediaFiles.key(url)
-            } else { file = nil }
+                deadline = code == 403 ? Self.signedDeadline(url) : nil
+            } else { file = nil; deadline = nil }
+        }
+        // Do not retain credentials or a signed URL in the error report.
+        // A refusal of a redirected file or a different signature lifetime
+        // must not be attributed to the current item's expired media.
+        private static func signedDeadline(_ url:URL) -> Int64? {
+            guard !PlaybackReissue.routes([url],now:0).isEmpty,
+                  let fields = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?
+                    .filter({ $0.name.lowercased() == "deadline" }),
+                  fields.count == 1,fields[0].name == "deadline",let raw = fields[0].value,
+                  let value = Int64(raw),value > 0,value <= Int64.max/1000 else { return nil }
+            return value
+        }
+        func expiredMedia(_ url:URL?,at now:TimeInterval) -> Bool {
+            guard code == 403,let file,let deadline,let url,now.isFinite,now >= Double(deadline),
+                  file == MissingMediaFiles.key(url),deadline == Self.signedDeadline(url),
+                  let ms = Int64(exactly:(now * 1000).rounded(.down)) else { return false }
+            return SourceRecovery.expired(status:code,video:url,audio:nil,nowMS:ms)
         }
     }
 
@@ -809,6 +828,7 @@ enum PlaybackReissue {
     struct PartRoutes {
         private let video,audio:[URL]
         private let separate:Bool
+        let retired:MissingMediaFiles
         init?(picture:Streams.Track,sound:Streams.Sound?,activeVideo:[URL],activeAudio:[URL],
               missing:MissingMediaFiles) {
             guard let first = activeVideo.first,picture.urls.contains(first) else { return nil }
@@ -821,10 +841,24 @@ enum PlaybackReissue {
             let voices = Set(audioURLs)
             video = missing.remaining(activeVideo.filter { allowed.contains($0) },audio:false)
             audio = missing.remaining(activeAudio.filter { voices.contains($0) },audio:true)
+            // Preserve the active queues across a fresh signature. A mirror
+            // that was pruned before the switch is still pruned on return.
+            var prior = missing
+            let retainedVideo = Set(activeVideo.compactMap(MissingMediaFiles.key))
+            let retainedAudio = Set(activeAudio.compactMap(MissingMediaFiles.key))
+            for url in picture.urls {
+                if let file = MissingMediaFiles.key(url),!retainedVideo.contains(file) { prior.stalled(url,audio:false) }
+            }
+            for url in audioURLs {
+                if let file = MissingMediaFiles.key(url),!retainedAudio.contains(file) { prior.stalled(url,audio:true) }
+            }
+            retired = prior
+        }
+        func availability(at now:TimeInterval) -> ReturnRoutes {
+            ReturnRoutes.resolve(video:video,audio:audio,requiresAudio:separate,now:now)
         }
         func active(at now:TimeInterval) -> (video:[URL],audio:[URL])? {
-            guard case .ready(let pictures,let sounds) = ReturnRoutes.resolve(video:video,audio:audio,
-                requiresAudio:separate,now:now) else { return nil }
+            guard case .ready(let pictures,let sounds) = availability(at:now) else { return nil }
             return (pictures,sounds)
         }
     }

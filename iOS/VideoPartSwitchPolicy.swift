@@ -364,6 +364,14 @@ enum VideoPartSwitchPolicy {
             }
             return true
         }
+        static func permitsReturn(picture:MissingMediaFiles.Report,sound:MissingMediaFiles.Report,
+                                  videoURL:URL?,audioURL:URL?,now:TimeInterval) -> Bool {
+            // A generic 403 still belongs to the regular error handler.
+            // Both tracks need independent evidence of an expired deadline.
+            let v = picture.expiredMedia(videoURL,at:now) ? 0 : picture.code
+            let a = sound.expiredMedia(audioURL,at:now) ? 0 : sound.code
+            return permitsReturn(videoStatus:v,audioStatus:a)
+        }
     }
     enum Action:Equatable { case unavailable,keep,cancel,prepare }
     static func action(_ target:Int,for origin:Origin,known:Bool,pending:Selection?) -> Action {

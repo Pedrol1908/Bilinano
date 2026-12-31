@@ -698,12 +698,14 @@ ports["CachePolicy.swift CacheTransfer.swift CaptionSessionPolicy.swift Subtitle
 ports["OfflinePlaylist.swift OfflinePlaylistPolicy.swift EpisodePanel.swift PlaybackUI.swift Transport.swift FullscreenTools.swift PlayerSurface.swift"] = "OfflineVideoPlayerScreen OfflineEpisodeQueuePolicy DownloadMultiPartGroupItem DownloadListQueryPolicy DownloadManager"
 ports["OfflinePlaylistGesture.swift OfflinePlaylistGesturePolicy.swift ChapterControls.swift PlayerSurface.swift Preferences.swift VideoCommentPolicy.swift"] = "OfflineVideoPlayerScreen VideoPlayerSectionPolicy SettingsManager CommentSortFilterBar VideoDetailScreenStateHolder"
 ports["ExternalMediaPolicy.swift ExternalMediaEngine.swift ExternalMediaScene.swift BpxMediaRoutePolicy.swift"] = "ExternalMediaPlayerScreen ExternalMediaPlaybackPolicy BpxMediaNavigation ExternalMediaLaunchStore BpxModels"
+ports["Recovery.swift VideoPartSwitchPolicy.swift Transport.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase PlayUrlCachePolicy PlayerErrorRecoveryPolicy PlaybackFirstFrameTracker"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "Recovery.swift VideoPartSwitchPolicy.swift Transport.swift": ["PlayUrlCachePolicyTest","PlayerErrorRecoveryPolicyTest","VideoLoadRequestPolicyTest"],
     "ExternalMediaPolicy.swift ExternalMediaEngine.swift ExternalMediaScene.swift BpxMediaRoutePolicy.swift": ["BpxUniversalExternalMediaPolicyTest"],
     "OfflinePlaylist.swift OfflinePlaylistPolicy.swift EpisodePanel.swift PlaybackUI.swift Transport.swift FullscreenTools.swift PlayerSurface.swift": ["OfflineEpisodeQueuePolicyTest","DownloadListQueryPolicyTest"],
     "OfflinePlaylistGesture.swift OfflinePlaylistGesturePolicy.swift ChapterControls.swift PlayerSurface.swift Preferences.swift VideoCommentPolicy.swift": ["VideoPlayerSectionPolicyTest","CommentSortFilterBarPolicyTest"],

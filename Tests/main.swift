@@ -30190,5 +30190,35 @@ private func checkRoute710f() {
 }
 checkRoute710f()
 
+private func checkPreviousPartRenewal711() {
+    typealias O = VideoPartSwitchPolicy.Opening
+    typealias Report = MissingMediaFiles.Report
+    let v = "https://a.bilivideo.com/previous-video?deadline=20"
+    let a = "https://a.bilivideo.com/previous-audio?deadline=15"
+    let b = "https://b.bilivideo.com/previous-video?deadline=40"
+    let picture = Report(code:403,uri:v),audio = Report(code:403,uri:a)
+    let videoURL = URL(string:v),audioURL = URL(string:a)
+    check(!O.permitsReturn(picture:picture,sound:audio,videoURL:videoURL,audioURL:audioURL,now:19),
+          "新分 P 只有音频过期，画面的 403 不能被忽略")
+    check(O.permitsReturn(picture:picture,sound:audio,videoURL:videoURL,audioURL:audioURL,now:20),
+          "两个日志都对应各自已到期的文件时可恢复原分 P")
+    check(!picture.expiredMedia(URL(string:b),at:60) && !picture.expiredMedia(audioURL,at:60) &&
+          !picture.expiredMedia(URL(string:v.replacingOccurrences(of:"20",with:"21")),at:60) &&
+          !Report(code:403,uri:nil).expiredMedia(videoURL,at:60) &&
+          !Report(code:403,uri:v+"&deadline=1").expiredMedia(videoURL,at:60) &&
+          !Report(code:401,uri:v).expiredMedia(videoURL,at:60),"异源、改期、重复有效期和撤权不能复用过期回退")
+    guard let track = Streams.Track(Wire(["id":80,"baseUrl":v,"backupUrl":[b]] as [String:Any])),
+          let sound = Streams.Sound(Wire(["id":30232,"baseUrl":a] as [String:Any])),
+          let saved = PlaybackReissue.PartRoutes(picture:track,sound:sound,activeVideo:[track.url],
+              activeAudio:sound.track.urls,missing:.init()) else { check(false,"构造双轨回退失败"); return }
+    check(saved.availability(at:21) == .expired && saved.active(at:21) == nil &&
+          saved.availability(at:0) == .unavailable,"保留已过期的恢复位置，旧地址不可直接安装")
+    let signed = track.urls.compactMap { URL(string:$0.absoluteString.replacingOccurrences(of:"deadline=",with:"deadline=9")) }
+    check(saved.retired.remaining(signed,audio:false).count == 1 &&
+          saved.retired.remaining(signed,audio:false).first == signed.first,
+          "原分 P 已移除的镜像换签后也不能重新进队列")
+}
+checkPreviousPartRenewal711()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
