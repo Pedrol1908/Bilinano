@@ -635,6 +635,23 @@ struct VideoNoteSelection {
         let range:NSRange
         let stamp:VideoNoteStamp
     }
+    struct Quotation:Equatable,Identifiable {
+        let id:Int
+        let range:NSRange
+        let text:String
+    }
+    func quotation(at selection:NSRange) -> Quotation? {
+        guard selection.location >= 0,selection.length >= 0,selection.location <= string.utf16.count,
+              selection.length <= string.utf16.count-selection.location,Range(selection,in:string) != nil else { return nil }
+        for part in parts {
+            guard case .quote(let value) = source[part.index],selection.location >= part.range.location,
+                  NSMaxRange(selection) <= NSMaxRange(part.range) else { continue }
+            if selection.length == 0 && (selection.location == part.range.location ||
+                selection.location == NSMaxRange(part.range)) { continue }
+            return Quotation(id:part.index,range:part.range,text:value.text)
+        }
+        return nil
+    }
     // VideoNoteEditorSheet keeps one rich-text state when switching between
     // editor and preview. UIKit offsets are UTF-16. Canonically equivalent
     // Swift strings need not have the same spelling or valid caret offsets.
@@ -872,6 +889,26 @@ struct VideoNoteSelection {
             future.append(past.removeLast())
             editor.blocks = change.before
             return change.range
+        }
+        // Keep the quote's Quill operation and its source metadata. The
+        // quotation marks surrounding it belong to the editor UI only.
+        mutating func editQuote(_ quote:Quotation,text:String,selection:NSRange,shown:VideoNoteSelection,
+                                editor:inout VideoNoteDocument,draft:VideoNoteDraftState) -> NSRange? {
+            guard editor.blocks == shown.source,draft.origins.count == editor.blocks.count,
+                  VideoNoteSelection(editor).string.utf8.elementsEqual(shown.string.utf8),
+                  shown.quotation(at:selection) == quote,!text.contains("\u{fffc}"),!text.contains("\0") else { return nil }
+            let value = text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+            guard !value.trimmed.isEmpty,value != quote.text else { return nil }
+            var output = editor
+            output.blocks[quote.id] = .quote(.init(text:value))
+            guard let part = VideoNoteSelection(output).parts.first(where:{ $0.index == quote.id }) else { return nil }
+            if !canUndo(editor) { past.removeAll() }
+            future.removeAll()
+            past.append(.init(before:editor.blocks,after:output.blocks,range:selection,
+                insertion:.init(before:draft,after:draft,cursor:part.range)))
+            if past.count > 40 { past.removeFirst() }
+            editor = output
+            return part.range
         }
         mutating func changeMarker(_ marker:Marker,current:VideoNoteStamp?,shown:VideoNoteSelection,
                                    editor:inout VideoNoteDocument,draft:inout VideoNoteDraftState) -> NSRange? {

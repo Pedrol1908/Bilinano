@@ -719,12 +719,14 @@ ports["CaptionReselectionPolicy.swift CaptionSessionPolicy.swift SubtitleUI.swif
 ports["SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift App.swift"] = "SponsorBlockPlaybackSession SponsorBlockRepository PlayerSponsorSegmentsPanel SponsorSkipUI VideoPlaybackViewModel LocalSponsorStore"
 ports["SponsorLibraryPolicy.swift Transport.swift PlaybackSeekPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackPolicies PlaybackSeekController SponsorBlockPlaybackSession VideoPlayerSection"
 ports["CompanionSamplingPolicy.swift CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift VideoCompanion.swift"] = "AiVideoCompanionHost VideoFreeAiChatController CompanionInsightLoader CompanionInsights CompanionInsightPreview"
+ports["VideoNoteMediaPolicy.swift FrameNotePolicy.swift VideoNotePublicPolicy.swift VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift"] = "VideoNoteContentCodec VideoNoteModels VideoNoteSection VideoNoteEditorStatePolicy VideoNoteTagPolicy VideoNoteRepository VideoPlaybackViewModel ArticleContentBlockParser"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "VideoNoteMediaPolicy.swift FrameNotePolicy.swift VideoNotePublicPolicy.swift VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift": ["VideoNoteContentCodecTest","VideoNoteTimestampRoundTripTest","VideoNoteEditorStatePolicyTest","ArticleRichTextRendererTest","ArticleMediaCardPolicyTest"],
     "CompanionSamplingPolicy.swift CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift VideoCompanion.swift": ["OnDemandRequestCacheTest","VideoFreeAiChatPolicyTest"],
     "SponsorLibraryPolicy.swift Transport.swift PlaybackSeekPolicy.swift": ["PlaybackSeekControllerTest","SponsorBlockPlaybackSessionTest","VideoPlaybackViewModelSponsorBlockPolicyTest"],
     "SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift App.swift": ["SponsorBlockPlaybackSessionTest","PlayerSponsorSegmentsPanelTest","VideoPlaybackViewModelSponsorBlockPolicyTest"],

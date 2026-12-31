@@ -195,9 +195,12 @@ enum VideoNotePublic {
         if VideoNote.forbid(data) { throw VideoNoteError.forbidden }
         let content = data["content"].text
         let document = VideoNoteCodec.decode(title:data["title"].text,content:content)
-        guard !document.blocks.isEmpty,
-              let rows = try? JSONSerialization.jsonObject(with:Data(content.utf8)) as? [[String:Any]],
-              rows.count == document.blocks.count else {
+        guard let rows = try? JSONSerialization.jsonObject(with:Data(content.utf8)) as? [[String:Any]] else {
+            throw Failure("这篇笔记无法完整显示，可在网页查看原文。")
+        }
+        guard !document.blocks.isEmpty,rows.count == document.blocks.count,!VideoNoteMediaPolicy.hasImage(rows) else {
+            let owner = VideoNoteMediaPolicy.Source.article(data,aid:aid,cvid:cvid)
+            if let preview = VideoNoteMediaPolicy.ReadOnly(title:document.title,operations:rows,source:owner) { throw preview }
             throw Failure("这篇笔记无法完整显示，可在网页查看原文。")
         }
         return (document,rows)
@@ -226,9 +229,6 @@ enum VideoNotePublic {
 
     // Only http(s) note links are opened from the list.
     static func safeWebURL(_ text: String) -> URL? {
-        let trimmed = text.trimmed
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", url.host?.isEmpty == false else { return nil }
-        return url
+        VideoNoteClipboard.web(text)
     }
 }

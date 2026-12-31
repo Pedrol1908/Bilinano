@@ -325,23 +325,29 @@ enum VideoNoteCodec {
                     continue
                 }
                 if text.isEmpty { continue }
-                blocks.append(.text(VideoNoteText(text:text,bold:flag(attributes["bold"]),
-                    highlight:value(attributes["background"]) == VideoNote.highlight,
-                    list:value(attributes["list"]) == "bullet",
-                    italic:flag(attributes["italic"]),underline:flag(attributes["underline"]),
-                    strike:flag(attributes["strike"]))))
+                blocks.append(.text(styledText(text,attributes:attributes)))
                 continue
             }
             guard let payload = insert as? [String:Any],
                   let tag = payload["tag"] as? [String:Any] else { continue }
-            let seconds = number(tag["seconds"])
-            let label = value(tag["title"]).trimmed
-            blocks.append(.stamp(VideoNoteStamp(seconds:seconds,cid:number(tag["cid"]),
-                index:number(tag["index"]),
-                cidCount:tag["cidCount"] == nil ? 1 : number(tag["cidCount"]),
-                label:label.isEmpty ? VideoNote.stamp(seconds) : label)))
+            blocks.append(.stamp(timestamp(tag)))
         }
         return VideoNoteDocument(title:title,blocks:blocks)
+    }
+
+    static func styledText(_ text:String,attributes:[String:Any]) -> VideoNoteText {
+        VideoNoteText(text:text,bold:flag(attributes["bold"]),
+            highlight:value(attributes["background"]) == VideoNote.highlight,
+            list:value(attributes["list"]) == "bullet",
+            italic:flag(attributes["italic"]),underline:flag(attributes["underline"]),
+            strike:flag(attributes["strike"]))
+    }
+    static func timestamp(_ tag:[String:Any]) -> VideoNoteStamp {
+        let seconds = number(tag["seconds"])
+        let label = value(tag["title"]).trimmed
+        return VideoNoteStamp(seconds:seconds,cid:number(tag["cid"]),
+            index:number(tag["index"]),cidCount:tag["cidCount"] == nil ? 1 : number(tag["cidCount"]),
+            label:label.isEmpty ? VideoNote.stamp(seconds) : label)
     }
 
     // encode: content is a Quill-style delta array, tags only lists timestamps.

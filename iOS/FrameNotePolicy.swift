@@ -84,14 +84,19 @@ enum FrameNotePolicy {
         static func read(_ wire:Wire,id:String,aid:Int) throws -> Baseline {
             let data = wire.payload
             if VideoNote.forbid(data) { throw VideoNoteError.forbidden }
-            guard !data["arc"]["oid"].exists || data["arc"]["oid"].int == aid,
+            guard aid > 0,!data["oid"].exists || data["oid"].actionCount.intValue == aid,
+                  !data["arc"]["oid"].exists || data["arc"]["oid"].actionCount.intValue == aid,
                   !data["note_id"].exists || data["note_id"].text == id else {
                 throw Failure("返回的笔记与当前视频不符")
             }
             let content = data["content"].text
             let document = VideoNoteCodec.decode(title:data["title"].text,content:content)
-            guard let rows = try? JSONSerialization.jsonObject(with:Data(content.utf8)) as? [[String:Any]],
-                  rows.count == document.blocks.count else {
+            guard let rows = try? JSONSerialization.jsonObject(with:Data(content.utf8)) as? [[String:Any]] else {
+                throw Failure("无法完整读取笔记，未打开编辑。")
+            }
+            guard rows.count == document.blocks.count,!VideoNoteMediaPolicy.hasImage(rows) else {
+                let owner = VideoNoteMediaPolicy.Source.personal(data,aid:aid,noteID:id)
+                if let preview = VideoNoteMediaPolicy.ReadOnly(title:document.title,operations:rows,source:owner) { throw preview }
                 throw Failure("原笔记包含暂不支持的内容。为保留原文，本次没有打开编辑。")
             }
             return Baseline(id:id,saved:document,raw:content)
@@ -129,6 +134,7 @@ enum FrameNotePolicy {
                     last = origin
                 }
             }
+            try VideoNoteMediaPolicy.preserveAnchors(original,saved:saved,editor:editor,sources:sources)
             for index in result.indices {
                 guard let origin = sources[expanded.source[index]] else { continue }
                 let before = saved.blocks[origin],after = document.blocks[index]

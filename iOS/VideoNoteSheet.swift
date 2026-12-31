@@ -35,6 +35,7 @@ struct VideoNoteSheet: View {
         var failure:VideoNotePlayback.Unavailable? = nil
         var route:VideoNotePlayback.Route? = nil
         var marker:VideoNotePublic.Marker? = nil
+        var media:VideoNoteMediaPolicy.Anchor? = nil
     }
     private struct Movement {
         let task:VideoNotePlayback.Transfer
@@ -93,6 +94,8 @@ struct VideoNoteSheet: View {
     @State private var loading = true
     @State private var forbid = false
     @State private var saved: VideoNoteDocument?
+    @State private var cloudPreview:VideoNoteMediaPolicy.ReadOnly?
+    @State private var originalLinks:[VideoNoteMediaPolicy.Reference] = []
     @State private var noteID: String?
     @State private var editor = VideoNoteDocument(title: "", blocks: [])
     @State private var issue: String?
@@ -228,6 +231,10 @@ struct VideoNoteSheet: View {
             if let applied,editor != applied.document { self.applied = nil }
             if let failedPart,!contains(failedPart.request) { self.failedPart = nil }
         }
+        .onChange(of:cloudPreview?.id) {
+            if let jump,jump.media != nil,!contains(jump) { self.jump = nil }
+            if let failedPart,failedPart.request.media != nil,!contains(failedPart.request) { self.failedPart = nil }
+        }
         .onChange(of:edits.origins) {
             styles = .init()
             if !formatting { selectionHistory = .init() }
@@ -281,6 +288,11 @@ struct VideoNoteSheet: View {
         }
     }
     private func contains(_ request:Jump) -> Bool {
+        if let anchor = request.media {
+            return request.marker == nil && anchor.operation == request.index && anchor.stamp == request.stamp &&
+                current && publicViewer?.accepts(playback) == true &&
+                cloudPreview?.accepts(anchor,key:lease,session:playback) == true
+        }
         if let marker = request.marker {
             return marker.index == request.index && marker.stamp == request.stamp &&
                 marker.accepts(playback,viewer:publicViewer,feed:publicFeed)
@@ -341,6 +353,14 @@ struct VideoNoteSheet: View {
 
     private func editorForm(_ reading:VideoNoteReading,wide:Bool) -> some View {
             Form {
+                if let cloudPreview,current,!library.showLogin,!loading,phase == .active {
+                    Section {
+                        NoteMediaReading(preview:cloudPreview,interactive:publicViewer?.accepts(playback) == true,
+                                         title:stampTitle,select:selectCloudStamp).id(cloudPreview.id)
+                    } header: { Text("云端原文 · 只读") } footer: {
+                        Text("原文包含图片或特殊引用。修改请使用官方编辑器。此预览不会导入草稿。")
+                    }
+                }
                 if loading {
                     Section { ProgressView() }
                 } else if forbid || !loggedIn {
@@ -349,8 +369,8 @@ struct VideoNoteSheet: View {
                     }
                 } else if baseline == nil || !current {
                     Section {
-                        Text(issue ?? "暂时无法读取私有笔记")
-                        Button("重试") { retry += 1 }
+                        if cloudPreview == nil { Text(issue ?? "暂时无法读取私有笔记") }
+                        Button(cloudPreview == nil ? "重试" : "重新读取云端笔记") { retry += 1 }
                     }
                 } else {
                     if conflict || unverified { verification }
@@ -412,6 +432,13 @@ struct VideoNoteSheet: View {
                     }
                     if let issue {
                         Section { Text(issue).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    if !originalLinks.isEmpty,!library.showLogin,phase == .active {
+                        Section {
+                            NoteReferences(items:originalLinks)
+                        } header: { Text("原文链接") } footer: {
+                            Text("这里显示载入时的链接和实际网址。可调整样式，修改链接文字或目标请使用官方编辑器。")
+                        }
                     }
                     sharing
                     if dirty || conflict || unverified {
@@ -609,7 +636,7 @@ struct VideoNoteSheet: View {
             let rows = Dictionary(uniqueKeysWithValues:reading.rows.map { ($0.id,$0) })
             ForEach(editor.lines()) { line in
                 if line.indices.count > 1 {
-                    Text(webLinks(inlineText(line,links:true)))
+                    Text(noteWebLinks(inlineText(line,links:true)))
                         .textSelection(.enabled)
                         .environment(\.openURL,OpenURLAction { url in
                             if VideoNoteClipboard.web(url.absoluteString) != nil { return .systemAction }
@@ -624,9 +651,9 @@ struct VideoNoteSheet: View {
                 } else if let row = rows[line.id] {
                     switch row.block {
                 case .text(let value):
-                    Text(webLinks(NoteSelectionEditor.preview(value))).textSelection(.enabled)
+                    Text(noteWebLinks(NoteSelectionEditor.preview(value))).textSelection(.enabled)
                 case .quote:
-                    Text(verbatim:row.text).foregroundStyle(.secondary).padding(.leading,10)
+                    Text(noteWebLinks(AttributedString(row.text))).foregroundStyle(.secondary).padding(.leading,10)
                         .overlay(alignment:.leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width:3) }
                         .textSelection(.enabled)
                 case .stamp(let stamp):
@@ -643,21 +670,6 @@ struct VideoNoteSheet: View {
 
     private var titleBinding: Binding<String> {
         Binding(get: { editor.title }, set: { editor.title = $0 })
-    }
-
-    private func webLinks(_ input:AttributedString) -> AttributedString {
-        var value = input
-        if value.characters.last?.isNewline == true { value.characters.removeLast() }
-        let raw = String(value.characters)
-        for hit in VideoNoteClipboard.websites(raw) {
-            guard let range = Range(hit.range,in:raw) else { continue }
-            let start = value.characters.index(value.startIndex,offsetBy:raw.distance(from:raw.startIndex,to:range.lowerBound))
-            let end = value.characters.index(start,offsetBy:raw[range].count)
-            // A custom timestamp label has its own in-app navigation.
-            guard value[start..<end].runs.allSatisfy({ $0.link == nil }) else { continue }
-            value[start..<end].link = hit.url
-        }
-        return value
     }
 
     private func inlineText(_ line:VideoNoteDocument.Line,links:Bool,in source:VideoNoteDocument? = nil) -> AttributedString {
@@ -802,7 +814,14 @@ struct VideoNoteSheet: View {
         }
         routeStamp(marker.stamp,at:marker.index,marker:marker)
     }
-    private func routeStamp(_ stamp:VideoNoteStamp,at index:Int,marker:VideoNotePublic.Marker?) {
+    private func selectCloudStamp(_ anchor:VideoNoteMediaPolicy.Anchor) {
+        guard current,phase == .active,!loading,!forbid,!formatting,!openingOfficial,
+              !saving,!removing,!refreshing,transfer == nil,publicViewer?.accepts(playback) == true,
+              cloudPreview?.accepts(anchor,key:lease,session:playback) == true else { return }
+        routeStamp(anchor.stamp,at:anchor.operation,marker:nil,media:anchor)
+    }
+    private func routeStamp(_ stamp:VideoNoteStamp,at index:Int,marker:VideoNotePublic.Marker?,
+                            media:VideoNoteMediaPolicy.Anchor? = nil) {
         failedPart = nil
         guard let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback else {
             jump = Jump(index:index,stamp:stamp,destination:nil,failure:.changed)
@@ -811,7 +830,7 @@ struct VideoNoteSheet: View {
         switch VideoNotePlayback.resolve(stamp,current:playback.cid,duration:engine.surfaceDuration,parts:engine.parts) {
         case .failure(let reason):jump = Jump(index:index,stamp:stamp,destination:nil,failure:reason)
         case .success(let destination):
-            var request = Jump(index:index,stamp:stamp,destination:destination,marker:marker)
+            var request = Jump(index:index,stamp:stamp,destination:destination,marker:marker,media:media)
             if case .current = destination { follow(request); return }
             guard playback.receiver == nil else {
                 jump = Jump(index:index,stamp:stamp,destination:nil,failure:.receiver)
@@ -834,7 +853,7 @@ struct VideoNoteSheet: View {
             return
         }
         if case .part = destination,engine.noteSource(request.stamp,item:item,session:playback) != request.route {
-            routeStamp(request.stamp,at:request.index,marker:request.marker)
+            routeStamp(request.stamp,at:request.index,marker:request.marker,media:request.media)
             return
         }
         guard engine.followVideoNote(request.stamp,item:item,session:playback,destination:destination,route:request.route) else {
@@ -868,7 +887,10 @@ struct VideoNoteSheet: View {
                 row.replaceText(value)
                 editor.blocks[index] = .text(row)
                 selectionHistory = .init()
-            case .quote(var row): row.text = value; editor.blocks[index] = .quote(row)
+            case .quote(var row):
+                row.text = value
+                editor.blocks[index] = .quote(row)
+                selectionHistory = .init()
             case .stamp(var row): row.label = value; editor.blocks[index] = .stamp(row)
             }
         })
@@ -907,6 +929,7 @@ struct VideoNoteSheet: View {
     private func load() async {
         guard baseline == nil else { return }
         loading = true
+        cloudPreview = nil
         defer { loading = false }
         issue = nil
         if playback == nil,canReadPublic { playback = library.activeVideo?.videoNoteSession(for:item) }
@@ -931,6 +954,10 @@ struct VideoNoteSheet: View {
             let remote = try await Service.shared.privateNoteSnapshot(key)
             guard current,!Task.isCancelled,lease == key else { return }
             openDraft(unsaved,remote:remote)
+        } catch let preview as VideoNoteMediaPolicy.ReadOnly {
+            guard current,!Task.isCancelled,lease == key else { return }
+            if let unsaved { openDraft(unsaved,remote:nil) }
+            protectCloud(preview)
         } catch {
             guard current,!Task.isCancelled,lease == key else { return }
             reconnect.readFailed(error)
@@ -975,7 +1002,21 @@ struct VideoNoteSheet: View {
             _ = append(blocks,id:summaryToken,ai:true,banner:"\n\n来自 AI 总结的草稿，尚未保存\n")
         }
     }
+    private func protectCloud(_ preview:VideoNoteMediaPolicy.ReadOnly) {
+        cloudPreview = preview
+        requiresRefresh = true
+        reconnect.clear()
+        latest = nil
+        conflict = false
+        proposal = nil
+        applied = nil
+        removalRequest = nil
+        confirmRemoval = false
+        issue = baseline == nil ? preview.localizedDescription : "云端原文仅可阅读。本机草稿已保留，没有覆盖云端内容。"
+    }
     private func adopt(_ remote:FrameNotePolicy.Baseline) {
+        cloudPreview = nil
+        originalLinks = VideoNoteMediaPolicy.references(remote.raw)
         proposal = nil
         applied = nil
         removalRequest = nil
@@ -1202,6 +1243,7 @@ struct VideoNoteSheet: View {
 
     private func reconcile(_ remote:FrameNotePolicy.Baseline) {
         guard let baseline else { return }
+        cloudPreview = nil
         requiresRefresh = false
         if let submitted = edits.submitted,let saved = remote.saved,
            (baseline.id == nil || baseline.id == remote.id),
@@ -1274,6 +1316,9 @@ struct VideoNoteSheet: View {
             let remote = try await Service.shared.privateNoteSnapshot(key)
             guard current,!Task.isCancelled,lease == key,phase == .active,!library.showLogin else { return }
             reconcile(remote)
+        } catch let preview as VideoNoteMediaPolicy.ReadOnly {
+            guard current,lease == key,!Task.isCancelled else { return }
+            protectCloud(preview)
         } catch {
             guard current,lease == key,!Task.isCancelled else { return }
             reconnect.readFailed(error)
@@ -1283,7 +1328,13 @@ struct VideoNoteSheet: View {
     }
 
     private func unchanged(_ key:FrameNotePolicy.Key) async throws -> Bool {
-        let latest = try await Service.shared.privateNoteSnapshot(key)
+        let latest:FrameNotePolicy.Baseline
+        do { latest = try await Service.shared.privateNoteSnapshot(key) }
+        catch let preview as VideoNoteMediaPolicy.ReadOnly {
+            guard current,lease == key,!Task.isCancelled else { return false }
+            protectCloud(preview)
+            return false
+        }
         guard current,phase == .active,!Task.isCancelled,lease == key,!library.showLogin,let baseline else { return false }
         guard VideoNoteDraftState.sameVersion(latest,baseline) else {
             self.latest = latest
@@ -1396,6 +1447,15 @@ private struct NoteSelectionEditor:View {
     @State private var linkRequest:VideoNoteClipboard.LinkRequest?
     @State private var showingLink = false
     @State private var address = ""
+    private struct QuoteEdit:Identifiable {
+        let quote:VideoNoteSelection.Quotation
+        let shown:VideoNoteSelection
+        let selection:NSRange
+        var id:Int { quote.id }
+    }
+    @State private var quoteEdit:QuoteEdit?
+    @State private var quoteText = ""
+    @State private var quoteWarning:String?
 
     static func append(_ row:VideoNoteText,to output:inout AttributedString,lineStart:Bool) {
         if !lineStart,row.segments.first?.formats.contains(.list) == true {
@@ -1543,6 +1603,36 @@ private struct NoteSelectionEditor:View {
             .accessibilityIdentifier("note-marker-index")
         }
     }
+    private func quoteEditor(_ request:QuoteEdit) -> some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text:$quoteText).frame(minHeight:140)
+                        .accessibilityIdentifier("note-edit-quote-text")
+                } footer: {
+                    Text("保留引用格式和原有位置。修改仅应用到草稿，可以撤销。")
+                    if let quoteWarning { Text(quoteWarning).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle("编辑引用").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { quoteEdit = nil } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("应用") {
+                        guard active(),!composing,let next = history.editQuote(request.quote,text:quoteText,
+                            selection:request.selection,shown:request.shown,editor:&editor,draft:draft) else {
+                            quoteWarning = "内容不可用或草稿已变化。请返回正文重新选择引用。"
+                            return
+                        }
+                        typing = .init()
+                        warning = nil
+                        range = next
+                        quoteEdit = nil
+                    }.disabled(quoteText.trimmed.isEmpty || quoteText == request.quote.text)
+                }
+            }
+        }.interactiveDismissDisabled(quoteText != request.quote.text)
+    }
     @ViewBuilder private func timestampActions(_ shown:VideoNoteSelection) -> some View {
         if let marker = shown.marker(at:range) {
             ScrollView(.horizontal,showsIndicators:false) {
@@ -1561,6 +1651,15 @@ private struct NoteSelectionEditor:View {
                     }.accessibilityIdentifier("note-marker-remove")
                 }.frame(minHeight:40)
             }.padding(.horizontal).disabled(composing)
+        } else if let quote = shown.quotation(at:range) {
+            Button("编辑这段引用",systemImage:"text.quote") {
+                guard active(),!composing,shown.source == editor.blocks else { return }
+                let selection = range
+                keyboard.finish()
+                quoteText = quote.text
+                quoteWarning = nil
+                quoteEdit = QuoteEdit(quote:quote,shown:shown,selection:selection)
+            }.disabled(composing).padding(.horizontal).accessibilityIdentifier("note-edit-quote")
         } else {
             Button(range.length == 0 ? "在光标处插入当前时间点" : "在选区末尾插入当前时间点",
                    systemImage:"clock.badge.plus") { insert(shown) }
@@ -1721,6 +1820,7 @@ private struct NoteSelectionEditor:View {
                 }
             }
             .navigationTitle("连续编辑").navigationBarTitleDisplayMode(.inline)
+            .sheet(item:$quoteEdit,onDismiss:{ quoteText = ""; quoteWarning = nil }) { quoteEditor($0) }
             .alert("插入网页链接",isPresented:$showingLink) {
                 TextField("https://",text:$address).keyboardType(.URL)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -2093,12 +2193,18 @@ struct PublicNoteDetail: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("privateMode") private var privateMode = false
     @State private var document: VideoNoteDocument?
+    @State private var rich:VideoNoteMediaPolicy.ReadOnly?
+    @State private var originalLinks:[VideoNoteMediaPolicy.Reference] = []
     @State private var markers:[VideoNotePublic.Marker] = []
     @State private var issue: String?
     @State private var retry = 0
     private var current:Bool {
         !privateMode && !library.privacy.locked && !library.showLogin &&
             viewer.scope.accepts(library.historyScope,loggedIn:library.account?.id)
+    }
+    private var canSelectMedia:Bool {
+        guard current,phase == .active,let engine = library.activeVideo,let source = engine.source else { return false }
+        return viewer.accepts(engine.videoNoteSession(for:source))
     }
     var body: some View {
         NavigationStack {
@@ -2109,7 +2215,14 @@ struct PublicNoteDetail: View {
                     if let author = note.author, !author.name.isEmpty { Text(author.name).font(.caption) }
                     if let url = note.article { Link("在网页查看", destination: url) }
                 }
-                if let document,current {
+                if let rich,current,phase == .active {
+                    Section {
+                        NoteMediaReading(preview:rich,interactive:canSelectMedia,title:markerTitle) { anchor in
+                            guard canSelectMedia,let marker = self.rich?.publicMarker(anchor,note:note,viewer:viewer) else { return }
+                            select(marker)
+                        }.id(rich.id)
+                    } header: { Text("公开笔记 · 只读") }
+                } else if let document,current {
                     if !markers.isEmpty {
                         Section("跳到视频时间点") {
                             ForEach(markers,id:\.index) { marker in
@@ -2124,6 +2237,9 @@ struct PublicNoteDetail: View {
                     }
                     ForEach(document.lines()) { line in
                         Text(rendered(line,in:document)).textSelection(.enabled)
+                    }
+                    if !originalLinks.isEmpty {
+                        Section("原文链接") { NoteReferences(items:originalLinks) }
                     }
                 } else if let issue {
                     Text(issue).font(.footnote).foregroundStyle(.secondary)
@@ -2151,21 +2267,30 @@ struct PublicNoteDetail: View {
     }
     private func rendered(_ line:VideoNoteDocument.Line,in document:VideoNoteDocument) -> AttributedString {
         var text = AttributedString()
+        var span = AttributedString()
+        func flush() {
+            guard !span.characters.isEmpty else { return }
+            text.append(noteWebLinks(span,trimEnd:false))
+            span = AttributedString()
+        }
         for index in line.indices {
             switch document.blocks[index] {
             case .text(let row):
-                NoteSelectionEditor.append(row,to:&text,lineStart:index == line.id)
+                NoteSelectionEditor.append(row,to:&span,lineStart:index == line.id)
             case .quote(let row):
-                var quote = AttributedString("“" + row.text + "”")
+                flush()
+                var quote = noteWebLinks(AttributedString("“" + row.text + "”"))
                 quote.font = Font.body.italic()
                 text.append(quote)
             case .stamp(let row):
+                flush()
                 let prefix = row.cidCount > 1 && row.index >= 0 && row.index < row.cidCount ? "P\(row.index+1) " : ""
                 var marker = AttributedString("[" + prefix + row.label + "]")
                 marker.foregroundColor = Color.accentColor
                 text.append(marker)
             }
         }
+        flush()
         if text.characters.last?.isNewline == true { text.characters.removeLast() }
         return text
     }
@@ -2178,9 +2303,94 @@ struct PublicNoteDetail: View {
             let content = try VideoNotePublic.article(data,note:note,viewer:viewer)
             markers = content.markers
             document = content.document
+            originalLinks = VideoNoteMediaPolicy.references(data.payload["content"].text)
+        } catch let preview as VideoNoteMediaPolicy.ReadOnly {
+            guard !Task.isCancelled,current else { return }
+            rich = preview
         } catch {
             guard !Task.isCancelled,current else { return }
             issue = error.localizedDescription
         }
+    }
+}
+
+private func noteWebLinks(_ input:AttributedString,trimEnd:Bool = true) -> AttributedString {
+    var value = input
+    if trimEnd,value.characters.last?.isNewline == true { value.characters.removeLast() }
+    let raw = String(value.characters)
+    for hit in VideoNoteClipboard.websites(raw) {
+        guard let range = Range(hit.range,in:raw) else { continue }
+        let start = value.characters.index(value.startIndex,offsetBy:raw.distance(from:raw.startIndex,to:range.lowerBound))
+        let end = value.characters.index(start,offsetBy:raw[range].count)
+        guard value[start..<end].runs.allSatisfy({ $0.link == nil }) else { continue }
+        value[start..<end].link = hit.url
+    }
+    return value
+}
+
+private struct NoteReferences:View {
+    let items:[VideoNoteMediaPolicy.Reference]
+    var body:some View {
+        ForEach(items) { entry in
+            Link(destination:entry.destination) {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(verbatim:entry.label.trimmed.or("原文链接")).lineLimit(2)
+                    Text(verbatim:entry.destination.absoluteString).font(.caption).textSelection(.enabled)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("note-reference-\(entry.id)")
+        }
+    }
+}
+
+private struct NoteMediaReading:View {
+    let preview:VideoNoteMediaPolicy.ReadOnly
+    let interactive:Bool
+    let title:(VideoNoteStamp) -> String
+    let select:(VideoNoteMediaPolicy.Anchor) -> Void
+    @State private var opened:Int?
+    var body:some View {
+        if !preview.title.trimmed.isEmpty { Text(verbatim:preview.title).font(.headline) }
+        ForEach(preview.rows.indices,id:\.self) { index in
+            switch preview.rows[index] {
+            case .text(let text,let quote):
+                let body = noteWebLinks(NoteSelectionEditor.preview(text))
+                if quote {
+                    Text(body).padding(.leading,10).foregroundStyle(.secondary)
+                        .overlay(alignment:.leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width:3) }
+                        .textSelection(.enabled)
+                } else { Text(body).textSelection(.enabled) }
+            case .stamp(let stamp):
+                if interactive,let anchor = preview.anchor(at:index) {
+                    Button { select(anchor) } label: {
+                        Label(title(stamp),systemImage:"play.circle").font(.callout.monospacedDigit())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint("跳到视频时间点，切换分 P 前会先确认")
+                    .accessibilityIdentifier("note-media-jump-\(anchor.operation)")
+                } else {
+                    let prefix = stamp.cidCount > 1 && stamp.index >= 0 && stamp.index < stamp.cidCount
+                        ? "P\(stamp.index+1) " : ""
+                    Text(verbatim:"[" + prefix + stamp.label + "]").font(.callout.monospacedDigit())
+                }
+            case .image(let address):
+                if let address {
+                    Button(opened == index ? "收起图片" : "查看图片",systemImage:"photo") {
+                        opened = opened == index ? nil : index
+                    }.buttonStyle(.borderless).accessibilityIdentifier("note-image-\(index)")
+                    if opened == index {
+                        AsyncImage(url:address) { phase in
+                            if let image = phase.image { image.resizable().scaledToFit().frame(maxHeight:480) }
+                            else if phase.error != nil { Text("图片暂时无法显示，请在官方网页查看。").font(.footnote) }
+                            else { ProgressView("正在加载图片") }
+                        }.id(address)
+                    }
+                } else {
+                    Label("请在官方网页查看此图片",systemImage:"photo").foregroundStyle(.secondary)
+                }
+            }
+        }
+        if !preview.references.isEmpty { NoteReferences(items:preview.references) }
     }
 }

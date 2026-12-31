@@ -31754,5 +31754,161 @@ private func checkSerialDeadline711g() {
 }
 checkSerialDeadline711g()
 
+// 711 · VideoNoteContentCodec, ArticleContentBlockParser.parseOpsBlocks,
+// ArticleMediaCardPolicyTest and ArticleRichTextRendererTest.
+private func checkNoteMedia711g() throws {
+    typealias Media = VideoNoteMediaPolicy
+    typealias Baseline = FrameNotePolicy.Baseline
+    typealias Surface = VideoNoteSelection
+    let raw = #"""
+    [{"insert":"原文","attributes":{"bold":true,"link":"/read/cv7"}},
+     {"insert":"片段","attributes":{"italic":true,"link":"/read/cv7"}},
+     {"insert":"\n","attributes":{"blockquote":true}},
+     {"insert":{"image":"//i0.hdslb.com/body.jpg"}},
+     {"insert":{"native-image":{"url":"http://i1.hdslb.com/bfs/note/2.png"}}},
+     {"insert":{"image-card":{"url":"https://evil.example/body.jpg"}}},
+     {"insert":{"tag":{"cid":21,"seconds":30,"title":"00:30"}}},
+     {"insert":"尾段","attributes":{"underline":true}}]
+    """#
+    let wire = Wire(["title":"只读","content":raw,"oid":71,"arc":["oid":71],"cvid":88] as [String:Any])
+    var preview:Media.ReadOnly?
+    do { _ = try Baseline.read(wire,id:"12",aid:71); check(false,"711 含图原文不能成为可写的云端基线") }
+    catch let value as Media.ReadOnly { preview = value }
+    guard let preview,preview.rows.count == 6,case .text(let text,let quote) = preview.rows[0] else {
+        throw Failure("711 缺少只读图文预览")
+    }
+    check(quote && text.text == "原文片段" && text.segments.first?.formats == [.bold] &&
+          text.segments.last?.formats == [.italic],"711 单独换行上的引用属性和行内样式同时保留")
+    check(preview.references.count == 1 && preview.references.first?.label == "原文片段" &&
+          preview.references.first?.destination.absoluteString == "https://www.bilibili.com/read/cv7",
+          "711 同一链接跨多个样式只展示一次完整目的地址")
+    check(preview.rows[1] == .image(URL(string:"https://i0.hdslb.com/body.jpg")) &&
+          preview.rows[2] == .image(URL(string:"https://i1.hdslb.com/bfs/note/2.png")) &&
+          preview.rows[3] == .image(nil),"711 图片只提供可信平台 CDN，其他来源显示占位提示")
+    check(preview.rows[4] == .stamp(.init(seconds:30,cid:21,index:0,cidCount:1,label:"00:30")) &&
+          preview.rows[5] == .text(.init(text:"尾段",underline:true),quote:false),
+          "711 图片前后保留原顺序、时间点和文本样式，不能漏掉后续段落")
+    do { _ = try VideoNotePublic.detail(wire,cvid:88,aid:71); check(false,"711 公开图文不能直接充当私有笔记") }
+    catch let value as Media.ReadOnly { check(value.rows == preview.rows,"711 公开图文沿用只读展示规则") }
+    do { _ = try Baseline.read(wire,id:"12",aid:72); check(false,"711 错误视频不能展示只读原文") }
+    catch { check(!(error is Media.ReadOnly),"711 私有图文在生成预览之前检查所属视频") }
+    do { _ = try VideoNotePublic.detail(wire,cvid:89,aid:71); check(false,"711 拒绝其他专栏") }
+    catch { check(!(error is Media.ReadOnly),"711 公开图文在生成预览之前检查专栏编号") }
+    let hostile = ["file:///private/example.png","https://i0.hdslb.com.evil.com/f.png",
+                   "https://name@i0.hdslb.com/f.png","https://i0.hdslb.com:5000/f.png","javascript:alert(1)"]
+    check(hostile.allSatisfy { Media.image($0) == nil } &&
+          Media.link("javascript:alert(1)") == nil && Media.link("https://name:pass@example.org/") == nil &&
+          Media.link("//www.bilibili.com/read/cv1")?.scheme == "https","711 图片和链接均禁止任意协议、凭据及伪造图片域名")
+    let unknown:[[String:Any]] = [["insert":["image":"//i0.hdslb.com/1.png"]],["insert":["unrecognized":"op"]]]
+    check(Media.ReadOnly(title:"",operations:unknown) == nil,"711 未知操作不能以静默丢段的方式展示")
+    let original = #"""
+    [{"insert":"链接","attributes":{"link":"https://example.org/path","color":"#abc","opaque":77}},
+     {"insert":"旧引用\n","attributes":{"blockquote":true,"indent":3},"foreign":true}]
+    """#
+    let baseline = try Baseline.read(Wire(["title":"可编辑","content":original]),id:"12",aid:71)
+    guard var editor = baseline.saved else { throw Failure("711 缺少引用样本") }
+    let initial = editor
+    var state = VideoNoteDraftState(editor,savedCount:2)
+    var history = Surface.History()
+    let shown = Surface(editor)
+    guard let span = shown.parts.last?.range,let selected = shown.quotation(at:span),
+          let next = history.editQuote(selected,text:"甲👩‍💻\r\n乙",selection:span,shown:shown,editor:&editor,draft:state)
+    else { throw Failure("711 无法修改原引用") }
+    check(Surface(editor).quotation(at:next)?.text == "甲👩‍💻\n乙" && state.origins == [0,1],
+          "711 修改原引用保留原始操作，按完整 UTF-16 选区定位")
+    let encoded = try baseline.encode(editor,origins:state.origins)
+    let rows = try JSONSerialization.jsonObject(with:Data(encoded.content.utf8)) as? [[String:Any]]
+    check(rows?.last?["insert"] as? String == "甲👩‍💻\n乙\n" && rows?.last?["foreign"] as? Bool == true &&
+          (rows?.last?["attributes"] as? [String:Any])?["indent"] as? Int == 3 &&
+          Media.references(encoded.content).first?.destination.absoluteString == "https://example.org/path",
+          "711 修改引用保留云端未知字段、引号以外的正文和其他行原始链接")
+    let rejected = history.editQuote(selected,text:"旧选区",selection:span,shown:shown,editor:&editor,draft:state)
+    check(rejected == nil,"711 过期引用选区不能写入新正文")
+    let undo = history.restore(&editor,draft:&state,redo:false)
+    check(undo == span && editor == initial,"711 引用修改可一步撤销")
+    let redo = history.restore(&editor,draft:&state,redo:true)
+    check(redo == next && Surface(editor).quotation(at:next)?.text == "甲👩‍💻\n乙","711 引用修改可按原操作重做")
+    let bold = history.toggle(.bold,range:.init(location:0,length:1),shown:Surface(editor),editor:&editor)
+    let formatted = try baseline.encode(editor,origins:state.origins)
+    check(bold && Media.references(formatted.content).first?.label == "链接",
+          "711 仅拆分链接样式时保留原目标和可读标题")
+    editor.blocks[0] = .text(.init(text:"新网址"))
+    check((try? baseline.encode(editor,origins:state.origins)) == nil,
+          "711 替换原链接文字时不能让新文字继续指向旧网址")
+}
+try checkNoteMedia711g()
+
+// VideoNoteTagPolicy / VideoNoteTimestampChips. Read-only images may
+// collapse Quill operations into fewer visible lines.
+private func checkNoteMediaJump711g() throws {
+    typealias Media = VideoNoteMediaPolicy
+    typealias Public = VideoNotePublic
+    typealias Playback = VideoNotePlayback
+    let raw = #"""
+    [{"insert":"甲"},{"insert":"乙"},{"insert":{"image":"//i0.hdslb.com/n.jpg"}},
+     {"insert":{"tag":{"cid":21,"seconds":0,"index":0,"cidCount":2}}},
+     {"insert":{"tag":{"cid":20,"seconds":"7","index":1,"cidCount":2}}},
+     {"insert":{"tag":{"cid":20,"seconds":false}}},
+     {"insert":{"tag":{"cid":21}}},
+     {"insert":{"tag":{"seconds":3}}},
+     {"insert":{"tag":{"cid":21,"seconds":1.5}}},
+     {"insert":{"tag":{"cid":21,"seconds":60}}}]
+    """#
+    let scope = HistoryScope(primary:41)
+    let viewer = Public.Viewer(scope:scope,aid:71,bv:"BV1xx411c7mD",cid:20)
+    let active = Playback.Session(scope:scope,playback:UUID(),detail:UUID(),receiver:nil,
+        aid:71,bv:viewer.bv,cid:20)
+    let key = FrameNotePolicy.Key(scope:scope,aid:71)
+    let wire = Wire(["title":"图文","content":raw,"arc":["oid":71],"note_id":"12","cvid":88] as [String:Any])
+    func mine(_ response:Wire) throws -> Media.ReadOnly {
+        do { _ = try FrameNotePolicy.Baseline.read(response,id:"12",aid:71) }
+        catch let preview as Media.ReadOnly { return preview }
+        throw Failure("711 只读图文不能进入编辑器")
+    }
+    let preview = try mine(wire)
+    guard let first = preview.anchor(at:2),let same = preview.anchor(at:3),
+          let outside = preview.anchor(at:8) else { throw Failure("711 图文时间点未被识别") }
+    check(first.operation == 3 && first.row == 2 && first.stamp.seconds == 0 &&
+          same.operation == 4 && same.stamp.seconds == 7 &&
+          (4...7).allSatisfy { preview.anchor(at:$0) == nil },
+          "711 原始操作下标和显示行分别记录，允许真实零秒，缺字段、布尔、小数保留文字")
+    let newer = try mine(wire)
+    let noOwner = try mine(Wire(["title":"旧图文","content":raw]))
+    check(preview.accepts(first,key:key,session:active) &&
+          !newer.accepts(first,key:key,session:active) &&
+          !preview.accepts(first,key:FrameNotePolicy.Key(scope:HistoryScope(primary:41),aid:71),session:active) &&
+          !preview.accepts(first,key:key,session:nil) && noOwner.anchor(at:2) == nil,
+          "711 同文重新载入、账号重登、无播放会话或缺少来源均不能沿用旧跳转")
+    let parts = [Part(id:20,title:"甲",duration:25,number:1),Part(id:21,title:"乙",duration:60,number:2)]
+    check(Playback.destination(first.stamp,current:20,duration:25,parts:parts) == .part(cid:21,number:2,seconds:0) &&
+          Playback.destination(same.stamp,current:20,duration:25,parts:parts) == .current(seconds:7) &&
+          Playback.destination(first.stamp,current:20,duration:25,parts:[parts[0]]) == nil &&
+          Playback.destination(outside.stamp,current:20,duration:25,parts:parts) == nil,
+          "711 真实 CID 决定跨分 P，旧标签下标不能决定目标，分 P 缺失或超时长不跳转")
+    let row:[String:Any] = ["cvid":88,"arc":["oid":71]]
+    let response = Wire(["list":[row],"page":["num":1,"total":1]] as [String:Any])
+    var feed = Public.Feed()
+    try feed.append(response,page:1,viewer:viewer)
+    guard let note = feed.notes.first else { throw Failure("711 缺少图文公开列表") }
+    do { _ = try Public.article(wire,note:note,viewer:viewer); check(false,"711 公开图文不可写") }
+    catch let article as Media.ReadOnly {
+        guard let tag = article.anchor(at:2),let marker = article.publicMarker(tag,note:note,viewer:viewer) else {
+            throw Failure("711 缺少公开图文跳转来源")
+        }
+        var other = note
+        other.cvid = 99
+        check(marker.index == 3 && marker.accepts(active,viewer:viewer,feed:feed) &&
+              !marker.accepts(active,viewer:viewer,feed:Public.Feed()) &&
+              article.publicMarker(tag,note:other,viewer:viewer) == nil &&
+              !article.accepts(tag,key:key,session:active) && preview.publicMarker(first,note:note,viewer:viewer) == nil,
+              "711 公开图文继续受原专栏和列表约束，公开与私有跳转来源不混用")
+    }
+    do { _ = try Public.article(Wire(["content":raw]),note:note,viewer:viewer) }
+    catch let old as Media.ReadOnly {
+        check(old.anchor(at:2) == nil,"711 缺少专栏与原视频归属的公开图文时间点只显示文字")
+    }
+}
+try checkNoteMediaJump711g()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
