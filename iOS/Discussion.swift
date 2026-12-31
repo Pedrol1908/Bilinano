@@ -977,8 +977,11 @@ private struct ReplyPagingTrigger:View {
     let attachments = PictureDraft()
     private(set) var session = UUID()
     private var revision = UUID()
-    private(set) var pending:UUID?
-    private(set) var uncertain:UUID?
+    private(set) var transfer:ReplyThreadPolicy.Posts.Entry?
+    var pending:UUID? { transfer?.token }
+    // Private sessions never share a ledger. Keep the outcome on this
+    // draft alone until the editor explicitly acknowledges the receipt.
+    private(set) var localReceipt:ReplyThreadPolicy.Posts.Entry?
     var version:ReplyThreadPolicy.DraftVersion {
         .init(session:session,revision:revision,photos:attachments.photos.map(\.id))
     }
@@ -1009,35 +1012,68 @@ private struct ReplyPagingTrigger:View {
         revision = UUID()
         return edit.cursor
     }
-    func beginSend() -> UUID? {
-        guard pending == nil,uncertain == nil,!attachments.loading else { return nil }
-        let token = UUID()
-        pending = token
-        return token
+    func beginSend(_ token:UUID,sync:Bool) -> Bool {
+        guard pending == nil,localReceipt == nil,!attachments.loading,
+              let state = ReplyThreadPolicy.Posts.Phase.start(pictures:attachments.photos.count) else { return false }
+        transfer = .init(token:token,sync:sync,phase:state)
+        return true
     }
-    func finish(_ token:UUID,unknown:Bool = false) {
-        guard pending == token else { return }
-        pending = nil
-        if unknown { uncertain = token }
+    func uploaded(_ count:Int,token:UUID) -> Bool {
+        transfer?.uploaded(count,token:token) == true
     }
-    func acknowledge(_ token:UUID) {
-        if uncertain == token { uncertain = nil }
+    func dispatch(_ token:UUID) -> Bool {
+        transfer?.dispatch(token) == true
+    }
+    func finish(_ token:UUID,result:ReplyThreadPolicy.Posts.Phase? = nil) {
+        guard var entry = transfer,entry.token == token else { return }
+        if let result {
+            guard entry.phase == .posting,result.finished else { return }
+            entry.phase = result
+            localReceipt = entry
+        }
+        transfer = nil
+    }
+    func acknowledge(_ entry:ReplyThreadPolicy.Posts.Entry) {
+        if localReceipt == entry { localReceipt = nil }
     }
     func open() { session = UUID() }
     func clear() {
         open()
-        pending = nil
-        uncertain = nil
+        transfer = nil
+        localReceipt = nil
         mentions = []
         syncDynamic = false
         text = ""
         revision = UUID()
         attachments.clear()
     }
-    @discardableResult func complete(_ sent:ReplyThreadPolicy.DraftVersion) -> Bool {
-        guard sent.completed(by:version,loading:attachments.loading) else { return false }
+    @discardableResult func complete(_ sent:ReplyThreadPolicy.DraftVersion,token:UUID,visible:Bool) -> Bool {
+        guard transfer?.phase == .posting,
+              sent.acceptsReceipt(current:version,loading:attachments.loading,visible:visible,expected:token,pending:pending)
+        else { return false }
         clear()
         return true
+    }
+}
+
+// An unknown POST must never turn a refresh, app resume or sheet dismissal
+// into another write. This button only unlocks the retained draft.
+private struct CommentReceiptControl:View {
+    let uncertain:Bool
+    let sync:Bool
+    let acknowledge:() -> Void
+    @State private var asking = false
+    var body:some View {
+        Button(uncertain ? "已核对，保留草稿" : "知道了，保留草稿") {
+            if uncertain { asking = true } else { acknowledge() }
+        }
+        .confirmationDialog("是否已核对发布结果？",isPresented:$asking,titleVisibility:.visible) {
+            Button("已核对，仅解除发送限制",action:acknowledge)
+            Button("继续等待",role:.cancel) {}
+        } message: {
+            Text(sync ? "评论或动态可能已经发布。解除限制后仍需手动点击发布，请勿重复发送。" :
+                "这条评论可能已经发布。解除限制后仍需手动点击发布，请勿重复发送。")
+        }
     }
 }
 
@@ -2033,6 +2069,8 @@ struct Discussion: View {
     private var draft:String { composerDraft.text }
     private var pictures:PictureDraft { composerDraft.attachments }
     @State private var publishing:Task<Void,Never>?
+    @State private var postTicket:UUID?
+    @State private var stoppingPost:UUID?
     @State private var postVisit = UUID()
     private typealias Posts = ReplyThreadPolicy.Posts
     private func postKey(_ recipient:Remark?) -> Posts.Key? {
@@ -2433,6 +2471,7 @@ struct Discussion: View {
         .onChange(of:blocksDetailReturn) { if blocksDetailReturn { stopLocating(keepExcerpt:true) } }
         .onChange(of:library.privacy.locked || library.showLogin) {
             if library.privacy.locked || library.showLogin {
+                publishing?.cancel()
                 removalPresentation = UUID()
                 removing = nil
                 videoPage?.clearSamples()
@@ -2574,7 +2613,12 @@ struct Discussion: View {
         }
         .onChange(of:previewRevision) { previews.removeAll() }
         .onChange(of:inputDisabled) {
-            if inputDisabled { editing = false; replyEditing = false; if !working { replySession = nil } }
+            if inputDisabled {
+                publishing?.cancel()
+                editing = false
+                replyEditing = false
+                if !working { replySession = nil }
+            }
         }
         .onChange(of:floor) { _,next in
             sentReplies.retain(next)
@@ -2638,6 +2682,7 @@ struct Discussion: View {
         .problem($failure)
         .onChange(of:listKey) { _,_ in
             postVisit = UUID()
+            publishing?.cancel()
             dissolving?.effect.skip()
             removing = nil
             visibilityTarget = nil
@@ -2691,20 +2736,42 @@ struct Discussion: View {
     }
     private func postStatus(_ entry:Posts.Entry) -> String {
         switch entry.phase {
-        case .preparing:return "正在准备上一次发布，请稍候。"
+        case .preparing:return "正在准备评论…"
+        case .uploading(let completed,let total):
+            if completed == total { return "已上传 \(total) 张图片，正在准备提交评论。" }
+            return "正在上传第 \(completed+1)/\(total) 张图片，评论尚未提交。"
         case .posting:return "已提交，正在等待 B 站返回评论编号。"
         case .confirmed(let id):return "上一条已发布，评论编号 \(id)。当前编辑内容已保留。"
         case .unknown:return entry.sync ? "发布结果未确认。请先查看评论和动态，避免重复发布。" :
             "发布结果未确认。请先查看评论，避免重复发送。"
         }
     }
+    @ViewBuilder private func transferNotice(_ entry:Posts.Entry,value:VideoReplyDraft) -> some View {
+        let local = postTicket == entry.token && value.pending == entry.token && entry.phase.canCancel
+        VStack(alignment:.leading,spacing:5) {
+            HStack {
+                if !entry.phase.finished { ProgressView().controlSize(.small) }
+                Text(local && stoppingPost == entry.token ? "正在停止，评论不会提交。" : postStatus(entry))
+                    .foregroundStyle(.secondary)
+                if local,publishing != nil,stoppingPost != entry.token {
+                    Button("取消发送") {
+                        guard postTicket == entry.token,value.pending == entry.token,
+                              value.transfer?.phase.canCancel == true,let publishing else { return }
+                        stoppingPost = entry.token
+                        publishing.cancel()
+                    }.buttonStyle(.bordered).accessibilityIdentifier("comment-stop-upload")
+                }
+            }
+            if case let .uploading(count,total) = entry.phase {
+                ProgressView(value:Double(count),total:Double(total))
+                    .accessibilityLabel("图片上传进度").accessibilityValue("\(count) / \(total)")
+            }
+        }.font(.footnote).accessibilityIdentifier("comment-post-progress")
+    }
     @ViewBuilder private func pendingNotice(_ value:VideoReplyDraft,reply:Bool) -> some View {
         if let key = postKey(reply ? target : nil),let entry = library.videoPosts.entry(key),!library.privacy.locked {
             VStack(alignment:.leading,spacing:6) {
-                HStack {
-                    if !entry.phase.finished { ProgressView().controlSize(.small) }
-                    Text(postStatus(entry)).foregroundStyle(.secondary)
-                }
+                transferNotice(entry,value:value)
                 if entry.phase.finished {
                     HStack {
                         Button("刷新评论") {
@@ -2713,29 +2780,31 @@ struct Discussion: View {
                             if reply,replySession?.retained == true { replySession = nil }
                             Task { await load(true) }
                         }.disabled(page.busy)
-                        Button("已核对，保留草稿") {
-                            guard key == postKey(reply ? target : nil),canAct,!working,!library.privacy.locked else { return }
+                        CommentReceiptControl(uncertain:entry.phase == .unknown,sync:entry.sync) {
+                            guard key == postKey(reply ? target : nil),canAct,!working,!library.privacy.locked,
+                                  replyScene == .active,library.videoPosts.entry(key) == entry else { return }
                             library.videoPosts.acknowledge(key,entry:entry)
                             if reply { replyFailure = nil }
-                        }
+                        }.id(entry.token)
                     }.buttonStyle(.bordered)
                 }
             }.font(.footnote).accessibilityIdentifier("comment-post-session")
-        } else if let token = value.uncertain {
+        } else if let entry = value.transfer,!library.privacy.locked {
+            transferNotice(entry,value:value)
+        } else if let entry = value.localReceipt,!library.privacy.locked {
             VStack(alignment:.leading,spacing:6) {
-                Text("未收到明确的发布回执。请先查看评论区，避免重复发送。")
-                    .foregroundStyle(.secondary)
+                transferNotice(entry,value:value)
                 HStack {
                     Button("刷新评论") {
-                        guard value.uncertain == token,canAct,!working,!page.busy else { return }
+                        guard value.localReceipt == entry,canAct,!working,!page.busy,!library.privacy.locked else { return }
                         if reply,replySession?.retained == true { replySession = nil }
                         Task { await load(true) }
                     }.disabled(page.busy)
-                    Button("已核对，保留草稿") {
-                        guard canAct,!working else { return }
-                        value.acknowledge(token)
+                    CommentReceiptControl(uncertain:entry.phase == .unknown,sync:entry.sync) {
+                        guard canAct,!working,!library.privacy.locked,replyScene == .active,value.localReceipt == entry else { return }
+                        value.acknowledge(entry)
                         if reply { replyFailure = nil }
-                    }
+                    }.id(entry.token)
                 }.buttonStyle(.bordered)
             }.font(.footnote).accessibilityIdentifier("comment-post-unconfirmed")
         }
@@ -2753,6 +2822,7 @@ struct Discussion: View {
                 VStack(alignment:.leading,spacing:14) {
                     Text(item.text).lineLimit(3).videoReadingText(enabled:subject.type == 1)
                         .font(.callout).foregroundStyle(.secondary)
+                    Group {
                     if videoActions {
                         CommentMentionField(draft:value,focus:$replyEditing,reply:true,enabled:!working,
                             scope:library.historyScope,parent:subject.id+"/"+item.id,
@@ -2776,9 +2846,10 @@ struct Discussion: View {
                         .disabled(replyPictures.loading)
                         .accessibilityIdentifier("comment-discard-reply-draft")
                     }
+                    }.disabled(working || value.pending != nil)
                     pendingNotice(value,reply:true)
                     if let replyFailure { Text(replyFailure).font(.footnote).foregroundStyle(.red) }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(working || value.pending != nil || !activeReply(session))
+                }.frame(maxWidth:.infinity,alignment:.leading).padding().disabled(!activeReply(session))
             }
             .navigationTitle("回复 @" + item.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2790,9 +2861,9 @@ struct Discussion: View {
                 ToolbarItem(placement:.confirmationAction) {
                     Button("发布") {
                         guard activeReply(session),!working else { return }
-                        publishing = Task { await post(reply:item,editor:session) }
+                        publish(reply:item,editor:session)
                     }
-                    .disabled(!activeReply(session) || working || value.pending != nil || value.uncertain != nil ||
+                    .disabled(!activeReply(session) || working || value.pending != nil || value.localReceipt != nil ||
                               postHeld(item) || replyPictures.loading ||
                               (value.text.trimmed.isEmpty && replyPictures.photos.isEmpty))
                 }
@@ -2830,6 +2901,7 @@ struct Discussion: View {
         let value = composerDraft
         return VStack(alignment: .leading) {
             pendingNotice(value,reply:false)
+            Group {
             if library.account != nil {
                 PicturePicker(draft:pictures,use:.comment)
                 if root == nil && target == nil && (editing || !draft.trimmed.isEmpty || !pictures.photos.isEmpty) {
@@ -2847,11 +2919,12 @@ struct Discussion: View {
                     TextField("写下评论", text: Binding(get:{ value.text },set:{ value.replace($0) }), axis: .vertical).lineLimit(1...6)
                         .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
                 }
-                Button("发布") { publishing = Task { await post() } }.buttonStyle(.borderedProminent)
-                    .disabled(working || value.uncertain != nil || postHeld(nil) || pictures.loading ||
+                Button("发布") { publish() }.buttonStyle(.borderedProminent)
+                    .disabled(working || value.localReceipt != nil || postHeld(nil) || pictures.loading ||
                               (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
-        }.disabled(working || value.pending != nil)
+            }.disabled(working || value.pending != nil)
+        }
     }
     private var placeholder:some View {
         Button("此评论已在本机屏蔽，管理规则") { showRules = true }
@@ -3156,7 +3229,32 @@ struct Discussion: View {
             }
         }
     }
-    private func post(reply recipient:Remark? = nil,editor:ReplyEditor? = nil) async {
+    // Reserve the task before yielding. Two taps in the same run-loop pass
+    // must not replace the cancellation handle of the first upload.
+    private func publish(reply recipient:Remark? = nil,editor:ReplyEditor? = nil) {
+        let value = editor?.value ?? composerDraft
+        guard publishing == nil,postTicket == nil,!working,value.pending == nil,value.localReceipt == nil,
+              !postHeld(recipient),replyScene == .active,!library.privacy.locked,!library.showLogin else { return }
+        let scope = library.historyScope
+        let version = value.version
+        let visit = postVisit
+        let token = UUID()
+        postTicket = token
+        publishing = Task { @MainActor in
+            defer {
+                if postTicket == token {
+                    postTicket = nil
+                    stoppingPost = nil
+                    publishing = nil
+                }
+            }
+            guard !Task.isCancelled,postTicket == token,postVisit == visit,replyScene == .active,
+                  scope == library.historyScope,value === (editor?.value ?? composerDraft),
+                  version.completed(by:value.version,loading:value.attachments.loading) else { return }
+            await post(reply:recipient,editor:editor,token:token)
+        }
+    }
+    private func post(reply recipient:Remark?,editor:ReplyEditor?,token:UUID) async {
         guard !Task.isCancelled,canAct,!working,!library.privacy.locked,target?.id == recipient?.id,
               editor?.item.id == recipient?.id,editor.map({ activeReply($0) }) ?? true,
               !inputDisabled,recipient.map({ confirmed.deleted($0.id) }) != true,
@@ -3183,8 +3281,8 @@ struct Discussion: View {
         guard !videoActions || privacyAtSend || delivery != nil else { return }
         guard key.scope.primary == me.id,portrait?.beginWrite() != false else { return }
         defer { portrait?.endWrite() }
-        guard let token = value.beginSend() else { return }
-        if let delivery,!library.videoPosts.begin(delivery,token:token,sync:sync) {
+        guard value.beginSend(token,sync:sync) else { return }
+        if let delivery,!library.videoPosts.begin(delivery,token:token,sync:sync,pictures:captured.photos.count) {
             value.finish(token)
             return
         }
@@ -3195,37 +3293,58 @@ struct Discussion: View {
             working = false
         }
         func active() -> Bool {
-            visit == postVisit && canAct && !inputDisabled && !library.privacy.locked && !library.showLogin && !Task.isCancelled &&
+            postTicket == token && visit == postVisit && canAct && !inputDisabled &&
+                !library.privacy.locked && !library.showLogin && !Task.isCancelled &&
                 privacyAtSend == privateComments && (editor.map({ activeReply($0) }) ?? (value === composerDraft)) &&
                 recipient.map({ confirmed.deleted($0.id) }) != true && library.account?.id == me.id && listKey == key &&
                 current === page && target?.id == recipient?.id
         }
+        var submitted = false
         do {
             let imageList = try attachments.snapshot(for:me.id)
-            let upload = try await Service.shared.prepareComment(imageList,scope:key.scope,privacy:privacyAtSend)
+            let progress:@MainActor @Sendable (Int) -> Void = { [library] count in
+                guard !Task.isCancelled,key.scope == library.historyScope,library.account?.id == me.id,
+                      !library.privacy.locked,!library.showLogin,
+                      UserDefaults.standard.bool(forKey:"privateMode") == privacyAtSend,
+                      value.uploaded(count,token:token) else { return }
+                if let delivery { library.videoPosts.uploaded(delivery,token:token,completed:count) }
+            }
+            let upload = try await Service.shared.prepareComment(imageList,scope:key.scope,privacy:privacyAtSend,
+                progress:{ count in await progress(count) })
             guard active(),value.pending == token,captured.completed(by:value.version,loading:attachments.loading),
-                  portrait == nil || UIApplication.shared.applicationState == .active else { return }
+                  replyScene == .active,UIApplication.shared.applicationState == .active else { return }
+            guard value.transfer?.phase.canDispatch == true,
+                  imageList.isEmpty || upload.pictures?.isEmpty == false else {
+                throw Failure("未收到完整的图片上传凭据，评论尚未提交。草稿已保留。")
+            }
             var params = try subject.submission(message,thread:thread,reply:child,pictures:upload.pictures,sync:sync)
             params["at_name_to_mid"] = try CommentPostPolicy.encoded(mentions)
             if let delivery {
                 guard delivery == postKey(recipient),replyScene == .active,
                       library.videoPosts.dispatch(delivery,token:token) else { return }
-                // Browsing away cancels image preparation. Once the sole POST
-                // is dispatched we still collect its receipt. postVisit keeps
-                // that response out of the newly presented view hierarchy.
-                publishing = nil
             }
+            // Dispatch exactly once. A navigation, lock or cancellation
+            // during preparation prevents this step. A later disappearance
+            // must still allow the server's one receipt to arrive.
+            guard value.dispatch(token) else { return }
+            submitted = true
+            publishing = nil
             let write = VideoCommentPreviewCache.shared.beginWrite(key.subject)
             defer { VideoCommentPreviewCache.shared.endWrite(write) }
             let receipt = try await Service.shared.postComment(params,scope:key.scope,version:upload.version,privacy:privacyAtSend)
             guard privacyAtSend == privateComments,library.historyScope == key.scope,library.account?.id == me.id else { return }
             if let delivery,library.videoPosts.entry(delivery)?.token != token { return }
+            if videoActions,!CommentPostPolicy.matches(receipt.data,id:receipt.id,subject:key.subject,
+                user:me.id,root:thread?.id,parent:child?.id ?? thread?.id) {
+                throw CommentPostPolicy.Unconfirmed()
+            }
             // An ID confirms publication even if the server omitted the row.
             // Do not synthesize a blank card or clear a newer editing session.
-            let visible = active()
-            let cleared = value.pending == token && value.complete(captured)
-            if let delivery,!visible || !cleared {
-                library.videoPosts.finish(delivery,token:token,result:.confirmed(receipt.id))
+            let visible = active() && replyScene == .active
+            let cleared = value.complete(captured,token:token,visible:visible)
+            if !cleared {
+                if let delivery { library.videoPosts.finish(delivery,token:token,result:.confirmed(receipt.id)) }
+                else { value.finish(token,result:.confirmed(receipt.id)) }
             }
             if !privacyAtSend,UserDefaults.standard.bool(forKey:"logComments") {
                 library.saveReceipt(PostReceipt(id:receipt.id,oid:key.subject.id,type:key.subject.type,
@@ -3254,15 +3373,19 @@ struct Discussion: View {
                 }
             } else { await load(true) }
         } catch {
-            if error is CommentPostPolicy.Unconfirmed {
+            if submitted && (error is CommentPostPolicy.Unconfirmed || error is CancellationError) {
                 if let delivery {
                     library.videoPosts.finish(delivery,token:token,result:.unknown)
                 } else {
                     // Private browsing keeps even the pending notice local.
-                    value.finish(token,unknown:true)
+                    value.finish(token,result:.unknown)
                 }
-            } else if active() {
-                let message = error.localizedDescription
+            } else if active(),!(error is CancellationError) {
+                let message:String
+                if !submitted,case let .uploading(done,total) = value.transfer?.phase,done < total {
+                    let detail = (error as? Failure)?.message ?? "请检查网络或重新选择图片。"
+                    message = "第 \(done+1)/\(total) 张图片上传失败，评论尚未提交。草稿已保留。\(detail)"
+                } else { message = error.localizedDescription }
                 if recipient != nil { replyFailure = message }
                 else { failure = message }
             }

@@ -679,12 +679,14 @@ ports["BpxMediaRoutePolicy.swift ExternalMediaPolicy.swift ExternalMediaScene.sw
 ports["BpxMediaChannelPolicy.swift BpxMediaChannel.swift"] = "BpxModels BpxChannelScreen BpxMediaDetailSheet BpxSourceSheets BpxMediaNavigation BpxSandboxRuntime"
 ports["Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift"] = "VideoPlaybackViewModel VideoPlaybackUseCase PlaybackQualityMode"
 ports["ChapterPolicy.swift ChapterControls.swift PlayerViewport.swift PlayerSurface.swift FullscreenTools.swift"] = "VideoPlayerZoomGestureModifier TwoFingerSpeedGesturePolicy VideoPlayerSection VideoPlayerSectionPolicy VideoPlayerGestureFeedback"
+ports["CommentActionPolicy.swift ReplyThreadPolicy.swift Discussion.swift Network.swift"] = "VideoCommentViewModel VideoComposerDraftState CommentRepository"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CommentActionPolicy.swift ReplyThreadPolicy.swift Discussion.swift Network.swift": ["CommentRepositoryImagePayloadTest"],
     "ChapterPolicy.swift ChapterControls.swift PlayerViewport.swift PlayerSurface.swift FullscreenTools.swift": ["TwoFingerSpeedGesturePolicyTest","VideoPlayerSectionPolicyTest"],
     "Transport.swift VideoPartSwitchPolicy.swift DashPolicy.swift": ["VideoLoadRequestPolicyTest","VideoPlaybackUseCaseQualitySwitchTest","PlaybackQualityModeTest"],
     "BpxMediaSourcePolicy.swift BpxMediaSettings.swift BpxMediaStore.swift BpxLocalTrackPolicy.swift ScriptModule.swift PluginSettings.swift": ["BpxUniversalExternalMediaPolicyTest","BpxCompatibilityTest"],

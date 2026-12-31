@@ -24,12 +24,15 @@ enum ReplyThreadPolicy {
         let session,revision:UUID
         let photos:[UUID]
         func completed(by current:Self,loading:Bool) -> Bool { !loading && current == self }
+        func acceptsReceipt(current:Self,loading:Bool,visible:Bool,expected:UUID,pending:UUID?) -> Bool {
+            visible && expected == pending && completed(by:current,loading:loading)
+        }
     }
     // VideoCommentViewModel.sendComment. A portrait sheet and a newly
     // presented detail may have different draft objects for the same target.
     // Carry just the request state across them, never text or attachments.
     struct Posts {
-        struct Key:Hashable {
+        struct Key:Hashable,Sendable {
             let subject:Subject
             let scope:HistoryScope
             let root,target:String?
@@ -48,9 +51,27 @@ enum ReplyThreadPolicy {
         }
         enum Phase:Equatable {
             case preparing,posting,unknown,confirmed(String)
+            case uploading(completed:Int,total:Int)
+            static func start(pictures:Int) -> Self? {
+                guard (0...9).contains(pictures) else { return nil }
+                return pictures == 0 ? .preparing : .uploading(completed:0,total:pictures)
+            }
+            var canDispatch:Bool {
+                switch self {
+                case .preparing:return true
+                case .uploading(let count,let total):return count == total && (1...9).contains(total)
+                default:return false
+                }
+            }
+            var canCancel:Bool {
+                switch self {
+                case .preparing,.uploading:return true
+                default:return false
+                }
+            }
             var finished:Bool {
                 switch self {
-                case .preparing,.posting:return false
+                case .preparing,.uploading,.posting:return false
                 case .unknown,.confirmed:return true
                 }
             }
@@ -59,18 +80,30 @@ enum ReplyThreadPolicy {
             let token:UUID
             let sync:Bool
             var phase:Phase
+            mutating func uploaded(_ completed:Int,token:UUID) -> Bool {
+                guard token == self.token,case let .uploading(before,total) = phase,
+                      completed == before+1,completed <= total else { return false }
+                phase = .uploading(completed:completed,total:total)
+                return true
+            }
+            mutating func dispatch(_ token:UUID) -> Bool {
+                guard self.token == token,phase.canDispatch else { return false }
+                phase = .posting
+                return true
+            }
         }
         private var requests:[Key:Entry] = [:]
         func entry(_ key:Key?) -> Entry? { key.flatMap { requests[$0] } }
-        mutating func begin(_ key:Key,token:UUID,sync:Bool) -> Bool {
-            guard requests[key] == nil else { return false }
-            requests[key] = Entry(token:token,sync:sync && key.root == nil,phase:.preparing)
+        mutating func begin(_ key:Key,token:UUID,sync:Bool,pictures:Int = 0) -> Bool {
+            guard requests[key] == nil,let phase = Phase.start(pictures:pictures) else { return false }
+            requests[key] = Entry(token:token,sync:sync && key.root == nil,phase:phase)
             return true
         }
+        @discardableResult mutating func uploaded(_ key:Key,token:UUID,completed:Int) -> Bool {
+            requests[key]?.uploaded(completed,token:token) == true
+        }
         mutating func dispatch(_ key:Key,token:UUID) -> Bool {
-            guard let value = requests[key],value.token == token,value.phase == .preparing else { return false }
-            requests[key]?.phase = .posting
-            return true
+            requests[key]?.dispatch(token) == true
         }
         // A known failure or cancellation before dispatch releases this
         // target. Only the user's explicit acknowledgement clears uncertainty.

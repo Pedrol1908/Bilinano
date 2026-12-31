@@ -29135,5 +29135,85 @@ private func checkGestures710b() {
 }
 checkGestures710b()
 
+private func checkComments710b() {
+    typealias P = ReplyThreadPolicy.Posts
+    typealias Draft = ReplyThreadPolicy.DraftVersion
+    let video = Subject(id:"12",type:1)
+    guard let key = P.Key(subject:video,scope:HistoryScope(primary:71),root:nil,recipient:nil,
+                          viewer:71,privateMode:false) else { check(false,"710 图文评论目标"); return }
+    let id = UUID(),next = UUID()
+    var ledger = P()
+    check(!ledger.begin(key,token:id,sync:false,pictures:-1) &&
+          !ledger.begin(key,token:id,sync:false,pictures:10) &&
+          ledger.begin(key,token:id,sync:true) && ledger.entry(key)?.phase == .preparing,
+          "710 拒绝无效张数，纯文字无需图片上传")
+    check(ledger.entry(key)?.phase.canCancel == true && ledger.dispatch(key,token:id) &&
+          ledger.entry(key)?.phase.canCancel == false && !ledger.dispatch(key,token:id),
+          "710 仅提交前可取消，同一请求不能重复派发")
+    ledger.finish(key,token:id)
+    for count in 1...9 {
+        let token = UUID()
+        check(ledger.begin(key,token:token,sync:true,pictures:count) &&
+              ledger.entry(key)?.phase == .uploading(completed:0,total:count) &&
+              !ledger.uploaded(key,token:next,completed:1) && !ledger.uploaded(key,token:token,completed:2),
+              "710 进度从零开始，拒绝旧请求和越序确认")
+        for index in 1...count {
+            check(!ledger.dispatch(key,token:token) && ledger.uploaded(key,token:token,completed:index) &&
+                  !ledger.uploaded(key,token:token,completed:index) &&
+                  ledger.entry(key)?.phase == .uploading(completed:index,total:count),
+                  "710 图片逐张确认，最后一张完成前不得提交")
+        }
+        check(!ledger.uploaded(key,token:token,completed:count+1) && !ledger.dispatch(key,token:next) &&
+              ledger.entry(key)?.phase.canCancel == true && ledger.dispatch(key,token:token) &&
+              !ledger.uploaded(key,token:token,completed:count) && !ledger.dispatch(key,token:token),
+              "710 传完所有图片后仍可取消，只能由本次请求提交一次")
+        ledger.finish(key,token:token)
+    }
+    check(ledger.begin(key,token:id,sync:true,pictures:2) && ledger.uploaded(key,token:id,completed:1),
+          "710 取消前已上传一张")
+    ledger.finish(key,token:id)
+    check(ledger.begin(key,token:next,sync:true,pictures:2) &&
+          !ledger.uploaded(key,token:id,completed:1) && !ledger.uploaded(key,token:id,completed:2) &&
+          !ledger.dispatch(key,token:id) && ledger.entry(key)?.phase == .uploading(completed:0,total:2),
+          "710 取消后重开不接收旧进度")
+    ledger.finish(key,token:next,result:.unknown)
+    check(ledger.uploaded(key,token:next,completed:1) && ledger.uploaded(key,token:next,completed:2) &&
+          ledger.dispatch(key,token:next),"710 提交前不接受结果回调")
+    ledger.finish(key,token:next,result:.unknown)
+    ledger.finish(key,token:next)
+    guard let pending = ledger.entry(key) else { check(false,"710 保留未知结果"); return }
+    check(pending.phase == .unknown && pending.sync && !pending.phase.canCancel &&
+          !ledger.begin(key,token:id,sync:false),"710 同步动态未确认不允许重发")
+    ledger.acknowledge(key,entry:pending)
+    check(ledger.begin(key,token:id,sync:false) && ledger.dispatch(key,token:id),"710 手动核对后才能重新发送")
+    ledger.finish(key,token:id,result:.confirmed("45"))
+    ledger.acknowledge(key,entry:pending)
+    check(ledger.entry(key)?.phase == .confirmed("45"),"710 旧提醒不能解除新回执")
+    let session = UUID(),revision = UUID(),one = UUID(),two = UUID()
+    let draft = Draft(session:session,revision:revision,photos:[one,two])
+    func accepts(_ current:Draft,visible:Bool = true,loading:Bool = false,token:UUID? = nil) -> Bool {
+        draft.acceptsReceipt(current:current,loading:loading,visible:visible,expected:id,pending:token)
+    }
+    check(accepts(draft,token:id) && !accepts(draft) && !accepts(draft,token:next) &&
+          !accepts(draft,visible:false,token:id) && !accepts(draft,loading:true,token:id),
+          "710 仅当前可见且未选图中的编辑器可清理发送成功的原稿")
+    check(!accepts(.init(session:UUID(),revision:revision,photos:[one,two]),token:id) &&
+          !accepts(.init(session:session,revision:UUID(),photos:[one,two]),token:id) &&
+          !accepts(.init(session:session,revision:revision,photos:[two,one]),token:id),
+          "710 编辑会话、正文、图片顺序变化保留新草稿")
+    func matches(_ fields:[String:Any],root:String? = "21",parent:String? = "32") -> Bool {
+        CommentPostPolicy.matches(Wire(["reply":(["rpid":45] as [String:Any]).merging(fields) { _,value in value }]),
+                                  id:"45",subject:video,user:71,root:root,parent:parent)
+    }
+    check(CommentPostPolicy.matches(Wire(["rpid_str":"45"]),id:"45",subject:video,user:71,root:nil,parent:nil) &&
+          matches(["mid":71,"oid_str":"12","type":1,"root":21,"parent_str":"32"]) &&
+          matches(["root":0,"parent":0],root:nil,parent:nil),"710 支持纯编号和目标一致的回执")
+    check(!matches(["mid":72]) && !matches(["member":["mid":72]]) && !matches(["oid":13]) &&
+          !matches(["type":17]) && !matches(["root":22]) && !matches(["parent_str":"31"]) &&
+          !matches(["root":21],root:nil,parent:nil) && !matches(["rpid":46]),
+          "710 账号、视频、类型、主评、父回复和评论编号冲突均不可清稿")
+}
+checkComments710b()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -121,6 +121,24 @@ enum CommentPostPolicy {
         }
         return nil
     }
+    // A receipt may contain only an rpid. If the service also supplied
+    // recipient metadata, a conflict must not clear the submitted draft.
+    static func matches(_ data:Wire,id:String,subject:Subject,user:Int,root:String?,parent:String?) -> Bool {
+        guard user > 0,receipt(data) == id else { return false }
+        let row = data["reply"]
+        func compatible(_ values:[Wire],_ expected:String?) -> Bool {
+            values.allSatisfy { field in
+                guard field.exists,!field.text.isEmpty,field.text != "0" else { return true }
+                guard let number = field.actionCount.intValue,number > 0 else { return false }
+                return String(number) == expected
+            }
+        }
+        return compatible([row["mid"],row["member"]["mid"]],String(user)) &&
+            compatible([row["oid"],row["oid_str"]],subject.id) &&
+            compatible([row["type"]],String(subject.type)) &&
+            compatible([row["root"],row["root_str"]],root) &&
+            compatible([row["parent"],row["parent_str"]],parent)
+    }
     static func row(_ data:Wire,id:String,user:Int) -> Remark? {
         guard let fresh = Remark(data["reply"]),fresh.id == id,fresh.mid == user,
               !fresh.text.trimmed.isEmpty || !fresh.pictures.isEmpty else { return nil }

@@ -1975,10 +1975,12 @@ actor Service {
             throw Failure("登录状态或隐私设置已变化，请重新打开评论区")
         }
     }
-    func prepareComment(_ photos:[DraftPhoto],scope:HistoryScope,privacy:Bool) async throws -> (pictures:String?,version:Int) {
+    func prepareComment(_ photos:[DraftPhoto],scope:HistoryScope,privacy:Bool,
+                        progress:(@Sendable (Int) async -> Void)? = nil) async throws -> (pictures:String?,version:Int) {
         let version = generation
         try requireCommentWriter(scope,version:version,privacy:privacy)
-        let images = try await upload(photos,for:.comment,user:scope.primary)
+        let images = try await upload(photos,for:.comment,user:scope.primary,progress:progress,
+                                      commentOwner:(scope,privacy))
         try requireCommentWriter(scope,version:version,privacy:privacy)
         return (try UploadedPicture.comments(images),version)
     }
@@ -2113,12 +2115,17 @@ actor Service {
             _ = try await owned(.deleteFeedItem,notice.deletion(),user:user)
         }
     }
-    func upload(_ photos:[DraftPhoto],for use:PictureUse,user:Int) async throws -> [UploadedPicture] {
+    func upload(_ photos:[DraftPhoto],for use:PictureUse,user:Int,
+                progress:(@Sendable (Int) async -> Void)? = nil,
+                commentOwner:(scope:HistoryScope,privacy:Bool)? = nil) async throws -> [UploadedPicture] {
         guard photos.count <= use.limit else { throw Failure("选择的图片过多") }
         let snapshot = generation
         var result:[UploadedPicture] = []
         for photo in photos {
             try Task.checkCancellation()
+            if let commentOwner {
+                try requireCommentWriter(commentOwner.scope,version:snapshot,privacy:commentOwner.privacy)
+            }
             guard generation == snapshot,user > 0,cookies["DedeUserID"] == String(user),let token = cookies["bili_jct"] else {
                 throw Failure("账号已切换，请重新登录")
             }
@@ -2126,6 +2133,11 @@ actor Service {
             let response = try await exchange(use.endpoint,[:],image:form)
             try Task.checkCancellation()
             result.append(try UploadedPicture(decode(response.0)))
+            if let commentOwner {
+                try requireCommentWriter(commentOwner.scope,version:snapshot,privacy:commentOwner.privacy)
+            }
+            await progress?(result.count)
+            try Task.checkCancellation()
         }
         return result
     }
