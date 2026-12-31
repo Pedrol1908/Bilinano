@@ -39,7 +39,7 @@ struct SponsorInference {
                   key == "outro" || end-start <= 210 else { return nil }
             return SponsorSegment(start:start,end:end,category:key,action:"skip",
                 uuid:"local_ai_\(index)_\(point.seconds)_\(stop)",local:true,votes:1,
-                inferred:.summary,confidence:0.85)
+                inferred:.summary,confidence:0.85,note:"AI 总结 · " + SponsorSegment.excerpt(point.text,limit:28))
         }
     }
 
@@ -69,6 +69,7 @@ struct SponsorInference {
     private struct Cue {
         let start,end:Double
         let opener,promo,resume,interaction,outro:Bool
+        let snippet:String
     }
     static func subtitles(_ input:[Subtitle],duration:Double) -> [SponsorSegment] {
         guard duration.isFinite,duration > 0,duration < Double(Int32.max),!input.isEmpty else { return [] }
@@ -86,8 +87,11 @@ struct SponsorInference {
             func matches(_ regex:NSRegularExpression?) -> Bool {
                 regex?.firstMatch(in:text,range:range) != nil
             }
-            cues.append(Cue(start:line.start,end:min(duration,line.end),opener:matches(opening),promo:matches(body),
-                            resume:matches(returning),interaction:matches(interaction),outro:matches(outro)))
+            let opener = matches(opening),promotion = matches(body)
+            let interact = matches(interaction),farewell = matches(outro)
+            let snippet = opener || promotion || interact || farewell ? SponsorSegment.excerpt(text,limit:24) : ""
+            cues.append(Cue(start:line.start,end:min(duration,line.end),opener:opener,promo:promotion,
+                            resume:matches(returning),interaction:interact,outro:farewell,snippet:snippet))
         }
         cues.sort { $0.start < $1.start }
         var hits = [SponsorSegment]()
@@ -122,7 +126,8 @@ struct SponsorInference {
             if end-first.start >= minimum,end-first.start <= 165,explicit || count >= 2 {
                 let id = "local_subtitle_sponsor_\(Int(first.start))_\(Int(end))"
                 hits.append(SponsorSegment(start:first.start,end:end,category:"sponsor",action:"skip",
-                    uuid:id,local:true,votes:count,inferred:.subtitles,confidence:explicit && count >= 2 ? 0.78 : 0.65))
+                    uuid:id,local:true,votes:count,inferred:.subtitles,confidence:explicit && count >= 2 ? 0.78 : 0.65,
+                    note:"字幕识别 · " + first.snippet))
                 i = j
             } else { i += 1 }
         }
@@ -130,10 +135,12 @@ struct SponsorInference {
             let tail = cues.drop(while:{ $0.start < duration * 0.75 })
             let request = tail.first(where:{ $0.interaction })
             let farewell = tail.first(where:{ $0.outro })
-            if let start = (request ?? farewell)?.start,(4.0...60.0).contains(duration-start) {
+            if let anchor = request ?? farewell,(4.0...60.0).contains(duration-anchor.start) {
+                let start = anchor.start
                 let key = request != nil && farewell == nil ? "interaction" : "outro"
                 hits.append(SponsorSegment(start:start,end:duration,category:key,action:"skip",
-                    uuid:"local_subtitle_tail_\(Int(start))",local:true,votes:1,inferred:.subtitles,confidence:0.68))
+                    uuid:"local_subtitle_tail_\(Int(start))",local:true,votes:1,inferred:.subtitles,confidence:0.68,
+                    note:"字幕结尾识别 · " + anchor.snippet))
             }
         }
         return hits
@@ -141,13 +148,19 @@ struct SponsorInference {
 
     static func corroborated(_ rows:[SponsorSegment]) -> [SponsorSegment] {
         rows.map { row in
-            guard row.coversRange,rows.contains(where:{ other in
-                (row.inferred != other.inferred || row.chapter != other.chapter) &&
+            guard row.coversRange else { return row }
+            var labels:[String] = []
+            for other in rows where (row.inferred != other.inferred || row.chapter != other.chapter) &&
                 row.category == other.category && row.action == other.action &&
-                min(row.end,other.end) - max(row.start,other.start) >= 5
-            }) else { return row }
+                min(row.end,other.end) - max(row.start,other.start) >= 5 {
+                let source = other.sourceLabel(offline:false)
+                if !labels.contains(source) { labels.append(source) }
+            }
+            guard !labels.isEmpty else { return row }
             var result = row
             result.confidence = min(0.95,row.localConfidence + 0.12)
+            result.note = SponsorSegment.excerpt(row.note.or(row.sourceLabel(offline:false)) + " · " +
+                labels.joined(separator:" + ") + "印证",limit:160)
             return result
         }
     }

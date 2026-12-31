@@ -26,7 +26,7 @@ extension LocalSponsorLibrary {
     }
 
     mutating func save(_ drafts: [SponsorSegmentDraft], for item: Media, duration: Double, now: Int,
-                       confirm: Bool = false) throws {
+                       confirm: Bool = false,note:String = "") throws {
         guard !item.bv.trimmed.isEmpty, item.cid > 0, let length = SponsorBlockContribution.ms(duration),
               !drafts.isEmpty, drafts.count <= LocalSponsorPolicy.segmentLimit,
               drafts.allSatisfy({ SponsorBlockContribution.valid($0,durationMs:length) }) else {
@@ -46,7 +46,7 @@ extension LocalSponsorLibrary {
             let row = existing ?? LocalSponsorSegmentRecord(id:"local_" + UUID().uuidString,bvid:item.bv,
                 cid:item.cid,videoTitle:item.title,upMid:item.mid,upName:item.name,
                 startMs:draft.startMs,endMs:draft.endMs,category:draft.category,actionType:draft.actionType,
-                source:source,createdAtMs:now,updatedAtMs:now)
+                source:source,note:SponsorSegment.excerpt(note,limit:160),createdAtMs:now,updatedAtMs:now)
             records.append(row)
             restoring.insert(LocalSponsorPolicy.fingerprint(category:row.category,startMs:row.startMs,endMs:row.endMs))
         }
@@ -89,7 +89,8 @@ extension LocalSponsorLibrary {
         upRules = Array(upRules.prefix(LocalSponsorPolicy.upRuleLimit))
     }
 
-    mutating func correct(_ row:SponsorSegment,category:String,item:Media,duration:Double,now:Int) throws {
+    mutating func correct(_ row:SponsorSegment,category:String,item:Media,duration:Double,now:Int,
+                          preserveNote:Bool = true) throws {
         guard row.local,!row.uuid.isEmpty,category != row.category,
               SponsorBlockContribution.actions(category).contains(row.action),
               !LocalSponsorPolicy.isSuppressed(suppressed,bvid:item.bv,cid:item.cid,segment:row)
@@ -104,7 +105,7 @@ extension LocalSponsorLibrary {
             // A generated interval has no persistent record. Override this
             // occurrence without altering the creator's rule for other videos.
             let draft = SponsorSegmentDraft(startMs:row.startMs,endMs:row.endMs,category:category,actionType:row.action)
-            try save([draft],for:item,duration:duration,now:now)
+            try save([draft],for:item,duration:duration,now:now,note:preserveNote ? row.note : "")
             suppress(row,for:item,now:now)
         }
     }
@@ -677,7 +678,33 @@ struct SponsorSegmentInfo {
         }
     }
     func detail(offline:Bool) -> String {
-        [row.sourceLabel(offline:offline),actionName,label].joined(separator:" · ")
+        [source(offline:offline),actionName,label].joined(separator:" · ")
+    }
+    func source(offline:Bool) -> String {
+        guard row.local,let origin = row.storedSource else { return row.sourceLabel(offline:offline) }
+        switch origin {
+        case "local_manual":return "本地手标"
+        case "local_confirmed":return "本地已确认"
+        case "local_up_rule":return "UP 固定规则"
+        case "local_community_backup":return "社区备份"
+        case "local_chapter":return "视频章节"
+        case "local_ai_summary":return "AI 总结"
+        case "local_comment":return "评论指路"
+        case "local_subtitle":return "字幕识别"
+        case "local_danmaku":return "弹幕线索"
+        default:return "本地识别"
+        }
+    }
+    func explanation(offline:Bool,privateMode:Bool) -> String? {
+        guard !privateMode else { return nil }
+        let text = SponsorSegment.excerpt(row.note,limit:160)
+        return text.isEmpty || text == source(offline:offline) ? nil : text
+    }
+    // A change of whitelist, threshold or source while a row was visible
+    // must not turn a displayed "locate" action into a real skip.
+    func acceptsJump(rows:[SponsorSegment],effective:SponsorBlockConfig) -> Bool {
+        effective.enabled && jump != nil &&
+            effective.behavior(row) == behavior && rows.contains(row)
     }
     var jump:Jump? {
         if row.action == "full" { return nil }

@@ -89,7 +89,8 @@ struct SponsorSocial:Sendable {
                         let confidence = item.top ? 0.92 : (item.likes >= 50 ? 0.89 : 0.84)
                         output.segments.append(SponsorSegment(start:a,end:end,category:key,action:"skip",
                             uuid:"local_comment_range_\(id)_\(Int(a))_\(Int(end))",local:true,
-                            votes:max(1,item.likes),inferred:.comments,confidence:confidence))
+                            votes:max(1,item.likes),inferred:.comments,confidence:confidence,
+                            note:"评论指路 · " + SponsorSegment.excerpt(line,limit:28)))
                     }
                     continue
                 }
@@ -106,15 +107,16 @@ struct SponsorSocial:Sendable {
             let supported = group.count >= 2 || best.top || best.likes >= 50
             let votes = group.reduce(0) { min(Int(Int32.max),$0+max(1,$1.likes)) }
             let early = target <= 150 && target <= duration*0.35
+            let preview = SponsorSegment.excerpt(best.snippet,limit:28)
             if early && (best.category == "intro" || best.snippet.contains("正片") || best.snippet.contains("空降")) {
                 output.segments.append(SponsorSegment(start:0,end:target,category:best.category ?? "intro",action:"skip",
                     uuid:"local_comment_intro_\(Int(target))",local:true,votes:votes,inferred:.comments,
-                    confidence:supported ? 0.85 : 0.72))
+                    confidence:supported ? 0.85 : 0.72,note:"评论空降（\(group.count) 条）· " + preview))
             } else {
                 // A coordinate with no start cannot describe a skippable mid-roll.
                 output.segments.append(SponsorSegment(start:target,end:target,category:"poi_highlight",action:"poi",
                     uuid:"local_comment_poi_\(Int(target))",local:true,votes:votes,inferred:.comments,
-                    confidence:supported ? 0.85 : 0.70))
+                    confidence:supported ? 0.85 : 0.70,note:"评论空降坐标 · " + preview))
             }
         }
         return output
@@ -129,6 +131,7 @@ extension SponsorSocial {
     private struct Jump {
         let time,target:Double
         let intro:Bool
+        let snippet:String
     }
     static func indices(_ duration:Double) -> [Int] {
         guard duration.isFinite,duration > 0,duration < Double(Int32.max) else { return [1] }
@@ -155,7 +158,8 @@ extension SponsorSocial {
                   let match = coordinate?.firstMatch(in:text,range:range),
                   let target = Self.seconds(match,at:1,in:text),target > row.time+5,
                   target-row.time <= 180,target <= duration+1 else { continue }
-            jumps.append(Jump(time:row.time,target:target,intro:text.contains("片头") || text.lowercased().contains("op")))
+            jumps.append(Jump(time:row.time,target:target,intro:text.contains("片头") || text.lowercased().contains("op"),
+                              snippet:SponsorSegment.excerpt(text,limit:24)))
         }
         var hits = [SponsorSegment]()
         for group in Self.groups(jumps,within:4,by:{ $0.target }) {
@@ -168,7 +172,7 @@ extension SponsorSocial {
             let score = group.count >= 3 ? 0.88 : (group.count >= 2 && ad != nil ? 0.86 : 0.76)
             hits.append(SponsorSegment(start:start,end:min(duration,target),category:intro ? "intro" : "sponsor",
                 action:"skip",uuid:"local_danmaku_jump_\(Int(start))_\(Int(target))",local:true,votes:group.count,
-                inferred:.bullets,confidence:score))
+                inferred:.bullets,confidence:score,note:"弹幕空降（\(group.count) 条）· " + (group.first?.snippet ?? "")))
         }
         for group in Self.groups(starts,within:10,by:{ $0 }) where group.count >= 2 {
             guard let start = group.first else { continue }
@@ -178,7 +182,8 @@ extension SponsorSocial {
                   !hits.contains(where:{ abs($0.start-start) <= 6 && abs($0.end-end) <= 6 }) else { continue }
             hits.append(SponsorSegment(start:start,end:end,category:"sponsor",action:"skip",
                 uuid:"local_danmaku_cluster_\(Int(start))_\(Int(end))",local:true,votes:group.count,
-                inferred:.bullets,confidence:hint == nil ? 0.74 : 0.86))
+                inferred:.bullets,confidence:hint == nil ? 0.74 : 0.86,
+                note:hint == nil ? "弹幕中出现恰饭和欢迎回来提示" : "弹幕恰饭提示与评论指路吻合"))
         }
         if let pinned,let point = Self.campaign(pinned,sorted) { hits.append(point) }
         return hits
@@ -198,7 +203,8 @@ extension SponsorSocial {
                   first.text.filter({ !$0.isWhitespace }).lowercased() != cue.text.filter({ !$0.isWhitespace }).lowercased()
             else { continue }
             return SponsorSegment(start:first.time,end:first.time,category:"sponsor",action:"poi",
-                uuid:"local_campaign_\(pinned.id)_\(Int(first.time))",local:true,votes:2,inferred:.bullets,confidence:0.78)
+                uuid:"local_campaign_\(pinned.id)_\(Int(first.time))",local:true,votes:2,inferred:.bullets,confidence:0.78,
+                note:"推广提示 · \(product)（置顶评论与弹幕，结束时间未知）")
         }
         return nil
     }

@@ -118,7 +118,8 @@ enum OfflineSponsorPolicy {
                   let key = category(chapter.text,start:start,duration:duration) else { return nil }
             let id = "local_chapter_\(index)_\(a/1000)_\(b/1000)"
             return SponsorSegment(start:start,end:end,category:key,action:"skip",uuid:id,
-                                  local:true,chapter:true,votes:1)
+                                  local:true,chapter:true,votes:1,
+                                  note:"章节 · " + SponsorSegment.excerpt(chapter.text,limit:28))
         }
     }
 

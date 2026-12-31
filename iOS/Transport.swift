@@ -12437,6 +12437,7 @@ private final class StereoTap {
         }
         guard config.localEnabled,let ticket = sponsorFeedback.begin(target:target,playback:iteration) else { return false }
         let length = duration
+        let mayCopyExplanation = !UserDefaults.standard.bool(forKey:"privateMode")
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.sponsorFeedback.end(ticket) }
@@ -12448,16 +12449,19 @@ private final class StereoTap {
             guard current(),UIApplication.shared.applicationState == .active else { return }
             do {
                 try await SponsorStore.shared.edit { store,now in
+                    let keepNote = mayCopyExplanation && !UserDefaults.standard.bool(forKey:"privateMode")
                     switch action {
                     case .category(let category):
-                        try store.correct(row,category:category,item:item,duration:length,now:now)
+                        try store.correct(row,category:category,item:item,duration:length,now:now,
+                                          preserveNote:keepNote)
                     case .vote(false):
                         store.suppress(row,for:item,now:now)
                     case .vote(true):
                         let point = row.action == "poi"
                         let draft = SponsorSegmentDraft(startMs:row.startMs,endMs:point ? row.startMs : row.endMs,
                             category:point ? "poi_highlight" : row.category,actionType:row.action)
-                        try store.save([draft],for:item,duration:length,now:now,confirm:true)
+                        try store.save([draft],for:item,duration:length,now:now,confirm:true,
+                                       note:keepNote ? row.note : "")
                     }
                 }
                 guard current() else { return }

@@ -367,6 +367,31 @@ struct SponsorSegment: Equatable, Sendable {
     var inferred:SponsorInference.Source? = nil
     var confidence:Double? = nil
     var communityBackup = false
+    // Display metadata only. Source permissions always come from the
+    // loader, never from a server-supplied source label or note.
+    var storedSource:String? = nil
+    var note = ""
+    static func excerpt(_ text:String,limit:Int) -> String {
+        guard limit > 0 else { return "" }
+        var output = ""
+        var remaining = limit
+        var space = false
+        for value in text {
+            if value.isWhitespace { space = !output.isEmpty; continue }
+            if value.unicodeScalars.contains(where:{
+                $0.value < 32 || $0.value == 127 || (0x202A...0x202E).contains($0.value) ||
+                    (0x2066...0x2069).contains($0.value)
+            }) { continue }
+            let count = value.utf16.count + (space ? 1 : 0)
+            guard remaining >= count else { break }
+            if space { output.append(" ") }
+            output.append(value)
+            space = false
+            remaining -= count
+            if remaining == 0 { break }
+        }
+        return output
+    }
     var coversRange: Bool { action == "skip" || action == "mute" }
     var startMs: Int { SponsorBlockContribution.ms(start) ?? 0 }
     var endMs: Int { SponsorBlockContribution.ms(end) ?? 0 }
@@ -564,7 +589,8 @@ enum SponsorBlockSegments {
               end > start || (action == "poi" && end == start) ||
                 (action == "full" && start == 0 && end == 0) else { return nil }
         return SponsorSegment(start:start,end:end,category:category,action:action,uuid:object["UUID"] as? String ?? "",
-                              server:server,locked:object["locked"] as? Int ?? 0,votes:object["votes"] as? Int ?? 0)
+                              server:server,locked:object["locked"] as? Int ?? 0,votes:object["votes"] as? Int ?? 0,
+                              note:SponsorSegment.excerpt(object["note"] as? String ?? "",limit:160))
     }
 
     private static func sorted(_ rows: [SponsorSegment]) -> [SponsorSegment] {
@@ -753,7 +779,8 @@ struct LocalSponsorSegmentRecord: Codable, Equatable, Sendable {
     var updatedAtMs: Int = 0
     func toSponsorSegment() -> SponsorSegment {
         SponsorSegment(start: Double(startMs) / 1000, end: Double(endMs) / 1000,
-                       category: category, action: actionType, uuid: id, local:true)
+                       category: category, action: actionType, uuid: id, local:true,
+                       storedSource:source,note:SponsorSegment.excerpt(note,limit:160))
     }
 }
 
@@ -924,16 +951,19 @@ enum LocalSponsorPolicy {
         let outro = max(0, rule.skipOutroSeconds)
         if intro == 0 && outro == 0 { return [] }
         if videoDurationSeconds <= intro + outro + 5 { return [] }
+        let creator = SponsorSegment.excerpt(rule.upName,limit:48).or("UP " + String(rule.upMid))
         var result: [SponsorSegment] = []
         if intro >= 1 {
             result.append(SponsorSegment(start: 0, end: intro, category: "intro", action: "skip",
-                                         uuid: "local_up_intro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid), local:true, rule:true))
+                                         uuid: "local_up_intro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid), local:true, rule:true,
+                                         note:creator + " 固定片头 " + String(format:"%g 秒",intro)))
         }
         if outro >= 1 {
             let start = max(videoDurationSeconds - outro, intro + 1)
             if videoDurationSeconds - start >= 1 {
                 result.append(SponsorSegment(start: start, end: videoDurationSeconds, category: "outro", action: "skip",
-                                             uuid: "local_up_outro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid), local:true, rule:true))
+                                             uuid: "local_up_outro_" + String(rule.upMid) + "_" + bvid + "_" + String(cid), local:true, rule:true,
+                                             note:creator + " 固定片尾 " + String(format:"%g 秒",outro)))
             }
         }
         return result

@@ -32993,5 +32993,51 @@ private func checkTransferDeadline711m() {
 }
 checkTransferDeadline711m()
 
+// PlayerSponsorSegmentsPanel / PiliSponsorMenuSession / LocalSponsorDetector (711).
+private func checkSponsorSources711m() throws {
+    guard let item = Media(Wire(["bvid":"BV1xx411c7mD","cid":1,"aid":1,"title":"示例","duration":100])) else {
+        throw Failure("片段来源样例缺少播放对象")
+    }
+    var library = LocalSponsorLibrary()
+    let mark = SponsorSegmentDraft(startMs:1000,endMs:12000,category:"sponsor",actionType:"skip")
+    try library.save([mark],for:item,duration:100,now:1,confirm:true,note:"  本地\n 说明  ")
+    guard let saved = library.segments.first?.toSponsorSegment() else { throw Failure("缺少本地片段") }
+    let info = SponsorSegmentInfo(row:saved,behavior:.automatic)
+    check(info.source(offline:false) == "本地已确认" && info.explanation(offline:true,privateMode:false) == "本地 说明" &&
+          info.explanation(offline:false,privateMode:true) == nil,"confirmed source survives local storage and hides excerpts in private mode")
+    try library.correct(saved,category:"intro",item:item,duration:100,now:2)
+    check(library.segments.first?.note == "本地 说明" && library.segments.first?.source == "local_confirmed",
+          "an in-place category correction preserves its source and explanation")
+    let generated = SponsorSegment(start:20,end:40,category:"sponsor",action:"skip",uuid:"detected",
+                                   local:true,inferred:.summary,confidence:0.85,note:"AI 总结 · 推广")
+    try library.correct(generated,category:"intro",item:item,duration:100,now:3)
+    check(library.segments.first?.note == generated.note && library.suppressed.first?.segmentId == generated.uuid,
+          "a generated override copies its note and suppresses only the superseded row")
+    var hidden = LocalSponsorLibrary()
+    try hidden.correct(generated,category:"intro",item:item,duration:100,now:4,preserveNote:false)
+    check(hidden.segments.first?.note == "","private correction does not copy detected text into storage")
+    let wire = #"[{"segment":[1,12],"category":"sponsor","UUID":"community","note":"示例","source":"local_confirmed"}]"#
+    guard let row = SponsorBlockSegments.parse(Data(wire.utf8)).first else { throw Failure("缺少社区片段") }
+    let current = SponsorSegmentInfo(row:row,behavior:.automatic)
+    check(!row.local && current.source(offline:false) == "社区" && current.explanation(offline:false,privateMode:false) == "示例",
+          "community metadata cannot turn a remote report into a local edit")
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    check(current.acceptsJump(rows:[row],effective:config) && !current.acceptsJump(rows:[],effective:config),
+          "jump actions reject a removed marker")
+    config.minimumSeconds = 20
+    let shortened = SponsorSegmentInfo(row:row,behavior:config.behavior(row))
+    check(!current.acceptsJump(rows:[row],effective:config) && shortened.acceptsJump(rows:[row],effective:config) &&
+          shortened.jump == .locate,"a newly raised threshold replaces skip with a start locator and invalidates the old control")
+    let social = SponsorSegment(start:20,end:35,category:"sponsor",action:"skip",uuid:"reply",local:true,inferred:.comments)
+    let corroborated = SponsorInference.corroborated([generated,social,social])
+    check(corroborated.first?.note == generated.note + " · 评论指路印证",
+          "overlapping evidence identifies each independent source at most once")
+    check(SponsorSegment.excerpt(" \u{202E} 片\n  段🥳",limit:4) == "片 段" &&
+          SponsorSegment.excerpt("片段🥳",limit:4) == "片段🥳","note excerpts remove control overrides and preserve whole graphemes")
+}
+try checkSponsorSources711m()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

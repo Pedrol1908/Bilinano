@@ -572,6 +572,7 @@ struct SponsorBlockCompose: View {
         let revision:UUID
     }
     @State private var correction:Correction?
+    @State private var segmentNotice:String?
     private var segmentList: some View {
         let settings = config.applyingWhitelist(engine.sponsorWhitelisted)
         return List {
@@ -582,6 +583,9 @@ struct SponsorBlockCompose: View {
                 segmentEntry(SponsorSegmentInfo(row:row,behavior:settings.behavior(row)))
             }
         }.navigationTitle("本集片段")
+        .alert("未跳转",isPresented:Binding(get:{ segmentNotice != nil },set:{ if !$0 { segmentNotice = nil } })) {
+            Button("知道了",role:.cancel) {}
+        } message: { Text(segmentNotice ?? "") }
         .alert(item:$correction) { change in
             Alert(title:Text(change.row.local ? "修改本地类别" : "向社区建议修改类别"),
                   message:Text(change.row.title + " → " + change.category.title),
@@ -606,14 +610,31 @@ struct SponsorBlockCompose: View {
             Text(info.range).font(.subheadline.monospacedDigit())
             Text(info.detail(offline:engine.offline))
                 .font(.caption).foregroundStyle(.secondary)
+            if let note = info.explanation(offline:engine.offline,privateMode:privateMode) {
+                Text(verbatim:note).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2).privacySensitive()
+                    .accessibilityIdentifier("sponsor-source-note")
+            }
             if !privateMode,let receipt = engine.sponsorFeedback.receipt,receipt.row == row {
                 Text(receipt.message).font(.caption).accessibilityIdentifier("sponsor-feedback-receipt")
             }
             HStack {
-                if let jump = info.jump {
+                if settings.enabled,let jump = info.jump {
                     Button(jump.label,systemImage:jump == .skip ? "forward.end" : "scope") {
+                        let effective = config.applyingWhitelist(engine.sponsorWhitelisted)
+                        guard phase == .active,let target,target == engine.draftTarget,
+                              settings == SponsorBlock.config(),revision == engine.sponsorFeedback.revision,
+                              info.acceptsJump(rows:engine.sponsorSegments,effective:effective) else {
+                            segmentNotice = "片段或播放设置已变化，请重新选择。"
+                            return
+                        }
                         if engine.jumpToSponsor(row,for:target) { dismiss() }
+                        else { segmentNotice = "当前无法调整播放位置，请等待播放器就绪后重试。" }
                     }
+                    .frame(minHeight:44)
+                    .accessibilityLabel(Text(jump.label + " · " + info.title + " · " + info.range))
+                    .accessibilityHint(Text(jump == .skip ? "跳到片段结束位置" : "定位到片段开始位置"))
+                    .accessibilityIdentifier("sponsor-segment-" + (jump == .skip ? "skip" : "locate"))
                 }
                 Spacer()
                 if !row.local && !engine.offline && privateMode {
