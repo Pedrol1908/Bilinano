@@ -3047,7 +3047,7 @@ do {
     check(RateChoices.menu(prefs) == Pai.speeds && prefs.object(forKey:"recentRate") == nil,"reset does not invent a recent speed")
 }
 check(ScreenDrag.temporaryRate(44,base:1.25,mode:0) == 1.25 && ScreenDrag.temporaryRate(44,base:1.25) == 1.5,"disable slide and set preset origin")
-check(ScreenDrag.temporaryRate(31.99,mode:2) == 2 && ScreenDrag.temporaryRate(32,mode:2) == 2.1 && ScreenDrag.temporaryRate(-46,mode:2) == 1.8,"continuous rate deadzone and tenths")
+check(ScreenDrag.temporaryRate(23.99,mode:2) == 2 && ScreenDrag.temporaryRate(24,mode:2) == 2.1 && ScreenDrag.temporaryRate(-30,mode:2) == 1.8,"continuous rate deadzone and tenths")
 check(ScreenDrag.temporaryRate(-800,mode:2) == 0.5 && ScreenDrag.temporaryRate(800,mode:2) == 5,"continuous range")
 do {
     func accepts(input:Bool = true,full:Bool = false,picture:Bool = false,locked:Bool = false,
@@ -3134,7 +3134,7 @@ check(PlayerFeedback.rollDuration(previous:1,current:1,elapsed:1,step:0.1,reduce
 check(PlayerFeedback.speed(6,temporary:true,lockable:true).text == "6×" &&
       PlayerFeedback.message("-10 秒","gobackward").label == "-10 秒","signed direction and temporary speed feedback")
 check(ScreenDrag.temporaryRate(5,base:6,mode:2) == 6 && ScreenDrag.temporaryRate(500,base:6,mode:2) == 6 &&
-      ScreenDrag.temporaryRate(-32,base:6,mode:2) == 5.9,"continuous hold above five retains the configured speed")
+      ScreenDrag.temporaryRate(-24,base:6,mode:2) == 5.9,"continuous hold above five retains the configured speed")
 check(ScreenDrag.temporaryRate(5,base:6,mode:1) == 6 && ScreenDrag.temporaryRate(44,base:6,mode:1) == 6 &&
       ScreenDrag.temporaryRate(-44,base:6,mode:1) == 5,"preset hold preserves a high base speed as an extra step")
 let glassProfile = try ConfigProfile.inspect(Data(#"{"app":"BiliPai","schemaVersion":1,"sections":{"playback":{"playerGlass":false}}}"#.utf8))
@@ -27593,6 +27593,228 @@ func testReplyDissolve704() {
     check(neverMounted.dispatch(),"unmounted reply is not required for the write")
 }
 testReplyDissolve704()
+
+private func checkInlineTheater710() {
+    typealias Stage = InlineTheater
+    check(!Stage.button(phone:true,landscape:false,visible:false,full:false,picture:false) &&
+          Stage.button(phone:true,landscape:true,visible:false,full:false,picture:false) &&
+          Stage.button(phone:false,landscape:false,visible:false,full:false,picture:false),
+          "隐藏按钮只作用于手机竖屏内嵌播放器")
+    check(!Stage.button(phone:true,landscape:true,visible:true,full:true,picture:false) &&
+          !Stage.button(phone:false,landscape:true,visible:true,full:false,picture:true),
+          "全屏和画中画不重复展示影院开关")
+    check(Stage.active(phone:true,phoneValue:true,tabletValue:false,full:false,picture:false) &&
+          !Stage.active(phone:false,phoneValue:true,tabletValue:false,full:false,picture:false) &&
+          !Stage.active(phone:true,phoneValue:true,tabletValue:false,full:true,picture:false),
+          "手机与平板独立记忆，进入全屏暂时收起")
+    check(!Stage.sidePanel(enabled:true,phone:false,theater:true,opened:false) &&
+          Stage.sidePanel(enabled:true,phone:false,theater:true,opened:true) &&
+          !Stage.sidePanel(enabled:true,phone:true,theater:true,opened:true),
+          "平板影院模式可单独展开评论，手机保持单列")
+}
+checkInlineTheater710()
+
+private func checkDanmakuGradient710() throws {
+    typealias Palette = DanmakuColorPolicy
+    typealias Style = DanmakuColorPolicy.GradientStyle
+    typealias Composer = DanmakuComposerPolicy
+    func varint(_ value:Int) -> [UInt8] {
+        var number = value
+        var output:[UInt8] = []
+        while number >= 128 {
+            output.append(UInt8(number & 127) | 128)
+            number >>= 7
+        }
+        output.append(UInt8(number))
+        return output
+    }
+    func field(_ id:Int,_ data:[UInt8]) -> [UInt8] {
+        var output = varint(id*8+2)
+        output += varint(data.count)
+        output += data
+        return output
+    }
+    func integer(_ id:Int,_ value:Int) -> [UInt8] { varint(id*8) + varint(value) }
+    func row(_ type:Int,_ own:Bool = false) -> [UInt8] {
+        var bytes = integer(3,5)
+        bytes += field(7,Array("会员弹幕".utf8))
+        bytes += integer(24,type)
+        bytes += integer(29,own ? 1 : 0)
+        return field(1,bytes)
+    }
+    func palette(_ type:Int,_ json:String) -> [UInt8] {
+        field(5,integer(1,type)+field(2,Array(json.utf8)))
+    }
+    let vip = Palette.gradientCode
+    let json = ##"{"fill_color":{"colors":["#F2509E","#308BCD"]},"stroke_color":"#112233"}"##
+    let alternate = ##"{"fillColor":{"stops":[{"color":"#112233FF"},"rgba(999,8,2,0.5)","#FF224466"]},"strokeColor":{"value":"rgb(7, 8, 9)"}}"##
+    let classic = Style(json)
+    check(Palette.stops == [0xFFF2509E,0xFF308BCD] && classic?.fill == Palette.stops &&
+          classic?.stroke == 0xFF112233,"710 大会员默认粉蓝色及下发描边")
+    check(Style(alternate)?.fill == [0xFF112233,0x80FF0802,0xFF224466] &&
+          Style(alternate)?.stroke == 0xFF070809,"嵌套色标、CSS 透明度、分量钳制与驼峰键")
+    check(Style(##"{"fill_color":{"end":"#3399FF","start":"#FF6699"}}"##)?.fill == [0xFFFF6699,0xFF3399FF] &&
+          Style(##"{"fill_color":["#123456","garbage"]}"##) == nil &&
+          Style("https://i0.hdslb.com/bfs/dm/vip.png") == nil && Style("") == nil,"按起止顺序解读，忽略单色和外部地址")
+    let data = Data(row(vip,true)+palette(vip,json)+palette(vip,alternate))
+    let batch = try Danmaku.parseSegment(data)
+    guard let own = batch.rows.first else { check(false,"缺少渐变弹幕"); return }
+    check(batch.styles[vip] == classic && own.vipGradient && own.gradientStyle == classic && own.isSelf,
+          "先读弹幕后读样式，重复定义保留第一条有效样式")
+    let empty = try Danmaku.parseSegment(Data(palette(87,alternate)))
+    let bare = try Danmaku.parseSegment(Data(row(87)))
+    let extra = try Danmaku.parse(Data(row(87)+palette(87,alternate))).first
+    check(empty.rows.isEmpty && empty.styles[87] == Style(alternate) && bare.rows.first?.vipGradient == false &&
+          extra?.vipGradient == true && extra?.gradientStops == Style(alternate)?.fill,
+          "独立样式包和其他彩色类型按 type 匹配")
+    let invalid = try Danmaku.parse(Data(row(vip)+field(5,[8,128])))
+    check(invalid.first?.vipGradient == true && invalid.first?.gradientStops == Palette.stops &&
+          invalid.first?.gradientStyle == nil,"损坏的可选配置回退默认渐变，保留整段文字")
+    let hidden = BulletOptions(top:true,bottom:true,scroll:true,color:true,merge:false,weight:11)
+    var stranger = own
+    stranger.isSelf = false
+    var echo = Bullet.confirmed(Wire(["dmid":1]),text:"本地",time:3,mode:1,size:25,color:0xFE0302,uid:9)
+    echo.weight = 0
+    check(hidden.visible([own,stranger,echo]) == [own,echo],"本人发布与本地回显豁免类型、颜色和权重限制")
+    check(BulletOptions(words:"会员弹幕",top:true,color:true).visible([own]).isEmpty &&
+          BulletOptions(words:"本地",scroll:true).visible([echo]).isEmpty,"本人弹幕仍遵守关键字规则")
+    let draft = Composer.Draft(text:"渐变",color:-1,size:25,mode:4)
+    let white = Composer.Submission(draft.effective(vip:false),aid:4,cid:6,progress:10,vip:false,author:false)
+    let member = Composer.Submission(draft.effective(vip:true),aid:4,cid:6,progress:10,vip:true,author:false)
+    check(white?.fields["color"] == "16777215" && white?.fields["colorful"] == nil &&
+          white?.paint?.gradient == false && member?.fields["colorful"] == "60001" &&
+          draft.color == -1 && Composer.Draft(color:0x123456).effective(vip:false).color == 0x123456,
+          "会员标记失效时仅渐变回退白色，合法 RGB 不变，保留原草稿")
+    var window = BulletWindow()
+    let source = BulletWindow.Source(session:UUID(),key:"BV1#9",cid:9,offline:false,scope:HistoryScope(primary:9))
+    window.move(to:source,time:0,duration:720)
+    guard let first = window.next(now:0),first.segment == 1 else { check(false,"缺少第一段"); return }
+    window.accept(first,rows:empty.rows,now:1,styles:empty.styles)
+    guard let second = window.next(now:1),second.segment == 2 else { check(false,"缺少第二段"); return }
+    window.accept(second,rows:bare.rows,now:2,styles:bare.styles)
+    check(window.rows.first?.gradientStyle == Style(alternate) && window.rows.first?.vipGradient == true,
+          "使用先前分段下发的样式，包括只含元数据的分段")
+    let other = BulletWindow.Source(session:source.session,key:"BV1#10",cid:10,offline:false,scope:source.scope)
+    window.move(to:other,time:0,duration:360)
+    guard let changed = window.next(now:3) else { check(false,"缺少新分 P"); return }
+    check(!window.accept(first,rows:empty.rows,now:3,styles:empty.styles),"旧来源的迟到样式不覆盖新 CID")
+    window.accept(changed,rows:bare.rows,now:4)
+    check(window.rows.first?.gradientStyle == nil && window.rows.first?.vipGradient == false,"不同分 P 不复用样式")
+}
+try checkDanmakuGradient710()
+
+private func checkPortraitMenu710() {
+    typealias Menu = PortraitMenu
+    typealias Slot = Menu.Item
+    var menu = Menu()
+    let all = Set(Slot.allCases)
+    check(Menu.key == "portrait_more_menu" && Menu.key != FullscreenMenu.key,
+          "竖屏和全屏更多菜单独立保存")
+    check(menu.hidden == Set([.danmaku,.send,.dislike,.coin,.like,.favorite,.previous,.next]),
+          "上游竖屏默认隐藏八项高频动作")
+    check(menu.visible([.send,.settings,.next,.home,.episodes]) == [.settings,.episodes,.home],
+          "仅显示当前页面可用且未隐藏的动作")
+    for item in Menu.defaultHidden { menu.show(item,true) }
+    check(menu.encoded.hasSuffix("|") && Menu.read(menu.encoded)?.hidden.isEmpty == true,
+          "明确保存的空隐藏列表不回退到默认值")
+    menu.show(.home,false)
+    menu.shift(.send,up:true)
+    menu.move(IndexSet([1,3]),to:0)
+    check(Array(menu.order.prefix(4)) == [.details,.send,.clean,.settings] &&
+          Menu.read(menu.encoded) == menu && menu.visible(all).count == all.count - 1,
+          "批量移动、隐藏后关闭重进仍保持顺序")
+    menu.move(IndexSet([0,1]),to:menu.order.count)
+    check(Array(menu.order.suffix(2)) == [.details,.send],
+          "移动到末尾按移除后的索引插入")
+    let before = menu
+    menu.move(IndexSet(integer:menu.order.count),to:0)
+    menu.move(IndexSet(integer:0),to:-1)
+    menu.shift(menu.order[0],up:true)
+    menu.shift(.send,up:false)
+    check(menu == before,"拒绝失效拖动与越界的无障碍移动")
+    let restored = Menu.read("next_episode,obsolete,episodes,next_episode|like,obsolete")
+    check(restored?.visible([.episodes,.next,.like,.home]) == [.next,.episodes,.home] &&
+          restored?.order.count == all.count && restored?.hidden == Set([Slot.like]),
+          "重复和旧 ID 不占位置，新动作按上游顺序补齐")
+    check(Menu.read("not_interested|")?.order.first == .notInterested &&
+          Menu.read("not_interested|")?.visible([.home,.settings]) == [.settings,.home],
+          "保留短视频专用选项，不在普通半屏误用")
+    check(Menu.read("") == nil && Menu.read("unknown|") == nil && Menu.read("like|coin|send") == nil &&
+          Menu.read("like|" + String(repeating:"x",count:2048)) == nil,
+          "忽略损坏或超长的菜单备份")
+    check(Slot.danmaku.header == .bullets && Slot.send.header == .send && Slot.like.header == .like &&
+          Slot.audio.header == .audio && Slot.episodes.header == nil,"复用播放页动作并独立处理选集")
+    let session = UUID(),seat = UUID(),output = UUID(),pair = UUID()
+    let visit = Menu.Visit(key:"one",session:session,seat:seat,output:output,pair:pair,receiver:nil)
+    check(visit != Menu.Visit(key:"two",session:session,seat:seat,output:output,pair:pair,receiver:nil) &&
+          visit != Menu.Visit(key:"one",session:UUID(),seat:seat,output:output,pair:pair,receiver:nil) &&
+          visit != Menu.Visit(key:"one",session:session,seat:UUID(),output:output,pair:pair,receiver:nil),
+          "切分 P、账号或页面后不沿用旧动作")
+    check(visit != Menu.Visit(key:"one",session:session,seat:seat,output:UUID(),pair:pair,receiver:nil) &&
+          visit != Menu.Visit(key:"one",session:session,seat:seat,output:output,pair:UUID(),receiver:nil) &&
+          visit != Menu.Visit(key:"one",session:session,seat:seat,output:output,pair:pair,receiver:UUID()),
+          "音频路由、双轨或电视接管变更后旧菜单失效")
+}
+checkPortraitMenu710()
+
+private func checkSpeedSlide710() {
+    var axis = LongPressSlide()
+    check(axis.displacement(dx:6,dy:-8,lockable:false) == nil && axis.axis == .none,
+          "长按小幅抖动不改变方向")
+    check(axis.displacement(dx:14,dy:-14,lockable:false) == nil &&
+          axis.displacement(dx:20,dy:-22,lockable:false) == 22 && axis.axis == .vertical,
+          "对角滑动先等待，过兜底阈值后选择主轴")
+    check(axis.displacement(dx:140,dy:80,lockable:false) == -80 && axis.axis == .vertical,
+          "纵轴锁定后横向偏移不改变调速方向")
+    check(axis.displacement(dx:4,dy:-22,lockable:true) == nil && axis.axis == .none &&
+          axis.displacement(dx:8,dy:160,lockable:true) == nil,
+          "锁倍速模式为边缘锁定保留纵轴")
+    check(axis.displacement(dx:96,dy:18,lockable:true) == 96 &&
+          axis.displacement(dx:96,dy:240,lockable:true) == nil && axis.axis == .horizontal,
+          "先左右调速再移至边缘，维持最后目标")
+    check(axis.displacement(dx:112,dy:20,lockable:true) == 112 &&
+          axis.displacement(dx:.nan,dy:0,lockable:true) == nil,
+          "回到横向继续调速，丢弃无效采样")
+    var hold = LongPressSlide()
+    check(hold.target(dx:0,dy:-100,lockable:false,mode:0,base:2) == nil &&
+          hold.axis == .none && !hold.sliding,"禁用滑动不锁轴")
+    check(hold.target(dx:-4,dy:-100,lockable:false,mode:1,base:2) == 3 &&
+          hold.target(dx:0,dy:100,lockable:false,mode:1,base:2) == 1.25 && hold.sliding,
+          "长按上下分档采用相同的 44 点间距")
+    check(hold.target(dx:0,dy:-100,lockable:false,mode:2,base:2) == 3.3 &&
+          hold.target(dx:0,dy:100,lockable:false,mode:2,base:2) == 0.7,
+          "上下连续调速 18 点死区后每 6 点调节 0.1 倍")
+    check(LongPressSlide.anchor(1.5) && LongPressSlide.anchor(3.01) && !LongPressSlide.anchor(1.25) &&
+          LongPressSlide.applicationDelay == 0.055 && LongPressSlide.hapticDelay == 0.045,
+          "连续调速锚点与播放器、触觉节流分离")
+    var x = LongPressSlide()
+    check(x.target(dx:24,dy:5,lockable:false,mode:2,base:2) == 2.1 &&
+          x.target(dx:-30,dy:145,lockable:false,mode:2,base:2) == 1.8 && x.axis == .horizontal,
+          "横轴锁定后向左减速")
+    check(SpeedHint.style(nil) == .ring && SpeedHint.style("legacy") == .ring &&
+          SpeedHint.style("ring") == .ring && SpeedHint.style("pill") == .pill,
+          "默认圆环，保留经典样式")
+    check(SpeedHint.label(2,style:.ring) == "2x" && SpeedHint.label(2,style:.pill) == "2.0x" &&
+          SpeedHint.label(1.25,style:.ring) == "1.25x" && SpeedHint.label(2.3000002,style:.ring) == "2.3x" &&
+          SpeedHint.label(1.05,style:.ring) == "1.05x" && SpeedHint.label(.nan,style:.ring) == "1x",
+          "圆环标签保留有效小数，避免浮点尾数")
+    let points:[(Float,Double)] = [(0.1,0.1),(0.5,0.1),(1,0.25),(2,0.5),(3,0.72),(5,1),(9,1),(.nan,0.1)]
+    check(points.allSatisfy { abs(SpeedHint.sweep($0.0)-$0.1)<0.0001 },"圆环端点和主要倍速刻度")
+    check((6...50).allSatisfy { SpeedHint.sweep(Float($0)/10) > SpeedHint.sweep(Float($0-1)/10) },
+          "圆环随速度单调递增")
+    let name = "BiliPai.speed.slide." + UUID().uuidString
+    guard let prefs = UserDefaults(suiteName:name) else { check(false,"倍速引导隔离存储"); return }
+    defer { prefs.removePersistentDomain(forName:name) }
+    check(!SpeedHint.consumeSlideHint(temporary:false,locked:false,mode:1,prefs) &&
+          !SpeedHint.consumeSlideHint(temporary:true,locked:true,mode:1,prefs) &&
+          !SpeedHint.consumeSlideHint(temporary:true,locked:false,mode:0,prefs) &&
+          !prefs.bool(forKey:SpeedHint.slideShownKey),"手动选速、已锁速和禁用滑动不消耗首次引导")
+    check(SpeedHint.consumeSlideHint(temporary:true,locked:false,mode:2,prefs) &&
+          !SpeedHint.consumeSlideHint(temporary:true,locked:false,mode:1,prefs) &&
+          SpeedHint.slideHintMilliseconds == 1600 && !prefs.bool(forKey:SpeedLockGuide.shownKey),
+          "首次滑动提示不与锁速询问互相覆盖")
+}
+checkSpeedSlide710()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

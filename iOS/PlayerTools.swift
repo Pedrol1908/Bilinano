@@ -408,6 +408,7 @@ struct SendBullet: View {
     }
     private var paletteTarget:BulletWindow.Source? { privateMode ? nil : current }
     private var vip:Bool { vipTarget != nil && vipTarget == paletteTarget }
+    private var effectiveDraft:Composer.Draft { draft.effective(vip:vip) }
     private var author:Bool {
         guard let user = library.account?.id,let source = engine.source,current != nil,
               source.aid == item.aid,source.cid == item.cid,source.mid == item.mid else { return false }
@@ -432,7 +433,7 @@ struct SendBullet: View {
     }
     private var canSubmit:Bool {
         !sending && scenePhase == .active && current != nil && draft.ready &&
-            (draft.attention ? author : DanmakuColorPolicy.Post(draft.color,vip:vip) != nil)
+            (draft.attention ? author : DanmakuColorPolicy.Post(effectiveDraft.color,vip:vip) != nil)
     }
     private func loadPalette(_ source:BulletWindow.Source?) async {
         guard !Task.isCancelled else { return }
@@ -453,7 +454,7 @@ struct SendBullet: View {
                 Text("滚动").tag(1); Text("顶部").tag(5); Text("底部").tag(4)
             }
             Picker("字号",selection:$draft.size) { Text("小").tag(18); Text("标准").tag(25) }
-            DanmakuColorView(selection:$draft.color,vip:vip)
+            DanmakuColorView(selection:Binding(get:{ effectiveDraft.color },set:{ draft.color = $0 }),vip:vip)
         }
         if author || draft.attention {
             Button(advanced ? "收起发送选项" : "更多发送选项") { advanced.toggle() }
@@ -521,15 +522,16 @@ struct SendBullet: View {
         guard attention == draft.attention,canSubmit,let source = current,
               let scope = source.scope,let me = library.account,
               let progress = Danmaku.postProgress(visit == nil ? time : engine.clock),
-              let post = Composer.Submission(draft,aid:source.aid,cid:source.cid,progress:progress,
+              let post = Composer.Submission(effectiveDraft,aid:source.aid,cid:source.cid,progress:progress,
                                              vip:vip,author:author) else { return }
-        let sent = draft
+        let sent = effectiveDraft
+        let original = draft
         sending = true
         message = nil
         pending = Task { @MainActor in
             defer { sending = false; pending = nil }
             guard !Task.isCancelled,scenePhase == .active,source == current,
-                  sent == draft,!post.attention || author else { return }
+                  original == draft,post.paint?.gradient != true || vip,!post.attention || author else { return }
             do {
                 let api = post.attention ? Endpoint.sendCommandDanmaku : Endpoint.sendDanmaku
                 let data = try await Service.shared.scopedRequest(api,post.fields,scope:scope)

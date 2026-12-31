@@ -1729,7 +1729,7 @@ struct BulletOverlay: View {
             return Text(verbatim:row.text).font(.system(size:CGFloat(size),weight:row.bold ? emphasized : normal))
         }
         func paintText(_ row:Bullet,_ text:GraphicsContext.ResolvedText,at center:CGPoint,width:CGFloat) {
-            let ink = palette.ink(row.color)
+            let ink = palette.ink(row.color,explicit:row.gradientStyle?.stroke)
             if !offsets.isEmpty {
                 var edge = text
                 let alpha = Double((ink.stroke >> 24) & 255)/255
@@ -1742,7 +1742,8 @@ struct BulletOverlay: View {
             label.shading = .color(Color(pai:ink.fill))
             if row.vipGradient,palette.preservesGradient,width > 0 {
                 // Anchor the gradient to the moving glyphs, including when frozen.
-                label.shading = .linearGradient(Gradient(colors:DanmakuColorPolicy.stops.map { Color(pai:$0) }),
+                let colors = row.gradientStops.map { Color(pai:$0 & 0xFFFFFF).opacity(Double(($0 >> 24) & 255) / 255) }
+                label.shading = .linearGradient(Gradient(colors:colors),
                     startPoint:CGPoint(x:center.x-width/2,y:center.y),
                     endPoint:CGPoint(x:center.x+width/2,y:center.y))
             }
@@ -2840,7 +2841,8 @@ struct DetailPlayer: View {
             let tablet = TabletVideoLayoutPolicy.resolve(widthDp:Int(size.width),heightDp:Int(size.height))
             legacy = min(CGFloat(tablet.infoMaxWidthDp),size.width * CGFloat(1 - tablet.primaryRatio))
         }
-        return .resolve(size,enabled:widePanel && (forInline || !expanded) && !theater,vertical:inlinePresentation.vertical,
+        let sideEnabled = InlineTheater.sidePanel(enabled:widePanel,phone:isPhoneStage,theater:theater,opened:theaterPanel)
+        return .resolve(size,enabled:sideEnabled && (forInline || !expanded),vertical:inlinePresentation.vertical,
                         preset:.init(rawValue:tabletSideWidth) ?? .standard,legacy:legacy)
     }
     private var related:[Media] {
@@ -3518,7 +3520,31 @@ struct DetailPlayer: View {
     @State private var portraitSubject:Media?
     private var windowOptions = WindowGestureOptions()
     @State private var windowFeedback = WindowSwipeFeedback()
-    @State private var theater = false
+    @AppStorage(InlineTheater.phoneKey) private var phoneTheater = false
+    @AppStorage(InlineTheater.tabletKey) private var tabletTheater = false
+    @AppStorage(InlineTheater.buttonKey) private var theaterButton = true
+    @State private var theaterPanel = false
+    private var isPhoneStage:Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var theater:Bool {
+        InlineTheater.active(phone:isPhoneStage,phoneValue:phoneTheater,tabletValue:tabletTheater,
+            full:expanded,picture:engine.inPictureInPicture)
+    }
+    private func setTheater(_ value:Bool) {
+        theaterPanel = false
+        if isPhoneStage { phoneTheater = value } else { tabletTheater = value }
+    }
+    private func toggleTheater() {
+        guard phase == .active,!expanded,allowsDetailInput,engine.seat.detail == token,
+              !engine.inPictureInPicture,!engine.requestingPicture,!engine.controlsLocked,!returningVideo else { return }
+        let next = !theater
+        setTheater(next)
+        engine.showFeedback(.message(next ? "影院模式" : "普通模式","rectangle.expand.vertical"))
+    }
+    private var theaterControl:(() -> Void)? {
+        guard InlineTheater.button(phone:isPhoneStage,landscape:landscapeBounds,visible:theaterButton,
+                  full:expanded,picture:engine.inPictureInPicture || engine.requestingPicture) else { return nil }
+        return toggleTheater
+    }
     @State private var shot:PlayerFramePreview?
     @State private var capturing:Task<Void,Never>?
     @State private var captureTicket:UUID?
@@ -3732,6 +3758,26 @@ struct DetailPlayer: View {
                 }
             }
             .padding(.trailing,selectingEpisode && expanded && episodeFrame.side ? episodeFrame.width : 0)
+            .overlay(alignment:.trailing) {
+                if !isPhoneStage,theater,widePanel,!pane.folded,!leavingDetail,!returningVideo,
+                   !engine.controlsLocked,!detailModal,!engine.requestingPicture,
+                   LargeScreenDetailPolicy.resolve(geo.size,enabled:true,vertical:inlinePresentation.vertical,
+                       preset:.init(rawValue:tabletSideWidth) ?? .standard).mode.side {
+                    Button {
+                        guard theater,allowsDetailInput,phase == .active else { return }
+                        theaterPanel.toggle()
+                    } label: {
+                        Image(systemName:theaterPanel ? "sidebar.right" : "sidebar.right.squares.leading")
+                            .font(.body.weight(.medium)).frame(width:42,height:44)
+                            .background(.regularMaterial,in:.capsule)
+                    }
+                    .buttonStyle(.plain).padding(.trailing,6)
+                    .accessibilityLabel(theaterPanel ? "收起评论抽屉" : "展开评论抽屉")
+                    .accessibilityIdentifier("theater-comments-panel")
+                }
+            }
+            .onChange(of:entry.bv) { theaterPanel = false }
+            .onChange(of:theater) { if !theater { theaterPanel = false } }
             .accessibilityHidden(selectingEpisode)
             .allowsHitTesting(!selectingEpisode)
             .overlay {
@@ -4053,10 +4099,8 @@ struct DetailPlayer: View {
             if !expanded { portraitAction = false }
             requestExpansion(!expanded)
         case .theater:
-            guard !expanded else { return }
             // Preserve the current collapse fraction when theater changes height.
-            theater.toggle()
-            engine.showFeedback(.message(theater ? "影院模式" : "普通模式","rectangle.expand.vertical"))
+            toggleTheater()
         case .screenshot:
             if let capture = frameAction { capture() }
             else if capturing == nil { engine.notice = "当前画面无法截取" }
@@ -4433,11 +4477,13 @@ struct DetailPlayer: View {
     }
     private var headerActions:PlayerHeaderActions {
         let key = entry.key, session = library.historyScope.session
+        let openedFull = expanded
         // A system menu can outlive the frame, the current part or the login.
         return PlayerHeaderActions(reactions:reactions,logged:library.account != nil,busy:actionBusy,
             comments:fullscreenCommentPage != nil,share:videoShareAction,capture:frameAction,perform:{ item in
                 guard key == engine.source?.key,session == library.historyScope.session,
-                      expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
+                      openedFull == expanded,custom,(expanded ? acceptsInput : allowsDetailInput),
+                      !drawerUnavailable,!engine.requestingPicture,library.activeVideo === engine,
                       phase == .active,engine.seat.detail == token else { return }
                 headerAction(item)
             },openChapters:{
@@ -4468,7 +4514,8 @@ struct DetailPlayer: View {
                 else { fullscreenTool = tool }
             },playerExtension:{ menu,choice in
                 guard key == engine.source?.key,session == library.historyScope.session,
-                      expanded,custom,acceptsInput,!drawerUnavailable,!engine.requestingPicture,
+                      openedFull == expanded,custom,(expanded ? acceptsInput : allowsDetailInput),
+                      !drawerUnavailable,!engine.requestingPicture,library.activeVideo === engine,
                       !showingSummary,!privateOwnerMode,phase == .active,engine.seat.detail == token else { return }
                 if let panel = menu.select(choice,engine:engine,library:library) { bookmarkVisit = panel }
             },configure:{ more in
@@ -4875,7 +4922,8 @@ struct DetailPlayer: View {
                         captions:{ showingCaptions = true },
                         parts:{ showCollection = !engine.episodeGuide.hasParts; selectingEpisode = true },
                         sponsor:{ sponsorCompose = true },info:{ showInformation = true },
-                        fullActions:headerActions,openPortraitFeed:canEnterPortraitFeed ? { _ = enterPortraitFeed() } : nil,
+                        fullActions:headerActions,theaterOn:theater,switchTheater:theaterControl,
+                        openPortraitFeed:canEnterPortraitFeed ? { _ = enterPortraitFeed() } : nil,
                         watchCovered:covered || detailModal || returningVideo || leavingDetail ||
                             portraitPending?.shared == true || engine.awaitingPortraitOutput || showingBas,
                         commands:covered ? nil : commandOverlay)
@@ -5026,7 +5074,7 @@ struct DetailPlayer: View {
             engine.retainLandscapeOnBack()
             leaveVideo()
         case .exitFull:requestExpansion(false)
-        case .exitTheater:theater = false
+        case .exitTheater:setTheater(false)
         case .back:leaveVideo()
         }
     }

@@ -4,6 +4,10 @@
 
 ## 0.8.55 源码进度
 
+- 710 长按调速。按 VideoPlayerSectionPolicy、VideoPlayerGestureFeedback 和播放器设置接入双轴判向、防抖、调速和锁定交接，提供圆环与经典胶囊两种显示，支持动态数字、减弱动效与首次滑动提示。备份保留样式，首次提示记录只留本机。待执行 checkSpeedSlide710 及长按期间取消、锁定、转屏和前后台场景。
+
+- 710 竖屏更多菜单、影院模式与弹幕。按 PlayerMenuStore 和 PlayerMenuEditor 接半屏独立排序、显示和隐藏，切换分 P 绑定原菜单目标，画幅可预选至下次全屏，BPX 操作保留视频与会话限制。手机影院模式和 iPad 舞台各自记忆，手机竖屏入口可隐藏，iPad 可展开侧栏。分段弹幕读取渐变样式表、描边和本人标记，使用跨段样式，会员样式不可用时按来源回落，保留关键词过滤。待执行 checkPortraitMenu710、checkInlineTheater710、checkDanmakuGradient710。
+
 - [上游 704 至 710](https://github.com/jay3-yy/BiliPai/compare/c4e5bdbaa6cefe453be4de3e2812898a1e00494a...12ac7375ed33084314140b3211625dc68b76055d) 共 47 个提交、468 个文件。相邻源码和 Android 子模块均固定至 0.16.2（710），更新接口及派生资源。新增长按调速、影院模式入口、弹幕渐变与本人发送回显、空降管理、伴读预览、外部媒体等播放差异，逐项接入后单独记录。仅更新源码，未运行复核、测试和构建。
 
 - 704 评论和楼中楼删除。对照 ParticleDissolveEffect、ThanosParticlePolicy、原始着色器、VideoContentSection、TabletVideoLayout、SubReplyDetailComponents 和 VideoCommentViewModel，用 ReplyDissolve.metal 与 SwiftUI 在当前行内绘制，弹窗与大屏共用。离屏、减弱动效、隐私模式、超大图层或等待超时跳过效果。写入由确认动作持有，离开视图只取消视觉等待，换号和锁定阻断尚未发出的操作；失败恢复内容。待执行 testReplyDissolve704，无真实删除与设备验证。

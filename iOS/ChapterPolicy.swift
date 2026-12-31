@@ -746,7 +746,7 @@ enum ScreenDrag:Equatable {
         guard dx.isFinite,mode != 0 else { return start }
         if mode == 2 {
             let tenths = (Double(start)*10).rounded(.toNearestOrEven)
-            let change = (max(0,abs(dx)-18)/14).rounded(.towardZero)
+            let change = (max(0,abs(dx)-18)/6).rounded(.towardZero)
             return Float(max(5,min(max(50,tenths),tenths + (dx < 0 ? -change : change)))) / 10
         }
         var values:[Float] = [0.5,0.75,1,1.25,1.5,2,2.5,3,4,5]
@@ -859,9 +859,83 @@ struct PlayerGestureLevel:Sendable {
     }
 }
 
+// VideoPlayerSectionPolicy.resolveLongPressSlideAxisAndDrag. Each accepted
+// hold owns its axis, measured from the original long press in points.
+struct LongPressSlide:Equatable,Sendable {
+    enum Axis:Equatable,Sendable { case none,horizontal,vertical }
+    private(set) var axis = Axis.none
+    private(set) var sliding = false
+    static let threshold = 12.0
+    static let applicationDelay = 0.055
+    static let hapticDelay = 0.045
+    static func anchor(_ rate:Float) -> Bool {
+        [Float(0.5),1,1.5,2,2.5,3,4,5].contains { abs($0-rate) < 0.02 }
+    }
+    mutating func displacement(dx:Double,dy:Double,lockable:Bool) -> Double? {
+        guard dx.isFinite,dy.isFinite else { return nil }
+        let x = abs(dx),y = abs(dy),edge = Self.threshold
+        if lockable {
+            // Preserve the last deliberate horizontal rate when the thumb
+            // turns towards the lock zone, even before it reaches the edge.
+            switch axis {
+            case .horizontal:if y > x { return nil }
+            case .vertical:axis = .none; return nil
+            case .none:
+                guard x >= edge,x > y else { return nil }
+                axis = .horizontal
+            }
+        } else if axis == .none {
+            let longest = max(x,y)
+            guard longest >= edge else { return nil }
+            if x >= 1.15*y { axis = .horizontal }
+            else if y >= 1.15*x { axis = .vertical }
+            else if longest >= edge*1.6 { axis = x >= y ? .horizontal : .vertical }
+            else { return nil }
+        }
+        return axis == .vertical ? -dy : dx
+    }
+    mutating func target(dx:Double,dy:Double,lockable:Bool,mode:Int,base:Float) -> Float? {
+        guard mode == 1 || mode == 2,
+              let delta = displacement(dx:dx,dy:dy,lockable:lockable) else { return nil }
+        let result = ScreenDrag.temporaryRate(delta,base:base,mode:mode)
+        if abs(delta) > 18 || abs(result-base) > 0.001 { sliding = true }
+        return result
+    }
+}
+
 // SettingsModels and PlayerLongPressSpeedHint. Only the background takes
 // the alpha preference. Keep the digits and VoiceOver value readable.
 enum SpeedHint {
+    static let styleKey = "long_press_speed_hint_style"
+    static let slideShownKey = "long_press_speed_slide_hint_shown"
+    static let slideHintMilliseconds = 1600
+    enum Style:String,Sendable { case ring,pill }
+    static func style(_ value:String?) -> Style { value.flatMap(Style.init(rawValue:)) ?? .ring }
+    static func sweep(_ speed:Float) -> Double {
+        guard speed.isFinite else { return 0.1 }
+        let value = Double(min(5,max(0.5,speed)))
+        if value <= 1 { return 0.1 + (value-0.5)*0.3 }
+        if value <= 2 { return 0.25 + (value-1)*0.25 }
+        if value <= 3 { return 0.5 + (value-2)*0.22 }
+        return min(1,0.72 + (value-3)*0.14)
+    }
+    static func label(_ speed:Float,style:Style) -> String {
+        let safe:Float = speed.isFinite && speed > 0 ? speed : 1
+        let scaled = Int(exactly:(safe*100).rounded(.toNearestOrEven)) ?? 100
+        let units = scaled/100,fraction = scaled%100
+        if fraction == 0 { return style == .ring ? "\(units)x" : "\(units).0x" }
+        if fraction%10 == 0 { return "\(units).\(fraction/10)x" }
+        return "\(units)." + (fraction < 10 ? "0" : "") + "\(fraction)x"
+    }
+    static func slideCaption(lockable:Bool) -> String {
+        lockable ? "左右调速 · 拖至边缘锁定" : "上下 / 左右滑动调速"
+    }
+    static func consumeSlideHint(temporary:Bool,locked:Bool,mode:Int,
+                                 _ prefs:UserDefaults = .standard) -> Bool {
+        guard temporary,!locked,mode == 1 || mode == 2,!prefs.bool(forKey:slideShownKey) else { return false }
+        prefs.set(true,forKey:slideShownKey)
+        return true
+    }
     static let hiddenKey = "longPressSpeedHintHidden"
     static let scaleKey = "longPressSpeedHintScale"
     static let alphaKey = "longPressSpeedHintAlpha"
@@ -941,7 +1015,7 @@ enum PlayerFeedback: Equatable, Sendable {
         if case .brightness = self { return true }
         return false
     }
-    case speed(Float,temporary:Bool,lockable:Bool)
+    case speed(Float,temporary:Bool,lockable:Bool,sliding:Bool = false)
     case fingerSpeed(Float,axis:Int)
     case message(String,String)
 
@@ -962,7 +1036,7 @@ enum PlayerFeedback: Equatable, Sendable {
         return Int((min(1,max(0,level))*100).rounded())
     }
     var compactSpeed:Bool {
-        if case .speed(_,true,_) = self { return true }
+        if case .speed(_,true,_,_) = self { return true }
         return false
     }
     static func speaker(_ level:Int) -> String {
@@ -982,7 +1056,7 @@ enum PlayerFeedback: Equatable, Sendable {
         switch self {
         case .volume(let n,let muted,_): return Self.speaker(muted ? 0 : n)
         case .brightness(let n,_): return n > 50 ? "sun.max.fill" : "sun.min.fill"
-        case .speed(let rate,let temporary,_): return temporary ? (rate < 0.99 ? "backward.fill" : "forward.fill") : "speedometer"
+        case .speed(let rate,let temporary,_,_): return temporary ? (rate < 0.99 ? "backward.fill" : "forward.fill") : "speedometer"
         case .fingerSpeed(_,let axis): return axis == 1 ? "arrow.up.arrow.down" : "arrow.left.arrow.right"
         case .message(_,let symbol): return symbol
         }
@@ -991,7 +1065,7 @@ enum PlayerFeedback: Equatable, Sendable {
         switch self {
         case .volume(_,let muted,_): return muted ? "静音" : "音量"
         case .brightness: return "画面亮度"
-        case .speed(_,let temporary,let lockable): return temporary ? (lockable ? "滑至边缘锁速" : "临时倍速") : "播放倍速"
+        case .speed(_,let temporary,let lockable,_): return temporary ? (lockable ? "滑至边缘锁速" : "临时倍速") : "播放倍速"
         case .fingerSpeed(_,let axis): return axis == 1 ? "双指上下调速" : "双指左右调速"
         case .message(let text,_): return text
         }
@@ -999,14 +1073,14 @@ enum PlayerFeedback: Equatable, Sendable {
     var number:Double? {
         switch self {
         case .brightness(let n,_),.volume(let n,_,_): return Double(n)
-        case .speed(let value,_,_),.fingerSpeed(let value,_): return Double(value)
+        case .speed(let value,_,_,_),.fingerSpeed(let value,_): return Double(value)
         case .message: return nil
         }
     }
     var text:String {
         switch self {
         case .brightness(let n,_),.volume(let n,_,_): return "\(n)%"
-        case .speed(let value,_,_),.fingerSpeed(let value,_): return String(format:"%g×",value)
+        case .speed(let value,_,_,_),.fingerSpeed(let value,_): return String(format:"%g×",value)
         case .message: return ""
         }
     }

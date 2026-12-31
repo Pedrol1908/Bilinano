@@ -2,6 +2,21 @@
 // TabletVideoLayoutPolicy, PlayerCollapseAutoPausePolicy and CollapsedPlayerControls.
 // AVKit's presentation size is already oriented. Only a confirmed current
 // item can replace the fallback orientation obtained from its media card.
+enum InlineTheater {
+    static let buttonKey = "show_phone_theater_button"
+    static let phoneKey = "phone_theater_mode_enabled"
+    static let tabletKey = "tablet_theater_mode_enabled"
+    static func button(phone:Bool,landscape:Bool,visible:Bool,full:Bool,picture:Bool) -> Bool {
+        !full && !picture && (!phone || landscape || visible)
+    }
+    static func active(phone:Bool,phoneValue:Bool,tabletValue:Bool,full:Bool,picture:Bool) -> Bool {
+        !full && !picture && (phone ? phoneValue : tabletValue)
+    }
+    static func sidePanel(enabled:Bool,phone:Bool,theater:Bool,opened:Bool) -> Bool {
+        enabled && (!theater || (!phone && opened))
+    }
+}
+
 struct InlinePresentationPolicy:Equatable,Sendable {
     enum Stage:Equatable { case hidden,fading,covered }
     enum Action:Equatable { case pause,start,resume,replay }

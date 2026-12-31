@@ -71,7 +71,7 @@ struct BpxPlayerActions {
     let authorization:VideoBookmarkPolicy.Authorization
 
     @MainActor init?(_ engine:Transport,_ library:Library) {
-        guard !UserDefaults.standard.bool(forKey:"privateMode"),engine.inFullScreen,engine.ready,
+        guard !UserDefaults.standard.bool(forKey:"privateMode"),library.activeVideo === engine,engine.ready,
               !engine.busy,!engine.controlsLocked,!engine.inPictureInPicture,!engine.requestingPicture,
               !engine.storySwitching,engine.storyPrompt == nil,let source = engine.source,
               let token = engine.seat.detail,let visit = VideoSummaryPolicy.Visit(source,scope:library.historyScope,seat:token),

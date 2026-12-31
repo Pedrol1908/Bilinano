@@ -29,7 +29,7 @@ struct DanmakuColorView:View {
                         Button { selection = option.id } label: {
                             ZStack {
                                 if option.id == Palette.gradientOption {
-                                    Circle().fill(LinearGradient(colors:Palette.stops.map { Color(pai:$0) },
+                                    Circle().fill(LinearGradient(colors:Palette.stops.map { Color(pai:$0 & 0xFFFFFF) },
                                         startPoint:.leading,endPoint:.trailing))
                                 } else {
                                     Circle().fill(Color(pai:option.id))

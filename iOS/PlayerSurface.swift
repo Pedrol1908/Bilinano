@@ -1360,6 +1360,11 @@ struct PlayerSurface: View {
     @Environment(Library.self) private var library
     @AppStorage("privateMode") private var privateMode = false
     @State private var nearbyPresented = false
+    @State private var portraitPanel:PortraitMenuPanel?
+    @AppStorage(PortraitMenu.key) private var portraitOrder = ""
+    @AppStorage("playerHeat") private var portraitHeat = false
+    @AppStorage(SponsorBlockConfig.key) private var savedSponsor:Data?
+    @State private var portraitSponsor = SponsorBlockConfig()
     @AppStorage("playerDrawerHint") private var hintEnabled = true
     @AppStorage(RelatedVisibility.key) private var showRelated = true
     @AppStorage(PlayerHeaderItem.send.rawValue) private var showComposer = true
@@ -1378,6 +1383,8 @@ struct PlayerSurface: View {
     let sponsor: () -> Void
     let info: () -> Void
     let fullActions:PlayerHeaderActions
+    let theaterOn:Bool
+    let switchTheater:(() -> Void)?
     var openPortraitFeed:(() -> Void)? = nil
     var watchCovered = false
     var commands:CommandDanmakuOverlay? = nil
@@ -1474,30 +1481,21 @@ struct PlayerSurface: View {
                 }
             }
             Menu {
-                if compact {
-                    if !remote {
-                        Button(engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
-                        Button("字幕与语言",action:captions)
-                    }
-                    if let share = fullActions.share {
-                        Button("分享视频",systemImage:"square.and.arrow.up",action:share)
-                    } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
+                if compact,!remote {
+                    Button(engine.userMuted ? "取消静音" : "静音") { engine.setUserMute(!engine.userMuted) }
                 }
+                portraitActions
                 if !privateMode,PlayerNearbyUI.available(engine,key:item.key,library:library) {
                     Button(PlayerNearbyUI.title,systemImage:PlayerNearbyUI.icon,action:openNearby)
                         .accessibilityIdentifier("pai-inline-nearby")
                     if let order = engine.nearbyVideoOrder { NearbyOrderMenu(engine:engine,order:order) }
                 }
                 if !remote,item.kind == .video {
-                    if let capture = fullActions.capture {
-                        Button("截取当前画面",systemImage:"camera.viewfinder",action:capture)
-                    }
                     Button(action:fullActions.enhance) { Label("画质增强",systemImage:"wand.and.stars") }
                         .accessibilityIdentifier("pai-enhance")
                 }
                 if !remote {
                     MirrorMenu(engine:engine)
-                    Button(action:sponsor) { Label("标记社区片段",systemImage:"plus.rectangle.on.rectangle") }
                     TimerAction(engine:engine)
                 }
                 PlayerChromeSettings()
@@ -1512,9 +1510,206 @@ struct PlayerSurface: View {
                     Button("使用系统播放控件") { UserDefaults.standard.set(false,forKey:"paiSurface") }
                         .disabled(engine.inPictureInPicture || remote)
                 }
+                Divider()
+                Button("编辑竖屏更多菜单",systemImage:"list.bullet.indent") {
+                    guard !expanded,phase == .active,!library.privacy.locked,!watchCovered,!drawerOpen else { return }
+                    reveal()
+                    portraitPanel = .editor
+                }.accessibilityIdentifier("pai-edit-portrait-menu")
             } label: { Image(systemName:"ellipsis").frame(width:40,height:40) }
+                .menuOrder(.fixed)
                 .accessibilityLabel("更多播放操作")
+                .accessibilityIdentifier("pai-inline-more")
         }.padding(.horizontal,5)
+    }
+    private var portraitVisit:PortraitMenu.Visit? {
+        guard !expanded,!engine.inFullScreen,!engine.inPictureInPicture,!engine.requestingPicture,
+              !engine.controlsLocked,!engine.storySwitching,engine.storyPrompt == nil,
+              !library.privacy.locked,!library.showLogin,library.activeVideo === engine,
+              let seat = engine.seat.detail,engine.source?.key == item.key else { return nil }
+        return .init(key:item.key,session:library.historyScope.session,seat:seat,
+                     output:engine.outputRevision,pair:engine.logPair,receiver:engine.dlna.sessionID)
+    }
+    private var portraitAvailable:Set<PortraitMenu.Item> {
+        guard portraitVisit != nil else { return [] }
+        var items:Set<PortraitMenu.Item> = [.settings,.home]
+        if fullActions.share != nil || item.link != nil { items.insert(.share) }
+        if !engine.offline { items.insert(.cast) }
+        if engine.ready,!engine.offline,item.kind == .video,item.episode == 0,!item.bv.isEmpty {
+            if engine.detailConfirmed,item.cid > 0 { items.insert(.summary) }
+            if item.aid > 0 { items.formUnion([.like,.dislike,.coin,.favorite]) }
+        }
+        guard !remote,!engine.usingProjection,!engine.player.isExternalPlaybackActive else { return items }
+        items.insert(.subtitles)
+        if engine.voiceOptions != nil { items.insert(.translation) }
+        if mini != nil { items.insert(.pip) }
+        if fullActions.capture != nil { items.insert(.screenshot) }
+        if item.episodeHidesBullets != true {
+            items.formUnion([.danmaku,.style])
+            if engine.ready,!engine.offline,item.aid > 0,item.cid > 0,item.episode == 0 { items.insert(.send) }
+        }
+        if engine.episodeGuide.available || engine.externalDrawerSession != nil { items.insert(.episodes) }
+        if engine.menuEpisode(next:false) != nil { items.insert(.previous) }
+        if engine.menuEpisode(next:true) != nil { items.insert(.next) }
+        if engine.ready,!engine.live,!engine.audioOnly {
+            if !engine.busy { items.insert(.aspect) }
+            if !engine.chapters.isEmpty { items.insert(.chapters) }
+            if !engine.heatKey.isEmpty { items.insert(.heatmap) }
+            if item.kind == .video,item.episode == 0 { items.insert(.audio) }
+            if engine.canShowDrawer,showRelated,!engine.recommendations.isEmpty { items.insert(.related) }
+            if engine.draftTarget != nil {
+                items.insert(portraitSponsor.enabled ? .contribute : .enable)
+                if !engine.sponsorSegments.isEmpty { items.insert(.segments) }
+            }
+        }
+        return items
+    }
+    private func acceptsPortrait(_ visit:PortraitMenu.Visit) -> Bool {
+        phase == .active && !watchCovered && !nearbyPresented && !drawerOpen &&
+            portraitPanel == nil && portraitVisit == visit && preview == nil
+    }
+    private func preparePortrait(_ slot:PortraitMenu.Item,_ visit:PortraitMenu.Visit) -> Bool {
+        guard acceptsPortrait(visit),portraitAvailable.contains(slot),
+              !(PortraitMenu.read(portraitOrder) ?? PortraitMenu()).hidden.contains(slot) else { return false }
+        reveal()
+        return true
+    }
+    @ViewBuilder private var portraitActions:some View {
+        if let visit = portraitVisit {
+            let menu = PortraitMenu.read(portraitOrder) ?? PortraitMenu()
+            ForEach(menu.visible(portraitAvailable),id:\.self) { slot in
+                portraitItem(slot,visit)
+            }
+            if !privateMode,let extensions = BpxPlayerActions(engine,library) {
+                Menu("播放器扩展",systemImage:"puzzlepiece.extension") {
+                    ForEach(extensions.choices) { choice in
+                        Button(choice.title,systemImage:choice.icon) {
+                            guard acceptsPortrait(visit),!privateMode else { return }
+                            reveal()
+                            fullActions.playerExtension(extensions,choice)
+                        }.accessibilityIdentifier("pai-inline-player-extension-" + choice.id)
+                    }
+                }.accessibilityIdentifier("pai-inline-player-extensions")
+            }
+            Divider()
+        }
+    }
+    private func portraitActionButton(_ slot:PortraitMenu.Item,_ visit:PortraitMenu.Visit,
+                                      _ title:String,_ icon:String,action:@escaping () -> Void) -> some View {
+        Button(title,systemImage:icon) {
+            guard preparePortrait(slot,visit) else { return }
+            action()
+        }.accessibilityIdentifier("pai-portrait-more-" + slot.rawValue)
+    }
+    @ViewBuilder private func portraitItem(_ slot:PortraitMenu.Item,_ visit:PortraitMenu.Visit) -> some View {
+        switch slot {
+        case .settings:
+            portraitActionButton(slot,visit,slot.title,"slider.horizontal.3") { portraitPanel = .settings }
+        case .episodes:
+            if engine.externalDrawerSession != nil,engine.episodeGuide.hasParts {
+                Menu(slot.title,systemImage:"list.number") {
+                    portraitActionButton(slot,visit,"视频分 P","rectangle.stack") { parts() }
+                    portraitActionButton(slot,visit,engine.externalDrawerTitle,"list.bullet") { fullActions.perform(.related) }
+                }
+            } else {
+                let external = engine.externalDrawerSession
+                portraitActionButton(slot,visit,slot.title,"list.number") {
+                    guard external == engine.externalDrawerSession else { return }
+                    if external != nil { fullActions.perform(.related) } else { parts() }
+                }
+            }
+        case .previous,.next:
+            let forward = slot == .next
+            if let target = engine.menuEpisode(next:forward) {
+                portraitActionButton(slot,visit,slot.title,forward ? "forward.end" : "backward.end") {
+                    engine.stepMenuEpisode(next:forward,expected:target)
+                }
+            }
+        case .subtitles:
+            let state = engine.subtitles.primary == nil ? "关" : "开"
+            portraitActionButton(slot,visit,"字幕与语言 · " + state,"captions.bubble",action:captions)
+        case .translation:
+            PlaybackVoiceMenu(engine:engine) { preparePortrait(slot,visit) }
+        case .aspect:
+            Menu(slot.title + " · " + engine.frameMode.title,systemImage:"aspectratio") {
+                ForEach(FrameMode.menu,id:\.rawValue) { mode in
+                    Button {
+                        guard preparePortrait(slot,visit) else { return }
+                        engine.selectFrame(mode,forNextFullscreen:true)
+                    } label: {
+                        if engine.frameMode == mode { Label(mode.title,systemImage:"checkmark") }
+                        else { Text(mode.title) }
+                    }
+                }
+            }
+        case .chapters:
+            portraitActionButton(slot,visit,slot.title,"list.bullet.rectangle",action:fullActions.openChapters)
+        case .heatmap:
+            let active = portraitHeat
+            portraitActionButton(slot,visit,active ? "关闭高能进度条" : "开启高能进度条","chart.xyaxis.line") {
+                if active == portraitHeat { portraitHeat.toggle() }
+            }
+        case .share:
+            if let share = fullActions.share {
+                portraitActionButton(slot,visit,"分享视频","square.and.arrow.up",action:share)
+            } else if let url = item.link { ShareLink(item:url) { Label("分享视频",systemImage:"square.and.arrow.up") } }
+        case .pip:
+            if let mini {
+                portraitActionButton(slot,visit,preferPicture ? "桌面画中画" : "应用内小窗","pip.enter",action:mini)
+            }
+        case .screenshot:
+            if let capture = fullActions.capture {
+                portraitActionButton(slot,visit,slot.title,"camera.viewfinder",action:capture)
+            }
+        case .contribute:
+            portraitActionButton(slot,visit,slot.title,"plus.rectangle.on.rectangle",action:sponsor)
+        case .enable:
+            portraitActionButton(slot,visit,slot.title,"forward.end") { portraitPanel = .sponsor }
+        case .segments:
+            portraitSegments(visit)
+        default:
+            if let action = slot.header { portraitHeader(slot,visit,action) }
+        }
+    }
+    private func portraitSegments(_ visit:PortraitMenu.Visit) -> some View {
+        let target = engine.draftTarget
+        return Menu("片段信息 · \(engine.sponsorSegments.count)",systemImage:"list.bullet.rectangle") {
+            ForEach(engine.sponsorSegments,id:\.identity) { row in
+                let info = SponsorSegmentInfo(row:row,behavior:portraitSponsor.behavior(row))
+                Button {
+                    guard preparePortrait(.segments,visit) else { return }
+                    _ = engine.jumpToSponsor(row,for:target)
+                } label: {
+                    Text(info.title)
+                    Text(info.range + " · " + (info.jump?.label ?? info.label))
+                }.disabled(info.jump == nil)
+            }
+            portraitActionButton(.segments,visit,"管理本集片段","slider.horizontal.3",action:sponsor)
+        }
+    }
+    private func portraitHeader(_ slot:PortraitMenu.Item,_ visit:PortraitMenu.Visit,_ action:PlayerHeaderItem) -> some View {
+        let reactions = fullActions.reactions
+        var title = action.presentation.title
+        var disabled = false
+        switch action {
+        case .bullets: title = danmaku ? "关闭弹幕" : "开启弹幕"
+        case .like:
+            title = reactions?.liked == true ? "取消点赞" : "点赞"
+            disabled = fullActions.busy || (fullActions.logged && reactions?.liked == nil)
+        case .dislike:
+            title = reactions?.disliked == true ? "取消点踩" : "点踩"
+            disabled = fullActions.busy || (fullActions.logged && reactions?.disliked == nil)
+        case .coin:
+            if (reactions?.coins ?? 0) > 0 { title = "已投币" }
+            disabled = fullActions.busy
+        case .favorite:
+            if reactions?.favorite == true { title = "管理收藏" }
+            disabled = fullActions.busy
+        default: break
+        }
+        return portraitActionButton(slot,visit,title,action.presentation.icon) {
+            fullActions.perform(action)
+        }.disabled(disabled)
     }
     private func playButton(centered:Bool,diameter:CGFloat = 50) -> some View {
         let pause = engine.surfaceWillPause
@@ -1582,7 +1777,10 @@ struct PlayerSurface: View {
         }
     }
     private func bottom(_ placement:PlayerSurfacePolicy.PlayButton,width:CGFloat) -> some View {
-        let bar = PlayerSurfacePolicy.BottomBar(placement,width:width,largeType:controlType >= .xxLarge)
+        let theaterAction = !expanded && !remote ? switchTheater : nil
+        let compactTheater = width < 335 || controlType >= .xxLarge
+        let room = theaterAction != nil && !compactTheater ? max(0,width-50) : width
+        let bar = PlayerSurfacePolicy.BottomBar(placement,width:room,largeType:controlType >= .xxLarge)
         let hasQuality = SurfaceQualityMenu.available(engine)
         let full = expanded ? fullMenu(bar) : nil
         let elapsed = Format.clock(Int(preview ?? engine.surfaceClock))
@@ -1606,9 +1804,12 @@ struct PlayerSurface: View {
                     fullActions.perform(.send)
                 }
             } else { Spacer(minLength:0) }
-            if bar.menuSkips || (bar.menuRate && !expanded && !remote) ||
+            if (compactTheater && theaterAction != nil) || bar.menuSkips || (bar.menuRate && !expanded && !remote) ||
                 (bar.menuActions && ((expanded && !remote) || engine.episodeGuide.available || (!expanded && hasQuality))) {
                 Menu {
+                    if compactTheater,let theaterAction {
+                        Button(theaterOn ? "退出影院模式" : "影院模式",systemImage:"rectangle.expand.vertical",action:theaterAction)
+                    }
                     if bar.menuSkips {
                         skipButton(forward:false)
                         skipButton(forward:true)
@@ -1626,6 +1827,11 @@ struct PlayerSurface: View {
             if !bar.menuActions { partAndBulletActions }
             if full?.bottomQuality ?? !bar.menuActions { quality }
             if !remote,full?.bottomSpeed ?? !bar.menuRate { RateAction(engine:engine).font(.footnote).fixedSize() }
+            if !compactTheater,let theaterAction {
+                button(theaterOn ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
+                       theaterOn ? "退出影院模式" : "影院模式",theaterAction)
+                    .accessibilityIdentifier("pai-theater-toggle")
+            }
             button(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                    expanded ? "退出全屏" : "全屏播放") { if !expanded { portraitAction = false }; expanded.toggle() }
                 .accessibilityIdentifier("pai-expand")
@@ -2008,9 +2214,27 @@ struct PlayerSurface: View {
         .sheet(isPresented:$nearbyPresented,onDismiss:reveal) {
             NearbyPanel().environment(library)
         }
-        .onChange(of:library.historyScope) { nearbyPresented = false; manifest = nil; hover = nil }
+        .sheet(item:$portraitPanel,onDismiss:reveal) { panel in
+            switch panel {
+            case .editor: PortraitMenuEditor(available:portraitAvailable)
+            case .settings:
+                NavigationStack {
+                    PlaybackGestures()
+                        .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { portraitPanel = nil } } }
+                }
+            case .sponsor:
+                NavigationStack {
+                    SponsorBlockSettings()
+                        .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { portraitPanel = nil } } }
+                }
+            }
+        }
+        .onChange(of:savedSponsor,initial:true) {
+            portraitSponsor = SponsorBlock.config()
+        }
+        .onChange(of:library.historyScope) { nearbyPresented = false; portraitPanel = nil; manifest = nil; hover = nil }
         .onChange(of:library.privacy.locked) {
-            if library.privacy.locked { nearbyPresented = false; manifest = nil; hover = nil }
+            if library.privacy.locked { nearbyPresented = false; portraitPanel = nil; manifest = nil; hover = nil }
         }
         .onChange(of:privateMode) { if privateMode { nearbyPresented = false } }
         .confirmationDialog("开启上滑精准时间轴？",isPresented:$offerFine,titleVisibility:.visible) {

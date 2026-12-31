@@ -301,12 +301,18 @@ enum CacheTransfer {
         return cues
     }
     static func bullets(_ copy:SavedVideo,segment:Int) async throws -> [Bullet] {
-        guard copy.resources?.segments.contains(segment) == true else { return [] }
+        try await bulletBatch(copy,segment:segment).rows
+    }
+    static func bulletBatch(_ copy:SavedVideo,segment:Int) async throws -> Danmaku.BatchResult {
+        guard copy.resources?.segments.contains(segment) == true else {
+            return .init(rows:[],whole:false,weighted:false)
+        }
         let weighted = copy.resources?.cloudSegments?.contains(segment) == true
         let file = copy.folder.appendingPathComponent(CacheInventory.file(segment,weighted:weighted))
         guard size(file) <= ChunkRange.size else { throw Failure("离线弹幕异常") }
-        let rules = PaiRules.active(scope:"danmaku")
-        return try Danmaku.parse(Data(contentsOf:file),weighted:weighted).compactMap { rules.transform($0) }
+        var result = try Danmaku.parseSegment(Data(contentsOf:file),weighted:weighted)
+        result.applyRules()
+        return result
     }
     private static func truncated(_ file:URL,bytes:Int64) -> Bool {
         guard let reader = try? FileHandle(forReadingFrom:file) else { return false }

@@ -653,12 +653,20 @@ ports["FullscreenActionCountPolicy.swift PlayerSurface.swift ChapterControls.swi
 ports["LargeScreenDetailPolicy.swift PlaybackUI.swift"] = "AppMiuixSegmentedControl VideoDetailPhoneContent"
 ports["Preferences.swift PlaybackBandwidthPolicy.swift"] = "PlaybackSettingsScreen SettingsModels SettingsManager"
 ports["Discussion.swift VideoCommentPolicy.swift ReplyDissolve.swift"] = "ParticleDissolveEffect ThanosParticlePolicy VideoContentSection TabletVideoLayout SubReplyDetailComponents VideoCommentViewModel"
+ports["InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Preferences.swift"] = "TabletVideoLayoutPolicy TabletVideoLayout VideoDetailPhoneInlineLayout PlaybackSettingsScreen SettingsManager SettingsShareRegistry SettingsModels"
+ports["PortraitMenuPolicy.swift PortraitMenuEditor.swift PlayerSurface.swift Transport.swift PlaybackUI.swift Preferences.swift BpxDetailPanel.swift"] = "PlayerMenuStore PlayerMenuEditor VideoPlayerMenuEntries VideoPlayerOverlay VideoPlayerSection PiliEpisodeNavigation PlayerAspectRatioSession"
+ports["Danmaku.swift DanmakuColorPolicy.swift DanmakuColorView.swift DanmakuComposerPolicy.swift PlayerTools.swift Watch.swift CacheTransfer.swift Transport.swift PlaybackUI.swift"] = "DanmakuProto DanmakuParser DanmakuModels ByteDanceDanmakuEngine TextData TextDrawItem DanmakuTypeFilterPolicy DanmakuManager DanmakuColorOptions DanmakuComposerPolicy LandscapeDanmakuComposer PlainLandscapeDanmakuComposer"
+ports["ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift Preferences.swift"] = "VideoPlayerSectionPolicy VideoPlayerGestureFeedback VideoPlayerSection PortraitVideoPager PlaybackSettingsScreen SettingsModels SettingsManager SettingsShareRegistry"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "InlinePresentationPolicy.swift PlaybackUI.swift PlayerSurface.swift ChapterControls.swift Preferences.swift": ["TabletTheaterModePolicyTest"],
+    "PortraitMenuPolicy.swift PortraitMenuEditor.swift PlayerSurface.swift Transport.swift PlaybackUI.swift Preferences.swift BpxDetailPanel.swift": ["FullscreenMenuCustomizationTest","PlayerAspectRatioSessionTest"],
+    "Danmaku.swift DanmakuColorPolicy.swift DanmakuColorView.swift DanmakuComposerPolicy.swift PlayerTools.swift Watch.swift CacheTransfer.swift Transport.swift PlaybackUI.swift": ["DanmakuTypeFilterPolicyTest","DanmakuComposerPolicyTest","DanmakuProtoPolicyTest","TextDrawItemStrokeColorTest"],
+    "ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift Preferences.swift": ["LongPressSpeedSlideAndRingPolicyTest"],
     "LargeScreenDetailPolicy.swift PlaybackUI.swift": ["AppMiuixNonGlassTabGesturePolicyTest"],
     "PlaybackBandwidthPolicy.swift PlaybackMediaTransfer.swift PlaybackNetworkSettings.swift Transport.swift Account.swift Library.swift": ["PlaybackMediaCachePolicyTest","PlaybackMediaCacheRepairTest","DownloadQueuePolicyTest"],
     "PlaybackLifetimePolicy.swift MiniPlayerPolicy.swift MiniPlayer.swift Transport.swift": ["PlaybackWindowVisibilityTest","PlaybackPowerPolicyTest"],
@@ -1049,6 +1057,9 @@ for target, cases in {
 render_constants = "danmaku-engine/src/main/java/com/bytedance/danmaku/render/engine/utils/Constants.kt"
 original(render_constants)
 mapping["DanmakuRenderPolicy.swift DanmakuRenderView.swift"].append(render_constants)
+speed_text = "app/src/main/res/values/strings_playback_plugins.xml"
+original(speed_text)
+mapping["ChapterPolicy.swift ChapterControls.swift FullscreenTools.swift Preferences.swift"].append(speed_text)
 for shader in ["thanos_vertex.glsl", "thanos_fragment.glsl"]:
     path = "app/src/main/res/raw/" + shader
     original(path)

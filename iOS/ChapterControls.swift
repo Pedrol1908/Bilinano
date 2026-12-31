@@ -544,6 +544,7 @@ struct PlaybackGestures: View {
     @AppStorage("playerShowShots") private var showShots = true
     @AppStorage("playerFilmstrip") private var filmstrip = true
     @AppStorage("phoneExpansion") private var direction = 0
+    @AppStorage(InlineTheater.buttonKey) private var theaterButton = true
     @AppStorage(PlayerRotation.enabledKey) private var autoTurn = false
     @AppStorage(PlayerRotation.holdKey) private var holdLandscape = false
     @AppStorage(PlayerRotation.sensitivityKey) private var turnSensitivity = 0
@@ -607,6 +608,10 @@ struct PlaybackGestures: View {
                     .accessibilityHint("需要开启外观中的液态玻璃，降低透明度时自动使用高对比背景")
                 if custom {
                     if UIDevice.current.userInterfaceIdiom == .phone {
+                        Toggle(isOn:$theaterButton) {
+                            Text("显示影院模式按钮")
+                            Text("只影响手机竖屏内嵌播放器。平板、横屏和键盘快捷键仍可切换。")
+                        }.accessibilityIdentifier("show-phone-theater-button")
                         Picker("全屏方向",selection:$direction) {
                             ForEach(PhoneExpansion.allCases,id:\.rawValue) { Text($0.label).tag($0.rawValue) }
                         }
@@ -748,13 +753,17 @@ struct PlaybackGestures: View {
                 if holdToSpeed {
                     Stepper(String(format:"长按速度  %g×",holdRate),value:$holdRate,in:1...8,step:0.05)
                     HoldRateEntry(value:$holdRate)
-                    Picker("长按后左右滑动",selection:$slide) {
+                    Picker("长按后滑动调速",selection:$slide) {
                         Text("关闭").tag(0); Text("分档调速").tag(1); Text("连续调速").tag(2)
                     }
                     Toggle("滑至顶部或底部锁速",isOn:$lock)
                     if lock { Toggle("锁定与解锁提示",isOn:$feedback) }
                 }
             } footer: {
+                if holdToSpeed,slide != 0 {
+                    Text(lock ? "左右滑动调速，上下滑动保留给边缘锁速。" :
+                         "向上或向右滑动加速，向下或向左滑动减速。每次长按只沿最先选定的方向调速。")
+                }
                 Text("半屏和全屏长按后松手恢复原速。开启锁速后，滑到上边缘或下边缘可保持倍速。在右半屏长按 1 秒后下滑可解除，也可以在全屏菜单中恢复。退出全屏或切集会解除锁速。")
             }
             Section {
@@ -814,6 +823,7 @@ private struct HoldRateEntry:View {
 }
 
 private struct SpeedHintSettings:View {
+    @AppStorage(SpeedHint.styleKey) private var style = SpeedHint.Style.ring.rawValue
     @AppStorage(SpeedHint.hiddenKey) private var hidden = false
     @AppStorage(SpeedHint.scaleKey) private var scale = 1.0
     @AppStorage(SpeedHint.alphaKey) private var alpha = 0.5
@@ -826,14 +836,18 @@ private struct SpeedHintSettings:View {
             }
             if !hidden {
                 Section("提示外观") {
+                    Picker("倍速提示样式",selection:$style) {
+                        Text("圆环进度").tag(SpeedHint.Style.ring.rawValue)
+                        Text("经典胶囊").tag(SpeedHint.Style.pill.rawValue)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("speed-hint-style")
                     PlayerFeedbackPill(value:.speed(2,temporary:true,lockable:false))
-                        .frame(maxWidth:.infinity,minHeight:90)
+                        .frame(maxWidth:.infinity,minHeight:108)
                         .background(Color.indigo.gradient,in:RoundedRectangle(cornerRadius:14))
                     LabeledContent("大小",value:"\(Int((SpeedHint.scale(scale)*100).rounded()))%")
                     Slider(value:$scale,in:SpeedHint.sizes,step:0.05).accessibilityLabel("提示大小")
                     LabeledContent("背景不透明度",value:"\(Int((SpeedHint.alpha(alpha)*100).rounded()))%")
                     Slider(value:$alpha,in:SpeedHint.alphas,step:0.05).accessibilityLabel("背景不透明度")
-                    Button("恢复默认外观") { scale = 1; alpha = 0.5 }
+                    Button("恢复默认外观") { style = SpeedHint.Style.ring.rawValue; scale = 1; alpha = 0.5 }
                 }
             }
         }.navigationTitle("倍速提示")
@@ -920,8 +934,178 @@ extension View {
     }
 }
 
+// AnimatedBlurredSpeedText. The incoming and outgoing numbers always share
+// one geometry. A newer gesture sample retires the previous animation.
+private struct SpeedRollingLayer:ViewModifier,Animatable {
+    var fraction:Double
+    let incoming:Bool
+    let direction:Double
+    var animatableData:Double {
+        get { fraction }
+        set { fraction = newValue }
+    }
+    func body(content:Content) -> some View {
+        let p = min(1,max(0,fraction))
+        let distance = incoming ? 1-p : -p
+        let opacity = incoming ? (p-0.06)/0.78 : 1-1.35*p
+        let size = incoming ? min(1.07,max(0.86,0.88+0.12*fraction)) : 1-0.14*p
+        content.scaleEffect(CGFloat(size))
+            .offset(y:CGFloat(direction * 11 * distance)).opacity(min(1,max(0,opacity)))
+            .blur(radius:CGFloat(5.5 * abs(distance)))
+    }
+}
+
+private struct SpeedReadout:View {
+    let speed:Float
+    let style:SpeedHint.Style
+    let glass:Bool
+    let reduced:Bool
+    @State private var previous:Float?
+    @State private var direction = 1.0
+    @State private var fraction = 1.0
+    @State private var revision = 0
+    @ViewBuilder private func number(_ value:Float) -> some View {
+        Text(verbatim:SpeedHint.label(value,style:style)).lineLimit(1).minimumScaleFactor(0.72)
+    }
+    var body:some View {
+        Group {
+            if reduced {
+                number(speed)
+            } else if glass {
+                number(speed).contentTransition(.numericText(value:Double(speed)))
+                    .animation(.easeOut(duration:0.095),value:speed)
+            } else {
+                ZStack {
+                    if let previous {
+                        number(previous)
+                            .modifier(SpeedRollingLayer(fraction:fraction,incoming:false,direction:direction))
+                    }
+                    number(speed)
+                        .modifier(SpeedRollingLayer(fraction:previous == nil ? 1 : fraction,incoming:true,direction:direction))
+                }.onChange(of:speed) { old,next in
+                    revision &+= 1
+                    let ticket = revision
+                    previous = old
+                    direction = next >= old ? 1 : -1
+                    fraction = 0
+                    let animation:Animation = LongPressSlide.anchor(next)
+                        ? .interpolatingSpring(stiffness:540,damping:34.4)
+                        : .timingCurve(0.4,0,0.2,1,duration:0.155)
+                    withAnimation(animation,completionCriteria:.removed) { fraction = 1 } completion: {
+                        if revision == ticket { previous = nil }
+                    }
+                }.onDisappear { revision &+= 1; previous = nil; fraction = 1 }
+            }
+        }.monospacedDigit()
+    }
+}
+
+private struct SpeedBadge:View {
+    let speed:Float
+    let temporary,locked,sliding,glass,reduced:Bool
+    let scale,alpha:Double
+    @AppStorage(SpeedHint.styleKey) private var stored = SpeedHint.Style.ring.rawValue
+    @ScaledMetric(relativeTo:.caption) private var typeScale:CGFloat = 1
+    private var style:SpeedHint.Style { SpeedHint.style(stored) }
+    private var slow:Bool { speed < 0.99 }
+    private var status:String {
+        if locked { return "已锁定" }
+        if !temporary { return "倍速" }
+        return slow ? "慢速播放" : "加速播放"
+    }
+    private var tint:Color {
+        if locked { return .accentColor }
+        if slow { return Color(red:125.0/255,green:211.0/255,blue:252.0/255) }
+        return style == .ring ? .white : .accentColor
+    }
+    private var number:some View {
+        SpeedReadout(speed:speed,style:style,glass:glass,reduced:reduced)
+    }
+    private var ring:some View {
+        let fontFactor = max(1,min(typeScale,1.3))
+        let size = CGFloat(48*scale)*fontFactor
+        let line = CGFloat(2.6*scale)
+        let small = SpeedHint.label(speed,style:.ring).count >= 5
+        let arc = CGFloat(SpeedHint.sweep(speed))
+        return ZStack {
+            Circle().stroke(.white.opacity(sliding ? 0.24 : 0.16),lineWidth:line)
+                .padding(line/2+1.5)
+            Circle().trim(from:0,to:arc).stroke(tint,style:StrokeStyle(lineWidth:line,lineCap:.round))
+                .rotationEffect(.degrees(-90)).padding(line/2+1.5)
+                .animation(reduced ? nil : .interpolatingSpring(stiffness:540,damping:38.1),value:arc)
+            VStack(spacing:1) {
+                number.font(.system(size:CGFloat((small ? 11.5 : 13.5)*scale)*fontFactor,weight:.semibold))
+                if locked { Image(systemName:"lock.fill").font(.system(size:CGFloat(10*scale))).foregroundStyle(tint) }
+            }.padding(.horizontal,line+2)
+        }
+        .frame(width:size,height:size)
+        .playerMaterial(Circle(),tint:min(0.90,max(0.42,alpha*1.18)))
+        .scaleEffect(sliding && !reduced ? 1.07 : 1)
+        .animation(reduced ? nil : .interpolatingSpring(stiffness:480,damping:34.2),value:sliding)
+    }
+    private var pill:some View {
+        HStack(spacing:6) {
+            Image(systemName:locked ? "lock.fill" : (!temporary ? "speedometer" : slow ? "backward.fill" : "forward.fill"))
+                .foregroundStyle(tint)
+            Text(status).foregroundStyle(.white.opacity(0.88)).lineLimit(1).minimumScaleFactor(0.75)
+            number.fontWeight(.semibold)
+        }.font(.subheadline.weight(.medium))
+            .padding(.horizontal,10).padding(.vertical,6)
+            .playerMaterial(Capsule(),tint:SpeedHint.tint(alpha)).scaleEffect(CGFloat(scale))
+    }
+    var body:some View {
+        Group {
+            if style == .ring { ring } else { pill }
+        }
+        .foregroundStyle(.white)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(status).accessibilityValue(String(format:"%g 倍",speed))
+        .accessibilityIdentifier("player-gesture-feedback")
+        .allowsHitTesting(false)
+    }
+}
+
+// Only display a hint for a real long press. Its settings preview and the
+// separate lock offer never consume the device's one-time introduction.
+private struct SpeedSlideCaption:View {
+    let speed:Float
+    let lockable:Bool
+    let mode:Int
+    let reduced:Bool
+    @AppStorage(SpeedHint.scaleKey) private var scale = 1.0
+    @AppStorage(SpeedHint.alphaKey) private var alpha = 0.5
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @State private var attempted = false
+    @State private var visible = false
+    var body:some View {
+        let factor = CGFloat(min(1.3,SpeedHint.scale(scale)))
+        VStack(spacing:0) {
+            if visible {
+                Text(SpeedHint.slideCaption(lockable:lockable))
+                    .font(.system(size:11*factor,weight:.medium)).foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .padding(.horizontal,8*factor).padding(.vertical,3*factor)
+                    .background(.black.opacity(opaque ? 1 : min(0.56,max(0.28,SpeedHint.alpha(alpha)*0.72))),in:.capsule)
+                    .padding(.top,6*factor).transition(reduced ? .identity : .opacity)
+                    .accessibilityIdentifier("speed-slide-introduction")
+            }
+        }.animation(reduced ? nil : .easeOut(duration:visible ? 0.16 : 0.22),value:visible)
+        .task(id:speed) {
+            guard !Task.isCancelled else { return }
+            if !attempted {
+                attempted = true
+                visible = SpeedHint.consumeSlideHint(temporary:true,locked:false,mode:mode)
+            }
+            guard visible else { return }
+            do { try await Task.sleep(for:.milliseconds(SpeedHint.slideHintMilliseconds)) } catch { return }
+            if !Task.isCancelled { visible = false }
+        }
+    }
+}
+
 struct PlayerFeedbackPill:View {
     let value:PlayerFeedback
+    var locked = false
     @AppStorage(SpeedHint.scaleKey) private var speedScale = 1.0
     @AppStorage(SpeedHint.alphaKey) private var speedAlpha = 0.5
     @AppStorage("glass") private var glass = true
@@ -985,6 +1169,13 @@ struct PlayerFeedbackPill:View {
         }
     }
     var body:some View {
+        if case .speed(let rate,let temporary,_,let sliding) = value {
+            SpeedBadge(speed:rate,temporary:temporary,locked:locked,sliding:sliding && temporary && !locked,
+                       glass:glassLevel,reduced:reduce || steady,scale:SpeedHint.scale(speedScale),
+                       alpha:SpeedHint.alpha(speedAlpha))
+        } else { ordinary }
+    }
+    private var ordinary:some View {
         HStack(spacing:10) {
             Image(systemName:value.icon).font(.body.weight(.semibold))
                 .frame(minWidth:24).fixedSize()
@@ -1007,8 +1198,7 @@ struct PlayerFeedbackPill:View {
         }
         .padding(.horizontal,18).padding(.vertical,6).frame(minHeight:46)
         .foregroundStyle(.white)
-        .playerMaterial(Capsule(),tint:value.usesSpeedHint ? SpeedHint.tint(speedAlpha) : nil)
-        .scaleEffect(value.usesSpeedHint ? CGFloat(SpeedHint.scale(speedScale)) : 1)
+        .playerMaterial(Capsule())
         .accessibilityElement(children:.ignore)
         .accessibilityLabel(value.label).accessibilityValue(value.text)
         .accessibilityIdentifier("player-gesture-feedback")
@@ -1019,16 +1209,24 @@ struct PlayerFeedbackPill:View {
 
 struct PlayerFeedbackLayer:View {
     let engine:Transport
+    @AppStorage("holdSlide") private var slide = 1
+    @Environment(\.scenePhase) private var phase
     @AppStorage(SpeedHint.hiddenKey) private var hidden = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("reduceMotion") private var steady = false
     var body:some View {
         if let hint = engine.feedback, !engine.controlsLocked, engine.storyPrompt == nil, engine.error == nil,
            hint.visible(hidden:hidden,picture:engine.inPictureInPicture) {
-            PlayerFeedbackPill(value:hint)
-                .padding(.horizontal,12)
-                .transition(reduce || steady ? .identity : .opacity)
-                .allowsHitTesting(false)
+            VStack(spacing:0) {
+                PlayerFeedbackPill(value:hint,locked:engine.heldRate.locked)
+                if case .speed(let rate,true,let lockable,_) = hint,phase == .active,slide != 0,
+                   engine.heldRate.pressing,!engine.heldRate.locked {
+                    SpeedSlideCaption(speed:rate,lockable:lockable,mode:slide,reduced:reduce || steady)
+                }
+            }
+            .padding(.horizontal,12)
+            .transition(reduce || steady ? .identity : .opacity)
+            .allowsHitTesting(false)
         }
     }
 }

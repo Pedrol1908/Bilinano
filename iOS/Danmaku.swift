@@ -30,6 +30,14 @@ struct Bullet: Sendable, Equatable {
     // This is transient. Cached protobuf/XML carries no local account ID.
     var localMID:Int?
     var vipGradient = false
+    var colorfulType = 0
+    var gradientStyle:DanmakuColorPolicy.GradientStyle?
+    var gradientStops:[Int] { gradientStyle?.fill ?? DanmakuColorPolicy.stops }
+    mutating func applyGradient(_ style:DanmakuColorPolicy.GradientStyle?) {
+        guard !special,colorfulType != 0 else { return }
+        gradientStyle = style
+        vipGradient = colorfulType == DanmakuColorPolicy.gradientCode || style != nil
+    }
     var exportPool = 0
     var special:Bool { advanced != nil || bas != nil }
     var rawText:String { originalText ?? text }
@@ -131,7 +139,7 @@ private struct Reader {
             case 11: if (0...2).contains(f.value) { b.exportPool = f.value }
             case 12: if f.bytes.count <= 20 { stringID = Bullet.validID(String(decoding:f.bytes,as:UTF8.self)) }
             case 15: b.likes = max(0,f.value)
-            case 24: b.vipGradient = f.value == DanmakuColorPolicy.gradientCode
+            case 24: b.colorfulType = Int(Int32(truncatingIfNeeded:f.value))
             case 28: b.duplicateCount = max(1,f.value)
             case 29:
                 // An invalid or repeated self marker cannot authorize recall.
@@ -144,8 +152,20 @@ private struct Reader {
         if b.mode == 9 && !bas.admit(content.count) { return nil }
         guard content.count <= 65_536,let value = String(data:content,encoding:.utf8),
               b.decodeContent(value) else { return nil }
-        if b.special { b.vipGradient = false }
+        if b.special { b.colorfulType = 0 }
         return b
+    }
+    mutating func colorfulSource() throws -> (type:Int,src:String)? {
+        var type = 0
+        var source = Data()
+        while available > 0 {
+            let field = try self.field()
+            if field.id == 1 { type = Int(Int32(truncatingIfNeeded:field.value)) }
+            if field.id == 2 { source = field.bytes }
+        }
+        guard type != 0,!source.isEmpty,source.count <= DanmakuColorPolicy.GradientStyle.maxBytes,
+              let value = String(data:source,encoding:.utf8) else { return nil }
+        return (type,value)
     }
 }
 
@@ -260,8 +280,13 @@ enum Danmaku {
         error is CancellationError || (error as? URLError)?.code == .cancelled || restriction(error) != nil
     }
     static func parse(_ bytes:Data,rejectClosed:Bool = false,weighted:Bool = false) throws -> [Bullet] {
+        try parseSegment(bytes,rejectClosed:rejectClosed,weighted:weighted).rows
+    }
+    static func parseSegment(_ bytes:Data,rejectClosed:Bool = false,weighted:Bool = false) throws -> BatchResult {
         var reader = Reader(data: bytes)
         var rows: [Bullet] = []
+        var styles:[Int:DanmakuColorPolicy.GradientStyle] = [:]
+        var remaining = 256*1024
         var closed = false
         var budget = BasScene.Budget()
         while reader.available > 0 {
@@ -271,13 +296,28 @@ enum Danmaku {
             if f.id == 1 {
                 var nested = Reader(data: f.bytes)
                 if let item = try nested.entry(&budget,weighted:weighted) { rows.append(item) }
+            } else if f.id == 5,!f.bytes.isEmpty,f.bytes.count <= remaining,
+                      styles.count < DanmakuColorPolicy.GradientStyle.maxTypes {
+                remaining -= f.bytes.count
+                var nested = Reader(data:f.bytes)
+                if let entry = try? nested.colorfulSource(),styles[entry.type] == nil,
+                   let parsed = DanmakuColorPolicy.GradientStyle(entry.src) {
+                    styles[entry.type] = parsed
+                }
             }
         }
         if closed {
             if rejectClosed { throw Closed() }
-            return []
+            return .init(rows:[],whole:false,weighted:weighted)
         }
-        return rows.sorted { $0.start < $1.start }
+        // field 5 can follow every element it styles. Apply the palette only
+        // after the enclosing DmSegMobileReply has been consumed.
+        for index in rows.indices where rows[index].colorfulType != 0 {
+            let type = rows[index].colorfulType
+            rows[index].applyGradient(styles[type])
+        }
+        rows.sort { $0.start < $1.start }
+        return .init(rows:rows,whole:false,weighted:weighted,styles:styles)
     }
     static func parseOnline(_ bytes:Data,weighted:Bool = false) throws -> [Bullet] {
         try Task.checkCancellation()
@@ -315,15 +355,25 @@ enum Danmaku {
             return (result,false)
         }
     }
-    typealias BatchResult = (rows:[Bullet],whole:Bool,weighted:Bool)
+    struct BatchResult:Sendable {
+        var rows:[Bullet]
+        let whole:Bool
+        let weighted:Bool
+        var styles:[Int:DanmakuColorPolicy.GradientStyle] = [:]
+        mutating func applyRules() {
+            let rules = PaiRules.active(scope:"danmaku")
+            rows = rows.compactMap { rules.transform($0) }
+        }
+    }
     static func load(cid:Int,segment:Int,scope:HistoryScope,requireWeights:Bool) async throws -> BatchResult {
         let payload = try await Service.shared.segmentPayload(cid:cid,number:segment,scope:scope,
                                                                requireWeights:requireWeights)
         try Task.checkCancellation()
         let trusted = requireWeights && payload.weighted && payload.cacheable
-        let rows = try parseOnline(payload.bytes,weighted:trusted)
-        let rules = PaiRules.active(scope:"danmaku")
-        return (rows.compactMap { rules.transform($0) },false,trusted)
+        try checkServiceReply(payload.bytes)
+        var result = try parseSegment(payload.bytes,rejectClosed:true,weighted:trusted)
+        result.applyRules()
+        return result
     }
 }
 
@@ -437,6 +487,10 @@ struct BulletWindow {
         loaded[segment] = requireWeights ? (cloud[segment] ?? rows) : rows
     }
     private var loaded:[Int:[Bullet]] = [:]
+    // The player fetches the current segment first. Resolve palettes in
+    // segment order even if a predecessor arrives after preheating a neighbor.
+    // Keep a bounded set of colors for the current CID, never media payloads.
+    private var colorfulStyles:[Int:(segment:Int,style:DanmakuColorPolicy.GradientStyle)] = [:]
     // PortraitPageSupplement uses the same segment as the playing timeline.
     // Read only server/cache rows. Do not include local echoes or extensions,
     // take ownership of pending requests, or treat a loaded [] as a miss.
@@ -527,6 +581,7 @@ struct BulletWindow {
         temporary.removeAll()
         switching = false
         loaded.removeAll()
+        colorfulStyles.removeAll()
         local.removeAll()
         supplemental.removeAll()
         supplementChanged = false
@@ -658,7 +713,8 @@ struct BulletWindow {
         if pending == request { pending = nil }
     }
     // nil is a failure, [] is a successful response with zero comments.
-    @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false,stop:Bool = false,weighted:Bool = false) -> Bool {
+    @discardableResult mutating func accept(_ request:Request,rows:[Bullet]?,now:Double,wholeVideo:Bool = false,
+        stop:Bool = false,weighted:Bool = false,styles:[Int:DanmakuColorPolicy.GradientStyle] = [:]) -> Bool {
         guard pending == request,request.requireWeights == requireWeights,request.window == segments,
               segments.contains(request.segment),request.source == source else { return false }
         pending = nil
@@ -666,6 +722,12 @@ struct BulletWindow {
         guard let rows else {
             retryAt[request.segment] = request.source.offline ? .infinity : now + 15
             return false
+        }
+        for (type,style) in styles where type != 0 {
+            if let first = colorfulStyles[type] {
+                guard first.segment > request.segment else { continue }
+            } else if colorfulStyles.count >= DanmakuColorPolicy.GradientStyle.maxTypes { continue }
+            colorfulStyles[type] = (request.segment,style)
         }
         if wholeVideo {
             for index in segments where loaded[index] == nil {
@@ -716,7 +778,11 @@ struct BulletWindow {
         for row in output { ids.insert(row.id) }
         for segment in segments {
             for row in loaded[segment] ?? [] where row.id.isEmpty || ids.insert(row.id).inserted {
-                output.append(row)
+                if row.colorfulType != 0,let first = colorfulStyles[row.colorfulType],first.segment <= segment {
+                    var styled = row
+                    styled.applyGradient(first.style)
+                    output.append(styled)
+                } else { output.append(row) }
             }
         }
         for row in supplemental where row.id.isEmpty || ids.insert(row.id).inserted {
@@ -916,7 +982,7 @@ extension Danmaku {
             try Task.checkCancellation()
             try checkServiceReply(data)
             let rules = PaiRules.active(scope:"danmaku")
-            return (try parseXML(data).compactMap { rules.transform($0) },true,false)
+            return .init(rows:try parseXML(data).compactMap { rules.transform($0) },whole:true,weighted:false)
         }
     }
 }

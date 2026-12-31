@@ -319,6 +319,8 @@ private extension FullscreenMenu.Selection {
     private var lastApply:TimeInterval = 0
     private var lastFeedback:TimeInterval = 0
     private var slideMode = 1
+    private var speedSlide = LongPressSlide()
+    private var previewRate:Float = 2
     private var initial:Float = 2
     private var canLock = false
     private var pendingSpeed:Task<Void,Never>?
@@ -1161,7 +1163,7 @@ private extension FullscreenMenu.Selection {
         pressing = false
         guard key == engine.source?.key,engine.heldRate.previous != nil else { return }
         engine.releaseSpeed(force:cancelled && !startedLocked)
-        if engine.feedback?.compactSpeed == true { engine.showFeedback(nil) }
+        if engine.feedback?.compactSpeed == true,!engine.heldRate.locked { engine.showFeedback(nil) }
     }
     func movePress(_ gesture:UILongPressGestureRecognizer,inline:Bool) {
         guard !engine.dlna.active,let view = gesture.view else { finishPress(force:true); return }
@@ -1178,6 +1180,10 @@ private extension FullscreenMenu.Selection {
             lastFeedback = 0
             slideMode = prefs.object(forKey:"holdSlide") as? Int ?? 1
             initial = RateChoices.hold(prefs.object(forKey:"holdRate") == nil ? 2 : prefs.float(forKey:"holdRate"))
+            pendingSpeed?.cancel()
+            pendingSpeed = nil
+            speedSlide = LongPressSlide()
+            previewRate = initial
             canLock = prefs.bool(forKey:"holdLock")
             stepFeedback()
         }
@@ -1198,46 +1204,65 @@ private extension FullscreenMenu.Selection {
             return
         }
         if engine.heldRate.locked { return }
-        if gesture.state == .began { engine.beginSpeedGuide() }
-        if gesture.state == .changed && !engine.heldRate.pressing { finishPress(); return }
+        if gesture.state == .began {
+            engine.beginSpeedGuide()
+            engine.pressSpeed(initial)
+            lastApply = now
+            lastFeedback = now
+            engine.showFeedback(.speed(initial,temporary:true,lockable:canLock),seconds:nil)
+            return
+        }
+        guard engine.heldRate.pressing else { finishPress(); return }
         let locking = canLock && ScreenDrag.lock(startY:origin.y,y:point.y,height:view.bounds.height,inline:inline)
-        if gesture.state == .began || abs(dx) > abs(dy) {
-            let target = gesture.state == .began ? initial : ScreenDrag.temporaryRate(dx,base:initial,mode:slideMode)
-            pendingSpeed?.cancel()
-            let anchor = [Float(0.5),1,1.5,2,2.5,3,4,5].contains(target)
-            let delay = 0.055 - (now-lastApply)
-            if slideMode == 2 && !anchor && delay > 0 && !locking {
-                pendingSpeed = Task { [weak self] in
-                    do { try await Task.sleep(for:.seconds(delay)) } catch { return }
-                    guard let self,self.pressing,self.key == self.engine.source?.key,self.engine.storyPrompt == nil else { return }
-                    // A manual rate choice can invalidate a queued continuous step.
-                    guard self.engine.heldRate.pressing,!self.engine.heldRate.locked,
-                          self.engine.ready,!self.engine.controlsLocked else { return }
-                    self.apply(target,anchor:false)
+        let sliding = speedSlide.sliding
+        if let target = speedSlide.target(dx:dx,dy:dy,lockable:canLock,mode:slideMode,base:initial) {
+            let changed = abs(target-previewRate) > 0.001
+            if changed || sliding != speedSlide.sliding {
+                // The readout follows the finger even while playback waits
+                // for its next update, as in LongPressSlideSpeedSessionState.
+                engine.showFeedback(.speed(target,temporary:true,lockable:canLock,sliding:speedSlide.sliding),seconds:nil)
+            }
+            if changed {
+                previewRate = target
+                let anchor = LongPressSlide.anchor(target)
+                if slideMode != 2 || anchor || now-lastFeedback >= LongPressSlide.hapticDelay {
+                    stepFeedback()
+                    lastFeedback = now
                 }
-            } else { apply(target,anchor:anchor) }
+                pendingSpeed?.cancel()
+                pendingSpeed = nil
+                let delay = LongPressSlide.applicationDelay - (now-lastApply)
+                if slideMode == 2 && !anchor && delay > 0 && !locking {
+                    pendingSpeed = Task { [weak self] in
+                        do { try await Task.sleep(for:.seconds(delay)) } catch { return }
+                        guard !Task.isCancelled,let self,self.pressing,self.previewRate == target,
+                              self.key == self.engine.source?.key,self.engine.storyPrompt == nil,
+                              self.engine.heldRate.pressing,!self.engine.heldRate.locked,
+                              self.engine.ready,!self.engine.controlsLocked,!self.engine.dlna.active else { return }
+                        self.applyPreviewRate()
+                    }
+                } else { applyPreviewRate() }
+            }
         }
         if locking {
             pendingSpeed?.cancel()
+            pendingSpeed = nil
+            applyPreviewRate()
             engine.lockSpeed()
             if prefs.object(forKey:"holdFeedback") as? Bool != false {
-                hint(String(format:"已锁定 %g×",engine.rate),symbol:"lock.fill")
+                if prefs.bool(forKey:SpeedHint.hiddenKey) {
+                    hint(String(format:"已锁定 %g×",engine.rate),symbol:"lock.fill")
+                } else {
+                    engine.showFeedback(.speed(engine.rate,temporary:true,lockable:true))
+                }
             } else { engine.showFeedback(nil) }
             stepFeedback()
         }
     }
-    private func apply(_ target:Float,anchor:Bool) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let changed = engine.rate != target
-        engine.pressSpeed(target)
-        if changed {
-            lastApply = now
-            if slideMode != 2 || anchor || now-lastFeedback >= 0.045 {
-                stepFeedback()
-                lastFeedback = now
-            }
-        }
-        engine.showFeedback(.speed(target,temporary:true,lockable:canLock),seconds:nil)
+    private func applyPreviewRate() {
+        guard abs(engine.rate-previewRate) > 0.001 else { return }
+        engine.pressSpeed(previewRate)
+        lastApply = ProcessInfo.processInfo.systemUptime
     }
     private func finishPress(force:Bool = false) {
         pendingSpeed?.cancel()

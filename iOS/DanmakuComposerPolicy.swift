@@ -19,6 +19,14 @@ enum DanmakuComposerPolicy {
         var mode = 1
         var attention = false
         var ready:Bool { !text.trimmed.isEmpty && DanmakuComposerPolicy.accepts(text) }
+        // resolveEffectiveDanmakuSendColor. Keep a restored draft intact
+        // during the membership lookup but never submit its sentinel as RGB.
+        func effective(vip:Bool) -> Self {
+            guard !vip,color == DanmakuColorPolicy.gradientOption else { return self }
+            var next = self
+            next.color = 0xFFFFFF
+            return next
+        }
         var sentInPager:Self {
             var next = self
             next.text = ""

@@ -4233,8 +4233,13 @@ private final class StereoTap {
         controlsLocked = true
         showFeedback(nil)
     }
-    func selectFrame(_ mode:FrameMode) {
-        guard let source,inFullScreen,!inPictureInPicture,!controlsLocked,!live,!audioOnly else { return }
+    func selectFrame(_ mode:FrameMode,forNextFullscreen:Bool = false) {
+        guard let source,!inPictureInPicture,!controlsLocked,!live,!audioOnly else { return }
+        if forNextFullscreen {
+            guard !inFullScreen,ownsKeyInput,!requestingPicture,!dlna.active,!dlna.busy,
+                  !player.isExternalPlaybackActive,library?.showLogin == false,
+                  UIApplication.shared.applicationState == .active else { return }
+        } else if !inFullScreen { return }
         frames.set(mode,for:source.id)
         if UserDefaults.standard.bool(forKey:"rememberFrame") {
             UserDefaults.standard.set(mode.rawValue,forKey:"fullFrame")
@@ -10612,12 +10617,12 @@ private final class StereoTap {
                         <d p="0.2,1,25,16777215,0,0,b,502">前方高能</d>
                         <d p="1,7,36,65535,0,0,c,503">[0.1,0.32,"1-0.7",18,"轨迹测试",0,0,0.68,0.32,12,500,"false","","0"]</d></i>
                         """
-                        result = (try Danmaku.parseXML(Data(xml.utf8)),true,false)
+                        result = .init(rows:try Danmaku.parseXML(Data(xml.utf8)),whole:true,weighted:false)
                     } else {
-                        result = (try await CacheTransfer.bullets(copy,segment:request.segment),false,false)
+                        result = try await CacheTransfer.bulletBatch(copy,segment:request.segment)
                     }
                     #else
-                    result = (try await CacheTransfer.bullets(copy,segment:request.segment),false,false)
+                    result = try await CacheTransfer.bulletBatch(copy,segment:request.segment)
                     #endif
                 } else {
                     result = try await Danmaku.load(request)
@@ -10645,7 +10650,8 @@ private final class StereoTap {
                 }
                 if let reason { self.bulletRestriction = (identity,reason) }
                 self.bulletWindow.accept(request,rows:result?.rows,now:ProcessInfo.processInfo.systemUptime,
-                                         wholeVideo:result?.whole ?? false,stop:stop,weighted:result?.weighted ?? false)
+                                         wholeVideo:result?.whole ?? false,stop:stop,weighted:result?.weighted ?? false,
+                                         styles:result?.styles ?? [:])
                 self.publishBullets()
             }
             self.fetchBullets()
@@ -12843,9 +12849,14 @@ private final class StereoTap {
             (!externalVideo || projectionRemote.window != nil)
     }
 
-    private func adjacentTrack(next:Bool) -> TrackDestination? {
+    private func adjacentTrack(next:Bool,fromMenu:Bool = false) -> TrackDestination? {
+        if fromMenu {
+            guard ownsKeyInput,!portraitPager,!inFullScreen,!controlsLocked,!requestingPicture,
+                  !dlna.active,!dlna.busy,!player.isExternalPlaybackActive,library?.showLogin == false,
+                  partSelection == nil,trackChangeContext else { return nil }
+        }
         if portraitPager { return portraitStep(next:next).map { .portrait($0) } }
-        guard let library,let source,controlsThisSession,!library.privacy.locked,
+        guard let library,let source,fromMenu || controlsThisSession,!library.privacy.locked,
               ready,!busy,!storySwitching,storyPrompt == nil,source.interactive != true,
               !usingProjection,!externalVideo,!interruption.active,error == nil else { return nil }
         if audioOnly {
@@ -12882,6 +12893,17 @@ private final class StereoTap {
         return .video(item,back:!next)
     }
 
+    // PortraitMoreMenuEntry.PREVIOUS_EPISODE / NEXT_EPISODE always change
+    // items. A headset configured for skips must not turn this into a seek.
+    func menuEpisode(next:Bool) -> PlayerRemoteSession.Destination? {
+        remoteDestination(adjacentTrack(next:next,fromMenu:true))
+    }
+    func stepMenuEpisode(next:Bool,expected:PlayerRemoteSession.Destination) {
+        guard UIApplication.shared.applicationState == .active,
+              let target = adjacentTrack(next:next,fromMenu:true),
+              remoteDestination(target) == expected else { return }
+        _ = stepDestination(target,next:next)
+    }
     private func navigateRemote(next:Bool) -> Bool {
         let target = adjacentTrack(next:next)
         switch mediaButtonMode.step(next:next,hasTrack:target != nil,live:live) {
@@ -12889,24 +12911,28 @@ private final class StereoTap {
             return applyRemoteSeek(.skip(Double(seconds)))
         case .unavailable: return false
         case .track:
-            guard let target,let library,let source else { return false }
-            nearbyBackward = !next && nearbyVideoOrder != nil
-            defer { nearbyBackward = false }
-            switch target {
-            case .portrait(let command):
-                // Only StoryFeed can resolve aliases, update the return visit
-                // and install the playing slot. Never move the detail queue here.
-                portraitCommand.send(command)
-                return true
-            case .listen: return library.next(next ? 1 : -1)
-            case .part(let cid):
-                start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,cacheOnly:offline)
-            case .video(let media,let back):
-                start(media,library:library,jump:0,part:media.cid > 0 ? media.cid : nil,continuing:true,forcedPlay:true,cacheOnly:offline)
-                if back { previousQueueKey = media.key }
-            }
-            return true
+            guard let target else { return false }
+            return stepDestination(target,next:next)
         }
+    }
+    private func stepDestination(_ target:TrackDestination,next:Bool) -> Bool {
+        guard let library,let source else { return false }
+        nearbyBackward = !next && nearbyVideoOrder != nil
+        defer { nearbyBackward = false }
+        switch target {
+        case .portrait(let command):
+            // Only StoryFeed can resolve aliases, update the return visit
+            // and install the playing slot. Never move the detail queue here.
+            portraitCommand.send(command)
+            return true
+        case .listen: return library.next(next ? 1 : -1)
+        case .part(let cid):
+            start(original ?? source,library:library,jump:0,part:cid,continuing:true,forcedPlay:true,cacheOnly:offline)
+        case .video(let media,let back):
+            start(media,library:library,jump:0,part:media.cid > 0 ? media.cid : nil,continuing:true,forcedPlay:true,cacheOnly:offline)
+            if back { previousQueueKey = media.key }
+        }
+        return true
     }
 
     private func applyRemoteSeek(_ event:PlayerRemoteCommand) -> Bool {

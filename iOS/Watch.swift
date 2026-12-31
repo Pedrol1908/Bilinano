@@ -50,8 +50,11 @@ struct BulletFilter {
         hideTop = top; hideBottom = bottom; hideScroll = scroll; hideColor = color
     }
     func allows(_ row: Bullet) -> Bool {
-        if hideTop && row.mode == 5 || hideBottom && row.mode == 4 || hideScroll && (row.mode <= 3 || row.mode == 6) { return false }
-        if hideColor {
+        // Only standard self posts bypass type and color preferences.
+        // Keyword/author rules, BAS and advanced visibility remain in force.
+        let own = row.isSelf && !row.special && (1...6).contains(row.mode)
+        if !own,(hideTop && row.mode == 5 || hideBottom && row.mode == 4 || hideScroll && (row.mode <= 3 || row.mode == 6)) { return false }
+        if hideColor,!own {
             let colored = row.bas?.isColorful(base:row.color,tint:row.basOverride) ??
                 ((row.color & 0xFFFFFF) != 0xFFFFFF || (!row.special && row.vipGradient))
             if colored { return false }

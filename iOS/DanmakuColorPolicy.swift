@@ -87,7 +87,81 @@ struct DanmakuContrast:Equatable,Sendable {
 enum DanmakuColorPolicy {
     static let gradientOption = -1
     static let gradientCode = 60001
-    static let stops = [0xFFD86F,0xFF80B5,0x8A9FFF]
+    // DanmakuProto.DmColorfulStyle and TextDrawItem. All stops use ARGB,
+    // including alpha from CSS rgba() and the server's eight-digit strings.
+    static let stops = [0xFFF2509E,0xFF308BCD]
+    struct GradientStyle:Sendable,Equatable {
+        let fill:[Int]
+        let stroke:Int?
+        static let maxTypes = 64
+        static let maxBytes = 65_536
+        private static let rgb = try? NSRegularExpression(
+            pattern:#"^rgba?\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})(?:\s*,\s*([0-9.]+))?\s*\)$"#,
+            options:.caseInsensitive)
+        static func component(_ raw:String) -> Int? {
+            let value = raw.trimmed
+            if value.hasPrefix("#") {
+                let digits = value.dropFirst()
+                guard [6,8].contains(digits.utf8.count),digits.allSatisfy({ $0.isHexDigit }),
+                      let code = Int(digits,radix:16) else { return nil }
+                if digits.count == 6 { return code | 0xFF000000 }
+                if code & 255 == 255,code >> 24 != 255 { return 0xFF000000 | (code >> 8) }
+                return code
+            }
+            let string = value as NSString
+            guard let match = rgb?.firstMatch(in:value,range:NSRange(location:0,length:string.length)) else { return nil }
+            var color = 0
+            for group in 1...3 {
+                guard let byte = Int(string.substring(with:match.range(at:group))) else { return nil }
+                color = (color << 8) | min(255,byte)
+            }
+            let opacity = match.range(at:4)
+            if opacity.location == NSNotFound { return 0xFF000000 | color }
+            guard let alpha = Float(string.substring(with:opacity)),alpha.isFinite,alpha >= 0 else { return nil }
+            let byte = alpha <= 1 ? Int(alpha*255+0.5) : Int(min(255,alpha))
+            return (byte << 24) | color
+        }
+        private static func collect(_ node:Wire,depth:Int,into output:inout [Int]) {
+            guard depth < 32,output.count < 128,node.exists else { return }
+            if node.isList {
+                for entry in node.list {
+                    collect(entry,depth:depth+1,into:&output)
+                    if output.count >= 128 { break }
+                }
+            } else if node.valueMap != nil {
+                for key in ["colors","color_list","stops"] where node[key].isList {
+                    collect(node[key],depth:depth+1,into:&output)
+                    return
+                }
+                for key in ["start","from","start_color","middle","mid","end","to","end_color","color"] where node[key].exists {
+                    collect(node[key],depth:depth+1,into:&output)
+                }
+            } else if let color = component(node.text) { output.append(color) }
+        }
+        private static func first(_ node:Wire,depth:Int = 0) -> Int? {
+            guard depth < 32,node.exists else { return nil }
+            if node.valueMap != nil {
+                for key in ["color","start","value"] where node[key].exists {
+                    if let value = first(node[key],depth:depth+1) { return value }
+                    break
+                }
+            }
+            var colors = [Int]()
+            collect(node,depth:depth,into:&colors)
+            return colors.first
+        }
+        // Styles are inline JSON only. URLs in a "src" field never cause a
+        // media request, and an unknown style does not discard the segment.
+        init?(_ raw:String) {
+            guard raw.utf8.count <= Self.maxBytes,raw.trimmed.first == "{",
+                  let json = try? Wire(data:Data(raw.utf8)) else { return nil }
+            var colors = [Int]()
+            Self.collect(json["fill_color"].exists ? json["fill_color"] : json["fillColor"],depth:0,into:&colors)
+            guard colors.count >= 2 else { return nil }
+            fill = colors
+            stroke = Self.first(json["stroke_color"].exists ? json["stroke_color"] : json["strokeColor"])
+        }
+    }
     struct Option:Identifiable,Sendable {
         let id:Int
         let label:String
