@@ -33614,5 +33614,63 @@ private func checkTabletMotion711n() {
 }
 checkTabletMotion711n()
 
+// PlayerSponsorSegmentsPanel / SponsorBlockPlaybackSession. No votes or persistence.
+private func checkSponsorSelection711n() {
+    typealias Info = SponsorSegmentInfo
+    let target = SponsorDraftTarget(session:UUID(),bv:"BV1xx411c7mD",cid:34)
+    let revision = UUID()
+    var config = SponsorBlockConfig()
+    config.enabled = true
+    config.dataSourceMode = .hybrid
+    let paid = SponsorSegment(start:1.25,end:20.5,category:"sponsor",action:"skip",uuid:"first")
+    var other = paid
+    other.start = 1.75
+    other.uuid = "second"
+    let info = Info(row:paid,behavior:config.behavior(paid))
+    func select(_ row:SponsorSegment,offline:Bool = false,privacy:Bool = false) -> Info.Feedback? {
+        Info.Feedback(Info(row:row,behavior:config.behavior(row)),target:target,revision:revision,
+                      settings:config,offline:offline,privacy:privacy)
+    }
+    guard let selection = select(paid),
+          let change = SponsorBlock.category("interaction"),let original = SponsorBlock.category("sponsor"),
+          let ai = SponsorBlock.category("aigc_voiceover") else {
+        check(false,"可反馈片段和类别应可解析")
+        return
+    }
+    func current(_ rows:[SponsorSegment],owner:SponsorDraftTarget? = nil,version:UUID? = nil,
+                 whitelist:Bool = false,hidden:Bool = false,offline:Bool = false) -> Bool {
+        selection.valid(target:owner ?? target,revision:version ?? revision,settings:config,
+                        whitelisted:whitelist,offline:offline,privacy:hidden,rows:rows)
+    }
+    check(current([other,paid]) && !current([other]) && selection.info.row.uuid == "first" &&
+          selection.info.range == "00:01.250 至 00:20.500" && selection.info.title == "赞助/恰饭",
+          "重叠同类别片段按精确标记定位，反馈和类别页保留毫秒范围")
+    let switched = SponsorDraftTarget(session:target.session,bv:target.bv,cid:35)
+    check(!current([paid],owner:switched) && !current([paid],version:UUID()) &&
+          !current([paid],whitelist:true) && !current([paid],hidden:true) && !current([paid],offline:true),
+          "切分 P、片段更新、白名单降级或私密和离线状态变化使原选择失效")
+    check(select(paid,offline:true) == nil && select(paid,privacy:true) == nil &&
+          Info.Feedback(info,target:nil,revision:revision,settings:config,offline:false,privacy:false) == nil,
+          "缓存片段、无痕浏览及已离开的播放会话不能发出社区反馈")
+    check(selection.accepts(change) && !selection.accepts(original) && !selection.accepts(ai) &&
+          Info.categoryTitle(change.key) == "三连/互动提醒" && Info.categoryTitle("jumpscare") == "惊吓片段",
+          "类别建议显示完整标题，排除当前类别和社区 AI 建议")
+    var whole = paid
+    whole.start = 0
+    whole.end = 0
+    whole.action = "full"
+    check(select(whole)?.accepts(change) == false && select(whole)?.info.jump == nil,
+          "社区整段保留投票，禁止改类别和跳转")
+    whole.local = true
+    whole.note = "本机标注"
+    let local = select(whole,offline:true,privacy:true)
+    check(local?.accepts(ai) == true && local?.accepts(change) == false &&
+          local?.info.explanation(offline:true,privateMode:true) == nil,
+          "离线本机反馈仅允许动作相容类别，无痕时不显示来源原文")
+    config.minimumSeconds = 60
+    check(!current([paid]),"变更最短片段时长后不得按旧策略提交")
+}
+checkSponsorSelection711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

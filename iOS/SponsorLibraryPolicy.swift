@@ -731,8 +731,9 @@ struct SponsorSegmentInfo {
         let start = Self.time(row.startMs)
         return row.action == "poi" ? start : start + " 至 " + Self.time(row.endMs)
     }
-    var title:String {
-        switch row.category {
+    var title:String { Self.categoryTitle(row.category) }
+    static func categoryTitle(_ key:String) -> String {
+        switch key {
         case "sponsor":return "赞助/恰饭"
         case "selfpromo":return "无偿/自我推广"
         case "exclusive_access":return "独家访问/抢先体验"
@@ -744,13 +745,47 @@ struct SponsorSegmentInfo {
         case "padding":return "填充内容/前黑/后黑"
         case "filler":return "离题闲聊/玩笑"
         case "music_offtopic":return "音乐：非音乐部分"
-        default:return row.title
+        case "jumpscare":return "惊吓片段"
+        default:return SponsorBlock.category(key)?.title ?? key
         }
     }
     func categories(offline:Bool) -> [SponsorCategoryInfo] {
         guard row.allowsFeedback(offline:offline),row.local || row.action != "full" else { return [] }
         return SponsorBlock.categories.filter {
             $0.key != row.category && (row.local ? $0.actions.contains(row.action) : !$0.key.hasPrefix("aigc_"))
+        }
+    }
+
+    // PlayerSponsorSegmentsPanel keeps its selected marker when moving
+    // between the vote and category screens. A category or a timestamp
+    // alone cannot identify two overlapping submissions.
+    struct Feedback {
+        let id = UUID()
+        let info:SponsorSegmentInfo
+        let target:SponsorDraftTarget
+        let revision:UUID
+        let settings:SponsorBlockConfig
+        let offline,privacy:Bool
+        init?(_ info:SponsorSegmentInfo,target:SponsorDraftTarget?,revision:UUID,
+              settings:SponsorBlockConfig,offline:Bool,privacy:Bool) {
+            guard let target,settings.enabled,info.row.allowsFeedback(offline:offline),
+                  (info.row.local ? settings.localEnabled : (!privacy && settings.mode != .localOnly)) else { return nil }
+            self.info = info
+            self.target = target
+            self.revision = revision
+            self.settings = settings
+            self.offline = offline
+            self.privacy = privacy
+        }
+        func valid(target:SponsorDraftTarget?,revision:UUID,settings:SponsorBlockConfig,
+                   whitelisted:Bool,offline:Bool,privacy:Bool,rows:[SponsorSegment]) -> Bool {
+            self.target == target && self.revision == revision && self.settings == settings &&
+                self.privacy == privacy && self.offline == offline &&
+                settings.applyingWhitelist(whitelisted).behavior(info.row) == info.behavior &&
+                rows.contains(info.row)
+        }
+        func accepts(_ category:SponsorCategoryInfo) -> Bool {
+            info.categories(offline:offline).contains(category)
         }
     }
 }

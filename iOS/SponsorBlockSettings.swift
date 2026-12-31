@@ -566,11 +566,12 @@ struct SponsorBlockCompose: View {
     }
     private struct Correction:Identifiable {
         let id = UUID()
-        let row:SponsorSegment
+        let selection:UUID
         let category:SponsorCategoryInfo
-        let settings:SponsorBlockConfig
-        let revision:UUID
     }
+    private typealias Feedback = SponsorSegmentInfo.Feedback
+    @State private var selectedFeedback:Feedback?
+    @State private var feedbackFailure:String?
     @State private var correction:Correction?
     @State private var segmentNotice:String?
     private var segmentList: some View {
@@ -583,24 +584,17 @@ struct SponsorBlockCompose: View {
                 segmentEntry(SponsorSegmentInfo(row:row,behavior:settings.behavior(row)))
             }
         }.navigationTitle("本集片段")
-        .alert("未跳转",isPresented:Binding(get:{ segmentNotice != nil },set:{ if !$0 { segmentNotice = nil } })) {
+        .alert("片段操作未完成",isPresented:Binding(get:{ segmentNotice != nil },set:{ if !$0 { segmentNotice = nil } })) {
             Button("知道了",role:.cancel) {}
         } message: { Text(segmentNotice ?? "") }
-        .alert(item:$correction) { change in
-            Alert(title:Text(change.row.local ? "修改本地类别" : "向社区建议修改类别"),
-                  message:Text(change.row.title + " → " + change.category.title),
-                  primaryButton:.default(Text(change.row.local ? "保存" : "提交建议")) {
-                      guard phase == .active,engine.draftTarget == target else { return }
-                      if engine.changeSponsorCategory(change.row,to:change.category.key,for:target,
-                                                     settings:change.settings,revision:change.revision) { dismiss() }
-                  },secondaryButton:.cancel())
+        .navigationDestination(isPresented:Binding(get:{ selectedFeedback != nil },set:{ visible in
+            if !visible { selectedFeedback = nil; correction = nil; feedbackFailure = nil }
+        })) {
+            if let selectedFeedback { voteOptions(selectedFeedback) }
         }
     }
-    private func segmentEntry(_ info:SponsorSegmentInfo) -> some View {
+    private func segmentSummary(_ info:SponsorSegmentInfo,expanded:Bool) -> some View {
         let row = info.row
-        let categories = info.categories(offline:engine.offline)
-        let revision = engine.sponsorFeedback.revision
-        let settings = config
         return VStack(alignment:.leading,spacing:8) {
             HStack(spacing:8) {
                 Circle().fill(SponsorMarkerPaint.color(row.category,config.markerColors))
@@ -612,11 +606,42 @@ struct SponsorBlockCompose: View {
                 .font(.caption).foregroundStyle(.secondary)
             if let note = info.explanation(offline:engine.offline,privateMode:privateMode) {
                 Text(verbatim:note).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(2).privacySensitive()
+                    .lineLimit(expanded ? nil : 2).privacySensitive()
                     .accessibilityIdentifier("sponsor-source-note")
             }
             if !privateMode,let receipt = engine.sponsorFeedback.receipt,receipt.row == row {
                 Text(receipt.message).font(.caption).accessibilityIdentifier("sponsor-feedback-receipt")
+            }
+        }
+    }
+    private func segmentEntry(_ info:SponsorSegmentInfo) -> some View {
+        let row = info.row
+        let revision = engine.sponsorFeedback.revision
+        let settings = config
+        let selection = Feedback(info,target:target,revision:revision,settings:settings,
+                                 offline:engine.offline,privacy:privateMode)
+        return VStack(alignment:.leading,spacing:8) {
+            if let selection {
+                Button {
+                    guard canAct(selection),selectedFeedback == nil else {
+                        segmentNotice = "片段或播放设置已变化，请重新选择。"
+                        return
+                    }
+                    feedbackFailure = nil
+                    correction = nil
+                    selectedFeedback = selection
+                } label: {
+                    HStack(alignment:.center,spacing:8) {
+                        segmentSummary(info,expanded:false)
+                        Spacer(minLength:4)
+                        Label("反馈",systemImage:"chevron.forward").font(.footnote)
+                            .labelStyle(.titleAndIcon).foregroundStyle(.tint).fixedSize()
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(engine.sponsorFeedback.busy)
+                    .accessibilityHint("查看此片段的来源、投票和类别选项")
+                    .accessibilityIdentifier("sponsor-segment-feedback")
+            } else {
+                segmentSummary(info,expanded:false)
             }
             HStack {
                 if settings.enabled,let jump = info.jump {
@@ -639,29 +664,6 @@ struct SponsorBlockCompose: View {
                 Spacer()
                 if !row.local && !engine.offline && privateMode {
                     Text("无痕模式下不发送社区反馈").font(.caption).foregroundStyle(.secondary)
-                } else if row.allowsFeedback(offline:engine.offline) {
-                    Menu {
-                        Button(row.local ? "确认本地片段" : "赞") { feedback(row,up:true,revision:revision) }
-                        Button(row.local ? "本机屏蔽" : "踩") { feedback(row,up:false,revision:revision) }
-                        if !categories.isEmpty {
-                            Menu(row.local ? "更改类别" : "建议更改类别") {
-                                ForEach(categories,id:\.key) { category in
-                                    Button {
-                                        guard revision == engine.sponsorFeedback.revision else { return }
-                                        correction = Correction(row:row,category:category,settings:settings,revision:revision)
-                                    } label: {
-                                        Label {
-                                            Text(category.title)
-                                        } icon: {
-                                            Image(systemName:"circle.fill")
-                                                .foregroundStyle(SponsorMarkerPaint.color(category.key,config.markerColors))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } label: { Label("反馈",systemImage:"ellipsis.circle") }
-                    .disabled(engine.sponsorFeedback.busy)
                 } else if row.canHideCached(config,offline:engine.offline) {
                     Button("本机屏蔽") { engine.hideCachedSponsor(row,for:target,revision:revision) }
                         .disabled(engine.sponsorFeedback.busy)
@@ -670,9 +672,79 @@ struct SponsorBlockCompose: View {
             }.buttonStyle(.borderless)
         }.padding(.vertical,4)
     }
-    private func feedback(_ row:SponsorSegment,up:Bool,revision:UUID) {
-        guard phase == .active,target == engine.draftTarget,config == SponsorBlock.config() else { return }
-        if engine.voteSponsor(up,row:row,revision:revision) { dismiss() }
+    private func current(_ choice:Feedback) -> Bool {
+        editorVisit == engine.sponsorEditorVisit && choice.target == target &&
+            choice.valid(target:engine.draftTarget,revision:engine.sponsorFeedback.revision,settings:config,
+                         whitelisted:engine.sponsorWhitelisted,offline:engine.offline,
+                         privacy:privateMode,rows:engine.sponsorSegments)
+    }
+    private func canAct(_ choice:Feedback) -> Bool {
+        current(choice) && phase == .active && !busy && !engine.sponsorFeedback.busy &&
+            choice.settings == SponsorBlock.config() &&
+            choice.privacy == UserDefaults.standard.bool(forKey:"privateMode")
+    }
+    private func vote(_ choice:Feedback,up:Bool) {
+        guard selectedFeedback?.id == choice.id,canAct(choice) else { return }
+        if engine.voteSponsor(up,row:choice.info.row,revision:choice.revision) { dismiss() }
+        else { feedbackFailure = "本次操作未发出，请返回片段列表重新选择。" }
+    }
+    private func voteOptions(_ choice:Feedback) -> some View {
+        let local = choice.info.row.local
+        return List {
+            if selectedFeedback?.id == choice.id,current(choice) {
+                Section { segmentSummary(choice.info,expanded:true) }
+                Section {
+                    Button(local ? "确认本地片段" : "赞",systemImage:"hand.thumbsup") { vote(choice,up:true) }
+                    Button(local ? "本机屏蔽" : "踩",systemImage:"hand.thumbsdown") { vote(choice,up:false) }
+                    if !choice.info.categories(offline:choice.offline).isEmpty {
+                        NavigationLink(local ? "更改类别" : "建议更改类别") { categoryOptions(choice) }
+                    }
+                } footer: {
+                    Text(local ? "确认、屏蔽和更改类别只在本机生效。" : "投票或类别建议会发送给此片段所属的社区服务器。")
+                }.disabled(engine.sponsorFeedback.busy || phase != .active)
+                if let feedbackFailure { Text(feedbackFailure).foregroundStyle(.secondary) }
+            } else { staleFeedback }
+        }.navigationTitle("片段反馈").navigationBarTitleDisplayMode(.inline)
+    }
+    private var staleFeedback:some View {
+        ContentUnavailableView("片段已变化",systemImage:"arrow.clockwise",
+                               description:Text("请返回本集片段，重新选择需要反馈的时间段。"))
+    }
+    private func categoryOptions(_ choice:Feedback) -> some View {
+        let local = choice.info.row.local
+        return List {
+            if selectedFeedback?.id == choice.id,current(choice) {
+                Section { segmentSummary(choice.info,expanded:true) }
+                Section("选择新类别") {
+                    ForEach(choice.info.categories(offline:choice.offline),id:\.key) { category in
+                        Button {
+                            guard selectedFeedback?.id == choice.id,canAct(choice),choice.accepts(category) else { return }
+                            correction = Correction(selection:choice.id,category:category)
+                        } label: {
+                            HStack(spacing:10) {
+                                Circle().fill(SponsorMarkerPaint.color(category.key,choice.settings.markerColors))
+                                    .frame(width:11,height:11).accessibilityHidden(true)
+                                Text(SponsorSegmentInfo.categoryTitle(category.key))
+                            }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                        }
+                    }
+                }.disabled(engine.sponsorFeedback.busy || phase != .active)
+                if let feedbackFailure { Text(feedbackFailure).foregroundStyle(.secondary) }
+            } else { staleFeedback }
+        }.navigationTitle(local ? "更改类别" : "建议更改类别").navigationBarTitleDisplayMode(.inline)
+        .alert(item:$correction) { change in
+            Alert(title:Text(local ? "修改本地类别" : "向社区建议修改类别"),
+                  message:Text(choice.info.range + "\n" + choice.info.title + " → " +
+                               SponsorSegmentInfo.categoryTitle(change.category.key)),
+                  primaryButton:.default(Text(local ? "保存" : "提交建议")) {
+                      guard selectedFeedback?.id == choice.id,change.selection == choice.id,
+                            canAct(choice),choice.accepts(change.category) else { return }
+                      if engine.changeSponsorCategory(choice.info.row,to:change.category.key,for:choice.target,
+                                                     settings:choice.settings,revision:choice.revision) { dismiss() }
+                      else { feedbackFailure = "本次修改未发出，请返回片段列表重新选择。" }
+                  },secondaryButton:.cancel())
+        }
+        .onDisappear { correction = nil }
     }
 
     private func submit(_ plan:SponsorSubmission) {
