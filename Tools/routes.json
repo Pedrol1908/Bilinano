@@ -42,6 +42,7 @@
   "CustomPushSettings": "custom_push_settings",
   "PluginsSettings": "plugins_settings?importUrl={importUrl}",
   "JsPluginContent": "js_plugin/{pluginId}",
+  "BpxChannel": "bpx_channel/{extensionId}/{mountId}",
   "ExternalMedia": "external_media/{launchId}",
   "BottomBarSettings": "bottom_bar_settings",
   "SettingsShare": "settings_share",

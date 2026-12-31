@@ -1,8 +1,10 @@
-# BiliPai 0.15.8 与 iOS 0.8.55 源码功能对照
+# BiliPai 0.16.2 与 iOS 0.8.55 源码功能对照
 
-上游为 [jay3-yy/BiliPai 的 c4e5bdb](https://github.com/jay3-yy/BiliPai/tree/c4e5bdbaa6cefe453be4de3e2812898a1e00494a)，版本 0.15.8（704）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
+上游为 [jay3-yy/BiliPai 的 12ac737](https://github.com/jay3-yy/BiliPai/tree/12ac7375ed33084314140b3211625dc68b76055d)，版本 0.16.2（710）。Android 子模块固定在同一提交；已编译的 0.8.7（136）基线使用 0.13.8（676）。上游的 Kotlin 和 Compose 界面需要用 SwiftUI 重写。系统播放器、钥匙串、设备认证、相机和文件选择器使用 Apple 能力。
 
 ## 0.8.55 源码进度
+
+- [上游 704 至 710](https://github.com/jay3-yy/BiliPai/compare/c4e5bdbaa6cefe453be4de3e2812898a1e00494a...12ac7375ed33084314140b3211625dc68b76055d) 共 47 个提交、468 个文件。相邻源码和 Android 子模块均固定至 0.16.2（710），更新接口及派生资源。新增长按调速、影院模式入口、弹幕渐变与本人发送回显、空降管理、伴读预览、外部媒体等播放差异，逐项接入后单独记录。仅更新源码，未运行复核、测试和构建。
 
 - 704 评论和楼中楼删除。对照 ParticleDissolveEffect、ThanosParticlePolicy、原始着色器、VideoContentSection、TabletVideoLayout、SubReplyDetailComponents 和 VideoCommentViewModel，用 ReplyDissolve.metal 与 SwiftUI 在当前行内绘制，弹窗与大屏共用。离屏、减弱动效、隐私模式、超大图层或等待超时跳过效果。写入由确认动作持有，离开视图只取消视觉等待，换号和锁定阻断尚未发出的操作；失败恢复内容。待执行 testReplyDissolve704，无真实删除与设备验证。
 
