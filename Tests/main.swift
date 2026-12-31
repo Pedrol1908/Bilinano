@@ -32322,5 +32322,55 @@ private func checkBpxMarkdown711k() {
 }
 checkBpxMarkdown711k()
 
+// VideoFreeAiChatController.selectSession / SettingsAssistantHistoryStore
+do {
+    typealias P = CompanionHistoryPolicy
+    let model = UUID()
+    let scope = P.Scope(primary:17,bvid:"BV1xx411c7mD",cid:103,conversation:model)
+    let otherUser = P.Scope(primary:19,bvid:scope.bvid,cid:103,conversation:model)
+    let otherPart = P.Scope(primary:17,bvid:scope.bvid,cid:104,conversation:model)
+    let otherVideo = P.Scope(primary:17,bvid:"BV1xx411c7mE",cid:103,conversation:model)
+    let otherModel = P.Scope(primary:17,bvid:scope.bvid,cid:103,conversation:UUID())
+    func turn(_ n:Int) -> P.Turn { .init(question:"问题 \(n)",answer:"回答 \(n)",position:n) }
+    func capture(_ complete:Bool = true,_ privacy:Bool = false,_ protected:Bool = false,
+                 _ images:Bool = false,_ sample:Bool = false,_ answer:String = "正常回答") -> P.Turn? {
+        .capture(question:"问题",answer:answer,position:12,complete:complete,privateTurn:privacy,
+                 spoilerSafe:protected,hasImages:images,hasSample:sample)
+    }
+    check(capture() != nil && capture(false) == nil && capture(true,true) == nil &&
+          capture(true,false,true) == nil,"history rejects private, unfinished and spoiler-safe rounds")
+    check(capture(true,false,false,true) == nil && capture(true,false,false,false,true) == nil,
+          "exclude entire rounds involving media or samples")
+    check(capture(true,false,false,false,false,"Cookie: test") == nil &&
+          !P.Turn(question:"token=example",answer:"回答",position:0).safe &&
+          !P.Turn(question:"问题",answer:"data:image/png;base64,AA",position:0).safe,
+          "reject credential-bearing questions, answers and inline image data")
+    check(!P.Turn(question:"问题",answer:String(repeating:"a",count:12_001),position:1).safe &&
+          !P.Turn(question:"问题",answer:"",position:0).safe,"never restore an empty or truncated reply")
+    var archive = P.Archive(primary:17)
+    let all = (0..<26).map(turn)
+    let saved = archive.apply(.save(all),in:scope)
+    let recent = archive.visible(in:scope)
+    check(saved && recent.count == 1 && recent.first?.turns == Array(all.suffix(24)),
+          "manual save preserves the last 24 eligible rounds in chronological order")
+    check(archive.valid(for:17) && !archive.valid(for:19) &&
+          [otherUser,otherPart,otherVideo,otherModel].allSatisfy { archive.visible(in:$0).isEmpty },
+          "scope requires actual primary, BV, CID and model conversation ID")
+    let denied = archive.apply(.save([turn(1)]),in:otherUser)
+    let repeated = archive.apply(.save(all),in:scope)
+    check(!denied && repeated && archive.visible(in:scope).count == 1,
+          "manual repeat does not evict another archive entry or cross account boundaries")
+    for n in 1...33 { _ = archive.apply(.save([turn(n)]),in:scope) }
+    check(archive.visible(in:scope).count == 30 && archive.visible(in:scope).last?.turns == [turn(4)],
+          "account archive retains the most recent 30 conversations")
+    if let record = archive.visible(in:scope).first {
+        let deniedDelete = archive.apply(.delete(record),in:otherModel)
+        let removed = archive.apply(.delete(record),in:scope)
+        let stale = archive.apply(.delete(record),in:scope)
+        check(!deniedDelete && removed && !stale && archive.visible(in:scope).count == 29,
+              "delete the exact scoped snapshot only once")
+    } else { check(false,"expected a saved session before the delete operation") }
+}
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

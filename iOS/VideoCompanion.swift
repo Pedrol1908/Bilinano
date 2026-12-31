@@ -4,7 +4,7 @@ import PhotosUI
 import AVFoundation
 
 // Per Detail instance. Closing the sheet cancels generation; reopening the
-// same part retains completed turns in memory only.
+// same part retains completed turns in memory. Local history is opt-in.
 @MainActor @Observable final class VideoCompanionSession {
     typealias Policy = CompanionChatPolicy
     typealias Visit = VideoSummaryPolicy.Visit
@@ -37,6 +37,7 @@ import AVFoundation
         var peaks:[CompanionInsightPolicy.Peak] = []
         var spoilerSafe = false
         var protectedUntilMS:Int?
+        var privateTurn = false
     }
     private(set) var visit:Visit?
     private(set) var turns:[Turn] = []
@@ -122,6 +123,17 @@ import AVFoundation
         question = ""
         message = nil
     }
+    func restoreHistory(_ saved:[Turn],for source:Visit) -> Bool {
+        guard source.id == visit?.id,let destination,CompanionModel.active(scope:source.scope) == destination,
+              !UserDefaults.standard.bool(forKey:"privateMode"),!spoilerSafe,currentTurn == nil,turns.isEmpty,
+              question.isEmpty,photos.isEmpty,!saved.isEmpty,saved.allSatisfy({
+                  $0.status == .complete && !$0.privateTurn && !$0.spoilerSafe && $0.protectedUntilMS == nil &&
+                  $0.imageCount == 0 && $0.insightSummary == nil && $0.peaks.isEmpty
+              }) else { return false }
+        turns = saved
+        message = "已在本机恢复对话。下次预览会列出将发送的历史问答。"
+        return true
+    }
     func forget() {
         reset()
         visit = nil
@@ -200,7 +212,7 @@ import AVFoundation
         let turn = Turn(question:approved.question,position:approved.position,
                         usedSkillName:approved.skillName,imageCount:photos.count,
                         insightSummary:approved.insightSummary,peaks:approved.peaks,spoilerSafe:approved.permission.spoilerSafe,
-                        protectedUntilMS:approved.cutoffMS)
+                        protectedUntilMS:approved.cutoffMS,privateTurn:approved.permission.privacy)
         photos.removeAll()
         turns.append(turn)
         currentTurn = turn.id
@@ -292,11 +304,12 @@ struct VideoCompanionSheet:View {
     @State private var copied:UUID?
     @FocusState private var editing:Bool
     private enum Panel:Identifiable {
-        case settings,summary,note(VideoNoteDraftInput),review(VideoCompanionSession.Preview)
+        case settings,summary,history,note(VideoNoteDraftInput),review(VideoCompanionSession.Preview)
         var id:String {
             switch self {
             case .settings:return "settings"
             case .summary:return "summary"
+            case .history:return "history"
             case .note(let input):return input.id.uuidString
             case .review(let preview):return preview.id.uuidString
             }
@@ -939,6 +952,10 @@ struct VideoCompanionSheet:View {
             }
         }
     }
+    private var canBrowseHistory:Bool {
+        current && !privateMode && !chat.spoilerSafe && library.account != nil &&
+            chat.currentTurn == nil && chat.destination != nil && imageTicket == nil && insight == nil
+    }
     @ViewBuilder private func panel(_ value:Panel) -> some View {
         if current {
             switch value {
@@ -948,6 +965,16 @@ struct VideoCompanionSheet:View {
                 NavigationStack { CompanionModelSettings(scope:visit.scope) }
             case .summary:
                 VideoSummary(visit:visit,engine:engine)
+            case .history:
+                if canBrowseHistory {
+                    CompanionHistory(visit:visit,chat:chat,authorized:{
+                        canBrowseHistory && phase == .active && sheet?.id == "history"
+                    },restore:{ saved in
+                        guard canBrowseHistory,phase == .active,sheet?.id == "history",
+                              chat.restoreHistory(saved,for:visit) else { return }
+                        sheet = nil
+                    })
+                }
             case .note(let input):
                 VideoNoteSheet(item:visit.item,time:chat.position,summaryPart:part,frameValid:{ current },
                     draftInput:input,onDraftApplied:{ id in
@@ -1008,6 +1035,13 @@ struct VideoCompanionSheet:View {
                         ToolbarItem(placement:.primaryAction) {
                             Menu {
                                 Button("官方 AI 视频总结",systemImage:"sparkles") { editing = false; sheet = .summary }
+                                if canBrowseHistory {
+                                    Button("本机历史与保存",systemImage:"clock.arrow.circlepath") {
+                                        guard canBrowseHistory,phase == .active else { return }
+                                        editing = false
+                                        sheet = .history
+                                    }
+                                }
                                 Button("新对话",systemImage:"square.and.pencil") { askReset = true }
                                     .disabled(chat.turns.isEmpty && chat.question.isEmpty && chat.photos.isEmpty && imageTicket == nil && insight == nil)
                             } label: { Label("伴读操作",systemImage:"ellipsis.circle") }
@@ -1045,7 +1079,10 @@ struct VideoCompanionSheet:View {
         .onChange(of:picked) {
             if let picked { insertImage(picked) }
         }
-        .onChange(of:chat.destination?.conversation) { clearImages() }
+        .onChange(of:chat.destination?.conversation) {
+            clearImages()
+            if case .history? = sheet { sheet = nil }
+        }
         .onChange(of:permission) { stopForChange() }
         .onReceive(NotificationCenter.default.publisher(for:CompanionModel.changed)) { update in
             if update.object as? Int == visit.scope.primary,chat.visit?.id == visit.id {

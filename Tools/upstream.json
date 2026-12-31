@@ -498,6 +498,7 @@
     "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSettingDirectory.kt": "7a52720d8b1c665dd09e00b2e7b69b331afe123aa4c0f35653f383c52f80598a",
     "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSettingsSelectionPolicy.kt": "122ac07a13a1eecb52c7ea21998aba2faf7ec9706c92a5eda4be6a285d89eb43",
     "app/src/main/java/com/android/purebilibili/feature/settings/PlaybackSpeedOptionsMenuPreference.kt": "333d8cd4c19b27621968996cfcd1ab545d7ea574297c003b305b585c555a2e18",
+    "app/src/main/java/com/android/purebilibili/feature/settings/SettingsAssistantHistoryStore.kt": "131393f1ffeba27563e52d5cd68d7d74ae49b28319af35f053630eb66561a7a9",
     "app/src/main/java/com/android/purebilibili/feature/settings/SpacePrivacyPolicy.kt": "f5ab718839f1013463a8c6afc186828b7a14e4302f695db6902eb8e37e9c71a6",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/AnimationSettingsScreen.kt": "ae9871739a6c4020d03046afe963f67c11fa240015c9f24427497361067f39ae",
     "app/src/main/java/com/android/purebilibili/feature/settings/screen/AppearanceSettingsScreen.kt": "e1cbf74dcf17d9eb5f3ec639089b6291103ebc30a8675a465974ce9dff095af1",

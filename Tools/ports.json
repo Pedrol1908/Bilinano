@@ -5909,5 +5909,11 @@
     "app/src/main/java/com/android/purebilibili/feature/plugin/GamepadControlPlugin.kt",
     "app/src/test/java/com/android/purebilibili/core/input/gamepad/GamepadAxisNormalizerTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
+  ],
+  "CompanionHistoryPolicy.swift CompanionHistory.swift VideoCompanion.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatController.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/SettingsAssistantHistoryStore.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/companion/VideoFreeAiChatPolicyTest.kt"
   ]
 }
