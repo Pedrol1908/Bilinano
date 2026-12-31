@@ -29749,5 +29749,81 @@ private func checkCollapse710d() {
 }
 checkCollapse710d()
 
+private func checkBpxLocate710e() {
+    typealias C = BpxMediaChannelPolicy
+    let firstPage:[String:Any] = ["id":"direct-row","mediaId":"actual-id","title":"单条","playable":true]
+    let series:[String:Any] = ["id":"card-id","detailId":"series-detail","title":"剧集"]
+    guard let script = Pai.samples["external-vod-template.bpx.js"],let source = try? BpxMediaSource(script),
+          let direct = C.Item(Wire(firstPage))?.favoriteEntry(source),
+          let folder = C.Item(Wire(series))?.favoriteEntry(source) else {
+        check(false,"710 频道定位所需本地媒体模板"); return
+    }
+    check(direct.resolver?["mediaId"].text == "actual-id" && folder.id == "series-detail" &&
+          folder.resolver == nil && folder.streams.isEmpty,"710 真实媒体 ID 才进入解析器，详情收藏只能重开详情")
+    let episodes:[[String:Any]] = [["id":"a","mediaId":"series-1","title":"第一话"],
+                                   ["id":"b","mediaId":"series-1","title":"第二话"]]
+    func detail(_ rows:[[String:Any]],group:String = "season1") -> Wire {
+        let season:[String:Any] = ["id":group,"episodes":rows,"title":"本季"]
+        return Wire(["id":"series-detail","title":"剧集","groups":[season]] as [String:Any])
+    }
+    let raw = detail(episodes),provider = source.provider
+    let groups = BpxMediaRoutePolicy.groups(raw,source:source)
+    guard let episode = groups.first?.episodes.last else { check(false,"710 分集解析样本"); return }
+    var shelf = ExternalMediaPolicy.Shelf()
+    shelf.toggle(direct)
+    shelf.toggle(folder)
+    shelf.remember(episode,seconds:45,duration:120)
+    let other = ExternalMediaEntry(provider:"other",id:"actual-id",title:"另一个来源",subtitle:"",live:false,streams:[])
+    shelf.toggle(other)
+    shelf.remember(other,seconds:90,duration:120)
+    let saved = C.Saved(shelf:shelf,provider:provider,remember:true)
+    check(saved.favorites == [folder.identity,direct.identity] && saved.recent == [episode.identity] &&
+          !saved.keys.contains(other.identity),"710 本机收藏和断点按来源隔离并保留最新顺序")
+    var feed = C.Feed(channel:"main")
+    guard let first = feed.next,feed.accept(Wire(["items":[firstPage],"hasMore":true,"nextCursor":"c2"] as [String:Any]),for:first),
+          let second = feed.next else { check(false,"710 首屏数据"); return }
+    var index = C.Lookup()
+    index.sync(saved,rows:feed.rows,source:source)
+    check(index.matches[direct.identity]?.episode == false && index.missing == 2 &&
+          second.input["cursor"] as? String == "c2","710 首屏仅匹配直接播放项，不从本机记录逆推出其他分集")
+    guard feed.accept(Wire(["items":[series],"hasMore":false] as [String:Any]),for:second),
+          let seed = feed.rows.last else { check(false,"710 频道第二页"); return }
+    index.sync(saved,rows:feed.rows,source:source)
+    index.failed(seed.id)
+    check(index.matches[folder.identity]?.row == seed.id && index.matches[folder.identity]?.canResume == false &&
+          index.missing == 1 && index.failures.contains(seed.id),"710 下一页定位详情收藏，失败的分集仍待查找")
+    index.retryFailures()
+    check(index.checked.isEmpty && index.failures.isEmpty,"710 只重置失败的详情查找")
+    index.include(raw,seed:seed,source:source)
+    check(index.matches[episode.identity]?.episode == true && index.matches[episode.identity]?.row == seed.id &&
+          index.missing == 0 && seed.detailInput?["detailId"] as? String == "series-detail",
+          "710 只把原频道的详情 ID 输入离线脚本，记录定位不改变源参数")
+    let moved = detail(Array(episodes.reversed()))
+    let order = BpxMediaRoutePolicy.groups(moved,source:source)
+    let hit = C.locations(moved,groups:order,provider:provider)[episode.identity]
+    check(hit == C.Location(group:0,index:0) && order.first?.episodes.first?.resolver?["episodeId"].text == "b" &&
+          order.first?.episodes.first?.resolver?["mediaId"].text == "series-1",
+          "710 分集重排后按真实媒体及分集 ID 恢复，不按旧序号播放")
+    let duplicate = detail([episodes[1],episodes[1]])
+    let unnamed = detail(episodes,group:"")
+    check(C.locations(duplicate,groups:BpxMediaRoutePolicy.groups(duplicate,source:source),provider:provider).isEmpty &&
+          C.locations(unnamed,groups:BpxMediaRoutePolicy.groups(unnamed,source:source),provider:provider).isEmpty &&
+          C.locations(raw,groups:groups,provider:"other").isEmpty,
+          "710 重复分集、匿名季和其他来源均不得自动匹配队列")
+    let favorites = C.Saved(shelf:shelf,provider:provider,remember:false)
+    index.sync(favorites,rows:feed.rows,source:source)
+    check(favorites.recent.isEmpty && index.matches[episode.identity] == nil && index.matches.count == 2,
+          "710 关闭进度后移除断点并保留收藏")
+    index.sync(favorites,rows:[],source:source)
+    check(index.matches.isEmpty && index.checked.isEmpty,"710 切换分类后旧频道页失效")
+    for i in 0..<12 {
+        let item = ExternalMediaEntry(provider:provider,id:"movie\(i)",title:"样本",subtitle:"",live:false,streams:[])
+        shelf.remember(item,seconds:12,duration:180)
+    }
+    check(C.Saved(shelf:shelf,provider:provider,remember:true).recent.count == 10,
+          "710 继续观看条只显示当前来源最近十项")
+}
+checkBpxLocate710e()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

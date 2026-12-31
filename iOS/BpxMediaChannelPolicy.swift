@@ -39,6 +39,16 @@ enum BpxMediaChannelPolicy {
             detailID.isEmpty && (raw["playable"].yes || !raw["mediaId"].text.trimmed.isEmpty ||
                 raw["streams"].list.contains { !$0["url"].text.trimmed.isEmpty })
         }
+        // A detail favorite is only a local shelf identity. It must reopen
+        // this source's detail mount and is never handed to the player.
+        func favoriteEntry(_ source:BpxMediaSource) -> ExternalMediaEntry? {
+            if !detailID.isEmpty {
+                guard source.mounts.contains(where:{ $0.slot == "media.detail" }) else { return nil }
+                return .init(provider:source.provider,id:detailID,title:title,subtitle:"",live:live,streams:[])
+            }
+            guard playable,!raw.first("mediaId","id").trimmed.isEmpty else { return nil }
+            return BpxMediaRoutePolicy.groups(raw,source:source).first?.episodes.first
+        }
         var subtitle:String {
             let now = raw["epgNow"].text.trimmed
             return now.isEmpty ? raw["subtitle"].text.trimmed : "正在播出 · " + now
@@ -73,6 +83,120 @@ enum BpxMediaChannelPolicy {
                     .filter { !$0.isEmpty }.joined(separator:" – ")
                 return Self(id:index,title:name,time:time,current:raw["isCurrent"].yes)
             }
+        }
+    }
+    // BpxExternalMediaStore / BpxChannelScreen. The local shelf deliberately
+    // retains only opaque keys. Compare those keys forward against the current
+    // provider's own metadata. Never put a record key into a BPX request.
+    struct Saved:Equatable {
+        let favorites,recent:[String]
+        let keys:Set<String>
+        init(shelf:ExternalMediaPolicy.Shelf,provider:String,remember:Bool) {
+            let owner = ExternalMediaPolicy.key(provider,"")
+            var seen = Set<String>()
+            favorites = shelf.favorites.filter { $0.provider == owner && seen.insert($0.key).inserted }
+                .prefix(200).map(\.key)
+            seen.removeAll()
+            recent = remember ? shelf.history.filter {
+                $0.provider == owner && $0.seconds.isFinite && $0.seconds >= 5 &&
+                    $0.seconds < Double(Int.max) && seen.insert($0.key).inserted
+            }.prefix(10).map(\.key) : []
+            keys = Set(favorites).union(recent)
+        }
+    }
+    struct Match:Identifiable,Equatable {
+        let id:String
+        let row:UUID
+        let title:String
+        let episode,canResume:Bool
+    }
+    struct Location:Equatable {
+        let group,index:Int
+    }
+    // Reject fallback title/index identifiers when reconstructing a queue.
+    // A reordered series without stable IDs must be chosen manually.
+    static func locations(_ raw:Wire,groups:[ExternalMediaPolicy.Group],provider:String) -> [String:Location] {
+        var stable = Set<String>()
+        let direct = raw.first("mediaId","id").trimmed
+        if !direct.isEmpty { stable.insert(direct) }
+        let parent = raw.first("id","detailId","mediaId")
+        if !parent.trimmed.isEmpty {
+            for group in raw["groups"].list {
+                let id = group["id"].text
+                guard !id.trimmed.isEmpty else { continue }
+                let prefix = ExternalMediaPolicy.key(parent,id)
+                for item in group["episodes"].list {
+                    let child = item.first("id","mediaId")
+                    if !child.trimmed.isEmpty { stable.insert(ExternalMediaPolicy.key(prefix,child)) }
+                }
+            }
+        }
+        var result = [String:Location]()
+        var duplicate = Set<String>()
+        for (g,group) in groups.enumerated() {
+            for (i,entry) in group.episodes.enumerated() where entry.provider == provider && stable.contains(entry.id) {
+                let identity = entry.identity
+                if result[identity] != nil { duplicate.insert(identity) }
+                result[identity] = .init(group:g,index:i)
+            }
+        }
+        for key in duplicate { result[key] = nil }
+        return result
+    }
+    struct Lookup {
+        private(set) var saved:Saved?
+        private(set) var matches:[String:Match] = [:]
+        private(set) var checked = Set<UUID>()
+        private(set) var failures = Set<UUID>()
+        var missing:Int { max(0,(saved?.keys.count ?? 0)-matches.count) }
+        mutating func sync(_ target:Saved,rows:[Item],source:BpxMediaSource) {
+            let ids = Set(rows.map(\.id))
+            matches = matches.filter { target.keys.contains($0.key) && ids.contains($0.value.row) }
+            if !target.keys.isSubset(of:saved?.keys ?? []) {
+                checked.removeAll()
+                failures.removeAll()
+            } else {
+                checked.formIntersection(ids)
+                failures.formIntersection(ids)
+            }
+            saved = target
+            guard !target.keys.isEmpty else { return }
+            for row in rows {
+                let original = row.detailID.isEmpty ? row.raw.first("mediaId","id") : row.detailID
+                guard !original.trimmed.isEmpty else { continue }
+                let candidate = ExternalMediaPolicy.key(source.provider,original)
+                guard target.keys.contains(candidate) || (original != original.trimmed &&
+                      target.keys.contains(ExternalMediaPolicy.key(source.provider,original.trimmed))),
+                      let entry = row.favoriteEntry(source) else { continue }
+                let key = entry.identity
+                guard target.keys.contains(key),matches[key] == nil else { continue }
+                // A saved detail opens the detail screen, never a direct
+                // resume with a coincidentally equal standalone media ID.
+                guard row.detailID.isEmpty || target.favorites.contains(key) else { continue }
+                if entry.live && !target.favorites.contains(key) { continue }
+                matches[key] = Match(id:key,row:row.id,title:row.title,episode:false,
+                                     canResume:row.detailID.isEmpty && !entry.live)
+            }
+        }
+        mutating func include(_ raw:Wire,seed:Item,source:BpxMediaSource) {
+            guard let saved,!seed.detailID.isEmpty else { return }
+            checked.insert(seed.id)
+            failures.remove(seed.id)
+            let groups = BpxMediaRoutePolicy.groups(raw,source:source)
+            for (key,position) in BpxMediaChannelPolicy.locations(raw,groups:groups,provider:source.provider)
+                where saved.keys.contains(key) && matches[key] == nil {
+                let entry = groups[position.group].episodes[position.index]
+                if entry.live && !saved.favorites.contains(key) { continue }
+                matches[key] = Match(id:key,row:seed.id,title:entry.title,episode:true,canResume:!entry.live)
+            }
+        }
+        mutating func failed(_ row:UUID) {
+            checked.insert(row)
+            failures.insert(row)
+        }
+        mutating func retryFailures() {
+            checked.subtract(failures)
+            failures.removeAll()
         }
     }
     struct Request:Equatable {

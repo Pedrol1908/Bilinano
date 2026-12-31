@@ -16,6 +16,14 @@ struct BpxMediaAccess:Identifiable,Sendable {
         return rows.contains { $0.enabled && $0.installation == installation && $0.source.provider == source.provider }
     }
 
+    // The shelf lookup enters the very same offline detail action as a tap.
+    // No stored hash, playback URL or reconstructable playback record is input.
+    @MainActor func detail(_ seed:BpxMediaChannelPolicy.Item,library:Library) async throws -> Wire {
+        guard let mount = source.mounts.first(where:{ $0.slot == "media.detail" }),
+              let input = seed.detailInput else { throw Failure("当前来源未提供可用的详情入口") }
+        return try await call(mount,input:input,library:library)
+    }
+
     @MainActor func call(_ mount:BpxMediaSource.Mount,input:[String:Any],library:Library) async throws -> Wire {
         try Task.checkCancellation()
         guard current(library),source.mounts.contains(mount) else { throw CancellationError() }

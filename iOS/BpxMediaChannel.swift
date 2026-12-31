@@ -126,8 +126,12 @@ struct BpxMediaChannel:View {
     @State private var feed:Channel.Feed
     @State private var results:Channel.Feed?
     @State private var keyword = ""
+    @State private var initialSearch:String?
     @State private var route = ChannelNavigation()
     @State private var shelf = ExternalMediaPolicy.Shelf()
+    @State private var lookup = Channel.Lookup()
+    @State private var locating:Locate?
+    @State private var lookupMessage:String?
     @State private var pinned:Channel.Layout?
     @State private var active:Load?
     @State private var failed:Load?
@@ -140,10 +144,17 @@ struct BpxMediaChannel:View {
         let request:Channel.Request
         let base:Channel.Feed
     }
-    init(access:BpxMediaAccess,mount:BpxMediaSource.Mount) {
+    private struct Locate:Identifiable {
+        let id = UUID()
+        let target:Channel.Match?
+        let records:Channel.Saved
+    }
+    init(access:BpxMediaAccess,mount:BpxMediaSource.Mount,initialQuery:String = "") {
         self.access = access
         self.mount = mount
         _feed = State(initialValue:Channel.Feed(channel:mount.id))
+        let query = initialQuery.trimmed
+        _initialSearch = State(initialValue:mount.slot == "search.source" && !query.isEmpty ? query : nil)
     }
     private var allowed:Bool {
         _ = revision
@@ -160,8 +171,22 @@ struct BpxMediaChannel:View {
         return [GridItem(.adaptive(minimum:style == .poster ? 138 : 186),spacing:12,alignment:.top)]
     }
     private func records() {
-        guard allowed else { shelf = .init(); return }
+        guard allowed else { shelf = .init(); lookup = .init(); return }
         shelf = ExternalMediaLibrary.read(library.historyScope)
+        syncSaved()
+    }
+    private func syncSaved() {
+        guard mount.slot == "channel.feed" else { return }
+        let saved = Channel.Saved(shelf:shelf,provider:access.source.provider,remember:remember)
+        if lookup.saved != saved { lookupMessage = nil }
+        lookup.sync(saved,rows:feed.rows,source:access.source)
+    }
+    private func firstSearch() {
+        guard let query = initialSearch,phase == .active,allowed,mount.slot == "search.source" else { return }
+        initialSearch = nil
+        guard results == nil,keyword.isEmpty,active == nil else { return }
+        keyword = query
+        submit()
     }
     private func reset() {
         active = nil
@@ -169,6 +194,10 @@ struct BpxMediaChannel:View {
         results = nil
         feed = .init(channel:mount.id)
         keyword = ""
+        initialSearch = nil
+        locating = nil
+        lookupMessage = nil
+        lookup = .init()
         route = .init()
         shelf = .init()
         favoritesOnly = false
@@ -177,6 +206,8 @@ struct BpxMediaChannel:View {
     }
     private func begin(_ base:Channel.Feed) {
         guard allowed,let request = base.next else { return }
+        locating = nil
+        lookupMessage = nil
         let source = request.query.isEmpty ? mount : searchMount
         guard let source,source.slot == (request.query.isEmpty ? "channel.feed" : "search.source") else { return }
         failed = nil
@@ -189,7 +220,11 @@ struct BpxMediaChannel:View {
             guard allowed,active?.id == job.id,!Task.isCancelled else { return }
             var output = job.base
             guard output.accept(value,for:job.request) else { failed = job; active = nil; return }
-            if job.request.query.isEmpty { feed = output; results = nil }
+            if job.request.query.isEmpty {
+                feed = output
+                results = nil
+                syncSaved()
+            }
             else { results = output }
             active = nil
         } catch {
@@ -201,6 +236,7 @@ struct BpxMediaChannel:View {
     private func submit() {
         let query = keyword.trimmed
         guard allowed,phase == .active,!query.isEmpty,let searchMount else { return }
+        initialSearch = nil
         typing = false
         favoritesOnly = false
         resumeOnly = false
@@ -209,6 +245,7 @@ struct BpxMediaChannel:View {
     }
     private func leaveSearch() {
         typing = false
+        initialSearch = nil
         active = nil
         failed = nil
         keyword = ""
@@ -218,13 +255,160 @@ struct BpxMediaChannel:View {
     private func choose(_ row:Channel.Item) {
         guard allowed,phase == .active,page.rows.contains(row) else { return }
         typing = false
+        locating = nil
         route.open(row,among:page.rows,access:access)
     }
     private func favorite(_ row:Channel.Item) {
         guard allowed,phase == .active,page.rows.contains(row),
-              let entry = ChannelNavigation.direct(row,access:access) else { return }
-        do { shelf = try ExternalMediaLibrary.update(library.historyScope) { $0.toggle(entry) } }
+              let entry = row.favoriteEntry(access.source) else { return }
+        locating = nil
+        do {
+            shelf = try ExternalMediaLibrary.update(library.historyScope) { $0.toggle(entry) }
+            syncSaved()
+        }
         catch { route.issue = "无法保存本机收藏" }
+    }
+    private var uncheckedDetail:Channel.Item? {
+        guard access.source.mounts.contains(where:{ $0.slot == "media.detail" }) else { return nil }
+        return feed.rows.first { !$0.detailID.isEmpty && !lookup.checked.contains($0.id) }
+    }
+    private func locate(_ target:Channel.Match? = nil) {
+        guard allowed,phase == .active,mount.slot == "channel.feed",results == nil,
+              active == nil,failed == nil,locating == nil else { return }
+        typing = false
+        records()
+        guard let saved = lookup.saved,!saved.keys.isEmpty else { return }
+        if let target {
+            guard lookup.matches[target.id] == target,let row = feed.rows.first(where:{ $0.id == target.row })
+            else { return }
+            if !target.episode {
+                guard row.favoriteEntry(access.source)?.identity == target.id else { return }
+                choose(row)
+                return
+            }
+        } else if uncheckedDetail == nil,feed.next == nil { lookup.retryFailures() }
+        lookupMessage = nil
+        locating = Locate(target:target,records:saved)
+    }
+    private func owns(_ work:Locate) -> Bool {
+        !Task.isCancelled && locating?.id == work.id && allowed && phase == .active &&
+            active == nil && results == nil && lookup.saved == work.records
+    }
+    private func perform(_ work:Locate) async {
+        defer { if locating?.id == work.id { locating = nil } }
+        guard owns(work) else { return }
+        if let target = work.target {
+            // A recovered episode is not a saved player item. Re-read its
+            // original detail and rebuild exactly one season at tap time.
+            guard lookup.matches[target.id] == target,let row = feed.rows.first(where:{ $0.id == target.row }) else { return }
+            do {
+                let raw = try await access.detail(row,library:library)
+                guard owns(work) else { return }
+                records()
+                guard owns(work),lookup.matches[target.id] == target else { return }
+                let groups = BpxMediaRoutePolicy.groups(raw,source:access.source)
+                let positions = Channel.locations(raw,groups:groups,provider:access.source.provider)
+                guard let position = positions[target.id] else {
+                    lookup = .init()
+                    syncSaved()
+                    lookupMessage = "分集列表已变化，请重新查找。"
+                    return
+                }
+                let queue = groups[position.group].episodes
+                let item = queue[position.index]
+                guard shelf.favorite(item) || (remember && shelf.resume(item) != nil) else { return }
+                route.queue = .init(items:queue,start:position.index)
+            } catch {
+                if owns(work) { lookupMessage = "无法重新打开分集，请稍后重试。" }
+            }
+            return
+        }
+        // Each press advances the same category without submitting searches,
+        // fetching media URLs or running any other provider. Keep good pages
+        // when the user stops, a script throws, or a cursor stops advancing.
+        var pages = 0,details = 0
+        while owns(work),lookup.missing > 0 {
+            if pages < 4,let request = feed.next {
+                do {
+                    let raw = try await access.call(mount,input:request.input,library:library)
+                    guard owns(work),feed.next == request else { return }
+                    guard feed.accept(raw,for:request) else {
+                        lookupMessage = "频道页无法读取，已保留找到的条目。"
+                        return
+                    }
+                    pages += 1
+                    syncSaved()
+                } catch {
+                    if owns(work) { lookupMessage = "读取下一页失败，可从当前页继续查找。" }
+                    return
+                }
+            } else if details < 12,let seed = uncheckedDetail {
+                do {
+                    let raw = try await access.detail(seed,library:library)
+                    guard owns(work),feed.rows.contains(seed) else { return }
+                    lookup.include(raw,seed:seed,source:access.source)
+                } catch {
+                    guard owns(work) else { return }
+                    lookup.failed(seed.id)
+                }
+                details += 1
+            } else { break }
+            await Task.yield()
+        }
+        guard owns(work) else { return }
+        records()
+        guard owns(work) else { return }
+        if lookup.missing == 0 {
+            lookupMessage = remember ? "已找到本机收藏和最近的观看记录。" : "已找到本机收藏。"
+        }
+        else if feed.next != nil || uncheckedDetail != nil { lookupMessage = "已读至第 \(feed.page) 页，可继续查找。" }
+        else if !lookup.failures.isEmpty { lookupMessage = "有 \(lookup.failures.count) 个详情读取失败，可重试。" }
+        else { lookupMessage = "当前分类已查完。其余记录可能位于其他频道、分类，或来源已调整。" }
+    }
+    @ViewBuilder private func shortcuts(_ keys:[String],resume:Bool) -> some View {
+        let rows = keys.compactMap { lookup.matches[$0] }.filter { !resume || $0.canResume }
+        if !rows.isEmpty {
+            Text(resume ? "继续观看" : "常看收藏").font(.headline)
+            ScrollView(.horizontal,showsIndicators:false) {
+                LazyHStack(spacing:10) {
+                    ForEach(rows) { match in
+                        Button { locate(match) } label: {
+                            VStack(alignment:.leading,spacing:5) {
+                                Text(verbatim:match.title).lineLimit(2)
+                                if resume,let record = shelf.history.first(where:{ $0.key == match.id }),
+                                   let seconds = Int(exactly:record.seconds.rounded(.down)) {
+                                    Label(Format.clock(seconds),systemImage:"play.circle").font(.caption.monospacedDigit())
+                                } else { Label("已收藏",systemImage:"star.fill").font(.caption) }
+                            }.padding(12).frame(width:174,alignment:.leading)
+                                .background(.background,in:.rect(cornerRadius:14))
+                        }.buttonStyle(.plain).disabled(active != nil || failed != nil || locating != nil)
+                    }
+                }
+            }.accessibilityIdentifier(resume ? "bpx-channel-continue" : "bpx-channel-favorites")
+        }
+    }
+    @ViewBuilder private var savedItems:some View {
+        if results == nil,let saved = lookup.saved,!saved.keys.isEmpty {
+            VStack(alignment:.leading,spacing:10) {
+                shortcuts(saved.favorites,resume:false)
+                if remember { shortcuts(saved.recent,resume:true) }
+                if let locating {
+                    HStack {
+                        ProgressView(locating.target == nil ? "正在查找 · 第 \(feed.page) 页" : "正在重新获取分集")
+                        Spacer()
+                        Button("停止") { self.locating = nil }
+                    }
+                } else if lookup.missing > 0,active == nil,failed == nil {
+                    if feed.next != nil || uncheckedDetail != nil || !lookup.failures.isEmpty {
+                        Button(remember ? "跨页查找收藏和进度" : "跨页查找收藏",systemImage:"magnifyingglass") { locate() }
+                            .accessibilityIdentifier("bpx-channel-locate")
+                    }
+                    Text("仅在本分类中匹配当前来源的记录。每次最多读取 4 页和 12 个详情，不会自动播放。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let lookupMessage { Text(lookupMessage).font(.footnote).foregroundStyle(.secondary) }
+            }.privacySensitive()
+        }
     }
     private var search:some View {
         HStack {
@@ -268,15 +452,21 @@ struct BpxMediaChannel:View {
     @ViewBuilder private var cards:some View {
         let selection = page.rows.filter { item in
             guard favoritesOnly || (remember && resumeOnly) else { return true }
-            guard let entry = ChannelNavigation.direct(item,access:access) else { return false }
+            guard let entry = item.favoriteEntry(access.source) else { return false }
+            if !item.detailID.isEmpty {
+                let keys = results == nil ? lookup.matches.values.filter { $0.row == item.id && $0.episode } : []
+                let favorite = shelf.favorite(entry) || keys.contains { lookup.saved?.favorites.contains($0.id) == true }
+                let resumable = keys.contains { $0.canResume && lookup.saved?.recent.contains($0.id) == true }
+                return (!favoritesOnly || favorite) && (!remember || !resumeOnly || resumable)
+            }
             return (!favoritesOnly || shelf.favorite(entry)) && (!remember || !resumeOnly || shelf.resume(entry) != nil)
         }
         if !selection.isEmpty {
             LazyVGrid(columns:columns,spacing:12) {
                 ForEach(selection) { row in
-                    let entry = ChannelNavigation.direct(row,access:access)
+                    let entry = row.favoriteEntry(access.source)
                     ChannelCard(item:row,layout:style,favorite:entry.map { shelf.favorite($0) } ?? false,
-                        resume:remember ? entry.flatMap { shelf.resume($0) } : nil,open:{ choose(row) })
+                        resume:remember && row.detailID.isEmpty ? entry.flatMap { shelf.resume($0) } : nil,open:{ choose(row) })
                         .contextMenu {
                             if let entry {
                                 let saved = shelf.favorite(entry)
@@ -289,7 +479,7 @@ struct BpxMediaChannel:View {
             }
         } else if failed == nil,active == nil {
             if !page.rows.isEmpty {
-                Text("已载入的可直接播放条目中没有符合筛选条件的内容。").foregroundStyle(.secondary)
+                Text("已载入的条目中没有符合筛选条件的内容。").foregroundStyle(.secondary)
             } else if mount.slot == "search.source",results == nil {
                 Text("提交搜索后，此来源会收到关键词。").foregroundStyle(.secondary)
             } else { Text(verbatim:page.hint).foregroundStyle(.secondary) }
@@ -302,7 +492,7 @@ struct BpxMediaChannel:View {
             Text(failed.request.query.isEmpty ? "频道加载失败，请重试。" : "搜索失败，请重试。")
                 .font(.callout).foregroundStyle(.secondary)
             Button("重试") { begin(failed.base) }.buttonStyle(.bordered)
-        } else if page.page > 0,page.next != nil {
+        } else if locating == nil,page.page > 0,page.next != nil {
             Button("加载更多") { begin(page) }.frame(maxWidth:.infinity)
                 .buttonStyle(.bordered).accessibilityIdentifier("bpx-channel-more")
         }
@@ -310,12 +500,14 @@ struct BpxMediaChannel:View {
     var body:some View {
         let current = allowed
         let job = active
+        let work = locating
         return Group {
             if current {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:14) {
                         if searchMount != nil { search }
                         filters
+                        savedItems
                         cards
                         footer
                     }.padding()
@@ -341,9 +533,22 @@ struct BpxMediaChannel:View {
         .modifier(ChannelDestinations(access:access,route:$route,allowed:current,returned:records))
         .onAppear(perform:records)
         .onChange(of:current,initial:true) {
-            if !allowed { reset() }
-            else if mount.slot == "channel.feed",feed.page == 0,results == nil,active == nil { begin(feed) }
+            guard allowed else { reset(); return }
+            records()
+            if mount.slot == "channel.feed",feed.page == 0,results == nil,active == nil { begin(feed) }
+            else { firstSearch() }
         }
+        .onChange(of:phase) {
+            if phase == .active { firstSearch(); records() }
+            else { locating = nil }
+        }
+        .onChange(of:remember) {
+            locating = nil
+            if !remember { resumeOnly = false }
+            records()
+        }
+        .onDisappear { locating = nil }
+        .task(id:work?.id) { if let work { await perform(work) } }
         .task(id:job?.id) { if let job { await load(job) } }
     }
 }
@@ -384,19 +589,14 @@ private struct BpxChannelDetail:View {
     }
     private func read(_ token:UUID) async {
         guard allowed,active == token,!Task.isCancelled else { return }
-        guard let input = seed.detailInput,
-              let mount = access.source.mounts.first(where:{ $0.slot == "media.detail" }) else {
-            failed = true
-            active = nil
-            return
-        }
         do {
-            let raw = try await access.call(mount,input:input,library:library)
+            let raw = try await access.detail(seed,library:library)
             guard allowed,active == token,!Task.isCancelled else { return }
             let groups = BpxMediaRoutePolicy.groups(raw,source:access.source).filter { !$0.episodes.isEmpty }
             let related = raw["related"].list.compactMap(Channel.Item.init).filter { $0.detailID != seed.detailID }
             model = Detail(raw:raw,groups:groups,related:related,epg:Channel.Program.list(raw))
-            selected = 0
+            let positions = Channel.locations(raw,groups:groups,provider:access.source.provider)
+            selected = remember ? shelf.history.lazy.compactMap { positions[$0.key]?.group }.first ?? 0 : 0
             active = nil
         } catch {
             guard allowed,active == token,!Task.isCancelled else { return }
@@ -421,6 +621,12 @@ private struct BpxChannelDetail:View {
         return Section {
             VStack(alignment:.leading,spacing:8) {
                 Text(verbatim:info["title"].text.trimmed.or(seed.title)).font(.title2.bold())
+                if let entry = seed.favoriteEntry(access.source) {
+                    let saved = shelf.favorite(entry)
+                    Button(saved ? "取消本机收藏" : "收藏此详情",systemImage:saved ? "star.fill" : "star") {
+                        toggle(entry,for:detail)
+                    }.buttonStyle(.bordered).accessibilityIdentifier("bpx-detail-favorite")
+                }
                 if !info["subtitle"].text.isEmpty { Text(verbatim:info["subtitle"].text).font(.subheadline) }
                 Text(verbatim:meta.filter { !$0.isEmpty }.joined(separator:" · "))
                     .foregroundStyle(.secondary).font(.caption)

@@ -5592,5 +5592,14 @@
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseMotionTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinatorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseStateTest.kt"
+  ],
+  "BpxMediaChannel.swift BpxMediaChannelPolicy.swift BpxMediaStore.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/plugin/js/ExternalMediaPlayerScreen.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/bpx/BpxExternalMediaStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaDetailSheet.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxMediaNavigation.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxChannelScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/bpx/BpxSourceSheets.kt",
+    "app/src/test/java/com/android/purebilibili/core/plugin/bpx/BpxUniversalExternalMediaPolicyTest.kt"
   ]
 }
