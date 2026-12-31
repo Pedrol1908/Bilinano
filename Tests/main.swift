@@ -15650,6 +15650,17 @@ func checkCompanionContext97x() {
 }
 checkCompanionContext97x()
 
+do {
+    func prompt(_ protected:Bool) -> String {
+        CompanionChatPolicy.messages(question:"给我整理一下",history:[],title:"示例",description:"",
+            part:"",position:10,duration:100,cues:[],attachInfo:true,attachSubtitles:false,
+            spoilerCutoffMS:protected ? 10000 : nil).first?.content ?? ""
+    }
+    check(prompt(false).contains("bili-ui") && prompt(false).contains("ask_followup") &&
+          prompt(false).contains("seek_video"),"普通伴读仅提示时间跳转和追问两种卡片操作")
+    check(!prompt(true).contains("bili-ui") && prompt(true).contains("防剧透"),"防剧透不请求模型生成操作卡片")
+}
+
 
 
 do {
@@ -32371,6 +32382,62 @@ do {
               "delete the exact scoped snapshot only once")
     } else { check(false,"expected a saved session before the delete operation") }
 }
+
+private func checkCompanionCard711k() {
+    typealias C = CompanionCardPolicy
+    func fence(_ json:String,_ name:String = "bili-ui") -> String { "```"+name+"\n"+json+"\n```" }
+    func card(_ json:String,_ name:String = "bili-ui",until:Int? = nil) -> C.Card? {
+        let values = C.blocks(fence(json,name),duration:300,watchedMS:until)
+        guard values.count == 1,case let .card(card) = values[0] else { return nil }
+        return card
+    }
+    let timeline = #"{"type":"timeline","items":[{"title":"概念","time":"01:25"},{"title":"比较","time_sec":210},{"title":"冲突","time":"1:20","seconds":50},{"title":"越界","time":"00:05:00"}]}"#
+    let intro = "前文\r\n",ending = "后文"
+    let source = fence(timeline,"BILIPAI-UI").replacingOccurrences(of:"\n",with:"\r\n") + "\r\n"
+    let blocks = C.blocks(intro+source+ending,duration:300)
+    guard blocks.count == 3,case let .card(result) = blocks[1] else { check(false,"711k 时间轴围栏"); return }
+    check(blocks.first == .text(intro) && blocks.last == .text(ending) && result.raw == source &&
+          result.kind == .timeline && result.items.map(\.seconds) == [85,210,nil,nil] &&
+          result.items[1].timeLabel == "03:30","711k 多种换行与围栏原样保留，冲突和片尾之外的时间不可跳转")
+    check(card(timeline,until:85000)?.items.map(\.seconds) == [85,nil,nil,nil] &&
+          !C.seekable(0,duration:0) && !C.seekable(-1,duration:300) &&
+          !C.seekable(85,duration:300,watchedMS:84999),"711k 片长未知、负数和防剧透边界限制")
+    let partial = "前言\n```bili-ui\n{\"type\":\"timeline\""
+    check(C.blocks(partial,duration:300,streaming:true) == [.text("前言\n"),.pending] &&
+          C.blocks(partial,duration:300) == [.text(partial)],"711k 正在生成与未闭合最终回答分开")
+    let sample = "````markdown\n"+fence(timeline)+"\n````"
+    check(C.blocks(sample,duration:300) == [.text(sample)],"711k 文档里的围栏示例不能产生控件")
+    let bars = card(#"{"type":"bar_chart","unit":"%","items":[{"label":"AV1","value":100,"highlight":true},{"name":"HEVC","score":78},{"label":"坏行","value":-2}]}"#)
+    check(bars?.kind == .barChart && bars?.unit == "%" && bars?.items.compactMap(\.number) == [100,78] &&
+          bars?.items.first?.highlight == true,"711k 柱状图拒绝负值并保留高亮")
+    let list = card(#"{"type":"steps","steps":["一",{"title":"二","done":true},"三","四","五","六","七","八","九"]}"#)
+    check(list?.kind == .checklist && list?.items.count == 8 &&
+          list?.items.first(where:{ $0.title == "二" })?.checked == true,"711k 清单原始状态和八行限制")
+    let stats = card(#"{"component":"stats","metrics":[{"name":"帧率","value":60,"tone":"good"}]}"#,"intelligent-ui")
+    check(stats?.kind == .metrics && stats?.items.first?.tone == .positive &&
+          stats?.items.first?.value == "60","711k 指标数值和色调")
+    let compare = card(#"{"type":"comparison","options":[{"title":"方案","points":["1","2","3","4","5","6","7"],"recommended":true,"action":{"kind":"ask_followup","label":"追问","prompt":"请展开"}}]}"#)
+    check(compare?.items.first?.points.count == 6 && compare?.items.first?.highlight == true &&
+          compare?.items.first?.action == .followup(label:"追问",prompt:"请展开"),"711k 方案追问仅返回草稿")
+    let callout = card(#"{"type":"tip","body":"提示","action":{"kind":"open_setting","label":"设置","setting_id":"decoder"}}"#)
+    check(callout?.body == "提示" && callout?.tone == .info && callout?.action == nil,
+          "711k 提示文字可以保留，禁止打开设置")
+    let actions = card(#"{"type":"action_group","actions":[{"kind":"seek_video","label":"总结","time":"04:10"},{"kind":"ask","label":"下一步"},{"kind":"open_video","label":"站外"},{"kind":"ask","label":"外链","prompt":"https://example.invalid"},{"kind":"seek","label":"错误","time":"1::02"},{"kind":"ask","label":"命令","command":"do"},{"kind":"ask","label":"超过六个"}]}"#)
+    check(actions?.items.compactMap(\.action) == [.seek(label:"总结",seconds:250),.followup(label:"下一步",prompt:"下一步")],
+          "711k 只接受主动跳转当前视频和手动追问，禁扩展命令、链接及额外操作")
+    let invalid = ["{",#"{"type":"callout","body":"前","b\u006fdy":"后"}"#,
+                   #"{"type":"callout","body":"p\u0061ssword:demo"}"#,
+                   #"{"type":"action_group","actions":[{"kind":"set_setting","label":"修改"}]}"#,
+                   #"{"type":"script","body":"none"}"#,String(repeating:"[",count:200),
+                   "{\"type\":\"tip\",\"body\":\""+String(repeating:"字",count:6000)+"\"}"]
+    check(invalid.allSatisfy { value in
+        let answer = fence(value)
+        return C.blocks(answer,duration:300) == [.text(answer)]
+    },"711k 异常 JSON、重复键、敏感数据、超长和禁用类型不产生按钮且保留原文")
+    let twice = fence(timeline)+"\n"+fence(timeline)
+    check(C.blocks(twice,duration:300).last == .text(fence(timeline)),"711k 一次回答只生成一张交互卡片")
+}
+checkCompanionCard711k()
 
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -723,12 +723,14 @@ ports["VideoNoteMediaPolicy.swift FrameNotePolicy.swift VideoNotePublicPolicy.sw
 ports["Discussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift"] = "VideoCommentViewModel VideoCommentLoadPolicy SubReplyPagingSource CommentRepository DynamicRepository"
 ports["PlayerPadSettingsPolicy.swift PlayerPadSettings.swift PlayerPadPolicy.swift PlaybackPadInput.swift Controls.swift Transport.swift ChapterControls.swift Preferences.swift"] = "GamepadAxisNormalizer GamepadControlEngine GamepadControlSettingsScreen GamepadControlPlugin VideoPlayerSection VideoPlayerSectionHosts PlayerKeyboardPolicy"
 ports["CompanionHistoryPolicy.swift CompanionHistory.swift VideoCompanion.swift"] = "SettingsAssistantHistoryStore VideoFreeAiChatController VideoFreeAiChatSheet"
+ports["CompanionCardPolicy.swift CompanionCardView.swift CompanionChatPolicy.swift VideoCompanion.swift"] = "AssistantIntelligentUi AssistantMarkdownComponents VideoFreeAiChatController VideoFreeAiChatSheet"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "CompanionCardPolicy.swift CompanionCardView.swift CompanionChatPolicy.swift VideoCompanion.swift": ["AiReasoningAndIntelligentUiTest","VideoFreeAiChatPolicyTest"],
     "CompanionHistoryPolicy.swift CompanionHistory.swift VideoCompanion.swift": ["VideoFreeAiChatPolicyTest"],
     "PlayerPadSettingsPolicy.swift PlayerPadSettings.swift PlayerPadPolicy.swift PlaybackPadInput.swift Controls.swift Transport.swift ChapterControls.swift Preferences.swift": ["GamepadAxisNormalizerTest","VideoPlayerSectionPolicyTest"],
     "Discussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift": ["VideoCommentViewModelTest","VideoCommentLoadPolicyTest","SubReplyPagingSourceTest"],

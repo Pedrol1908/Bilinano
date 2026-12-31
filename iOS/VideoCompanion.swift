@@ -679,6 +679,47 @@ struct VideoCompanionSheet:View {
             Text("选择后从哔哩哔哩读取样本，可在本地查看。仅在确认发送时附给模型。")
         }
     }
+    private func cardAction(_ action:CompanionCardPolicy.Action,turn:VideoCompanionSession.Turn,session:UUID?) {
+        guard current,contextValid,phase == .active,sheet == nil,
+              !chat.spoilerSafe,!turn.spoilerSafe,turn.protectedUntilMS == nil,
+              turn.insightSummary == nil,turn.usedSkillName == nil,turn.privateTurn == privateMode,
+              privateMode == UserDefaults.standard.bool(forKey:"privateMode"),
+              chat.turns.contains(where:{ $0.id == turn.id && $0.status == .complete }),
+              let destination = chat.destination,CompanionModel.active(scope:visit.scope) == destination
+        else { return }
+        switch action {
+        case .seek(_,let seconds):
+            guard CompanionCardPolicy.seekable(seconds,duration:duration) else { return }
+            seek(seconds,session:session)
+        case .followup(_,let prompt):
+            guard chat.currentTurn == nil,chat.question.isEmpty,imageTicket == nil,
+                  !prompt.trimmed.isEmpty,prompt.utf16.count <= Policy.questionLimit,
+                  !Policy.containsSensitiveSecret(prompt) else { return }
+            chat.question = prompt
+            editing = true
+        }
+    }
+    private func blocks(_ turn:VideoCompanionSession.Turn) -> [CompanionCardPolicy.Block] {
+        guard !chat.spoilerSafe,!turn.spoilerSafe,turn.protectedUntilMS == nil,
+              turn.insightSummary == nil,turn.usedSkillName == nil else { return [.text(turn.answer)] }
+        return CompanionCardPolicy.blocks(turn.answer,duration:duration,streaming:turn.status == .pending)
+    }
+    private func answer(_ parts:[CompanionCardPolicy.Block],turn:VideoCompanionSession.Turn,session:UUID?) -> some View {
+        ForEach(parts.indices,id:\.self) { index in
+            switch parts[index] {
+            case .text(let value):
+                Text(verbatim:value).textSelection(.enabled).lineSpacing(3)
+            case .pending:
+                Label("正在整理卡片",systemImage:"rectangle.stack").font(.footnote).foregroundStyle(.secondary)
+            case .card(let card):
+                CompanionCardView(card:card,
+                    canAsk:turn.status == .complete && chat.currentTurn == nil && chat.question.isEmpty && imageTicket == nil,
+                    canSeek:turn.status == .complete && engine.surfaceSeekable,
+                    perform:{ action in cardAction(action,turn:turn,session:session) })
+                    .id(turn.id.uuidString + "-" + String(index))
+            }
+        }
+    }
     @ViewBuilder private func bubble(_ turn:VideoCompanionSession.Turn) -> some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
@@ -699,7 +740,7 @@ struct VideoCompanionSheet:View {
             switch turn.status {
             case .pending:
                 if !turn.answer.isEmpty {
-                    Text(verbatim:turn.answer).lineSpacing(3)
+                    answer(blocks(turn),turn:turn,session:engine.dlna.sessionID)
                 }
                 ProgressView("正在生成回答").controlSize(.small)
             case .failed,.stopped:
@@ -718,13 +759,18 @@ struct VideoCompanionSheet:View {
                         .disabled(chat.currentTurn != nil || !chat.question.isEmpty)
                 }.font(.footnote)
             case .complete:
-                Text(verbatim:turn.answer).textSelection(.enabled).lineSpacing(3)
+                let parts = blocks(turn)
+                let plain = parts.compactMap { block -> String? in
+                    if case .text(let text) = block { return text }
+                    return nil
+                }.joined(separator:"\n")
+                let session = engine.dlna.sessionID
+                answer(parts,turn:turn,session:session)
                 let watched = Policy.watchedLimit(protectedUntilMS:turn.protectedUntilMS,spoilerSafe:chat.spoilerSafe,
                                                  clockMS:chat.spoilerSafe ? clockMS : nil)
                 let markers:[Int] = turn.insightSummary != nil ? [] :
-                    Policy.timestamps(turn.answer,duration:duration,watchedMS:watched)
+                    Policy.timestamps(plain,duration:duration,watchedMS:watched)
                 let visible = turn.peaks.filter { Policy.allowsTimestamp($0.second,watchedMS:watched) }
-                let session = engine.dlna.sessionID
                 CompanionPeakButtons(peaks:visible,seek:{ seek($0,session:session) })
                 if !markers.isEmpty {
                     ScrollView(.horizontal,showsIndicators:false) {
@@ -954,7 +1000,7 @@ struct VideoCompanionSheet:View {
     }
     private var canBrowseHistory:Bool {
         current && !privateMode && !chat.spoilerSafe && library.account != nil &&
-            chat.currentTurn == nil && chat.destination != nil && imageTicket == nil && insight == nil
+            chat.currentTurn == nil && chat.destination != nil && imageTicket == nil && chat.photos.isEmpty && insight == nil
     }
     @ViewBuilder private func panel(_ value:Panel) -> some View {
         if current {
@@ -1114,6 +1160,7 @@ struct VideoCompanionSheet:View {
         }
         .onDisappear {
             if case .review? = sheet { return }
+            if case .history? = sheet { return }
             clearInsight()
             clearImages()
             if chat.visit?.id == visit.id { chat.stop() }

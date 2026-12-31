@@ -489,6 +489,8 @@
     "app/src/main/java/com/android/purebilibili/feature/search/SearchVideoFilterSheet.kt": "c9b62a3a0eaad4f0d186a9ce3d0f243cb7e3674b8b011646fd63c6ecd8ca03bc",
     "app/src/main/java/com/android/purebilibili/feature/search/TopicDetailScreen.kt": "abda1ca960cda451ad010084e0fde801a3a0a01d5571a85c1197126dc9223c1b",
     "app/src/main/java/com/android/purebilibili/feature/settings/AiSkillSettingsComponents.kt": "0b23b3ac31690ba408fcf605218c95d4866da47c7ffa68725389de53603ca137",
+    "app/src/main/java/com/android/purebilibili/feature/settings/AssistantIntelligentUi.kt": "9b551f014e214be309a7502b3b5b2acfd389eab4894afa545ee3c6ef4203808a",
+    "app/src/main/java/com/android/purebilibili/feature/settings/AssistantMarkdownComponents.kt": "59f0891a9a722e0764032da0171bd048fec20be6d6bb469e00806eaa8cc637a3",
     "app/src/main/java/com/android/purebilibili/feature/settings/CommentBlockPreference.kt": "75ad5fa49fafea30ab5bf11198c138e8db17d001a2ca56e89ebcfe877060e09b",
     "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferences.kt": "ca1a481b2ec72b6ef324e5b7b629ebe22536a95d54699b4d620f92a90c8a753d",
     "app/src/main/java/com/android/purebilibili/feature/settings/ContentDisplayPreferencesUi.kt": "136b3baafcfb34fa1baadf5591fe130e936c3770dc405e6b4a7b9c0b1f2753c6",
