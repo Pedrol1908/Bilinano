@@ -28743,5 +28743,102 @@ private func checkBulletReceipts710() {
 }
 checkBulletReceipts710()
 
+// VerticalPriorityPagerGesture 710. All distances and speeds here are in points.
+private func checkDetailPaging710() {
+    typealias P = DetailPagingPolicy
+    let host = CGRect(x:0,y:0,width:390,height:844)
+    func pane(_ selected:Int = 0,rtl:Bool = false,width:CGFloat = 390,owner:String = "current",
+              theater:Bool = false) -> P.Region {
+        .init(owner:owner,mode:.phone,host:host,width:width,rtl:rtl,theater:theater,tabs:[0,1,2],selected:selected)
+    }
+    let intro = pane()
+    let comment = pane(1)
+    check(P.direction(x:7,y:5) == .pending,"横滑未到触摸阈值")
+    check(P.direction(x:4,y:12) == .pending,"横滑开始时给轻微垂直漂移留余量")
+    check(P.direction(x:15,y:10) == .horizontal,"横向达到纵向 1.5 倍可切页")
+    check(P.direction(x:17,y:13) == .vertical && P.yieldsReturn(x:17,y:13),"斜向滚动不触发返回")
+    check(!P.yieldsReturn(x:2,y:30),"贴顶下拉仍可走详情返回手势")
+    check(P.direction(x:.nan,y:20) == .vertical,"无效触点永不翻页")
+    check(P.tabs(.phone,related:true,comments:false,commentsFirst:true,additional:[7]) == [0,2],"离线页跳过评论和侧栏标签")
+    check(P.tabs(.split,related:true,comments:true,commentsFirst:false,additional:[8]) == [0,3,1,8,2],"平板使用真实标签顺序")
+    check(P.tabs(.three,related:true,comments:true,commentsFirst:true,additional:[]) == [1,3,2],"三栏布局不重复固定简介")
+    check(!intro.allows(CGPoint(x:23,y:300),blocked:[]),"详情横滑让出系统返回边缘")
+    check(!pane(0,rtl:true).allows(CGPoint(x:380,y:300),blocked:[]),"从右向左时保护右侧返回边缘")
+    check(!intro.allows(CGPoint(x:180,y:340),blocked:[CGRect(x:110,y:320,width:190,height:70)]),"分 P、标签、章节横列不被正文横滑接管")
+    check(intro.destination(distance:-77,velocity:0) == nil && intro.destination(distance:-78,velocity:0) == 1,"手机慢拖使用页宽百分之二十")
+    check(pane(0,width:900).destination(distance:-96,velocity:0) == 1,"宽面板慢拖阈值不超过 96 点")
+    check(comment.destination(distance:4,velocity:300) == 0 && comment.destination(distance:-4,velocity:-300) == 2,"快速滑动只前进一页")
+    check(comment.destination(distance:-150,velocity:320) == nil,"释放速度反向时留在评论页")
+    check(intro.destination(distance:135,velocity:500) == nil,"首页向外滑动退让给返回")
+    check(pane(0,rtl:true).destination(distance:100,velocity:20) == 1,"RTL 的物理拖动方向镜像")
+    guard var track = P.Track(region:intro,down:CGPoint(x:280,y:500),time:1,blocked:[]) else {
+        check(false,"无法创建简介横滑")
+        return
+    }
+    check(track.move(CGPoint(x:274,y:504),time:1.01,current:intro) == .wait,"首个样本不剥夺列表滚动")
+    check(track.move(CGPoint(x:240,y:505),time:1.03,current:intro) == .claim && track.distance == -30,"跟手距离扣除触摸余量")
+    check(track.destination(current:intro) == 1,"向左快滑进入评论")
+    check(track.destination(current:comment) == nil && track.destination(current:pane(0,owner:"new")) == nil,"切账号或标签后拒绝旧抬手")
+    check(track.destination(current:pane(0,width:320)) == nil && track.destination(current:pane(0,theater:true)) == nil,"影院和窗口变化取消旧手势")
+    check(track.move(CGPoint(x:240,y:505),time:1.3,current:intro) == .claim && track.destination(current:intro) == nil,"停留后抬手清除旧速度")
+    var travel = InlineTravel()
+    let viewport = InlineViewport(key:"part",width:390,height:844,expanded:240,enabled:true,visible:true,compact:60)
+    travel.attach(viewport)
+    let old = travel.begin(at:0)
+    _ = travel.follow(old,y:125)
+    travel.release(old,speed:600)
+    travel.interrupt()
+    check(travel.finish(old,y:130) == nil && travel.travel == 125,"详情切页撤销旧吸附与自动暂停并保留共享位移")
+}
+checkDetailPaging710()
+
+// VideoNoteEditorSheet, VideoNoteSidePanel, VideoNoteTimestampChips and
+// VideoNoteContentCodec (710). Compact preview retains the same editor document.
+private func checkVideoNotePreview710() {
+    typealias Surface = VideoNoteSelection
+    let tag = VideoNoteStamp(seconds:15,cid:2,index:1,cidCount:2,label:"重点")
+    let raw = "A👩‍💻e\u{301}B"
+    let document = VideoNoteDocument(title:"预览",blocks:[
+        .text(.init(text:raw,bold:true)),.stamp(tag),.quote(.init(text:"引文"))
+    ])
+    let shown = Surface(document)
+    let emoji = (raw as NSString).range(of:"👩‍💻")
+    let cut = NSRange(location:emoji.location+1,length:1)
+    let caret = NSRange(location:emoji.location+1,length:0)
+    check(Surface.Bookmark(cut,in:shown)?.restore(in:shown) == emoji &&
+          Surface.Bookmark(caret,in:shown)?.restore(in:shown) == NSRange(location:NSMaxRange(emoji),length:0),
+          "富文本预览返回时，落在 UTF-16 代理项中的光标和选区避开拆分组合表情")
+    check(Surface.Bookmark(NSRange(location:NSNotFound,length:0),in:shown) == nil &&
+          Surface.Bookmark(NSRange(location:1,length:Int.max),in:shown) == nil,
+          "预览忽略已失效或溢出的系统选区")
+    guard let marker = shown.markers.first,let token = Surface.Bookmark(marker.range,in:shown) else {
+        check(false,"预览时间点需要完整标记")
+        return
+    }
+    check(token.marker(in:shown) == marker && VideoNoteReading(document).links.first?.id == marker.id &&
+          VideoNoteReading(document).count == VideoNoteCodec.plainText(document).utf16.count,
+          "窄屏跳转标签与宽屏时间点列表同源，计数使用提交正文")
+    let partial = NSRange(location:marker.range.location,length:1)
+    check(Surface.Bookmark(partial,in:shown)?.marker(in:shown) == nil,"选中部分标签不能误发视频跳转")
+    var modified = document
+    var retimed = tag
+    retimed.seconds += 1
+    modified.blocks[marker.id] = .stamp(retimed)
+    check(Surface(modified).string == shown.string && token.marker(in:Surface(modified)) == nil,
+          "子编辑器退出时，同名但已改时间的标记不能使用旧跳转")
+    modified = document
+    modified.blocks[0] = .text(.init(text:raw.precomposedStringWithCanonicalMapping,bold:true))
+    check(token.restore(in:Surface(modified)) == nil,"视觉相同的规范化文本不能套用旧 UTF-16 偏移")
+    var draft = document
+    var history = Surface.History()
+    let selection = Surface.Bookmark(emoji,in:shown)
+    _ = history.toggle(.underline,range:emoji,shown:shown,editor:&draft)
+    check(selection?.restore(in:Surface(draft)) == nil && history.canUndo(draft),"格式变化后旧预览不覆盖新选区")
+    let prior = history.restore(&draft,redo:false)
+    check(prior == emoji && history.canRedo(draft) && selection?.restore(in:Surface(draft)) == emoji,
+          "撤销恢复原正文后，再次打开预览仍能回到原选区")
+}
+checkVideoNotePreview710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

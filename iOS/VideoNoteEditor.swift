@@ -607,6 +607,41 @@ struct VideoNoteSelection {
         let range:NSRange
         let stamp:VideoNoteStamp
     }
+    // VideoNoteEditorSheet keeps one rich-text state when switching between
+    // editor and preview. UIKit offsets are UTF-16. Canonically equivalent
+    // Swift strings need not have the same spelling or valid caret offsets.
+    struct Bookmark {
+        private let blocks:[VideoNoteBlock]
+        private let spelling:String
+        private let range:NSRange
+        init?(_ range:NSRange,in shown:VideoNoteSelection) {
+            let count = shown.string.utf16.count
+            guard range.location >= 0,range.length >= 0,range.location <= count,
+                  range.length <= count-range.location else { return nil }
+            blocks = shown.source
+            spelling = shown.string
+            if Range(range,in:shown.string) != nil {
+                self.range = range
+            } else if range.length > 0 {
+                self.range = (spelling as NSString).rangeOfComposedCharacterSequences(for:range)
+            } else {
+                guard range.location < count else { return nil }
+                let cluster = (spelling as NSString).rangeOfComposedCharacterSequence(at:range.location)
+                self.range = NSRange(location:NSMaxRange(cluster),length:0)
+            }
+        }
+        func restore(in shown:VideoNoteSelection) -> NSRange? {
+            guard blocks == shown.source,spelling.utf8.elementsEqual(shown.string.utf8),
+                  Range(range,in:shown.string) != nil else { return nil }
+            return range
+        }
+        // Only a full, unchanged token can request navigation. A user may
+        // have retimed a tag without changing the custom text on screen.
+        func marker(in shown:VideoNoteSelection) -> Marker? {
+            guard let range = restore(in:shown),let hit = shown.marker(at:range),hit.range == range else { return nil }
+            return hit
+        }
+    }
     var markers:[Marker] {
         parts.compactMap { part in
             guard case .stamp(let stamp) = source[part.index] else { return nil }

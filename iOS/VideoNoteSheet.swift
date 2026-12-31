@@ -23,6 +23,7 @@ struct VideoNoteSheet: View {
     @State private var styles = VideoNoteStyles()
     @State private var selectionHistory = VideoNoteSelection.History()
     @State private var formatting = false
+    @State private var editorJump:VideoNoteSelection.Bookmark?
     private struct Jump:Identifiable {
         let id = UUID()
         let index:Int
@@ -150,11 +151,11 @@ struct VideoNoteSheet: View {
             .sheet(item:$proposal) { plan in
                 if current { versionPreview(plan) }
             }
-            .sheet(isPresented:$formatting) {
+            .sheet(isPresented:$formatting,onDismiss:finishFormatting) {
                 NoteSelectionEditor(editor:$editor,draft:$edits,history:$selectionHistory,currentTime:captureStamp,active:{
                     formatting && current && phase == .active && !loading && !saving &&
                         !removing && !refreshing && transfer == nil && !forbid
-                })
+                },livePreview:{ AnyView(previewBody($0)) },jump:selectStamp)
             }
             .alert(item:$jump) { request in
                 if case let .part(_,number,seconds)? = request.destination {
@@ -659,7 +660,14 @@ struct VideoNoteSheet: View {
     private func openFormatting() {
         guard current,phase == .active,!saving,!removing,!refreshing else { return }
         styles = .init()
+        editorJump = nil
         formatting = true
+    }
+    private func finishFormatting() {
+        defer { editorJump = nil }
+        guard !formatting,current,phase == .active,!loading,!forbid,
+              let marker = editorJump?.marker(in:VideoNoteSelection(editor)) else { return }
+        selectStamp(marker.stamp,at:marker.id)
     }
     private func styleMenu(_ row:VideoNoteText,at index:Int) -> some View {
         let document = editor
@@ -704,6 +712,16 @@ struct VideoNoteSheet: View {
     private func selectStamp(_ stamp:VideoNoteStamp,at index:Int) {
         guard current,phase == .active,!saving,!removing,!refreshing,transfer == nil,
               editor.blocks.indices.contains(index),editor.blocks[index] == .stamp(stamp) else { return }
+        // Present a cross-part confirmation only after the editor's sheet
+        // has dismissed. Keep the parent draft and its original owner.
+        if formatting {
+            let shown = VideoNoteSelection(editor)
+            guard let marker = shown.markers.first(where:{ $0.id == index && $0.stamp == stamp }),
+                  let bookmark = VideoNoteSelection.Bookmark(marker.range,in:shown) else { return }
+            editorJump = bookmark
+            formatting = false
+            return
+        }
         failedPart = nil
         guard let playback,let engine = library.activeVideo,engine.videoNoteSession(for:item) == playback else {
             jump = Jump(index:index,stamp:stamp,destination:nil,failure:.changed)
@@ -1262,7 +1280,13 @@ private struct NoteSelectionEditor:View {
     @Binding var history:VideoNoteSelection.History
     let currentTime:() -> VideoNoteStamp?
     let active:() -> Bool
+    let livePreview:(VideoNoteReading) -> AnyView
+    let jump:(VideoNoteStamp,Int) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var preview = false
+    @State private var focus:VideoNoteSelection.Bookmark?
+    @State private var refocus = false
     @State private var range = NSRange(location:0,length:0)
     @State private var warning:String?
     @State private var composing = false
@@ -1428,32 +1452,115 @@ private struct NoteSelectionEditor:View {
                 .accessibilityIdentifier("note-range-timestamp")
         }
     }
-    var body:some View {
-        let shown = VideoNoteSelection(editor)
+    private func jumpButton(_ link:VideoNoteReading.Link,in shown:VideoNoteSelection) -> some View {
+        Button {
+            guard active(),!composing,editor.blocks == shown.source else { return }
+            keyboard.finish()
+            jump(link.stamp,link.id)
+        } label: {
+            Label(timestampName(link.stamp),systemImage:"play.circle")
+                .font(.footnote.monospacedDigit()).lineLimit(2)
+        }
+        .buttonStyle(.bordered).disabled(composing)
+        .accessibilityHint("暂存笔记并返回视频，切换分 P 前会先询问")
+        .accessibilityIdentifier("note-editor-jump-\(link.id)")
+    }
+    // VideoNoteSidePanel / VideoNoteTimestampChips share the current
+    // document, including unsaved markers and changes made by undo / redo.
+    private func panel(_ reading:VideoNoteReading,in shown:VideoNoteSelection) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            Picker("连续编辑侧栏",selection:$preview) {
+                Text("时间点").tag(false)
+                Text("实时预览").tag(true)
+            }.pickerStyle(.segmented).disabled(composing)
+            ScrollView {
+                if preview { livePreview(reading).disabled(composing) }
+                else if reading.links.isEmpty {
+                    Text("插入当前时间点后，可从这里跳回视频。").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    LazyVStack(alignment:.leading,spacing:8) {
+                        ForEach(reading.links) { link in jumpButton(link,in:shown) }
+                    }
+                }
+            }
+            Divider()
+            Text("正文 \(reading.count) 字符").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal,12).frame(width:260)
+        .accessibilityIdentifier("note-editor-side-panel")
+    }
+    private func workspace(_ shown:VideoNoteSelection,reading:VideoNoteReading,
+                           enabled:Set<VideoNoteStyles.Format>?,wide:Bool) -> some View {
+        let hidden = preview && !wide
+        return HStack(spacing:0) {
+            // Keep the UITextView mounted to retain selection, scroll offset
+            // and native input state when switching to the compact preview.
+            ZStack(alignment:.topLeading) {
+                NoteSelectionSurface(shown:shown,selection:$range,composing:$composing,keyboard:keyboard,
+                    typing:range.length == 0 ? enabled : nil,active:{ !hidden && active() },commit:replace)
+                    .accessibilityIdentifier("note-selectable-body")
+                    .onChange(of:range) { _,next in typing.retain(next) }
+                    .opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
+                if hidden {
+                    ScrollView { livePreview(reading).padding() }
+                        .accessibilityIdentifier("note-editor-preview")
+                }
+            }
+            if wide { Divider(); panel(reading,in:shown) }
+        }
+        .onChange(of:hidden) { _,visiblePreview in
+            if visiblePreview {
+                focus = VideoNoteSelection.Bookmark(range,in:shown)
+                refocus = keyboard.view?.isFirstResponder == true
+                keyboard.finish()
+            } else {
+                defer { focus = nil; refocus = false }
+                guard active(),!composing,let selection = focus?.restore(in:shown) else { return }
+                range = selection
+                if refocus { keyboard.view?.becomeFirstResponder() }
+            }
+        }
+    }
+    private func pane(_ shown:VideoNoteSelection,wide:Bool) -> some View {
+        let reading = VideoNoteReading(editor)
+        let previewing = preview && !wide
         let enabled = range.length == 0 ? typing.current(range,in:shown) : shown.active(range)
         let listed = shown.listed(range)
         let count = shown.ranges(range).count
-        return NavigationStack {
-            VStack(alignment:.leading,spacing:10) {
+        return VStack(alignment:.leading,spacing:8) {
                 HStack {
-                    Text(count == 0 ? "轻点输入，长按选择或粘贴" : "已选中 \(count) 个正文片段")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    if !wide {
+                        Button(previewing ? "继续编辑" : "预览",systemImage:previewing ? "pencil" : "eye") {
+                            guard active(),!composing else { return }
+                            preview.toggle()
+                        }
+                        .disabled(composing).accessibilityIdentifier("note-editor-preview-toggle")
+                    }
+                    Text(count == 0 || previewing ? "\(reading.count) 字符" : "已选 \(count) 段")
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                     Spacer()
-                    markerMenu(shown)
-                    Button("全选") {
-                        guard active(),!composing else { return }
-                        range = NSRange(location:0,length:shown.string.utf16.count)
-                    }.disabled(composing)
-                    Button("收起键盘",systemImage:"keyboard.chevron.compact.down") { keyboard.finish() }
-                        .labelStyle(.iconOnly)
+                    if !previewing {
+                        markerMenu(shown)
+                        Button("全选") {
+                            guard active(),!composing else { return }
+                            range = NSRange(location:0,length:shown.string.utf16.count)
+                        }.disabled(composing)
+                        Button("收起键盘",systemImage:"keyboard.chevron.compact.down") { keyboard.finish() }
+                            .labelStyle(.iconOnly)
+                    }
                 }.padding(.horizontal)
-                NoteSelectionSurface(shown:shown,selection:$range,composing:$composing,keyboard:keyboard,
-                                     typing:range.length == 0 ? enabled : nil,active:active,commit:replace)
-                    .accessibilityIdentifier("note-selectable-body")
-                    .onChange(of:range) { _,next in typing.retain(next) }
+                workspace(shown,reading:reading,enabled:enabled,wide:wide)
+                if !wide,!reading.links.isEmpty {
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        LazyHStack(spacing:8) {
+                            ForEach(reading.links) { link in jumpButton(link,in:shown) }
+                        }.padding(.horizontal)
+                    }.fixedSize(horizontal:false,vertical:true)
+                }
                 if let warning {
                     Text(warning).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
                 }
+                if !previewing {
                 timestampActions(shown)
                 Divider()
                 ScrollView(.horizontal,showsIndicators:false) {
@@ -1484,6 +1591,7 @@ private struct NoteSelectionEditor:View {
                 Text(range.length == 0 ? "先选格式再输入，或长按选中文字后改格式。" : "跨段替换保留引用和时间点。")
                     .font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal).padding(.bottom,8)
+                }
             }
             .navigationTitle("连续编辑").navigationBarTitleDisplayMode(.inline)
             .alert("插入网页链接",isPresented:$showingLink) {
@@ -1498,14 +1606,20 @@ private struct NoteSelectionEditor:View {
                 ToolbarItemGroup(placement:.topBarLeading) {
                     Button("撤销",systemImage:"arrow.uturn.backward") { restore(redo:false) }
                         .keyboardShortcut("z",modifiers:.command)
-                        .disabled(composing || !history.canUndo(editor))
+                        .disabled(previewing || composing || !history.canUndo(editor))
                         .accessibilityIdentifier("note-range-undo")
                     Button("重做",systemImage:"arrow.uturn.forward") { restore(redo:true) }
                         .keyboardShortcut("z",modifiers:[.command,.shift])
-                        .disabled(composing || !history.canRedo(editor))
+                        .disabled(previewing || composing || !history.canRedo(editor))
                         .accessibilityIdentifier("note-range-redo")
                 }
                 ToolbarItem(placement:.confirmationAction) { Button("完成") { keyboard.finish(); dismiss() } }
+            }
+    }
+    var body:some View {
+        NavigationStack {
+            GeometryReader { size in
+                pane(VideoNoteSelection(editor),wide:size.size.width >= 600 && !typeSize.isAccessibilitySize)
             }
         }.presentationDetents([.large]).interactiveDismissDisabled(composing)
     }
@@ -1601,7 +1715,7 @@ private struct NoteSelectionSurface:UIViewRepresentable {
             }
         }
         func textViewDidChangeSelection(_ textView:UITextView) {
-            guard !rendering else { return }
+            guard !rendering,owner.active() else { return }
             let finishing = owner.composing
             guard !pending(textView) else { return }
             if !textView.textStorage.string.utf8.elementsEqual(surface.string.utf8) {

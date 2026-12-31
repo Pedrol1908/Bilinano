@@ -5414,5 +5414,23 @@
     "app/src/main/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicy.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/danmaku/DanmakuTypeFilterPolicyTest.kt",
     "danmaku-engine/src/test/java/com/android/purebilibili/danmaku/engine/DanmakuVisibilityTest.kt"
+  ],
+  "DetailPagingPolicy.swift DetailPaging.swift PlaybackUI.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/TabletVideoLayout.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoContentSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineCollapseState.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerCollapseFlingConnection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineScrollRecovery.kt",
+    "app/src/main/java/com/android/purebilibili/core/ui/common/VerticalPriorityPagerGesture.kt",
+    "app/src/main/java/com/android/purebilibili/navigation3/VideoDetailPredictiveBackFreeze.kt",
+    "app/src/test/java/com/android/purebilibili/core/ui/common/VerticalPriorityPagerGestureTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/screen/VideoDetailInlineScrollRecoveryTest.kt",
+    "app/src/test/java/com/android/purebilibili/navigation3/VideoDetailPredictiveBackFreezeTest.kt"
+  ],
+  "VideoNoteSheet.swift VideoNoteEditor.swift VideoNotePolicy.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodec.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/note/VideoNoteEditorStatePolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoNoteSection.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/note/VideoNoteContentCodecTest.kt"
   ]
 }

@@ -2264,8 +2264,14 @@ private struct ActionFeedback:View {
 // would also scroll or fold the list during a claimed bottom-edge return.
 @MainActor private final class DetailReturnRecognizer:UIGestureRecognizer {
     var region:FreeDragReturn.Region?
+    var paging = false
     private var finger:UITouch?
     private(set) var track:FreeDragReturn.Track?
+    // Content paging owns the horizontal path to an adjacent tab. A swipe
+    // out of the tab range can still become a free-drag return.
+    override func shouldRequireFailure(of other:UIGestureRecognizer) -> Bool {
+        other is DetailPagingRecognizer && other.isEnabled
+    }
 
     // Only the detail list waits for direction arbitration. Yield immediately
     // in nested chapter/tag/part rows, system back edges and editable controls.
@@ -2278,15 +2284,8 @@ private struct ActionFeedback:View {
         state = state == .possible ? .failed : .cancelled
     }
     override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
-        guard finger == nil,touches.count == 1,let touch = touches.first,let region else { abort(); return }
-        var current = touch.view
-        while let child = current {
-            if child is UITextField || child is UISlider || (child as? UITextView)?.isEditable == true {
-                abort()
-                return
-            }
-            current = child.superview
-        }
+        guard finger == nil,touches.count == 1,let touch = touches.first,let region,
+              !DetailPagingRecognizer.yields(touch,through:view) else { abort(); return }
         guard let sample = FreeDragReturn.Track(region:region,down:touch.location(in:nil),time:touch.timestamp) else {
             abort()
             return
@@ -2297,7 +2296,13 @@ private struct ActionFeedback:View {
     override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
         guard let finger,touches.contains(finger),var sample = track,
               sample.region.owner == region?.owner else { abort(); return }
-        let decision = sample.move(finger.location(in:nil),time:finger.timestamp)
+        let point = finger.location(in:nil)
+        if paging,sample.anchor == nil {
+            let x = point.x-sample.down.x,y = point.y-sample.down.y
+            if DetailPagingPolicy.yieldsReturn(x:x,y:y) { abort(); return }
+            if DetailPagingPolicy.direction(x:x,y:y) == .pending { return }
+        }
+        let decision = sample.move(point,time:finger.timestamp)
         track = sample
         switch decision {
         case .claim: state = state == .possible ? .began : .changed
@@ -2322,16 +2327,19 @@ private struct ActionFeedback:View {
 
 private struct DetailReturnGesture:UIGestureRecognizerRepresentable {
     let region:FreeDragReturn.Region?
+    let paging:Bool
     let action:(FreeDragReturn.Track,UIGestureRecognizer.State) -> Void
     func makeUIGestureRecognizer(context:Context) -> DetailReturnRecognizer {
         let recognizer = DetailReturnRecognizer(target:nil,action:nil)
         recognizer.cancelsTouchesInView = true
         recognizer.region = region
+        recognizer.paging = paging
         recognizer.isEnabled = region != nil
         return recognizer
     }
     func updateUIGestureRecognizer(_ recognizer:DetailReturnRecognizer,context:Context) {
         recognizer.region = region
+        recognizer.paging = paging
         if recognizer.isEnabled != (region != nil) { recognizer.isEnabled = region != nil }
     }
     func handleUIGestureRecognizerAction(_ recognizer:DetailReturnRecognizer,context:Context) {
@@ -2793,6 +2801,7 @@ struct DetailPlayer: View {
     @Environment(\.scenePhase) private var phase
     @State private var requestedDetailArea:Int?
     @State private var detailTabTaps = VideoCommentPolicy.TabTaps()
+    @State private var detailPagingHold:UUID?
     @AppStorage("tabletCommentPanelWidth") private var tabletSideWidth = 1
     @AppStorage("tabletCommentsFirst") private var tabletCommentsFirst = false
     @AppStorage(RelatedVisibility.key) private var showRelated = true
@@ -3933,7 +3942,7 @@ struct DetailPlayer: View {
         let blocked = [tagBounds,partBounds,chapterBounds]
         let region = FreeDragReturn.Region(owner:returnOwner,host:playerHostBounds,top:detailStartY,blocked:blocked,
             atTop:detailsAtTop,discussion:area == 1,rtl:returnLayout == .rightToLeft)
-        return DetailReturnGesture(region:returnEnabled ? region : nil) { sample,state in
+        return DetailReturnGesture(region:returnEnabled ? region : nil,paging:detailTabOwner != nil) { sample,state in
             let owner = sample.region.owner
             guard returnEnabled,owner == returnOwner,let anchor = sample.anchor else {
                 if returnMedia == owner { cancelReturn(reset:true) }
@@ -5253,7 +5262,7 @@ struct DetailPlayer: View {
         let tracker = DiscussionPosition(memory:currentDiscussion,section:showFeed ? 0 : (area == 0 ? 3 : area),
             mediaKey:entry.key,related:showFeed ? restoreScroll : nil,pane:pane,wide:mode.side,
             reading:showFeed ? readingHost : (area == 0 ? pinnedIntroHost : nil),
-            holdInline:holdInlineReading,allowRefresh:area == 1 && mayRefreshComments,
+            holdInline:holdInlineReading || detailPagingHold != nil,allowRefresh:area == 1 && mayRefreshComments,
             tabTarget:detailTapTarget(area,mode:mode),tabReturn:detailTabTaps.request)
         return VStack(spacing:0) {
             controlBar(covered:pane.folded,mode:mode,selected:area)
@@ -5309,6 +5318,7 @@ struct DetailPlayer: View {
                 if detailsAtTop != top { detailsAtTop = top }
             }
             .onPreferenceChange(DetailCommentSuppression.self) { commentSuppressesReturn = $0 }
+            .modifier(detailPaging(mode,selected:area,width:relatedWidth,pane:pane))
             .gesture(freeDragGesture)
         }
         .onGeometryChange(for:Bool.self) { $0.size.width > 1 && $0.size.height > 1 } action: {
@@ -5701,6 +5711,41 @@ struct DetailPlayer: View {
         // Do not include the selected tab. Sliding back in the same gesture
         // is valid until the session, video, layout or set of tabs changes.
         return "\(token)/\(library.historyScope.session)/\(entry.key)"
+    }
+    private func detailPagingRegion(_ mode:LargeScreenDetailPolicy.Mode,selected:Int,
+                                    width:CGFloat) -> DetailPagingPolicy.Region? {
+        guard let owner = detailTabOwner,!selectingEpisode,!drawerOpen,!engine.inPictureInPicture,
+              !detailModal,selected != 1 || !commentSuppressesReturn else { return nil }
+        let tabs = DetailPagingPolicy.tabs(mode,related:showRelated,
+            comments:!engine.offline && entry.aid > 0,commentsFirst:tabletCommentsFirst,
+            additional:tabletTabs(mode).map(\.rawValue))
+        guard tabs.count > 1,tabs.contains(selected) else { return nil }
+        return .init(owner:owner,mode:mode,host:playerHostBounds,width:width,rtl:returnLayout == .rightToLeft,
+                     theater:theater,tabs:tabs,selected:selected)
+    }
+    private func detailPaging(_ mode:LargeScreenDetailPolicy.Mode,selected:Int,width:CGFloat,
+                              pane:InlinePlayerPane) -> DetailPagingSurface {
+        let route = detailPagingRegion(mode,selected:selected,width:width)
+        return DetailPagingSurface(region:route,blocked:[tagBounds,partBounds,chapterBounds],reduced:pane.reduced,
+            held:$detailPagingHold,begin:{
+                // Invalidate an already released collapse animation before its
+                // completion can issue a pause against the replacement tab.
+                pane.motion.holdForNavigation()
+                detailTabTaps = .init()
+            },select:{ owner,id in
+                guard mode == detailLayout(playerHostSize).mode,area == owner.selected,
+                      owner == detailPagingRegion(mode,selected:area,width:width),
+                      owner.tabs.contains(id),id != area else { return }
+                area = id
+            },name:{ id in
+                switch id {
+                case 0:return "简介"
+                case 1:return "评论"
+                case 2:return "笔记"
+                case 3:return "推荐"
+                default:return TabletContentPolicy.Tab(rawValue:id)?.title ?? "切换"
+                }
+            })
     }
     private func detailTabs(_ mode:LargeScreenDetailPolicy.Mode,selected:Int) -> some View {
         let owner = detailTabOwner
