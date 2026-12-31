@@ -5898,5 +5898,16 @@
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentViewModelTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/VideoCommentLoadPolicyTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/comment/SubReplyPagingSourceTest.kt"
+  ],
+  "PlayerPadSettingsPolicy.swift PlayerPadSettings.swift PlayerPadPolicy.swift PlaybackPadInput.swift Controls.swift Transport.swift ChapterControls.swift Preferences.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSection.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/player/PlayerKeyboardPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionHosts.kt",
+    "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadControlEngine.kt",
+    "app/src/main/java/com/android/purebilibili/core/input/gamepad/GamepadAxisNormalizer.kt",
+    "app/src/main/java/com/android/purebilibili/feature/settings/screen/GamepadControlSettingsScreen.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/GamepadControlPlugin.kt",
+    "app/src/test/java/com/android/purebilibili/core/input/gamepad/GamepadAxisNormalizerTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/ui/section/VideoPlayerSectionPolicyTest.kt"
   ]
 }

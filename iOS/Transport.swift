@@ -4421,7 +4421,7 @@ private final class StereoTap {
     }
     var inFullScreen = false {
         didSet {
-            if !inFullScreen { controlsLocked = false; screenHost = nil }
+            if !inFullScreen { controlsLocked = false; screenHost = nil; padShade = 0 }
             applyFrame(force:true)
         }
     }
@@ -13350,6 +13350,32 @@ private final class StereoTap {
               ready,!busy,!audioOnly,!live,!storySwitching,storyPrompt == nil,!usingProjection,
               !inPictureInPicture,!interruption.active,error == nil else { return false }
         return true
+    }
+
+    var padVisit:UUID? {
+        guard ownsKeyInput,!portraitPager,!requestingPicture,!dlna.busy,library?.showLogin == false,
+              !player.isExternalPlaybackActive,!sleepDeadlinePassed,
+              !scrubbingTimeline,previewOwner == nil,partSelection == nil else { return nil }
+        return iteration
+    }
+    private(set) var padShade:Double = 0
+    func adjustPadShade(_ delta:Double) {
+        guard padVisit != nil,inFullScreen,!controlsLocked,delta.isFinite else { return }
+        let value = min(1,max(PlayerGestureLevel.Kind.brightness.minimum,1-padShade+delta))
+        padShade = 1-value
+        showFeedback(.brightness(PlayerFeedback.percentage(value),raw:value),seconds:0.85)
+    }
+    func beginPadSpeed(_ value:Float) -> UUID? {
+        guard padVisit != nil,!dlna.active,!controlsLocked,!heldRate.locked,heldRate.previous == nil,
+              PlayerPadConfig.rates.contains(Double(value)) else { return nil }
+        pressSpeed(value)
+        guard let token = heldRate.token else { return nil }
+        showFeedback(.speed(value,temporary:true,lockable:false),seconds:nil)
+        return token
+    }
+    func endPadSpeed(_ token:UUID) {
+        guard heldRate.owns(token),!heldRate.locked else { return }
+        releaseSpeed()
     }
 
     @discardableResult func applyPlayerKey(_ action:PlayerKeyAction) -> PlayerShortcut? {

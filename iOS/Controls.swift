@@ -169,11 +169,29 @@ struct PlaybackInputs:ViewModifier {
     @AppStorage(PlayerKeyMap.preference) private var saved = ""
     @AppStorage("gamepad") private var gamepad = false
     @AppStorage("jumpSeconds") private var step = 10
+    @AppStorage(PlayerPadPolicy.stepKey) private var padStep = 0
     @AppStorage("danmaku") private var danmaku = true
     @Environment(\.scenePhase) private var phase
-    private var gamepadEnabled:Bool {
-        enabled && !engine.controlsLocked && phase == .active && !engine.inPictureInPicture &&
-            !engine.requestingPicture && window.generation != nil
+    @AppStorage(PlayerPadConfig.key) private var padSettings = ""
+    @State private var padChange = UUID()
+    @State private var activePad:UUID?
+    @State private var legend:String?
+    private struct PadSession:Hashable {
+        let generation,connection,output,visit:UUID
+        let device:ObjectIdentifier
+        let detail,receiver:UUID?
+        let settings:String
+        let step:Int
+        let expanded,custom,locked:Bool
+    }
+    private var gamepadSession:PadSession? {
+        guard gamepad,enabled,phase == .active,let generation = window.generation,
+              let visit = engine.padVisit,!engine.inFullScreen || custom,
+              let device = PlaybackPadInput.controller else { return nil }
+        return .init(generation:generation,connection:padChange,output:engine.outputRevision,visit:visit,
+                     device:ObjectIdentifier(device),detail:engine.seat.detail,receiver:engine.dlna.sessionID,
+                     settings:padSettings,step:PlayerPadPolicy.step(padStep,legacy:step),
+                     expanded:expanded,custom:custom,locked:engine.controlsLocked)
     }
     private var keyboardSession:Session? {
         guard keyboard,let generation = window.generation,phase == .active,!engine.live,!engine.audioOnly,
@@ -192,9 +210,13 @@ struct PlaybackInputs:ViewModifier {
     }
     private func run(_ key:PlayerKey,session:Session) {
         guard session == activeKey,session == keyboardSession,window.accepts(session.generation),
+              !PlayerPadSettings.isEditing,
               let action = bindings[key] else { return }
         if action == .exit { exitExpanded(); return }
         guard let slot = engine.applyPlayerKey(action) else { return }
+        forward(slot)
+    }
+    private func forward(_ slot:PlayerShortcut) {
         if slot == .danmaku {
             danmaku.toggle()
             engine.showFeedback(.message(danmaku ? "弹幕已开启" : "弹幕已关闭","text.bubble"))
@@ -251,27 +273,74 @@ struct PlaybackInputs:ViewModifier {
             }
             .task(id:session) { await settle(session) }
             .onDisappear { activeKey = nil; window.target?.releaseFocus() }
-            .task(id:"\(gamepadEnabled)-\(gamepad)-\(phase)-\(window.generation?.uuidString ?? "")") {
-                guard gamepadEnabled,gamepad,let generation = window.generation else { return }
-                var last = Set<Int>()
-                while !Task.isCancelled {
-                    if window.accepts(generation),
-                       let pad = GCController.current?.extendedGamepad ?? GCController.controllers().first?.extendedGamepad {
-                        let controls = [pad.buttonA,pad.dpad.left,pad.dpad.right,pad.buttonY]
-                        let down = Set(controls.indices.filter { controls[$0].isPressed })
-                        let pressed = down.subtracting(last)
-                        if pressed.contains(0) { engine.surfaceToggle(session:engine.dlna.sessionID) }
-                        if pressed.contains(1) { seek(-1) }
-                        if pressed.contains(2) { seek(1) }
-                        if pressed.contains(3) { danmaku.toggle() }
-                        last = down
-                    }
-                    do { try await Task.sleep(for:.milliseconds(65)) } catch { return }
+            .onReceive(NotificationCenter.default.publisher(for:.GCControllerDidConnect)) { _ in padChange = UUID() }
+            .onReceive(NotificationCenter.default.publisher(for:.GCControllerDidDisconnect)) { _ in padChange = UUID() }
+            .onReceive(NotificationCenter.default.publisher(for:.GCControllerDidBecomeCurrent)) { _ in padChange = UUID() }
+            .onReceive(NotificationCenter.default.publisher(for:.GCControllerDidStopBeingCurrent)) { _ in padChange = UUID() }
+            .overlay(alignment:.bottom) {
+                if let legend,gamepadSession != nil,!engine.controlsLocked {
+                    Text(legend).font(.caption.weight(.medium)).multilineTextAlignment(.center)
+                        .lineLimit(3).padding(.horizontal,14).padding(.vertical,9)
+                        .foregroundStyle(.white).background(.black.opacity(0.82),in:.rect(cornerRadius:14))
+                        .padding(.horizontal,14).padding(.bottom,expanded ? 78 : 12)
+                        .allowsHitTesting(false).accessibilityIdentifier("player-pad-hints")
                 }
             }
+            .task(id:gamepadSession) { await listen(gamepadSession) }
     }
-    private func seek(_ direction:Int) {
-        if !engine.live { engine.surfaceSeek(engine.surfaceClock + Double(direction * step),session:engine.dlna.sessionID) }
+
+    private func listen(_ scope:PadSession?) async {
+        guard let scope,!Task.isCancelled,scope == gamepadSession,let device = PlaybackPadInput.controller,
+              ObjectIdentifier(device) == scope.device,let input = PlaybackPadInput(device) else { return }
+        let token = UUID()
+        activePad = token
+        let config = PlayerPadConfig(scope.settings) ?? PlayerPadConfig()
+        let layout = PlayerPadPolicy.Layout(config,controller:input.name,step:scope.step)
+        var state = PlayerPadPolicy()
+        var hold:UUID?
+        func release() {
+            if let hold { engine.endPadSpeed(hold) }
+            hold = nil
+        }
+        defer {
+            input.stop()
+            release()
+            if activePad == token { activePad = nil; legend = nil }
+        }
+        legend = config.showLegend ? config.legend(controller:input.name) : nil
+        for await frame in input.events {
+            guard !Task.isCancelled,activePad == token,scope == gamepadSession,input.owns else { return }
+            guard window.accepts(scope.generation),!PlayerPadSettings.isEditing else {
+                release()
+                state = PlayerPadPolicy()
+                input.frames(false)
+                continue
+            }
+            let actions = state.update(frame,layout:layout,now:ProcessInfo.processInfo.systemUptime,
+                                       expanded:expanded && custom,locked:engine.controlsLocked)
+            input.frames(state.needsFrames)
+            for action in actions {
+                guard !Task.isCancelled,scope == gamepadSession,window.accepts(scope.generation),
+                      !PlayerPadSettings.isEditing,input.owns else { break }
+                switch action {
+                case .back:
+                    release()
+                    exitExpanded()
+                case .boost(let pressed):
+                    if pressed { hold = engine.beginPadSpeed(Float(config.boost)) }
+                    else { release() }
+                case .light(let delta):engine.adjustPadShade(delta)
+                case .legend:
+                    var next = config
+                    next.showLegend.toggle()
+                    padSettings = next.encoded
+                case .key(let key):
+                    if key == .slot(.fullscreen),!custom {
+                        engine.notice = "系统播放器请使用画面上的全屏按钮"
+                    } else if let slot = engine.applyPlayerKey(key) { forward(slot) }
+                }
+            }
+        }
     }
 }
 
@@ -327,6 +396,7 @@ private struct PlayerKeyEditor:View {
 }
 
 struct PlayerInputSettings: View {
+    @AppStorage(PlayerPadPolicy.stepKey) private var padStep = 0
     @AppStorage("keyboardControls") private var keyboard = true
     @AppStorage(PlayerKeyMap.preference) private var saved = ""
     @AppStorage("gamepad") private var gamepad = false
@@ -355,11 +425,12 @@ struct PlayerInputSettings: View {
             }
             Section("已配对的扩展手柄") {
                 Toggle("使用手柄控制",isOn:$gamepad)
-                LabeledContent("播放或暂停",value:"A")
-                LabeledContent("快退或快进",value:"方向键")
-                LabeledContent("显示或隐藏弹幕",value:"Y")
+                NavigationLink("手柄按键与灵敏度") { PlayerPadSettings() }
+                Stepper("肩键每次跳转 \(PlayerPadPolicy.step(padStep,legacy:step)) 秒",
+                        value:Binding(get:{ PlayerPadPolicy.step(padStep,legacy:step) },set:{ padStep = $0 }),in:3...60)
+                Text("方向键左右每次跳转 5 秒，上下调节音量。按住右扳机可临时加速。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            Stepper("手柄每次跳转 \(step) 秒",value:$step,in:5...60,step:5)
         }.navigationTitle("键盘和手柄")
     }
 }

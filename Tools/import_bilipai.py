@@ -721,12 +721,14 @@ ports["SponsorLibraryPolicy.swift Transport.swift PlaybackSeekPolicy.swift"] = "
 ports["CompanionSamplingPolicy.swift CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift VideoCompanion.swift"] = "AiVideoCompanionHost VideoFreeAiChatController CompanionInsightLoader CompanionInsights CompanionInsightPreview"
 ports["VideoNoteMediaPolicy.swift FrameNotePolicy.swift VideoNotePublicPolicy.swift VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift"] = "VideoNoteContentCodec VideoNoteModels VideoNoteSection VideoNoteEditorStatePolicy VideoNoteTagPolicy VideoNoteRepository VideoPlaybackViewModel ArticleContentBlockParser"
 ports["Discussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift"] = "VideoCommentViewModel VideoCommentLoadPolicy SubReplyPagingSource CommentRepository DynamicRepository"
+ports["PlayerPadSettingsPolicy.swift PlayerPadSettings.swift PlayerPadPolicy.swift PlaybackPadInput.swift Controls.swift Transport.swift ChapterControls.swift Preferences.swift"] = "GamepadAxisNormalizer GamepadControlEngine GamepadControlSettingsScreen GamepadControlPlugin VideoPlayerSection VideoPlayerSectionHosts PlayerKeyboardPolicy"
 for targets, refs in ports.items():
     for name in refs.split():
         kotlin(name, {"CommentPaginationPolicy":"app/","DanmakuConfig":"app/","ContentDisplayPreferences":"app/src/main/java/com/android/purebilibili/core/store/","DampedDragAnimation":"app/","PlayerErrorRecoveryPolicy":"core-player/","PlaybackCompletionPolicy":"app/","BiliSubtitlePolicy":"core-data/","VideoProgressDisplayPolicy":"core-data/"}.get(name,""))
     mapping[targets] = [path for path in sources if Path(path).stem in refs.split()]
 # Pin the upstream cases alongside the Swift files that implement their behavior.
 for target, cases in {
+    "PlayerPadSettingsPolicy.swift PlayerPadSettings.swift PlayerPadPolicy.swift PlaybackPadInput.swift Controls.swift Transport.swift ChapterControls.swift Preferences.swift": ["GamepadAxisNormalizerTest","VideoPlayerSectionPolicyTest"],
     "Discussion.swift ReplyThreadPolicy.swift VideoCommentPolicy.swift": ["VideoCommentViewModelTest","VideoCommentLoadPolicyTest","SubReplyPagingSourceTest"],
     "VideoNoteMediaPolicy.swift FrameNotePolicy.swift VideoNotePublicPolicy.swift VideoNotePolicy.swift VideoNoteEditor.swift VideoNoteSheet.swift": ["VideoNoteContentCodecTest","VideoNoteTimestampRoundTripTest","VideoNoteEditorStatePolicyTest","ArticleRichTextRendererTest","ArticleMediaCardPolicyTest"],
     "CompanionSamplingPolicy.swift CompanionInsightPolicy.swift CompanionInsightLoader.swift CompanionInsightPreview.swift VideoCompanion.swift": ["OnDemandRequestCacheTest","VideoFreeAiChatPolicyTest"],

@@ -1443,6 +1443,9 @@ private struct PlaybackLayers:View {
         ZStack {
             PlayerAmbientGlow(engine:engine,host:host)
                 .allowsHitTesting(false).accessibilityHidden(true)
+            if engine.padShade > 0,engine.inFullScreen,!engine.inPictureInPicture,!engine.usingProjection {
+                Color.black.opacity(engine.padShade).allowsHitTesting(false).accessibilityHidden(true)
+            }
             if engine.waitingForFrame {
                 ZStack {
                     Color.black

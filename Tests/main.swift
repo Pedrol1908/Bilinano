@@ -32027,5 +32027,125 @@ private func checkComment711h() {
 }
 checkComment711h()
 
+// 711 · GamepadAxisNormalizerTest, physical layouts and strict iOS mapping.
+private func checkPadSettings711i() {
+    typealias C = PlayerPadConfig
+    let xbox = "Xbox Wireless Controller",sony = "Sony DualSense",nintendo = "Nintendo Switch Pro Controller"
+    let standard = C()
+    check(C("") == standard && C.key == "playerPadConfig" && standard.encoded.isEmpty &&
+          standard.boost == 2 && standard.deadzone == 0.15 && !standard.showLegend,"711 手柄上游播放配置默认值")
+    check(standard.effective(xbox) == .xbox && standard.effective(sony) == .playStation &&
+          standard.effective("Joy-Con (L)") == .nintendo && standard.effective("GameSir G8 Galileo") == .generic,
+          "711 识别常见品牌和通用手柄")
+    check(standard.button(.confirm,controller:xbox) == .a && standard.button(.back,controller:xbox) == .b &&
+          standard.button(.confirm,controller:nintendo) == .b && standard.button(.back,controller:nintendo) == .a,
+          "711 Switch 右侧 A 确认，下方 B 返回")
+    check(C.Button.a.label(.playStation) == "✕" && C.Button.x.label(.nintendo) == "Y" &&
+          C.Button.b.label(.nintendo) == "A" && standard.legend(controller:sony).contains("R2"),
+          "711 物理位置与当前品牌提示分开")
+    check(standard.button(.play,controller:xbox) == .menu && standard.button(.hud,controller:xbox) == .rightStick &&
+          standard.button(.backward,controller:xbox) == .leftShoulder && standard.button(.forward,controller:xbox) == .rightShoulder &&
+          standard.button(.mute,controller:xbox) == nil && standard.button(.like,controller:xbox) == nil &&
+          standard.button(.lock,controller:xbox) == nil,"711 播放快捷键与默认未绑定动作")
+    var map = standard
+    map.swap = true
+    check(map.button(.confirm,controller:sony) == .b && map.button(.confirm,controller:nintendo) == .b,
+          "711 手动与自动互换同时开启只互换一次")
+    map.swap = false
+    map.autoSwitch = false
+    check(map.button(.confirm,controller:nintendo) == .a,"711 可关闭 Switch 自动互换")
+    map.autoSwitch = true
+    map.profile = .nintendo
+    check(map.button(.back,controller:xbox) == .a,"711 手动布局优先")
+    map.profile = .auto
+    let denied = map.bind(nil,to:.back,controller:xbox)
+    let stolen = map.bind(.a,to:.mute,controller:xbox)
+    check(!denied && !stolen && map == standard,"711 未绑定动作不能挤掉确认，返回不可解除")
+    map.bind(.y,to:.danmaku,controller:xbox)
+    check(map.button(.fullscreen,controller:xbox) == .x && map.button(.danmaku,controller:xbox) == .y,
+          "711 播放内冲突互换")
+    map.bind(nil,to:.hud,controller:xbox)
+    map.bind(.x,to:.confirm,controller:xbox)
+    map.bind(.leftStick,to:.lock,controller:xbox)
+    map.boost = 2.5
+    map.showLegend = true
+    map.deadzone = 0.35
+    let wire = map.encoded
+    check(map.fixedPair && C(wire) == map && C(wire)?.button(.hud,controller:xbox) == nil &&
+          map.button(.fullscreen,controller:nintendo) == .a && map.button(.confirm,controller:nintendo) == .x,
+          "711 自定义确认键条目固定物理位置，解除映射不回填默认键")
+    for controller in [xbox,sony,nintendo,""] {
+        let buttons = C.Slot.allCases.compactMap { map.button($0,controller:controller) }
+        check(Set(buttons).count == buttons.count,"711 切换手柄布局后不重复触发动作")
+    }
+    for text in ["{}","[]",wire + " ",String(repeating:"a",count:2050),
+                 wire.replacingOccurrences(of:"\"percentage\":35",with:"\"percentage\":36"),
+                 wire.replacingOccurrences(of:"\"boost\":2.5",with:"\"boost\":5"),
+                 wire.replacingOccurrences(of:"\"confirm\":\"x\"",with:"\"confirm\":\"none\""),
+                 wire.replacingOccurrences(of:"\"back\":\"b\"",with:"\"back\":\"x\""),
+                 wire.replacingOccurrences(of:"\"lock\":\"leftStick\"",with:"\"lock\":\"trigger\""),
+                 wire.replacingOccurrences(of:"\"version\":1",with:"\"version\":1,\"extra\":0")] {
+        check(C(text) == nil,"711 拒绝损坏、越界、未知或冲突手柄设置")
+    }
+    map.resetButtons()
+    check(!map.customized && map.button(.hud,controller:xbox) == .rightStick &&
+          map.button(.confirm,controller:nintendo) == .b && map.boost == 2.5 && map.showLegend,
+          "711 恢复映射保留其他播放设置")
+    var recorder = C.Recorder()
+    check(recorder.read([.a],reserved:false) == nil && recorder.read([],reserved:false) == nil &&
+          recorder.read([.a,.b],reserved:false) == nil && recorder.read([.a],reserved:false) == nil,
+          "711 初始按住和组合键松开中不录制")
+    _ = recorder.read([],reserved:false)
+    check(recorder.read([.menu],reserved:true) == nil && recorder.read([.menu],reserved:false) == nil,
+          "711 方向键和扳机保留，不参与录制")
+    _ = recorder.read([],reserved:false)
+    check(recorder.read([.options],reserved:false) == .options && recorder.read([.options],reserved:false) == nil,
+          "711 松开后单键只识别一次")
+}
+checkPadSettings711i()
+
+private func checkPlayerPad711i() {
+    typealias Game = PlayerPadPolicy
+    typealias Frame = Game.Frame
+    var state = Game()
+    let layout = Game.Layout(.init(),controller:"Xbox",step:12)
+    func play(_ time:Double,_ frame:Frame = Frame(),locked:Bool = false) -> [Game.Action] {
+        state.update(frame,layout:layout,now:time,expanded:true,locked:locked)
+    }
+    check(play(0,Frame(buttons:[.a],right:1)).isEmpty && !state.armed,
+          "换窗或换集时忽略已经按住的扳机和播停键")
+    check(play(0.1).isEmpty && state.armed && !state.needsFrames,"松开后接管，空闲时停止轮询")
+    check(play(1,Frame(buttons:[.a])) == [.key(.slot(.play))] &&
+          play(1.1,Frame(buttons:[.a])).isEmpty,"短按只切换一次播停")
+    check(play(2,Frame(buttons:[.y])).isEmpty && play(2.4) == [.key(.slot(.fullscreen))],
+          "全屏在短按松手时触发")
+    check(play(3,Frame(buttons:[.y])).isEmpty &&
+          play(3.53,Frame(buttons:[.y])) == [.key(.slot(.triple))] && play(4).isEmpty,
+          "长按只打开三连面板，不额外切换全屏")
+    check(play(5,Frame(buttons:[.leftShoulder])) == [.key(.step(-12))] &&
+          play(5.5,Frame(buttons:[.rightShoulder],left:0.6)) == [.key(.slot(.next))],
+          "肩键使用自定义跳转步长，配合左扳机切分 P")
+    check(play(6,Frame(right:0.55)) == [.boost(true)] && play(6.1,Frame(right:0.30)).isEmpty &&
+          play(6.2,Frame(right:0.29)) == [.boost(false)],"右扳机有按下和松开的不同阈值")
+    check(play(7,Frame(dx:-1)) == [.key(.step(-5))] && play(7.31,Frame(dx:-1)).isEmpty &&
+          play(7.33,Frame(dx:-1)) == [.key(.step(-5))] && play(7.43,Frame(dx:-1)) == [.key(.step(-5))],
+          "方向键独立使用五秒步长并按首次等待与连发间隔重复")
+    check(play(8,Frame(dy:1)) == [.key(.volume(1))] &&
+          play(8.1,Frame(x:0.10,y:0.05)).isEmpty,"上方按键增大音量，摇杆轻微漂移无动作")
+    check(play(9,Frame(x:1)) == [.key(.step(5))] &&
+          play(9.1,Frame(x:1)).isEmpty && play(9.34,Frame(x:1)) == [.key(.step(5))],
+          "全屏右摇杆不按每帧快进")
+    let adjusted = play(10,Frame(y:1))
+    if case .light(let change) = adjusted.first {
+        check(change > 0 && change < 0.04,"摇杆竖向亮度变化限制单帧增量")
+    } else { check(false,"右摇杆上推应调亮画面") }
+    check(play(10.2,Frame(buttons:[.x]),locked:true).isEmpty &&
+          play(10.4,Frame(buttons:[.rightStick],left:0.8),locked:true) == [.key(.slot(.lock))],
+          "锁屏时只允许解锁组合键")
+    check(Game.step(0,legacy:15) == 15 && Game.step(3,legacy:15) == 3 && Game.step(120,legacy:0) == 10,
+          "手柄跳转沿用旧值，修改后与双击快进分开保存")
+}
+checkPlayerPad711i()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
