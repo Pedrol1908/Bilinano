@@ -33,22 +33,50 @@ struct SponsorPlaybackBanner:View {
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing)
         .padding(.trailing,12).padding(.top,custom ? 44 : 10)
     }
+    private func undoBanner(_ prompt:SponsorPlaybackPrompt) -> some View {
+        HStack(spacing:2) {
+            Button { engine.performSponsor(.undo,prompt:prompt) } label: {
+                HStack(spacing:8) {
+                    Text("已跳过\(prompt.row.title) · \(engine.lastSponsorSavedSeconds) 秒")
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Label("撤销",systemImage:"arrow.uturn.backward").fixedSize().foregroundStyle(.yellow)
+                }.frame(minHeight:40).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("sponsor-skip-undo")
+                .accessibilityHint("返回片段开头，本次播放不会再次自动跳过该片段")
+            if prompt.row.allowsFeedback(offline:engine.offline) {
+                button("hand.thumbsdown",prompt.row.local ? "在本机屏蔽此片段" : "片段没有帮助") {
+                    engine.performSponsor(.vote(false),prompt:prompt)
+                }
+            }
+            button("xmark","关闭撤销提示") { engine.performSponsor(.dismissUndo,prompt:prompt) }
+        }
+        .font(.caption.weight(.medium)).padding(.leading,12).padding(.trailing,4)
+        .foregroundStyle(.white).background(.black.opacity(0.78),in:.capsule)
+    }
+    private func muteBanner(_ prompt:SponsorPlaybackPrompt) -> some View {
+        Button { engine.performSponsor(.unmute,prompt:prompt) } label: {
+            HStack(spacing:8) {
+                Label("已静音 · \(prompt.row.title)",systemImage:"speaker.slash.fill").lineLimit(1)
+                Text("恢复声音").fixedSize().foregroundStyle(.yellow)
+            }.font(.caption.weight(.medium)).padding(.horizontal,12).frame(minHeight:40)
+                .foregroundStyle(.white).background(.black.opacity(0.78),in:.capsule)
+        }.buttonStyle(.plain).accessibilityIdentifier("sponsor-mute-restore")
+            .accessibilityHint("只解除当前片段的自动静音，保留播放器的手动静音设置")
+    }
     var body:some View {
         let undo = engine.sponsorPrompt(.undo)
         let manual = engine.sponsorPrompt(.offer)
+        let mute = engine.sponsorPrompt(.mute)
         // A short manual interval can fit entirely inside the previous
         // skip's undo timeout. Keep the two actions independently available.
         ZStack {
-            if phase == .active,let undo {
-                Button { engine.performSponsor(.undo,prompt:undo) } label: {
-                    Label("已跳过\(undo.row.title) · 撤销",systemImage:"arrow.uturn.backward")
-                        .font(.caption.weight(.medium)).padding(.horizontal,12).frame(height:36)
-                        .foregroundStyle(.white).background(.black.opacity(0.72),in:.capsule)
+            if phase == .active,undo != nil || mute != nil {
+                VStack(spacing:4) {
+                    if let undo { undoBanner(undo).frame(maxWidth:.infinity,alignment:.leading) }
+                    if let mute { muteBanner(mute).frame(maxWidth:.infinity,alignment:.trailing) }
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("sponsor-skip-undo")
-                .accessibilityHint("返回片段开头，本次观看到片段末尾前不会自动跳过")
-                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                .padding(.leading,12).padding(.bottom,62)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottom)
+                .padding(.horizontal,12).padding(.bottom,62)
             }
             if phase == .active,let manual {
                 offer(manual)
@@ -57,6 +85,7 @@ struct SponsorPlaybackBanner:View {
         }
         .animation(reduced ? nil : .easeInOut(duration:0.2),value:undo)
         .animation(reduced ? nil : .easeInOut(duration:0.2),value:manual)
+        .animation(reduced ? nil : .easeInOut(duration:0.2),value:mute)
     }
 }
 
@@ -71,6 +100,46 @@ struct SponsorLibraryView: View {
     @State private var query = ""
     @State private var busy = false
     @State private var loaded = false
+    @State private var whitelistUID = ""
+    @State private var whitelistName = ""
+
+    private var whitelist:some View {
+        let uid = Int(whitelistUID.trimmed) ?? 0
+        let term = query.trimmed
+        let rows = library.whitelistedUps.filter {
+            term.isEmpty || String($0.upMid).contains(term) || $0.upName.localizedCaseInsensitiveContains(term)
+        }
+        return Section {
+            if let item = current,item.mid > 0 {
+                Toggle("当前 UP 主 · " + item.name.or(String(item.mid)),isOn:Binding(
+                    get:{ library.isWhitelisted(item.mid) },
+                    set:{ enabled in edit { $0.setWhitelisted(enabled,mid:item.mid,name:item.name,now:$1) } }
+                ))
+            }
+            TextField("UID",text:$whitelistUID).keyboardType(.numberPad)
+            TextField("昵称（选填）",text:$whitelistName)
+            Button("添加到白名单") {
+                let name = whitelistName.trimmed
+                edit { $0.setWhitelisted(true,mid:uid,name:name,now:$1) }
+            }.disabled(uid <= 0 || library.isWhitelisted(uid))
+            ForEach(rows,id:\.upMid) { row in
+                HStack {
+                    VStack(alignment:.leading) {
+                        if !row.upName.isEmpty { Text(row.upName) }
+                        Text(verbatim:"UID " + String(row.upMid)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("移除",role:.destructive) {
+                        edit { $0.setWhitelisted(false,mid:row.upMid,name:"",now:$1) }
+                    }.buttonStyle(.borderless)
+                }
+            }
+        } header: {
+            Text("UP 主白名单 · \(library.whitelistedUps.count)")
+        } footer: {
+            Text("白名单内的 UP 主只提示手动跳过，不会自动跳过或静音。仅远程模式也生效。最多保存 500 人，超出后移除最早添加的记录。")
+        }
+    }
 
     private var filtered:[LocalSponsorSegmentRecord] {
         let term = query.trimmed
@@ -94,13 +163,14 @@ struct SponsorLibraryView: View {
                 }.buttonStyle(.borderless)
                 Button("清空片段库",role:.destructive) { confirm = true }
             } footer: {
-                Text("本机共用，包含视频标题、BV、分 P、UP 主和屏蔽记录。导出的文件不包含登录资料。")
+                Text("本机共用，包含视频标题、BV、分 P、UP 主、白名单和屏蔽记录。导出的文件不包含登录资料。")
             }
             Section {
                 NavigationLink("社区片段备份") { SponsorBackupManager() }
             } footer: {
                 Text("社区备份单独保存，不随本地 JSON 导出或清空。")
             }
+            whitelist
             Section("UP 主规则 · \(library.upRules.count)") {
                 if let item = current, item.mid > 0 {
                     NavigationLink("当前 UP 主 · " + item.name.or(String(item.mid))) {
@@ -156,7 +226,7 @@ struct SponsorLibraryView: View {
             do { library = try await SponsorStore.shared.read(); loaded = true }
             catch { message = "无法打开片段库，已保留原文件。" + error.localizedDescription }
         }
-        .confirmationDialog("删除全部片段、UP 规则和屏蔽记录？",isPresented:$confirm,titleVisibility:.visible) {
+        .confirmationDialog("删除全部片段、UP 规则、白名单和屏蔽记录？",isPresented:$confirm,titleVisibility:.visible) {
             Button("全部删除",role:.destructive) { edit { value,_ in value = LocalSponsorLibrary() } }
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
@@ -189,6 +259,10 @@ struct SponsorLibraryView: View {
             defer { busy = false }
             do {
                 library = try await SponsorStore.shared.edit(block)
+                if let uid = Int(whitelistUID.trimmed),library.isWhitelisted(uid) {
+                    whitelistUID = ""
+                    whitelistName = ""
+                }
                 NotificationCenter.default.post(name:.sponsorChanged,object:nil)
             } catch { message = error.localizedDescription }
         }

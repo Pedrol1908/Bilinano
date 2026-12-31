@@ -4,6 +4,22 @@ import Foundation
 // A portrait rejection is a local recommendation preference for one BV.
 // It carries no creator/keyword signal and is unrelated to a public dislike.
 struct ShortMenuPolicy:Codable,Equatable,Sendable {
+    // A resize may drop the visible-page callback for a frame. Bind the
+    // window to the committed media, not the temporary viewport geometry.
+    struct Landscape:Equatable,Sendable {
+        let scope:HistoryScope
+        let visit,loan:UUID?
+        let generation:UInt
+        let slot,key:String
+        let cid:Int
+        static func rotateLocally(expanded:Bool,waiting:Bool,width:Double,height:Double) -> Bool {
+            expanded && !waiting && width.isFinite && height.isFinite && width > 0 && height > width
+        }
+    }
+    static func milliseconds(_ seconds:Double) -> Int? {
+        guard seconds.isFinite else { return nil }
+        return Int(exactly:(max(0,seconds) * 1000).rounded(.down))
+    }
     struct Recent:Codable,Equatable,Sendable {
         let bvid,title,creatorName:String
         let creatorMid:Int

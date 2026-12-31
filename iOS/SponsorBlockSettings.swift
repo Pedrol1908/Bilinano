@@ -74,7 +74,7 @@ struct SponsorBlockSettings: View {
                                                          set:{config.contributionEnabled = $0}))
                 }
                 NavigationLink("跳过统计与最近记录") { SponsorInsightView() }
-                NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView() }
+                NavigationLink("本地片段库、UP 主规则与白名单") { SponsorLibraryView() }
                 if config.localEnabled {
                     Toggle("本地自动识别",isOn:Binding(get:{
                         config.localAutoDetectEnabled != false
@@ -107,7 +107,10 @@ struct SponsorBlockSettings: View {
                     Text("隐藏").tag("off")
                 }
                 NavigationLink("片段标记颜色") { SponsorColors(config:$config) }
-                Toggle("显示跳过撤销按钮和片段静音提示",isOn:Binding(get:{config.skipToast != false},set:{config.skipToast = $0}))
+                Toggle("显示跳过提示",isOn:Binding(get:{config.skipToast != false},set:{config.skipToast = $0}))
+                Toggle("自动跳过后显示 5 秒撤销条",isOn:Binding(
+                    get:{config.skipUndoBannerEnabled == true},set:{config.skipUndoBannerEnabled = $0}))
+                    .accessibilityIdentifier("sponsor-enable-undo")
                 Stepper("最短跳过时长 \(config.minimumSeconds ?? 0) 秒",
                         value:Binding(get:{Int(config.minimum)},set:{config.minimumSeconds = $0}),in:0...300)
             } footer: {
@@ -278,6 +281,58 @@ private struct SponsorRowEditor: View {
     }
 }
 
+// The creator toggle also works before a remote catalog has arrived and
+// when the current part has no segments. Read the store independently.
+private struct SponsorCreatorToggle:View {
+    let item:Media
+    @State private var enabled:Bool?
+    @State private var busy = false
+    @State private var errorMessage:String?
+    @State private var refresh = UUID()
+
+    var body:some View {
+        Toggle(isOn:Binding(get:{ enabled == true },set:set)) {
+            VStack(alignment:.leading,spacing:4) {
+                Text("加入 UP 主白名单")
+                Text(verbatim:item.name.or(String(item.mid)) + " · 仅手动跳过")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let errorMessage { Text(errorMessage).font(.caption).foregroundStyle(.red) }
+            }
+        }
+        .disabled(busy || enabled == nil)
+        .accessibilityIdentifier("sponsor-current-whitelist")
+        .onReceive(NotificationCenter.default.publisher(for:.sponsorChanged)) { _ in refresh = UUID() }
+        .task(id:refresh) {
+            do {
+                let value = try await SponsorStore.shared.read()
+                guard !Task.isCancelled else { return }
+                enabled = value.isWhitelisted(item.mid)
+                errorMessage = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                enabled = nil
+                errorMessage = "无法读取白名单"
+            }
+        }
+    }
+    private func set(_ value:Bool) {
+        guard !busy,enabled != nil,item.mid > 0 else { return }
+        let mid = item.mid,name = item.name
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await SponsorStore.shared.edit {
+                    $0.setWhitelisted(value,mid:mid,name:name,now:$1)
+                }
+                enabled = result.isWhitelisted(mid)
+                errorMessage = nil
+                NotificationCenter.default.post(name:.sponsorChanged,object:nil)
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+}
+
 struct SponsorBlockCompose: View {
     let engine: Transport
     @Environment(\.dismiss) private var dismiss
@@ -410,7 +465,10 @@ struct SponsorBlockCompose: View {
         Section {
             NavigationLink("空降助手设置") { SponsorBlockSettings() }
             NavigationLink("跳过统计与最近记录") { SponsorInsightView() }
-            NavigationLink("本地片段库与 UP 主规则") { SponsorLibraryView(current:engine.source) }
+            NavigationLink("本地片段库、UP 主规则与白名单") { SponsorLibraryView(current:engine.source) }
+            if let item = engine.source,item.mid > 0,target != nil,target == engine.draftTarget {
+                SponsorCreatorToggle(item:item).id(item.mid)
+            }
             if !engine.sponsorSegments.isEmpty {
                 NavigationLink("本集片段 · \(engine.sponsorSegments.count)") { segmentList }
             }
@@ -484,9 +542,13 @@ struct SponsorBlockCompose: View {
     }
     @State private var correction:Correction?
     private var segmentList: some View {
-        List {
+        let settings = config.applyingWhitelist(engine.sponsorWhitelisted)
+        return List {
+            if let item = engine.source,item.mid > 0,target != nil,target == engine.draftTarget {
+                SponsorCreatorToggle(item:item).id(item.mid)
+            }
             ForEach(engine.sponsorSegments,id:\.identity) { row in
-                segmentEntry(SponsorSegmentInfo(row:row,behavior:config.behavior(row)))
+                segmentEntry(SponsorSegmentInfo(row:row,behavior:settings.behavior(row)))
             }
         }.navigationTitle("本集片段")
         .alert(item:$correction) { change in

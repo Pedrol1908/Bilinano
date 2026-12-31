@@ -330,6 +330,7 @@ struct StoryFeed: View {
     @State private var rejectionPage:PortraitPageOwner?
     @State private var hiddenBatch = false
     @State private var feedbackScope:HistoryScope?
+    @State private var horizontal = ShortLandscape()
     @State private var scope:HistoryScope?
     @State private var pager = PortraitSwitchPolicy()
     @State private var selected:String?
@@ -590,6 +591,11 @@ struct StoryFeed: View {
     }
     var body:some View {
         portraitPages
+        .overlay(alignment:.topLeading) { exitHorizontal }
+        .modifier(ShortLandscapeLayout(mode:horizontal))
+        .onChange(of:boundPage?.landscapeOwner) { _,current in
+            if horizontal.owner != current { horizontal.exit() }
+        }
         .background {
             if let mainVisit {
                 let owner = pager.committed
@@ -698,9 +704,10 @@ struct StoryFeed: View {
         .navigationTitle("竖屏视频")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden,for:.tabBar)
-        .navigationBarBackButtonHidden(portraitLocked)
+        .toolbar(horizontal.expanded ? .hidden : .automatic,for:.navigationBar)
+        .navigationBarBackButtonHidden(portraitLocked || horizontal.expanded)
         .toolbar {
-            if portraitLocked {
+            if !horizontal.expanded && portraitLocked {
                 ToolbarItem(placement:.topBarLeading) {
                     Button(action:revealPortraitLock) {
                         Label("提示屏幕已锁定",systemImage:"chevron.backward")
@@ -711,7 +718,7 @@ struct StoryFeed: View {
                         Label("解锁屏幕",systemImage:"lock.open.fill")
                     }.accessibilityIdentifier("portrait-toolbar-unlock")
                 }
-            } else {
+            } else if !horizontal.expanded {
                 if mainVisit != nil {
                     ToolbarItem(placement:.topBarLeading) {
                         Button { finishInDetail() } label: {
@@ -1158,6 +1165,7 @@ struct StoryFeed: View {
         !portraitLocked && !player.portraitClean && (chromeVisible || voiceOver || player.error != nil)
     }
     private func resetPortraitInput() {
+        horizontal.exit()
         rejectionPage = nil
         feedbackScope = nil
         chromeModalID = nil
@@ -1525,11 +1533,36 @@ struct StoryFeed: View {
         rejectionPage = page
         if request == nil { request = UUID() }
     }
+    @ViewBuilder private var exitHorizontal:some View {
+        if let ticket = horizontal.request,showChrome,!portraitBlocked,!manipulating,!scrubbing {
+            Button {
+                guard horizontal.request == ticket,acceptsPortrait,!manipulating,!scrubbing else { return }
+                horizontal.exit()
+            } label: {
+                Image(systemName:"arrow.down.right.and.arrow.up.left")
+                    .font(.headline).foregroundStyle(.white).frame(width:44,height:44)
+                    .background(.black.opacity(0.55),in:Circle())
+            }
+            .buttonStyle(.plain).padding(8)
+            .keyboardShortcut(.escape,modifiers:[])
+            .accessibilityLabel("退出横屏")
+            .accessibilityIdentifier("portrait-exit-landscape")
+        }
+    }
     private func shortMenuActions(_ row:Media) -> PortraitShortMenuActions {
-        guard let page = supplementOwner,page.slot == row.key else { return .init() }
+        var links = PortraitShortMenuActions()
+        links.horizontal = horizontal.expanded
+        guard let page = supplementOwner,page.slot == row.key else { return links }
         let owner = portraitLockOwner
         let marked = localFeedback.dislikedBvids.contains(page.bv)
-        var links = PortraitShortMenuActions()
+        let ticket = horizontal.request
+        links.landscape = {
+            guard acceptsPortrait,!trackingPage,!manipulating,!scrubbing,showChrome,
+                  page == supplementOwner,ticket == horizontal.request else { return }
+            player.releaseSpeed(force:true)
+            player.invalidateBulletTouch()
+            if ticket != nil { horizontal.exit() } else { horizontal.enter(page) }
+        }
         if canLockPortrait { links.lock = { if page == supplementOwner { lockPortrait(owner) } } }
         if !voiceOver { links.clean = { if page == supplementOwner { toggleClean() } } }
         if !privateMode,!player.offline,player.source?.episode == 0 {
@@ -1711,7 +1744,7 @@ struct StoryFeed: View {
             Color.black
             if current {
                 let overlay = overlayState(for:row)
-                NativePlayer(engine:player,landscape:false,custom:true,bulletHost:overlay.host,
+                NativePlayer(engine:player,landscape:horizontal.expanded,custom:true,bulletHost:overlay.host,
                     basInput:!overlay.host.covered && !basWaiting && basOrigin != nil,
                     portraitInput:acceptsPortrait && !scrubbing && ownsSlot(row) && !overlay.host.covered,
                     portraitControls:overlay.controls,portraitClean:player.portraitClean,portraitComments:overlay.compactComments,
@@ -2013,6 +2046,7 @@ struct StoryFeed: View {
         pager.suspend(key:key,play:intended,pause:player.portraitRemotePause)
     }
     private func leave() {
+        horizontal.exit()
         // finishInDetail and onDisappear may both arrive, including after
         // ownership has returned to the detail or a new presentation began.
         guard !borrowed || (visible && ownsPlayer) else { return }
@@ -2319,6 +2353,7 @@ struct StoryFeed: View {
     }
     private func open(_ row:Media) {
         guard active,!scrolling,focus == nil,let scope,pager.committed == row.key,owns(row.key) else { return }
+        horizontal.exit()
         if mainVisit != nil {
             finishInDetail()
             return

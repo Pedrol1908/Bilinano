@@ -260,9 +260,10 @@ private struct ShotPrecisionPreview:View {
         let sponsors = SponsorBlockSegments.tracks(engine.sponsorTracks,duration:duration,behaviors:engine.sponsorBehaviors)
         let track = PlayerShots.GlobalTrack(duration:duration,target:drag.time,buffered:engine.surfaceBuffered,
             origin:drag.origin,chapters:chapters,sponsors:sponsors,loop:engine.abLoop)
-        let title = PortraitProgressPolicy.previewChapter(chapters,at:drag.time)
+        let marker = SponsorSeekPreview.marker(at:drag.time,duration:duration,rows:engine.sponsorTracks)
+        let title = marker.map(SponsorSeekPreview.label) ?? PortraitProgressPolicy.previewChapter(chapters,at:drag.time)
         VStack(spacing:0) {
-            if !chapters.isEmpty {
+            if marker != nil || !chapters.isEmpty {
                 Text(verbatim:title ?? "").font(.system(size:11,weight:.medium))
                     .foregroundStyle(.white.opacity(0.92)).lineLimit(1)
                     .padding(.horizontal,24).frame(height:18)
@@ -1673,9 +1674,10 @@ struct PlayerSurface: View {
     }
     private func portraitSegments(_ visit:PortraitMenu.Visit) -> some View {
         let target = engine.draftTarget
+        let settings = portraitSponsor.applyingWhitelist(engine.sponsorWhitelisted)
         return Menu("片段信息 · \(engine.sponsorSegments.count)",systemImage:"list.bullet.rectangle") {
             ForEach(engine.sponsorSegments,id:\.identity) { row in
-                let info = SponsorSegmentInfo(row:row,behavior:portraitSponsor.behavior(row))
+                let info = SponsorSegmentInfo(row:row,behavior:settings.behavior(row))
                 Button {
                     guard preparePortrait(.segments,visit) else { return }
                     _ = engine.jumpToSponsor(row,for:target)
@@ -1840,6 +1842,7 @@ struct PlayerSurface: View {
     private func bubble(_ target: Double, size: CGSize, layout:PlayerShots.Layout?, request:PlayerShots.Owner?) -> some View {
         let delta = Int((target - engine.surfaceClock).rounded())
         let chapter = remote ? nil : PortraitProgressPolicy.previewChapter(engine.chapters,at:target)
+        let marker = remote ? nil : SponsorSeekPreview.marker(at:target,duration:engine.surfaceDuration,rows:engine.sponsorTracks)
         let shots = manifest?.owner == request ? manifest?.shots : nil
         let width = min(max(1,Double(size.width)-34),shots == nil ? 186 : layout?.width ?? 186)
         let anchored = !remote && (drag != nil || hover != nil)
@@ -1855,7 +1858,10 @@ struct PlayerSurface: View {
                 Text(Format.clock(Int(target))).bold()
                 Text("\(delta > 0 ? "+" : "")\(delta) 秒").foregroundStyle(.white.opacity(0.8))
             }.font(.subheadline.monospacedDigit())
-            if let hint = drag?.hint(allowFine:fine,showGuide:fineGuideVisible) {
+            if let marker {
+                Text(verbatim:SponsorSeekPreview.label(marker)).lineLimit(1).minimumScaleFactor(0.72)
+                    .font(.caption.weight(.medium).monospacedDigit())
+            } else if let hint = drag?.hint(allowFine:fine,showGuide:fineGuideVisible) {
                 Text(hint).lineLimit(1).font(.caption.weight(.medium))
             } else if let chapter {
                 Text(verbatim:chapter).lineLimit(1).font(.caption)

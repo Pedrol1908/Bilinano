@@ -136,6 +136,9 @@ struct SponsorFile: Sendable {
         return try Self.decode(Data(contentsOf:url,options:.mappedIfSafe))
     }
     static func encode(_ library:LocalSponsorLibrary) throws -> Data {
+        guard library.whitelistedUps.count <= LocalSponsorPolicy.whitelistLimit else {
+            throw Failure("UP 主白名单最多保存 \(LocalSponsorPolicy.whitelistLimit) 人")
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
         let bytes = try encoder.encode(library)
@@ -446,10 +449,19 @@ struct SponsorCursor {
     // the returned interval ends without marking another row as consumed.
     mutating func jumpBack(_ row:SponsorSegment,rows:[SponsorSegment],config:SponsorBlockConfig) {
         seek(row.start,rows:rows)
-        consume(row,behavior:config.behavior(row))
+        if config.skipUndoBannerEnabled == true { suppressForSession(row) }
+        else { consume(row,behavior:config.behavior(row)) }
         if row.coversRange,row.start.isFinite,row.end.isFinite,row.end > row.start {
             watching = row.start..<row.end
         }
+    }
+    // SponsorBlockPlaybackSession.suppressAutoSkipForSession. Once survives
+    // seek, A/B repeat, a new source and a refresh of this logical part.
+    mutating func suppressForSession(_ row:SponsorSegment) {
+        consume(row,behavior:.skipOnce)
+        muted.remove(row.identity)
+        pendingMutes.remove(row.identity)
+        if muted.isEmpty { muteAnnounced = false }
     }
     mutating func retainMutes(at time:Double,rows:[SponsorSegment]) {
         playback.invalidateRows()
@@ -504,11 +516,44 @@ struct SponsorCursor {
     }
 }
 
+// PlayerOverlayModels.resolveSponsorMarkerAtSeekPosition uses closed
+// intervals for previews. Actual playback remains half-open at the end.
+enum SponsorSeekPreview {
+    static func marker(at position:Double,duration:Double,rows:[SponsorSegment]) -> SponsorSegment? {
+        guard !rows.isEmpty,let at = SponsorBlockContribution.ms(position) else { return nil }
+        if let range = rows.first(where:{ row in
+            row.action != "full" && row.endMs > row.startMs && row.startMs <= at && at <= row.endMs
+        }) { return range }
+        let tolerance = max(1_500,(SponsorBlockContribution.ms(duration) ?? 0) / 120)
+        return rows.first { $0.action == "poi" && abs(at - $0.startMs) <= tolerance }
+    }
+    static func label(_ row:SponsorSegment) -> String {
+        func time(_ ms:Int) -> String {
+            let seconds = max(0,ms) / 1000
+            let suffix = String(format:"%02d:%02d",seconds / 60 % 60,seconds % 60)
+            return seconds >= 3600 ? "\(seconds / 3600):" + suffix : suffix
+        }
+        let start = row.title + " · " + time(row.startMs)
+        return row.action == "poi" || row.endMs <= row.startMs ? start : start + "-" + time(row.endMs)
+    }
+}
+
+// VideoPlaybackPolicies.buildSponsorUndoSkipUiState uses the resolved end
+// of the seek, which may be shorter than the original community interval.
+enum SponsorUndoPolicy {
+    static func savedSeconds(_ row:SponsorSegment,target:Double) -> Int? {
+        guard !row.uuid.trimmed.isEmpty,row.start.isFinite,
+              let start = SponsorBlockContribution.ms(max(0,row.start)),
+              let end = SponsorBlockContribution.ms(target),end > start else { return nil }
+        return max(1,(end-start)/1000)
+    }
+}
+
 // Freeze the displayed action, including its playback and seek. The same
 // community UUID may occur on another part or after a replay.
 struct SponsorPlaybackPrompt:Equatable {
-    enum Kind:Equatable { case offer,undo }
-    enum Action:Equatable { case skip,watch,undo,vote(Bool) }
+    enum Kind:Equatable { case offer,undo,mute }
+    enum Action:Equatable { case skip,watch,undo,vote(Bool),dismissUndo,unmute }
     let target:SponsorDraftTarget
     let playback:UUID
     let seek:UInt
@@ -517,7 +562,7 @@ struct SponsorPlaybackPrompt:Equatable {
     var rewind:UInt = 0
     static func resolve(_ kind:Kind,target:SponsorDraftTarget,playback:UUID,seek:UInt,rewind:UInt,
                         undo:SponsorSegment?,offer:SponsorSegment?,seeking:Bool,
-                        rows:[SponsorSegment],config:SponsorBlockConfig) -> Self? {
+                        rows:[SponsorSegment],config:SponsorBlockConfig,muted:SponsorSegment? = nil) -> Self? {
         let selected:SponsorSegment
         switch kind {
         case .undo:
@@ -527,14 +572,22 @@ struct SponsorPlaybackPrompt:Equatable {
             guard !seeking,let offer,rows.contains(offer),offer.identity != undo?.identity,
                   config.behavior(offer) == .manual else { return nil }
             selected = offer
+        case .mute:
+            guard !seeking,let muted,muted.action == "mute",rows.contains(muted),
+                  config.behavior(muted).skips else { return nil }
+            selected = muted
         }
         return Self(target:target,playback:playback,seek:seek,row:selected,kind:kind,rewind:rewind)
     }
     func accepts(_ action:Action,current:Self?,position:Double) -> Bool {
         guard self == current else { return false }
-        if kind == .undo { return action == .undo }
-        return action != .undo && row.coversRange && position.isFinite &&
-            position >= row.start && position < row.end
+        if kind == .undo { return action == .undo || action == .dismissUndo || action == .vote(false) }
+        guard row.coversRange,position.isFinite,position >= row.start,position < row.end else { return false }
+        if kind == .mute { return action == .unmute }
+        switch action {
+        case .watch,.skip,.vote: return true
+        case .undo,.dismissUndo,.unmute: return false
+        }
     }
 }
 

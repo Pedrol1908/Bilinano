@@ -561,6 +561,9 @@ struct VideoSummary:View {
     typealias Policy = VideoSummaryPolicy
     let visit:Policy.Visit
     let engine:Transport
+    // A pager loan has no detail seat. An expired presentation must not
+    // regain ownership just because the same video reappeared in Detail.
+    var portraitOwner:(() -> UUID?)? = nil
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var close
     @Environment(\.scenePhase) private var phase
@@ -576,8 +579,9 @@ struct VideoSummary:View {
         let part:Policy.Part
     }
     private var current:Bool {
-        !library.privacy.locked && library.activeVideo === engine && !engine.offline && !engine.live &&
-            visit.owns(engine.source,seat:engine.seat.detail,scope:library.historyScope,loggedIn:library.account?.id)
+        let seat = portraitOwner == nil ? engine.seat.detail : portraitOwner?()
+        return !library.privacy.locked && library.activeVideo === engine && !engine.offline && !engine.live &&
+            visit.owns(engine.source,seat:seat,scope:library.historyScope,loggedIn:library.account?.id)
     }
     var body:some View {
         NavigationStack {

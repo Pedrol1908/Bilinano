@@ -2662,6 +2662,17 @@ private final class StereoTap {
     @ObservationIgnored private var sponsorMemory = SponsorDraftMemory()
     @ObservationIgnored private var remoteSegments: [SponsorSegment] = []
     @ObservationIgnored private var sponsorConfig = SponsorBlockConfig()
+    // Keep server identity, imports and configuration comparisons on the
+    // original settings. Resolve the creator override once per library read.
+    private var whitelistedSponsorConfig:SponsorBlockConfig?
+    private var sponsorPlaybackConfig:SponsorBlockConfig { whitelistedSponsorConfig ?? sponsorConfig }
+    var sponsorWhitelisted:Bool { whitelistedSponsorConfig != nil }
+    private func applySponsorWhitelist(_ enabled:Bool) {
+        whitelistedSponsorConfig = enabled ? sponsorConfig.applyingWhitelist(true) : nil
+        let config = sponsorPlaybackConfig
+        sponsorBehaviors = Dictionary(uniqueKeysWithValues:SponsorBlock.categories.map { ($0.key,config.behavior($0.key)) })
+    }
+    private(set) var sponsorMutedRow:SponsorSegment?
     private(set) var sponsorMuted = false
     private(set) var sponsorTracks: [SponsorSegment] = []
     private(set) var sponsorColors:[String:String] = [:]
@@ -2753,11 +2764,13 @@ private final class StereoTap {
     }
     private(set) var sponsorMarker: SponsorSegment?
     private(set) var lastSponsorSkip: SponsorSegment?
+    private(set) var lastSponsorSavedSeconds = 0
     @ObservationIgnored private var sponsorMessage:Task<Void,Never>?
     private func dismissSponsorSkip() {
         sponsorMessage?.cancel()
         sponsorMessage = nil
         lastSponsorSkip = nil
+        lastSponsorSavedSeconds = 0
     }
     func sponsorPrompt(_ kind:SponsorPlaybackPrompt.Kind) -> SponsorPlaybackPrompt? {
         guard let target = draftTarget,sponsorConfig.enabled,ready,!busy,!live,!audioOnly,
@@ -2768,13 +2781,18 @@ private final class StereoTap {
               owner == library.account?.id else { return nil }
         return SponsorPlaybackPrompt.resolve(kind,target:target,playback:iteration,seek:seekRevision,
             rewind:sponsorCursor.rewindRevision,undo:lastSponsorSkip,offer:sponsorMarker,
-            seeking:pendingSeek != nil,rows:sponsorSegments,config:sponsorConfig)
+            seeking:pendingSeek != nil,rows:sponsorSegments,config:sponsorPlaybackConfig,muted:sponsorMutedRow)
     }
     func performSponsor(_ action:SponsorPlaybackPrompt.Action,prompt:SponsorPlaybackPrompt) {
         guard UIApplication.shared.applicationState == .active,
               prompt.accepts(action,current:sponsorPrompt(prompt.kind),position:player.currentTime().seconds) else { return }
         switch action {
         case .undo:undoSponsorSkip()
+        case .dismissUndo:dismissSponsorSkip()
+        case .unmute:
+            sponsorCursor.suppressForSession(prompt.row)
+            applySponsorMute()
+            if !sponsorMuted { showFeedback(.message("已解除本段静音","speaker.wave.2.fill")) }
         case .skip:skipSponsorNow()
         case .watch:
             // Closing the offer is local. Do not seek, record a skip, vote or send a view ping.
@@ -2782,14 +2800,16 @@ private final class StereoTap {
             sponsorMarker = nil
         case .vote(let up):
             guard prompt.row.allowsFeedback(offline:offline) else { return }
+            if prompt.kind == .undo { dismissSponsorSkip() }
             voteSponsor(up,row:prompt.row)
         }
     }
     func undoSponsorSkip() {
         guard let lastSponsorSkip,sponsorSegments.contains(lastSponsorSkip) else { return }
-        sponsorCursor.jumpBack(lastSponsorSkip,rows:sponsorSegments,config:sponsorConfig)
+        sponsorCursor.jumpBack(lastSponsorSkip,rows:sponsorSegments,config:sponsorPlaybackConfig)
         movePlayhead(lastSponsorSkip.start,automatic:true)
         dismissSponsorSkip()
+        showFeedback(.message("已撤销跳过，回到片段起点","arrow.uturn.backward"))
     }
     @ObservationIgnored private var sponsorWork: Task<Void,Never>?
     @ObservationIgnored private var sponsorFetchPending = false
@@ -9951,11 +9971,11 @@ private final class StereoTap {
                 !scrubbingTimeline && partSelection == nil
             let step:(skip:SponsorSegment?,marker:SponsorSegment?)?
             if offline {
-                step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorConfig,advancing:advancing)
+                step = sponsorCursor.update(clock,rows:sponsorSegments,config:sponsorPlaybackConfig,advancing:advancing)
             } else {
                 let now = ProcessInfo.processInfo.systemUptime
                 let priorRewind = sponsorCursor.rewindRevision
-                step = sponsorCursor.online(clock,now:now,rows:sponsorSegments,config:sponsorConfig,
+                step = sponsorCursor.online(clock,now:now,rows:sponsorSegments,config:sponsorPlaybackConfig,
                     advancing:advancing,polling:postLoad.remaining(.polling,now:now) == 0)
                 if priorRewind != sponsorCursor.rewindRevision {
                     dismissSponsorSkip()
@@ -9965,13 +9985,6 @@ private final class StereoTap {
             if let step {
                 applySponsorMute()
                 if let row = step.skip { seekPastSponsor(row,fromPlayback:true) }
-                else if let muted = sponsorCursor.muteNotice(rows:sponsorSegments,advancing:advancing,
-                    enabled:sponsorConfig.skipToast != false),
-                    UIApplication.shared.applicationState == .active,!inPictureInPicture,!requestingPicture,
-                    !usingProjection,!dlna.active,!audioOnly,let library,library.activeVideo === self,
-                    !library.privacy.locked,!library.showLogin,historyScope == library.historyScope {
-                    showFeedback(.message("已静音 · " + muted.title,"speaker.slash.fill"))
-                }
                 if sponsorMarker != step.marker { sponsorMarker = step.marker }
             }
         }
@@ -11420,6 +11433,8 @@ private final class StereoTap {
         sound.volume = output
     }
     private func applySponsorMute() {
+        let current = sponsorCursor.shouldMute ? sponsorSegments.first { sponsorCursor.muted.contains($0.identity) } : nil
+        if current != sponsorMutedRow { sponsorMutedRow = current }
         guard sponsorMuted != sponsorCursor.shouldMute else { return }
         sponsorMuted = sponsorCursor.shouldMute
         adjustVolume(0)
@@ -11765,7 +11780,7 @@ private final class StereoTap {
     private func resumeSponsorSource(at time:Double) {
         sponsorMarker = nil
         sponsorCursor.installSource(at:time,now:ProcessInfo.processInfo.systemUptime,
-                                    rows:sponsorSegments,config:sponsorConfig)
+                                    rows:sponsorSegments,config:sponsorPlaybackConfig)
         applySponsorMute()
     }
     private func loadSponsorSegments(_ item: Media) {
@@ -11795,7 +11810,7 @@ private final class StereoTap {
         sponsorInput = nil
         if changed { resetSponsorInference() }
         if changed || reloadRemote { sponsorFeedback = SponsorFeedbackSession() }
-        sponsorBehaviors = Dictionary(uniqueKeysWithValues:SponsorBlock.categories.map { ($0.key,config.behavior($0.key)) })
+        applySponsorWhitelist(false)
         sponsorMarker = nil
         sponsorTracks = []
         sponsorSegments = []
@@ -11829,7 +11844,7 @@ private final class StereoTap {
                 self?.remoteSegments = rows
             }
             var library = LocalSponsorLibrary()
-            if config.localEnabled {
+            if config.localEnabled || item.mid > 0 {
                 do { library = try await SponsorStore.shared.read() }
                 catch {
                     if !Task.isCancelled,self?.draftTarget == context { self?.notice = "本地片段库读取失败，已保留原文件" }
@@ -11837,6 +11852,7 @@ private final class StereoTap {
             }
             guard let self,!Task.isCancelled,self.iteration == token,self.draftTarget == context,
                   self.sponsorConfig == config else { return }
+            if library.isWhitelisted(item.mid) { self.applySponsorWhitelist(true) }
             let rows:[SponsorSegment]
             if let cached {
                 rows = await CacheTransfer.offlineSponsor(cached,config:config,library:library,duration:self.duration)
@@ -11862,9 +11878,9 @@ private final class StereoTap {
         sponsorColors = sponsorConfig.markerColors
         sponsorTracks = sponsorConfig.progressRows(rows)
         let position = ready ? clock : (pendingPartReload?.position ?? clock)
-        sponsorCursor.replaceRows(at:position,rows:rows,config:sponsorConfig)
+        sponsorCursor.replaceRows(at:position,rows:rows,config:sponsorPlaybackConfig)
         // Reevaluate volume on a late catalog, without spending a skip.
-        _ = sponsorCursor.update(position,rows:rows,config:sponsorConfig,advancing:false)
+        _ = sponsorCursor.update(position,rows:rows,config:sponsorPlaybackConfig,advancing:false)
         applySponsorMute()
     }
     // VideoAbLoopPolicy: A/B points survive track switches but not a new video.
@@ -12199,19 +12215,19 @@ private final class StereoTap {
               previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
               let library,!library.privacy.locked,historyScope == library.historyScope,
               owner == library.account?.id else { return }
-        sponsorCursor.consume(marker,behavior:sponsorConfig.behavior(marker))
+        sponsorCursor.consume(marker,behavior:sponsorPlaybackConfig.behavior(marker))
         seekPastSponsor(marker)
     }
     func jumpToSponsor(_ row:SponsorSegment,for expected:SponsorDraftTarget?) -> Bool {
         guard let expected,expected == draftTarget,sponsorSegments.contains(row),ready,!busy,!live,
               !scrubbingTimeline,partSelection == nil,
               previewOwner == nil,!storySwitching,!usingProjection,!dlna.active,storyPrompt == nil,
-              let jump = SponsorSegmentInfo(row:row,behavior:sponsorConfig.behavior(row)).jump else { return false }
+              let jump = SponsorSegmentInfo(row:row,behavior:sponsorPlaybackConfig.behavior(row)).jump else { return false }
         switch jump {
         case .locate:seek(row.start)
         case .skip:
             if row.end < clock { sponsorCursor.seek(row.end,rows:sponsorSegments) }
-            sponsorCursor.consume(row,behavior:sponsorConfig.behavior(row))
+            sponsorCursor.consume(row,behavior:sponsorPlaybackConfig.behavior(row))
             seekPastSponsor(row)
         }
         return true
@@ -12221,7 +12237,7 @@ private final class StereoTap {
         guard let transition = SponsorSkipTransition(end:marker.end,duration:duration,online:!offline,
                     playing:requestedPlay || player.rate > 0) else { return }
         sponsorMarker = nil
-        let automatic = fromPlayback && sponsorConfig.behavior(marker) == .automatic
+        let automatic = fromPlayback && sponsorPlaybackConfig.behavior(marker) == .automatic
         sponsorCursor.relocate(transition.target,afterAutomaticSkipAt:automatic ? ProcessInfo.processInfo.systemUptime : nil)
         let resume = transition.resume && !interruption.active && displacedIntent == nil && !usingProjection &&
             !dlna.active && !dlna.busy && !storySwitching && storyPrompt == nil && error == nil &&
@@ -12251,11 +12267,21 @@ private final class StereoTap {
             startPlaying(restartAtEnd:false)
         }
         dismissSponsorSkip()
-        guard sponsorConfig.skipToast != false else { return }
+        guard fromPlayback,sponsorConfig.skipUndoBannerEnabled == true,
+              let seconds = SponsorUndoPolicy.savedSeconds(marker,target:transition.target) else {
+            if sponsorConfig.skipToast != false,UIApplication.shared.applicationState == .active,
+               !inPictureInPicture,!requestingPicture,!usingProjection,!dlna.active,!audioOnly,
+               let library,library.activeVideo === self,!library.privacy.locked,!library.showLogin,
+               historyScope == library.historyScope {
+                showFeedback(.message("已跳过 · " + marker.title,"forward.end.fill"))
+            }
+            return
+        }
+        lastSponsorSavedSeconds = seconds
         lastSponsorSkip = marker
         sponsorMessage = Task { [weak self] in
-            do { try await Task.sleep(for:.seconds(4)) } catch { return }
-            self?.lastSponsorSkip = nil
+            do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            self?.dismissSponsorSkip()
         }
     }
     func seek(_ value:Double) { movePlayhead(value,automatic:false) }
@@ -12289,7 +12315,7 @@ private final class StereoTap {
         if looping {
             // An automatic skip can land beyond B or right at the end.
             // Keep its existing undo timer while invalidating old presses.
-            sponsorCursor.loop(to:value,rows:sponsorSegments,config:sponsorConfig)
+            sponsorCursor.loop(to:value,rows:sponsorSegments,config:sponsorPlaybackConfig)
         } else if resumingSource {
             resumeSponsorSource(at:duration > 0 ? min(duration,max(0,value)) : max(0,value))
         } else if !automatic { dismissSponsorSkip(); sponsorCursor.seek(value,rows:sponsorSegments) }
@@ -12754,6 +12780,7 @@ private final class StereoTap {
         sponsorWork?.cancel(); sponsorWork = nil; sponsorSegments = []; sponsorTracks = []; sponsorMarker = nil
         sponsorFetchPending = false
         remoteSegments = []; sponsorMemory = SponsorDraftMemory(); sponsorCursor = SponsorCursor()
+        whitelistedSponsorConfig = nil
         sponsorFeedback = SponsorFeedbackSession()
         applySponsorMute()
         parts = []; chapters = []; episodeGuide = EpisodeGuide(); subtitles.reset(storingIn:library)
@@ -13605,6 +13632,7 @@ extension Transport {
         let attachment = try await exerciseOfflineSnapshot(item)
         let row = SponsorSegment(start:14,end:19,category:"sponsor",action:"skip",uuid:"local-undo",local:true)
         sponsorConfig.skipToast = true
+        sponsorConfig.skipUndoBannerEnabled = true
         sponsorConfig.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
         sponsorSegments = [row]
         seek(15)

@@ -5297,5 +5297,35 @@
     "app/src/main/java/com/android/purebilibili/feature/video/screen/PlayerAutoRotateObserver.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/policy/VideoDetailScrollCoordinatorTest.kt",
     "app/src/test/java/com/android/purebilibili/feature/video/screen/PlayerRotationSequenceTest.kt"
+  ],
+  "ShortVideo.swift PortraitChrome.swift ShortMenuPolicy.swift ShortLandscape.swift PlayerTools.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/pager/PortraitVideoPager.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoPlayerOverlay.kt",
+    "app/src/main/java/com/android/purebilibili/core/util/PlayerOrientationPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoPlayerMenuEntries.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/util/VideoScreenshotUtils.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/VideoScreenshotSharePrompt.kt",
+    "app/src/main/java/com/android/purebilibili/data/repository/AiSummaryFetchPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicy.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailPortraitOverlayAdapter.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryUiPolicyTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/video/viewmodel/AiSummaryRetryPolicyTest.kt"
+  ],
+  "SponsorBlockPolicy.swift SponsorLibraryPolicy.swift SponsorLibraryView.swift SponsorBlockSettings.swift Transport.swift PlayerSurface.swift": [
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackPolicies.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/viewmodel/VideoPlaybackViewModel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlugin.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/LocalSponsorStore.kt",
+    "app/src/main/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSession.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/VideoProgressBar.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerOverlayModels.kt",
+    "app/src/main/java/com/android/purebilibili/core/plugin/SponsorBlockSessionApi.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PlayerSponsorSegmentsPanel.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/components/SponsorSkipUI.kt",
+    "app/src/main/java/com/android/purebilibili/feature/video/ui/overlay/PiliSponsorMenuSession.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/LocalSponsorStoreTest.kt",
+    "app/src/test/java/com/android/purebilibili/feature/plugin/SponsorBlockPlaybackSessionTest.kt"
   ]
 }

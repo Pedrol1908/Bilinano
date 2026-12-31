@@ -259,6 +259,7 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
         return rows.filter { $0.action != "full" && (mode == "all" || $0.category == "sponsor") }
     }
     var skipToast: Bool?
+    var skipUndoBannerEnabled: Bool?
     var feedBadgeEnabled: Bool?
     var dailySummaryNotificationEnabled:Bool?
     var dailySummaryNotificationPrefix:String?
@@ -277,6 +278,17 @@ struct SponsorBlockConfig: Codable, Equatable, Sendable {
     func sends(offline:Bool) -> Bool { canReadServer(offline:offline) && contributionEnabled == true }
     var resolvedServer: String { SponsorBlock.resolveServerURL(serverURL) }
     var activeServer: String { enabled && mode != .localOnly && SponsorBlock.validateUserID(userID) == nil ? resolvedServer : "" }
+
+    // SponsorBlockPlaybackSession.effectiveBehavior. This copy is only for
+    // playback. Never save it as a user's per-category configuration.
+    func applyingWhitelist(_ enabled:Bool) -> Self {
+        guard enabled else { return self }
+        var result = self
+        for key in behaviors.keys where behavior(key).skips {
+            result.behaviors[key] = SponsorBehavior.manual.rawValue
+        }
+        return result
+    }
 
     func behavior(_ category: String) -> SponsorBehavior {
         if category.hasPrefix("aigc_") || category == "poi_highlight" || category == "exclusive_access" {
@@ -655,6 +667,21 @@ struct LocalSponsorUpRule: Codable, Equatable, Sendable {
     var updatedAtMs: Int = 0
 }
 
+struct LocalSponsorWhitelistedUp: Codable, Equatable, Sendable {
+    var upMid: Int
+    var upName: String = ""
+    var createdAtMs: Int = 0
+}
+
+extension LocalSponsorWhitelistedUp {
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy:CodingKeys.self)
+        upMid = try data.decode(Int.self,forKey:.upMid)
+        upName = (try data.decodeIfPresent(String.self,forKey:.upName) ?? "").trimmed
+        createdAtMs = try data.decodeIfPresent(Int.self,forKey:.createdAtMs) ?? 0
+    }
+}
+
 struct SuppressedSponsorSegment: Codable, Equatable, Sendable {
     var bvid: String
     var cid: Int = 0
@@ -670,13 +697,61 @@ struct LocalSponsorLibrary: Codable, Equatable, Sendable {
     var segments: [LocalSponsorSegmentRecord] = []
     var upRules: [LocalSponsorUpRule] = []
     var suppressed: [SuppressedSponsorSegment] = []
+    var whitelistedUps: [LocalSponsorWhitelistedUp] = []
+}
+
+extension LocalSponsorLibrary {
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy:CodingKeys.self)
+        version = try data.decode(Int.self,forKey:.version)
+        segments = try data.decode([LocalSponsorSegmentRecord].self,forKey:.segments)
+        upRules = try data.decode([LocalSponsorUpRule].self,forKey:.upRules)
+        suppressed = try data.decode([SuppressedSponsorSegment].self,forKey:.suppressed)
+        // Existing version-1 exports predate the creator whitelist.
+        let imported = try data.decodeIfPresent([LocalSponsorWhitelistedUp].self,forKey:.whitelistedUps) ?? []
+        whitelistedUps = LocalSponsorPolicy.mergeWhitelist([],imported).rows
+    }
+
+    func isWhitelisted(_ mid:Int) -> Bool {
+        mid > 0 && whitelistedUps.contains { $0.upMid == mid }
+    }
+
+    mutating func setWhitelisted(_ enabled:Bool,mid:Int,name:String,now:Int) {
+        guard mid > 0 else { return }
+        whitelistedUps.removeAll { $0.upMid == mid }
+        if enabled {
+            whitelistedUps.insert(.init(upMid:mid,upName:name.trimmed,createdAtMs:now),at:0)
+            whitelistedUps = Array(whitelistedUps.prefix(LocalSponsorPolicy.whitelistLimit))
+        }
+    }
 }
 
 // LocalSponsorStore: fingerprint buckets, suppression and import merge rules.
 enum LocalSponsorPolicy {
     static let segmentLimit = 2000
     static let upRuleLimit = 500
+    static let whitelistLimit = 500
     static let suppressedLimit = 1000
+
+    static func mergeWhitelist(_ existing:[LocalSponsorWhitelistedUp],_ imported:[LocalSponsorWhitelistedUp])
+        -> (rows:[LocalSponsorWhitelistedUp],added:Int) {
+        var values = [Int:LocalSponsorWhitelistedUp]()
+        var order = [Int]()
+        let existingIDs = Set(existing.map(\.upMid))
+        for var entry in existing + imported where entry.upMid > 0 {
+            entry.upName = entry.upName.trimmed
+            if let current = values[entry.upMid] {
+                guard entry.createdAtMs > current.createdAtMs ||
+                    (current.upName.isEmpty && !entry.upName.isEmpty) else { continue }
+                if entry.upName.isEmpty { entry.upName = current.upName }
+            } else {
+                order.append(entry.upMid)
+            }
+            values[entry.upMid] = entry
+        }
+        let rows = order.compactMap { values[$0] }.sorted { $0.createdAtMs > $1.createdAtMs }
+        return (Array(rows.prefix(whitelistLimit)),order.filter { !existingIDs.contains($0) }.count)
+    }
 
     static func fingerprint(category: String, startMs: Int, endMs: Int) -> String {
         let startBucket = max(0, startMs) / 2000 * 2
@@ -739,8 +814,9 @@ enum LocalSponsorPolicy {
         addedCount += mergedSuppressed.filter { !existingKeys.contains($0.bvid + ":" + String($0.cid) + ":" + $0.fingerprint) }.count
         let segments = mergedSegments.sorted { max($0.updatedAtMs, $0.createdAtMs) > max($1.updatedAtMs, $1.createdAtMs) }.prefix(segmentLimit)
         let rules = mergedUpRules.values.sorted { $0.updatedAtMs > $1.updatedAtMs }.prefix(upRuleLimit)
+        let whitelist = mergeWhitelist(existing.whitelistedUps,imported.whitelistedUps)
         return (LocalSponsorLibrary(version: 1, segments: Array(segments), upRules: Array(rules),
-                                    suppressed: Array(mergedSuppressed)), addedCount)
+                                    suppressed: Array(mergedSuppressed), whitelistedUps:whitelist.rows), addedCount + whitelist.added)
     }
 
     static func upRuleSegments(rule: LocalSponsorUpRule, bvid: String, cid: Int, videoDurationSeconds: Double) -> [SponsorSegment] {

@@ -57,7 +57,8 @@ private struct PortraitChromeTitle:View {
 }
 
 struct PortraitShortMenuActions {
-    var clean,lock,style,previous,next,reject:(() -> Void)?
+    var clean,lock,style,previous,next,reject,landscape:(() -> Void)?
+    var horizontal = false
     var heat = false
     var rejected = false
 }
@@ -139,7 +140,7 @@ struct PortraitChrome<ProgressEntries:View>:View {
     @State private var reloadCaptions:UUID?
     @State private var warning:String?
 
-    private enum Tool:Equatable { case captions,send,nearby,editor,settings }
+    private enum Tool:Equatable { case captions,send,nearby,editor,settings,summary,frame }
     private struct Panel:Identifiable {
         let id = UUID()
         let tool:Tool
@@ -151,6 +152,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
         let page:PortraitPageOwner?
         let initial:DanmakuComposerPolicy.Draft?
         let available:Set<PortraitMenu.Item>
+        var capture:PlayerFramePreview? = nil
+        var summary:VideoSummaryPolicy.Visit? = nil
     }
     private struct Load:Equatable {
         let owner:PortraitPageOwner
@@ -212,8 +215,17 @@ struct PortraitChrome<ProgressEntries:View>:View {
         guard modalID == panel.id,presentation?.id == panel.id,!library.privacy.locked,panel.scope == library.historyScope,
               panel.loan == engine.portraitLoan?.id,panel.media.key == source?.key,panel.captions == engine.subtitles.identity,
               !engine.inPictureInPicture,!engine.requestingPicture else { return false }
-        if panel.tool == .captions || panel.tool == .editor || panel.tool == .settings {
+        if panel.tool == .captions || panel.tool == .editor || panel.tool == .settings ||
+           panel.tool == .summary || panel.tool == .frame {
             guard let page = panel.page,page.slot == item.key,page == presentedPage() else { return false }
+            if panel.tool == .summary {
+                guard !privateMode,!engine.offline,engine.detailConfirmed,let summary = panel.summary,
+                      summary.owns(source,seat:panel.id,scope:library.historyScope,loggedIn:library.account?.id)
+                else { return false }
+            }
+            if panel.tool == .frame {
+                guard let capture = panel.capture,capture.matches(engine,library:library) else { return false }
+            }
         } else if panel.tool == .nearby {
             guard !privateMode,!library.showLogin,!engine.dlna.active,!engine.usingProjection else { return false }
         }
@@ -262,12 +274,12 @@ struct PortraitChrome<ProgressEntries:View>:View {
             editorPause.paused(engine.currentInlineCommand)
         }
     }
-    private func open(_ tool:Tool,from expected:PortraitPageOwner? = nil) {
+    private func open(_ tool:Tool,from expected:PortraitPageOwner? = nil,capture:PlayerFramePreview? = nil) {
         guard interactive,openPanel == nil,presentation == nil,let media = source else { return }
         var composer:DanmakuComposerPolicy.Visit?
         var owner:PortraitPageOwner?
         var initial:DanmakuComposerPolicy.Draft?
-        if tool == .captions || tool == .editor || tool == .settings {
+        if tool == .captions || tool == .editor || tool == .settings || tool == .summary || tool == .frame {
             guard let expected,expected == captionPage,expected == presentedPage() else { return }
             owner = expected
         } else if tool == .nearby {
@@ -286,15 +298,25 @@ struct PortraitChrome<ProgressEntries:View>:View {
             initial = draft
             owner = page
         }
-        let value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,
+        var value = Panel(tool:tool,media:media,captions:engine.subtitles.identity,
                           scope:library.historyScope,loan:engine.portraitLoan?.id,composer:composer,
                           page:owner,initial:initial,available:tool == .editor ? availableMenu : [])
+        if tool == .summary {
+            guard !privateMode,!engine.offline,engine.detailConfirmed,
+                  let visit = VideoSummaryPolicy.Visit(media,scope:value.scope,seat:value.id) else { return }
+            value.summary = visit
+        } else if tool == .frame {
+            guard let capture,capture.matches(engine,library:library) else { return }
+            value.capture = capture
+        }
+        cancelFrame()
         presentation = value
         modalID = value.id
         openPanel = value
         beginEditing(value)
     }
     private func invalidatePanel() {
+        cancelFrame()
         openPanel = nil
         warning = nil
         editorPause.discard()
@@ -322,6 +344,24 @@ struct PortraitChrome<ProgressEntries:View>:View {
         PrivacyGate {
             if owns(panel) {
                 switch panel.tool {
+                case .summary:
+                    if let visit = panel.summary {
+                        VideoSummary(visit:visit,engine:engine,portraitOwner:{
+                            openPanel?.id == panel.id && owns(panel) ? panel.id : nil
+                        }).id(panel.id)
+                    }
+                case .frame:
+                    if let capture = panel.capture {
+                        PlayerFrameSheet(capture:capture,valid:{
+                            openPanel?.id == panel.id && owns(panel)
+                        },commit:{ note in
+                            guard openPanel?.id == panel.id,owns(panel),phase == .active,
+                                  !note.trimmed.isEmpty else { return }
+                            library.addNote(note,to:capture.item,at:capture.second)
+                            openPanel = nil
+                            engine.showFeedback(.message("已保存到本机笔记","checkmark.circle"))
+                        }).id(capture.id)
+                    }
                 case .editor:
                     PortraitMenuEditor(available:panel.available).id(panel.id)
                 case .settings:
@@ -403,15 +443,15 @@ struct PortraitChrome<ProgressEntries:View>:View {
             more
         }
         .modifier(WatchingVisibility(engine:engine,request:audience))
-        if let text = engine.audienceText(audience) {
+        if !menuActions.horizontal,let text = engine.audienceText(audience) {
             Label(text,systemImage:"person.2").font(.caption.monospacedDigit())
                 .lineLimit(1).foregroundStyle(.white.opacity(0.9))
                 .accessibilityIdentifier("portrait-online-count")
         }
-        if !heading.isEmpty {
+        if !menuActions.horizontal,!heading.isEmpty {
             PortraitChromeTitle(title:heading).id(item.key + "|" + heading)
         }
-        if let episodeLabel,!episodeLabel.isEmpty {
+        if !menuActions.horizontal,let episodeLabel,!episodeLabel.isEmpty {
             Button {
                 guard interactive else { return }
                 episodes()
@@ -576,10 +616,51 @@ struct PortraitChrome<ProgressEntries:View>:View {
             .accessibilityIdentifier("portrait-more-subtitles")
         }
     }
+    @State private var frameTicket:UUID?
+    @State private var captureTask:Task<Void,Never>?
+    private func cancelFrame() {
+        frameTicket = nil
+        captureTask?.cancel()
+        captureTask = nil
+    }
+    // Screen capture belongs to the displayed AVPlayerItem, independently
+    // of the lazy cell's lifetime. No second player, seek or resume action.
+    private func captureFrame(_ page:PortraitPageOwner) {
+        guard frameTicket == nil,validMenu(.screenshot,page),let media = source,
+              let output = engine.player.currentItem,ObjectIdentifier(output) == page.item else { return }
+        let ticket = UUID()
+        let seek = engine.seekRevision
+        let route = engine.outputRevision
+        frameTicket = ticket
+        captureTask = Task { @MainActor [weak output] in
+            defer { if frameTicket == ticket { frameTicket = nil; captureTask = nil } }
+            guard let output else { return }
+            func current() -> Bool {
+                !Task.isCancelled && frameTicket == ticket && page == captionPage && interactive &&
+                seek == engine.seekRevision && route == engine.outputRevision &&
+                output === engine.player.currentItem &&
+                PlayerFramePreview.available(engine,library:library)
+            }
+            guard current(),let position = ShortMenuPolicy.milliseconds(output.currentTime().seconds) else { return }
+            do {
+                let image = try await engine.currentFrame()
+                guard current() else { return }
+                let preview = PlayerFramePreview(image:image,item:media,scope:page.scope,positionMS:position,
+                                               engine:engine,output:output)
+                frameTicket = nil
+                captureTask = nil
+                open(.frame,from:page,capture:preview)
+            } catch is CancellationError {
+            } catch {
+                if current() { warning = "当前画面无法截取" }
+            }
+        }
+    }
     private var availableMenu:Set<PortraitMenu.Item> {
         guard let media = source,captionPage != nil else { return [] }
         var slots:Set<PortraitMenu.Item> = [.settings,.details,.subtitles]
         if menuActions.lock != nil { slots.insert(.lock) }
+        if menuActions.landscape != nil { slots.insert(.landscape) }
         if menuActions.clean != nil { slots.insert(.clean) }
         if menuActions.style != nil { slots.insert(.style) }
         if menuActions.reject != nil,!privateMode { slots.insert(.notInterested) }
@@ -590,7 +671,9 @@ struct PortraitChrome<ProgressEntries:View>:View {
         if !engine.chapters.isEmpty { slots.insert(.chapters) }
         if !engine.offline,engine.detailConfirmed,media.episode == 0,media.aid > 0,media.cid > 0 {
             slots.insert(.dislike)
+            if !privateMode { slots.insert(.summary) }
         }
+        if PlayerFramePreview.available(engine,library:library) { slots.insert(.screenshot) }
         if media.episodeHidesBullets != true {
             slots.insert(.danmaku)
             if !privateMode,!engine.offline,media.aid > 0,media.cid > 0 { slots.insert(.send) }
@@ -617,6 +700,17 @@ struct PortraitChrome<ProgressEntries:View>:View {
             if let lock = menuActions.lock { menuButton(slot,page,"lock.fill",action:lock) }
         case .details:
             menuButton(slot,page,"text.bubble",title:"视频详情与评论",action:details)
+        case .summary:
+            menuButton(slot,page,"sparkles",title:"AI 视频总结") { open(.summary,from:page) }
+        case .landscape:
+            if let landscape = menuActions.landscape {
+                menuButton(slot,page,menuActions.horizontal ? "rectangle.portrait" : "iphone.landscape",
+                           title:menuActions.horizontal ? "退出横屏" : "横屏播放",action:landscape)
+            }
+        case .screenshot:
+            menuButton(slot,page,"camera.viewfinder",title:frameTicket == nil ? "截取当前画面" : "正在截图…") {
+                captureFrame(page)
+            }.disabled(frameTicket != nil)
         case .notInterested:
             if let reject = menuActions.reject {
                 menuButton(slot,page,menuActions.rejected ? "eye" : "eye.slash",
@@ -812,7 +906,8 @@ struct PortraitChrome<ProgressEntries:View>:View {
         .onChange(of:openPanel.map { $0.tool == .send ? ownsEditor($0) : owns($0) }) { _,valid in
             if valid == false { invalidatePanel() }
         }
-        .onChange(of:phase) { if phase != .active { editorPause.discard() } }
+        .onChange(of:phase) { if phase != .active { editorPause.discard(); cancelFrame() } }
+        .onChange(of:interactive) { if !interactive { cancelFrame() } }
         .onDisappear { invalidatePanel(); endSheet(resume:false) }
         .problem($warning)
     }

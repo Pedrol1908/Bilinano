@@ -28017,5 +28017,142 @@ private func checkInlineRelease710() {
 }
 checkInlineRelease710()
 
+// PortraitVideoPager 710. The rotated surface, screenshot and AI panel
+// all belong to the current pager session and resolved media part.
+private func checkShortTools710() {
+    let scope = HistoryScope(primary:17,history:25)
+    let ticket = UUID()
+    guard let item = Media(Wire(["bvid":"BV1234567890","aid":12,"cid":3])),
+          let visit = VideoSummaryPolicy.Visit(item,scope:scope,seat:ticket) else {
+        check(false,"竖屏 AI 需要已解析的普通视频")
+        return
+    }
+    check(visit.owns(item,seat:ticket,scope:scope,loggedIn:17),"竖屏面板可载入当前视频总结")
+    check(!visit.owns(item,seat:nil,scope:scope,loggedIn:17),"竖屏面板关闭时丢弃迟到的总结")
+    check(!visit.owns(item,seat:UUID(),scope:scope,loggedIn:17),"相同视频的其他面板不能复用总结操作")
+    check(!visit.owns(item,seat:ticket,scope:HistoryScope(primary:17,history:25),loggedIn:17),"重新登录后旧总结失效")
+    var other = item
+    other.cid += 1
+    check(!visit.owns(other,seat:ticket,scope:scope,loggedIn:17),"总结时间点不能跳到另一分 P")
+    check(ShortMenuPolicy.milliseconds(-0.125) == 0,"首帧负时间归零")
+    check(ShortMenuPolicy.milliseconds(123.4567) == 123456,"截图毫秒保留当前画面时间")
+    check(ShortMenuPolicy.milliseconds(.infinity) == nil && ShortMenuPolicy.milliseconds(.nan) == nil,"截图拒绝无效时钟")
+    check(ShortMenuPolicy.milliseconds(.greatestFiniteMagnitude) == nil,"截图毫秒超出可表示范围时忽略")
+    typealias Mode = ShortMenuPolicy.Landscape
+    check(Mode.rotateLocally(expanded:true,waiting:false,width:390,height:820),"窄窗口可在内部横屏")
+    check(!Mode.rotateLocally(expanded:true,waiting:true,width:390,height:820),"系统旋转期间避免重复旋转")
+    check(!Mode.rotateLocally(expanded:true,waiting:false,width:820,height:390),"宽窗口无需再次旋转")
+    check(!Mode.rotateLocally(expanded:false,waiting:false,width:390,height:820),"退出后还原竖屏")
+    check(!Mode.rotateLocally(expanded:true,waiting:false,width:0,height:820),"布局未就绪时保持原方向")
+    let loan = UUID()
+    let page = Mode(scope:scope,visit:ticket,loan:loan,generation:1,slot:"a",key:item.key,cid:item.cid)
+    check(page != Mode(scope:scope,visit:ticket,loan:UUID(),generation:1,slot:"a",key:item.key,cid:item.cid),"横屏不能跨播放器借用周期")
+    check(page != Mode(scope:scope,visit:ticket,loan:loan,generation:1,slot:"b",key:item.key,cid:item.cid),"重复视频切页仍退出横屏")
+    check(page != Mode(scope:scope,visit:ticket,loan:loan,generation:1,slot:"a",key:item.key,cid:other.cid),"相同条目切分 P 后退出横屏")
+    check(page != Mode(scope:scope,visit:ticket,loan:loan,generation:2,slot:"a",key:item.key,cid:item.cid),"重建视频列表后解除横屏")
+    let tools:Set<PortraitMenu.Item> = [.summary,.landscape,.screenshot]
+    var menu = PortraitMenu()
+    check(menu.visible(tools) == [.summary,.landscape,.screenshot],"沿用上游竖屏工具顺序")
+    menu.show(.screenshot,false)
+    menu.shift(.landscape,up:true)
+    check(PortraitMenu.read(menu.encoded)?.visible(tools) == [.landscape,.summary],"竖屏工具支持排序与隐藏")
+}
+checkShortTools710()
+
+// LocalSponsorStoreTest, SponsorBlockPlaybackSessionTest, PlayerSponsorSegmentsPanelTest,
+// PlayerOverlayModels and VideoPlaybackPolicies (707 in 710).
+private func checkSponsorCreator710() throws {
+    let prior = Data(#"{"version":1,"segments":[],"upRules":[],"suppressed":[]}"#.utf8)
+    var library = try SponsorFile.decode(prior)
+    check(library.whitelistedUps.isEmpty,"旧片段库保持原版本，缺失白名单等同空列表")
+    library.setWhitelisted(true,mid:-1,name:"无效",now:2)
+    library.setWhitelisted(true,mid:7,name:" 测试 ",now:3)
+    library.setWhitelisted(true,mid:9,name:"",now:4)
+    check(library.whitelistedUps.map(\.upMid) == [9,7] && library.whitelistedUps.last?.upName == "测试",
+          "白名单仅保留有效 UID，清除昵称首尾空白，最近添加的在前")
+    let incoming = LocalSponsorLibrary(whitelistedUps:[
+        .init(upMid:7,upName:"",createdAtMs:8),.init(upMid:9,upName:"补名",createdAtMs:1),
+        .init(upMid:10,upName:"新",createdAtMs:6),.init(upMid:0)
+    ])
+    let (merged,added) = LocalSponsorPolicy.merge(existing:library,imported:incoming)
+    check(added == 1 && merged.whitelistedUps.map(\.upName) == ["测试","新","补名"],
+          "导入按 UID 合并，空昵称不覆盖已有名称，较旧的有名条目可补空名")
+    let restored = try SponsorFile.decode(SponsorFile.encode(merged))
+    check(restored == merged && restored.isWhitelisted(9),"白名单随本地库 JSON 导入导出")
+    library.setWhitelisted(false,mid:7,name:"",now:5)
+    check(!library.isWhitelisted(7) && library.isWhitelisted(9),"移除白名单只影响选中 UP 主")
+    let many = (1...501).map { LocalSponsorWhitelistedUp(upMid:$0,createdAtMs:$0) }
+    let capped = LocalSponsorPolicy.mergeWhitelist([],many)
+    check(capped.rows.count == 500 && capped.rows.last?.upMid == 2,"白名单按创建时间保留最新五百人")
+
+    let row = SponsorSegment(start:80,end:125,category:"sponsor",action:"skip",uuid:"paid")
+    let mute = SponsorSegment(start:126,end:140,category:"jumpscare",action:"mute",uuid:"muted")
+    let rows = [row,mute]
+    var settings = SponsorBlockConfig()
+    settings.enabled = true
+    settings.dataSourceMode = .remoteOnly
+    settings.behaviors["sponsor"] = SponsorBehavior.automatic.rawValue
+    settings.behaviors["jumpscare"] = SponsorBehavior.skipOnce.rawValue
+    settings.behaviors["intro"] = SponsorBehavior.disabled.rawValue
+    check(settings.skipUndoBannerEnabled != true,"交互撤销默认关闭")
+    settings.skipUndoBannerEnabled = true
+    settings.skipToast = false
+    let allowed = settings.applyingWhitelist(restored.isWhitelisted(7))
+    check(allowed.behavior(row) == .manual && allowed.behavior(mute) == .manual &&
+          allowed.behavior("intro") == .disabled && allowed.behavior("poi_highlight") == .marker &&
+          settings.behavior(row) == .automatic && settings.behavior(mute) == .skipOnce,
+          "白名单独立于本地片段来源，同时降级跳过和静音，原配置及禁用类别保持不变")
+    let part = SponsorDraftTarget(session:UUID(),bv:"BV-demo",cid:1)
+    var cursor = SponsorCursor()
+    cursor.prepareRefresh(for:part)
+    check(cursor.update(82,rows:rows,config:allowed).marker == row &&
+          cursor.update(127,rows:rows,config:allowed).marker == mute && !cursor.shouldMute,
+          "白名单 UP 主保留手动提示，无自动跳过或静音")
+    cursor.seek(80,rows:rows)
+    check(cursor.update(80,rows:rows,config:settings).skip == row,"移出白名单后恢复原自动跳过")
+    cursor.jumpBack(row,rows:rows,config:settings)
+    cursor.seek(81,rows:rows)
+    cursor.prepareRefresh(for:part)
+    cursor = cursor.forReload(part)
+    check(cursor.update(81,rows:rows,config:settings).skip == nil,
+          "撤销后跨回拉、刷新和同分 P 重载不再跳过该段")
+    _ = cursor.update(127,rows:rows,config:settings)
+    check(cursor.shouldMute,"撤销某个片段不影响后续静音段")
+    typealias Prompt = SponsorPlaybackPrompt
+    let playback = UUID()
+    let prompt = Prompt.resolve(.mute,target:part,playback:playback,seek:1,rewind:0,undo:nil,
+        offer:nil,seeking:false,rows:rows,config:settings,muted:mute)
+    check(prompt?.accepts(.unmute,current:prompt,position:127) == true &&
+          prompt?.accepts(.unmute,current:prompt,position:140) == false &&
+          prompt?.accepts(.skip,current:prompt,position:127) == false,
+          "解除静音限于当前提示和静音片段的半开区间")
+    cursor.suppressForSession(mute)
+    cursor.seek(126,rows:rows)
+    _ = cursor.update(127,rows:rows,config:settings)
+    check(!cursor.shouldMute,"恢复声音后回拉不会再次静音")
+    cursor.prepareRefresh(for:.init(session:part.session,bv:part.bv,cid:2))
+    check(cursor.update(81,rows:rows,config:settings).skip == row,"切换分 P 后不继承上次撤销")
+    let undo = Prompt(target:part,playback:playback,seek:1,row:row,kind:.undo)
+    check(undo.accepts(.dismissUndo,current:undo,position:126) &&
+          undo.accepts(.vote(false),current:undo,position:126) &&
+          !undo.accepts(.vote(true),current:undo,position:126) &&
+          !undo.accepts(.dismissUndo,current:nil,position:126),"撤销条可关闭和点踩，过期动作无效")
+    check(SponsorUndoPolicy.savedSeconds(row,target:81.9) == 1 &&
+          SponsorUndoPolicy.savedSeconds(row,target:80.1) == 1 &&
+          SponsorUndoPolicy.savedSeconds(row,target:80) == nil,
+          "节省时长按实际落点取整，正时长至少一秒")
+    let point = SponsorSegment(start:180,end:180,category:"poi_highlight",action:"poi",uuid:"highlight")
+    let hour = SponsorSegment(start:3723,end:3723,category:"poi_highlight",action:"poi",uuid:"hour")
+    let overlap = SponsorSegment(start:179,end:181,category:"sponsor",action:"skip",uuid:"other")
+    check(SponsorSeekPreview.marker(at:181,duration:300,rows:[point,overlap]) == overlap &&
+          SponsorSeekPreview.marker(at:181.5,duration:300,rows:[point]) == point &&
+          SponsorSeekPreview.marker(at:182.501,duration:300,rows:[point]) == nil &&
+          SponsorSeekPreview.marker(at:-1,duration:300,rows:[row]) == nil,
+          "预览区间闭合且优先于 POI，精彩时刻容差随视频时长调整")
+    check(SponsorSeekPreview.label(row) == "赞助 · 01:20-02:05" &&
+          SponsorSeekPreview.label(hour) == "精彩时刻 · 1:02:03","预览标签区分时间范围、单点与小时")
+}
+try checkSponsorCreator710()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")
