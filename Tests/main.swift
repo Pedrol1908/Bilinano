@@ -33514,5 +33514,74 @@ private func checkVideoNoteReopen711n() {
 }
 checkVideoNoteReopen711n()
 
+private func checkCommentSendHandoff711n() {
+    typealias Posts = ReplyThreadPolicy.Posts
+    typealias Version = ReplyThreadPolicy.DraftVersion
+    let visit = UUID(),attempt = UUID(),token = UUID()
+    let photos = [UUID(),UUID()]
+    let original = Version(session:UUID(),revision:UUID(),photos:photos)
+    let reopened = Version(session:UUID(),revision:original.revision,photos:photos)
+    let changed = Version(session:original.session,revision:UUID(),photos:photos)
+    let removed = Version(session:original.session,revision:original.revision,photos:[photos[0]])
+    let button = Posts.SendButton(visit:visit,attempt:attempt,draft:original)
+    check(button.accepts(button,pending:nil) && !button.accepts(button,pending:token),
+          "首次点击可发送，已有请求不接受第二次点击")
+    check(!button.accepts(.init(visit:UUID(),attempt:attempt,draft:original),pending:nil) &&
+          !button.accepts(.init(visit:visit,attempt:attempt,draft:reopened),pending:nil) &&
+          !button.accepts(.init(visit:visit,attempt:attempt,draft:changed),pending:nil) &&
+          !button.accepts(.init(visit:visit,attempt:attempt,draft:removed),pending:nil),
+          "旧横屏按钮不得向新页面、重开的回复、已编辑文字或已变化图片发送")
+    check(!button.accepts(.init(visit:visit,attempt:token,draft:original),pending:nil),
+          "取消后即使原文和配图未变化，旧发布按钮也不可替用户重新发送")
+    var send = Posts.Entry(token:token,sync:true,phase:.uploading(completed:0,total:2))
+    check(send.uploaded(1,token:token) && !send.stop(UUID()) && send.stop(token) && send.stopping,
+          "同一份草稿可在交接后停止图片上传，旧令牌无权取消")
+    check(!send.stop(token) && !send.uploaded(2,token:token) && !send.dispatch(token),
+          "停止后不接受迟到的进度和提交回调")
+    let notice = Posts.Interruption(send,draft:original)
+    check(notice?.completed == 1 && notice?.total == 2 && notice?.matches(reopened) == true &&
+          notice?.matches(changed) == false && notice?.matches(removed) == false,
+          "同一草稿重开保留已上传计数，重新编辑或移除配图后不沿用旧提示")
+    var ready = Posts.Entry(token:UUID(),sync:false,phase:.uploading(completed:2,total:2))
+    let readyID = ready.token
+    check(ready.stop(readyID) && !ready.dispatch(readyID),"配图已上传完毕但还未提交时仍可取消")
+    var dispatched = Posts.Entry(token:token,sync:true,phase:.uploading(completed:2,total:2))
+    check(dispatched.dispatch(token) && !dispatched.stop(token) && !dispatched.dispatch(token) &&
+          Posts.Interruption(dispatched,draft:original) == nil,
+          "已经提交的请求只能等待回执，不能取消、再次发送或显示未提交")
+    let text = Version(session:UUID(),revision:UUID(),photos:[])
+    var simple = Posts.Entry(token:token,sync:false,phase:.preparing)
+    check(simple.stop(token) && !simple.dispatch(token) && Posts.Interruption(simple,draft:text)?.total == 0,
+          "纯文字草稿同样可在请求前取消")
+    let scope = HistoryScope(primary:42,history:42,session:UUID())
+    let video = Subject(id:"101",type:1)
+    guard let root = Posts.Key(subject:video,scope:scope,root:nil,recipient:nil,viewer:42,privateMode:false),
+          let parent = Posts.Key(subject:video,scope:scope,root:nil,recipient:"200",viewer:42,privateMode:false),
+          let same = Posts.Key(subject:video,scope:scope,root:"200",recipient:nil,viewer:42,privateMode:false),
+          let child = Posts.Key(subject:video,scope:scope,root:"200",recipient:"201",viewer:42,privateMode:false) else {
+        check(false,"评论和不同层级回复应有可用的请求身份");return
+    }
+    let a = UUID(),b = UUID(),c = UUID(),retry = UUID()
+    var posts = Posts()
+    check(posts.begin(root,token:a,sync:true) && posts.begin(parent,token:b,sync:false,pictures:2) &&
+          posts.begin(child,token:c,sync:false) && !posts.begin(same,token:retry,sync:false),
+          "主评论、回复楼主和楼内回复独立，同一楼主在新界面不能重复发送")
+    check(posts.uploaded(parent,token:b,completed:1) && posts.stop(same,token:b) &&
+          !posts.uploaded(parent,token:b,completed:2) && !posts.dispatch(same,token:b) &&
+          !posts.stop(child,token:b) && posts.entry(root)?.stopping == false && posts.entry(child)?.stopping == false,
+          "跨界面停止只命中当前目标，不能影响主评论和楼中楼")
+    posts.finish(parent,token:b)
+    check(posts.begin(same,token:retry,sync:false,pictures:2) && !posts.stop(parent,token:b),
+          "取消释放后可以手动重试，旧按钮不能取消重试")
+    posts.finish(parent,token:b)
+    check(posts.entry(same)?.token == retry && posts.uploaded(same,token:retry,completed:1) &&
+          posts.uploaded(same,token:retry,completed:2) && posts.dispatch(parent,token:retry) &&
+          !posts.stop(same,token:retry),"重试需重新完成全部上传，旧任务退出不能解锁新请求")
+    posts.finish(same,token:retry,result:.unknown)
+    check(!posts.begin(parent,token:UUID(),sync:false) && posts.entry(parent)?.phase == .unknown,
+          "实际提交后回执未知，重新打开编辑器不得自动重发")
+}
+checkCommentSendHandoff711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

@@ -171,6 +171,7 @@ enum ReplyThreadPolicy {
             let token:UUID
             let sync:Bool
             let pictures:Int
+            private(set) var stopping = false
             var phase:Phase
             init(token:UUID,sync:Bool,phase:Phase) {
                 self.token = token
@@ -179,16 +180,49 @@ enum ReplyThreadPolicy {
                 if case let .uploading(_,total) = phase,(1...9).contains(total) { pictures = total }
                 else { pictures = 0 }
             }
+            mutating func stop(_ token:UUID) -> Bool {
+                guard self.token == token,!stopping,phase.canCancel else { return false }
+                stopping = true
+                return true
+            }
             mutating func uploaded(_ completed:Int,token:UUID) -> Bool {
-                guard token == self.token,case let .uploading(before,total) = phase,
+                guard token == self.token,!stopping,case let .uploading(before,total) = phase,
                       completed == before+1,completed <= total else { return false }
                 phase = .uploading(completed:completed,total:total)
                 return true
             }
             mutating func dispatch(_ token:UUID) -> Bool {
-                guard self.token == token,phase.canDispatch else { return false }
+                guard self.token == token,!stopping,phase.canDispatch else { return false }
                 phase = .posting
                 return true
+            }
+        }
+        // VideoComposerDraftState.open() invalidates old callbacks while
+        // retaining the body. A cancelled send similarly invalidates a tap
+        // that was queued before a retry, even when nothing was edited.
+        struct SendButton:Equatable {
+            let visit,attempt:UUID
+            let draft:DraftVersion
+            func accepts(_ current:Self,pending:UUID?) -> Bool { self == current && pending == nil }
+        }
+        // No uploaded URLs, text, mentions or image data leave the draft.
+        // A new session of the same unedited draft can still show the reason
+        // why preparation stopped. An actual POST must await its receipt.
+        struct Interruption:Equatable {
+            let token:UUID
+            let completed,total:Int
+            private let revision:UUID
+            private let photos:[UUID]
+            init?(_ entry:Entry,draft:DraftVersion) {
+                guard entry.phase.canCancel,draft.photos.count == entry.pictures else { return nil }
+                token = entry.token
+                revision = draft.revision
+                photos = draft.photos
+                total = entry.pictures
+                if case let .uploading(done,_) = entry.phase { completed = done } else { completed = 0 }
+            }
+            func matches(_ draft:DraftVersion) -> Bool {
+                draft.revision == revision && draft.photos == photos
             }
         }
         // Resolve the original target, never the text currently in the editor.
@@ -283,6 +317,9 @@ enum ReplyThreadPolicy {
         }
         @discardableResult mutating func uploaded(_ key:Key,token:UUID,completed:Int) -> Bool {
             requests[key]?.uploaded(completed,token:token) == true
+        }
+        @discardableResult mutating func stop(_ key:Key,token:UUID) -> Bool {
+            requests[key]?.stop(token) == true
         }
         mutating func dispatch(_ key:Key,token:UUID) -> Bool {
             requests[key]?.dispatch(token) == true

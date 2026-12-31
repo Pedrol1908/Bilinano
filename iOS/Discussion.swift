@@ -1216,6 +1216,22 @@ private struct ReplyPagingTrigger:View {
     private var revision = UUID()
     private(set) var transfer:ReplyThreadPolicy.Posts.Entry?
     var pending:UUID? { transfer?.token }
+    // The landscape panel and the detail editor can outlive one another.
+    // Share cancellation only through this live draft, never via a post key
+    // alone. Release the handle before sending the write to the service.
+    @ObservationIgnored private var preparation:Task<Void,Never>?
+    private var attempt = UUID()
+    private var interrupted:ReplyThreadPolicy.Posts.Interruption?
+    var interruption:ReplyThreadPolicy.Posts.Interruption? {
+        guard let interrupted,interrupted.matches(version) else { return nil }
+        return interrupted
+    }
+    func hideInterruption(_ token:UUID) {
+        if interrupted?.token == token { interrupted = nil }
+    }
+    func sendButton(_ visit:UUID) -> ReplyThreadPolicy.Posts.SendButton {
+        .init(visit:visit,attempt:attempt,draft:version)
+    }
     // Private sessions never share a ledger. Keep the outcome on this
     // draft alone until the editor explicitly acknowledges the receipt.
     private(set) var localReceipt:ReplyThreadPolicy.Posts.Entry?
@@ -1251,33 +1267,53 @@ private struct ReplyPagingTrigger:View {
         revision = UUID()
         return edit.cursor
     }
-    func beginSend(_ token:UUID,sync:Bool) -> Bool {
-        guard pending == nil,localReceipt == nil,!preparingPictures,
+    func beginSend(_ token:UUID,sync:Bool,preparing task:Task<Void,Never>) -> Bool {
+        guard pending == nil,localReceipt == nil,!preparingPictures,!task.isCancelled,
               let state = ReplyThreadPolicy.Posts.Phase.start(pictures:attachments.photos.count) else { return false }
+        attempt = token
+        preparation = task
+        interrupted = nil
         transfer = .init(token:token,sync:sync,phase:state)
+        return true
+    }
+    @discardableResult func stopPreparation(_ token:UUID) -> Bool {
+        guard let preparation,transfer?.stop(token) == true else { return false }
+        preparation.cancel()
         return true
     }
     func uploaded(_ count:Int,token:UUID) -> Bool {
         transfer?.uploaded(count,token:token) == true
     }
     func dispatch(_ token:UUID) -> Bool {
-        transfer?.dispatch(token) == true
+        guard preparation?.isCancelled == false,transfer?.dispatch(token) == true else { return false }
+        preparation = nil
+        return true
     }
-    func finish(_ token:UUID,result:ReplyThreadPolicy.Posts.Phase? = nil) {
+    func finish(_ token:UUID,result:ReplyThreadPolicy.Posts.Phase? = nil,
+                interruptedDraft:ReplyThreadPolicy.DraftVersion? = nil) {
         guard var entry = transfer,entry.token == token else { return }
         if let result {
             guard entry.phase == .posting,result.finished else { return }
             entry.phase = result
             localReceipt = entry
+        } else if let interruptedDraft,entry.phase.canCancel {
+            interrupted = .init(entry,draft:interruptedDraft)
         }
+        preparation = nil
         transfer = nil
     }
     func acknowledge(_ entry:ReplyThreadPolicy.Posts.Entry) {
         if localReceipt == entry { localReceipt = nil }
     }
-    func open() { session = UUID(); pictureImport = nil }
+    func open() {
+        if let pending { stopPreparation(pending) }
+        session = UUID()
+        pictureImport = nil
+    }
     func clear() {
         open()
+        preparation = nil
+        interrupted = nil
         transfer = nil
         localReceipt = nil
         mentions = []
@@ -2637,7 +2673,6 @@ struct Discussion: View {
     private var pictures:PictureDraft { composerDraft.attachments }
     @State private var publishing:Task<Void,Never>?
     @State private var postTicket:UUID?
-    @State private var stoppingPost:UUID?
     @State private var postVisit = UUID()
     private typealias Posts = ReplyThreadPolicy.Posts
     private func postKey(_ recipient:Remark?) -> Posts.Key? {
@@ -3034,6 +3069,7 @@ struct Discussion: View {
         }
         .onChange(of:replyScene) { _,scene in
             if scene != .active { stopLocating(keepExcerpt:true) }
+            if scene == .background { publishing?.cancel() }
         }
         .onChange(of:conversation != nil || showRules) { _,presented in
             if presented { threadReading = bookmark(branches) }
@@ -3257,9 +3293,17 @@ struct Discussion: View {
             Text(change.added.kind.title + " · " + change.added.value)
         }
         .problem($failure)
-        .onChange(of:listKey) { _,_ in
+        .onChange(of:listKey) { previous,next in
             postVisit = UUID()
             publishing?.cancel()
+            // A located floor can use this view without a shared page.
+            // Preserve its draft across sorting, never across destinations.
+            if (previous.subject.type == 1 || next.subject.type == 1) &&
+                (previous.subject != next.subject || previous.root != next.root || previous.scope != next.scope) {
+                standaloneDraft = VideoReplyDraft()
+                editing = false
+                replyEditing = false
+            }
             dissolving?.effect.skip()
             removing = nil
             visibilityTarget = nil
@@ -3323,19 +3367,22 @@ struct Discussion: View {
             "发布结果未确认。请先查看评论，避免重复发送。"
         }
     }
-    @ViewBuilder private func transferNotice(_ entry:Posts.Entry,value:VideoReplyDraft) -> some View {
-        let local = postTicket == entry.token && value.pending == entry.token && entry.phase.canCancel
+    @ViewBuilder private func transferNotice(_ entry:Posts.Entry,value:VideoReplyDraft,reply:Bool) -> some View {
+        let local = value.pending == entry.token && entry.phase.canCancel
+        let stopping = entry.stopping || (local && value.transfer?.stopping == true)
         VStack(alignment:.leading,spacing:5) {
             HStack {
                 if !entry.phase.finished { ProgressView().controlSize(.small) }
-                Text(local && stoppingPost == entry.token ? "正在停止，评论不会提交。" : postStatus(entry))
+                Text(stopping ? "正在停止，评论不会提交。" : postStatus(entry))
                     .foregroundStyle(.secondary)
-                if local,publishing != nil,stoppingPost != entry.token {
+                if local,!stopping {
                     Button("取消发送") {
-                        guard postTicket == entry.token,value.pending == entry.token,
-                              value.transfer?.phase.canCancel == true,let publishing else { return }
-                        stoppingPost = entry.token
-                        publishing.cancel()
+                        guard canAct,replyScene == .active,!picture,!library.privacy.locked,!library.showLogin,
+                              (reply ? replySession?.value === value : composerDraft === value),
+                              value.stopPreparation(entry.token) else { return }
+                        if let key = postKey(reply ? target : nil) {
+                            library.videoPosts.stop(key,token:entry.token)
+                        }
                     }.buttonStyle(.bordered).accessibilityIdentifier("comment-stop-upload")
                 }
             }
@@ -3351,7 +3398,7 @@ struct Discussion: View {
     @ViewBuilder private func pendingNotice(_ value:VideoReplyDraft,reply:Bool) -> some View {
         if let key = postKey(reply ? target : nil),let entry = library.videoPosts.entry(key),!library.privacy.locked {
             VStack(alignment:.leading,spacing:6) {
-                transferNotice(entry,value:value)
+                transferNotice(entry,value:value,reply:reply)
                 if entry.phase.finished {
                     if let lookup = Posts.Lookup(subject:subject,scope:key.scope,root:key.root,recipient:key.target,
                                                  viewer:library.account?.id,privacy:false,entry:entry) {
@@ -3383,10 +3430,10 @@ struct Discussion: View {
                 }
             }.font(.footnote).accessibilityIdentifier("comment-post-session")
         } else if let entry = value.transfer,!library.privacy.locked {
-            transferNotice(entry,value:value)
+            transferNotice(entry,value:value,reply:reply)
         } else if let entry = value.localReceipt,!library.privacy.locked {
             VStack(alignment:.leading,spacing:6) {
-                transferNotice(entry,value:value)
+                transferNotice(entry,value:value,reply:reply)
                 if videoActions,privateComments,
                    let lookup = Posts.Lookup(subject:subject,scope:library.historyScope,root:root?.id,
                                              recipient:reply ? target?.id : nil,viewer:library.account?.id,
@@ -3415,11 +3462,25 @@ struct Discussion: View {
                     }.id(entry.token)
                 }.buttonStyle(.bordered)
             }.font(.footnote).accessibilityIdentifier("comment-post-unconfirmed")
+        } else if videoActions,let notice = value.interruption,!library.privacy.locked,!library.showLogin {
+            HStack(alignment:.top) {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("上次评论未提交，草稿已保留。")
+                    if notice.total > 0 {
+                        Text("已上传 \(notice.completed)/\(notice.total) 张图片。再次发布会重新上传所有配图。")
+                    }
+                }
+                Spacer(minLength:4)
+                Button("关闭提示",systemImage:"xmark") { value.hideInterruption(notice.token) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }.font(.footnote).foregroundStyle(.secondary).privacySensitive()
+                .accessibilityIdentifier("comment-send-interrupted")
         }
     }
     private func replyEditor(_ session:ReplyEditor) -> some View {
         let item = session.item
         let value = session.value
+        let button = value.sendButton(postVisit)
         let replyPictures = value.attachments
         let text = Binding<String>(get:{ activeReply(session) ? value.text : "" },set:{ next in
             guard activeReply(session),!working else { return }
@@ -3475,7 +3536,7 @@ struct Discussion: View {
                 ToolbarItem(placement:.confirmationAction) {
                     Button("发布") {
                         guard activeReply(session),!working else { return }
-                        publish(reply:item,editor:session)
+                        publish(button,reply:item,editor:session)
                     }
                     .disabled(!activeReply(session) || working || value.pending != nil || value.localReceipt != nil ||
                               postHeld(item) || value.preparingPictures ||
@@ -3514,6 +3575,7 @@ struct Discussion: View {
     private var composer: some View {
         let value = composerDraft
         let session = value.session
+        let button = value.sendButton(postVisit)
         return VStack(alignment: .leading) {
             pendingNotice(value,reply:false)
             Group {
@@ -3521,12 +3583,13 @@ struct Discussion: View {
                 if videoActions {
                     VideoReplyPictures(draft:value,subject:subject,root:root?.id,recipient:nil,
                         current:{ canAct && target == nil && !working && !picture && !inputDisabled &&
-                                  openedThread == nil && composerDraft === value })
+                                  openedThread == nil && composerDraft === value && postVisit == button.visit &&
+                                  value.session == session })
                         .id(value.session)
                 } else { PicturePicker(draft:pictures,use:.comment) }
                 if root == nil && target == nil && (editing || value.hasContent) {
                     Toggle("同时公开发布到动态",isOn:Binding(get:{ value.syncDynamic },set:{ next in
-                        guard value.session == session,composerDraft === value,target == nil,!working,
+                        guard postVisit == button.visit,value.session == session,composerDraft === value,target == nil,!working,
                               value.pending == nil,!library.privacy.locked,!library.showLogin else { return }
                         value.syncDynamic = next
                     })).font(.footnote)
@@ -3536,14 +3599,15 @@ struct Discussion: View {
                 if videoActions {
                     CommentMentionField(draft:value,focus:$editing,
                         reply:false,enabled:!working,scope:library.historyScope,parent:subject.id+"/"+(root?.id ?? "0"),
-                        current:{ canAct && target == nil && !working && !picture && openedThread == nil },
+                        current:{ canAct && target == nil && !working && !picture && openedThread == nil &&
+                                  postVisit == button.visit && composerDraft === value && value.session == session },
                         replyToName:root?.name ?? "",
                         inputHint:root == nil ? (pageHeader?.mainHint ?? "") : childHint.or("写下回复"),pictures:pictures)
                 } else {
                     TextField("写下评论", text: Binding(get:{ value.text },set:{ value.replace($0) }), axis: .vertical).lineLimit(1...6)
                         .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
                 }
-                Button("发布") { publish() }.buttonStyle(.borderedProminent)
+                Button("发布") { publish(button) }.buttonStyle(.borderedProminent)
                     .disabled(working || value.localReceipt != nil || postHeld(nil) || value.preparingPictures ||
                               (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
@@ -3856,26 +3920,24 @@ struct Discussion: View {
     }
     // Reserve the task before yielding. Two taps in the same run-loop pass
     // must not replace the cancellation handle of the first upload.
-    private func publish(reply recipient:Remark? = nil,editor:ReplyEditor? = nil) {
+    private func publish(_ button:Posts.SendButton,reply recipient:Remark? = nil,editor:ReplyEditor? = nil) {
         let value = editor?.value ?? composerDraft
-        guard publishing == nil,postTicket == nil,!working,!value.preparingPictures,value.pending == nil,value.localReceipt == nil,
+        guard button.accepts(value.sendButton(postVisit),pending:value.pending),
+              publishing == nil,postTicket == nil,!working,!value.preparingPictures,value.localReceipt == nil,
               !postHeld(recipient),replyScene == .active,!library.privacy.locked,!library.showLogin else { return }
         let scope = library.historyScope
-        let version = value.version
-        let visit = postVisit
         let token = UUID()
         postTicket = token
         publishing = Task { @MainActor in
             defer {
                 if postTicket == token {
                     postTicket = nil
-                    stoppingPost = nil
                     publishing = nil
                 }
             }
-            guard !Task.isCancelled,postTicket == token,postVisit == visit,replyScene == .active,
-                  scope == library.historyScope,value === (editor?.value ?? composerDraft),
-                  version.completed(by:value.version,loading:value.attachments.loading) else { return }
+            guard !Task.isCancelled,postTicket == token,replyScene == .active,
+                  scope == library.historyScope,value === (editor?.value ?? composerDraft),!value.preparingPictures,
+                  button.accepts(value.sendButton(postVisit),pending:value.pending) else { return }
             await post(reply:recipient,editor:editor,token:token)
         }
     }
@@ -3906,7 +3968,7 @@ struct Discussion: View {
         guard !videoActions || privacyAtSend || delivery != nil else { return }
         guard key.scope.primary == me.id,portrait?.beginWrite() != false else { return }
         defer { portrait?.endWrite() }
-        guard value.beginSend(token,sync:sync) else { return }
+        guard let preparation = publishing,value.beginSend(token,sync:sync,preparing:preparation) else { return }
         if let delivery,!library.videoPosts.begin(delivery,token:token,sync:sync,pictures:captured.photos.count) {
             value.finish(token)
             return
@@ -3914,7 +3976,7 @@ struct Discussion: View {
         working = true
         defer {
             if let delivery { library.videoPosts.finish(delivery,token:token) }
-            value.finish(token)
+            value.finish(token,interruptedDraft:videoActions ? captured : nil)
             working = false
         }
         func active() -> Bool {
