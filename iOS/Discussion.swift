@@ -1,5 +1,6 @@
 // GPL-3.0 · BiliPai CommentRepository and CommentDetailScreen.
 import SwiftUI
+import PhotosUI
 
 struct PictureStrip: View {
     let images: [String]
@@ -1167,6 +1168,17 @@ private struct ReplyPagingTrigger:View {
     private(set) var mentions:[CommentMentionPolicy.Mention] = []
     var syncDynamic = false { didSet { if syncDynamic != oldValue { revision = UUID() } } }
     let attachments = PictureDraft()
+    private(set) var pictureImport:UUID?
+    var preparingPictures:Bool { pictureImport != nil || attachments.loading }
+    func reservePictures(_ ticket:ReplyThreadPolicy.PictureSelection) -> Bool {
+        guard !preparingPictures,pending == nil,session == ticket.session,
+              attachments.photos.map(\.id) == ticket.existing else { return false }
+        pictureImport = ticket.id
+        return true
+    }
+    func releasePictures(_ id:UUID) {
+        if pictureImport == id { pictureImport = nil }
+    }
     private(set) var session = UUID()
     private var revision = UUID()
     private(set) var transfer:ReplyThreadPolicy.Posts.Entry?
@@ -1205,7 +1217,7 @@ private struct ReplyPagingTrigger:View {
         return edit.cursor
     }
     func beginSend(_ token:UUID,sync:Bool) -> Bool {
-        guard pending == nil,localReceipt == nil,!attachments.loading,
+        guard pending == nil,localReceipt == nil,!preparingPictures,
               let state = ReplyThreadPolicy.Posts.Phase.start(pictures:attachments.photos.count) else { return false }
         transfer = .init(token:token,sync:sync,phase:state)
         return true
@@ -1228,7 +1240,7 @@ private struct ReplyPagingTrigger:View {
     func acknowledge(_ entry:ReplyThreadPolicy.Posts.Entry) {
         if localReceipt == entry { localReceipt = nil }
     }
-    func open() { session = UUID() }
+    func open() { session = UUID(); pictureImport = nil }
     func clear() {
         open()
         transfer = nil
@@ -1245,6 +1257,131 @@ private struct ReplyPagingTrigger:View {
         else { return false }
         clear()
         return true
+    }
+}
+
+// CommentInputDialog: only the close control removes an image. Decode into
+// a separate draft so a dismissed picker never clears the existing tray.
+private struct VideoReplyPictures:View {
+    typealias Ticket = ReplyThreadPolicy.PictureSelection
+    let draft:VideoReplyDraft
+    let subject:Subject
+    let root,recipient:String?
+    let current:() -> Bool
+    @Environment(Library.self) private var library
+    @AppStorage("privateMode") private var privacy = false
+    @State private var showing = false
+    @State private var picker:Ticket?
+    @State private var importing:Ticket?
+    @State private var staged = PictureDraft()
+    @State private var issue:String?
+    private var tray:PictureDraft { draft.attachments }
+    private var enabled:Bool {
+        current() && !library.privacy.locked && !library.showLogin && draft.pending == nil &&
+            library.account?.id == library.historyScope.primary && library.historyScope.primary > 0 &&
+            (tray.owner == nil || tray.owner == library.account?.id)
+    }
+    private var completed:UUID? { staged.loading ? nil : importing?.id }
+    private func matches(_ ticket:Ticket) -> Bool {
+        enabled && ticket.accepts(scope:library.historyScope,viewer:library.account?.id,
+            subject:subject,root:root,recipient:recipient,draft:draft.version,privacy:privacy)
+    }
+    private func present() {
+        guard enabled,!draft.preparingPictures,!showing,
+              let ticket = Ticket(scope:library.historyScope,viewer:library.account?.id,
+                subject:subject,root:root,recipient:recipient,draft:draft.version,privacy:privacy) else { return }
+        picker = ticket
+        issue = nil
+        showing = true
+    }
+    private func choose(_ items:[PhotosPickerItem],for ticket:Ticket?) {
+        guard let ticket,ticket.id == picker?.id,!items.isEmpty,matches(ticket),
+              draft.reservePictures(ticket) else { return }
+        picker = nil
+        importing = ticket
+        let order = Ticket.distinct(items.map(\.itemIdentifier))
+        staged.append(order.map { items[$0] },use:.comment,user:ticket.scope.primary)
+    }
+    private func cancel() {
+        showing = false
+        picker = nil
+        if let importing { draft.releasePictures(importing.id) }
+        importing = nil
+        staged.clear()
+    }
+    private func insert(_ id:UUID) {
+        guard let ticket = importing,ticket.id == id,!staged.loading else { return }
+        defer { cancel() }
+        guard matches(ticket),draft.pictureImport == id,staged.owner == ticket.scope.primary else { return }
+        var expected = ticket.existing
+        var skipped = false
+        for image in staged.photos {
+            guard expected.count < PictureUse.comment.limit else { skipped = true; break }
+            if tray.appendCommentSticker(image,user:ticket.scope.primary,expected:expected) {
+                expected.append(image.id)
+            } else { skipped = true }
+        }
+        if let problem = staged.issue { issue = problem }
+        else if skipped { issue = "只保留前 9 张不同的图片。" }
+    }
+    private func thumbnail(_ image:DraftPhoto,index:Int) -> some View {
+        ZStack(alignment:.topTrailing) {
+            Group {
+                if let preview = UIImage(data:image.preview) {
+                    Image(uiImage:preview).resizable().scaledToFill()
+                } else { Image(systemName:"photo") }
+            }
+            .frame(width:64,height:64).clipShape(.rect(cornerRadius:8))
+            .accessibilityLabel("已选图片 \(index+1)")
+            Button {
+                guard enabled,!draft.preparingPictures,tray.photos.contains(where:{ $0.id == image.id }) else { return }
+                tray.remove(image.id)
+                issue = nil
+            } label: {
+                Image(systemName:"xmark.circle.fill").font(.title3).symbolRenderingMode(.palette)
+                    .foregroundStyle(.white,.black.opacity(0.7)).frame(width:34,height:34)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(draft.preparingPictures || !enabled)
+                .accessibilityLabel("移除第 \(index+1) 张图片")
+        }
+    }
+    var body:some View {
+        let captured = picker
+        let count = tray.photos.count
+        return VStack(alignment:.leading,spacing:5) {
+            HStack {
+                if count < PictureUse.comment.limit {
+                    Button("配图 \(count)/9",systemImage:"photo.on.rectangle",action:present)
+                        .disabled(!enabled || draft.preparingPictures)
+                        .accessibilityIdentifier("video-comment-pick-images")
+                } else { Text("已选 9/9 张图片") }
+                if importing != nil {
+                    ProgressView("正在准备图片")
+                    Button("取消",action:cancel)
+                }
+            }.font(.subheadline).buttonStyle(.borderless)
+            if count > 0 {
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:8) {
+                        ForEach(Array(tray.photos.enumerated()),id:\.element.id) { index,image in
+                            thumbnail(image,index:index)
+                        }
+                    }
+                }
+                Text("单张上限 15 MB，以静态 JPEG 发送。动图只保留第一帧。")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            if let issue { Text(issue).font(.caption).foregroundStyle(.secondary) }
+        }
+        .privacySensitive()
+        .photosPicker(isPresented:$showing,selection:Binding<[PhotosPickerItem]>(
+            get:{ [] },set:{ choose($0,for:captured) }),maxSelectionCount:9,
+            selectionBehavior:.ordered,matching:.images,preferredItemEncoding:.current)
+        .onChange(of:completed) { if let completed { insert(completed) } }
+        .onChange(of:enabled) { if !enabled { cancel() } }
+        .onChange(of:privacy) { cancel() }
+        .onChange(of:library.historyScope) { cancel() }
+        .onDisappear(perform:cancel)
     }
 }
 
@@ -3245,17 +3382,23 @@ struct Discussion: View {
                             .lineLimit(3...8).textFieldStyle(.roundedBorder).focused($replyEditing)
                             .accessibilityIdentifier("comment-reply-field")
                     }
-                    if library.account != nil { PicturePicker(draft:replyPictures,use:.comment) }
+                    if library.account != nil {
+                        if videoActions {
+                            VideoReplyPictures(draft:value,subject:subject,root:root?.id,recipient:item.id,
+                                current:{ activeReply(session) && !working && !picture && !inputDisabled })
+                                .id(session.id)
+                        } else { PicturePicker(draft:replyPictures,use:.comment) }
+                    }
                     if session.retained,value.hasContent {
                         Text(session.restored ? "已恢复这条回复的草稿。离开当前视频评论页后可能清除。" :
                              "关闭后可在当前视频评论页继续回复。")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("丢弃这条回复的草稿",role:.destructive) {
-                            guard activeReply(session),!working,!replyPictures.loading else { return }
+                            guard activeReply(session),!working,!value.preparingPictures else { return }
                             value.clear()
                             replySession = nil
                         }
-                        .disabled(replyPictures.loading)
+                        .disabled(value.preparingPictures)
                         .accessibilityIdentifier("comment-discard-reply-draft")
                     }
                     }.disabled(working || value.pending != nil)
@@ -3268,7 +3411,7 @@ struct Discussion: View {
                 ToolbarItem(placement:.cancellationAction) {
                     Button(session.retained && value.hasContent ? "留存草稿" : "取消回复") {
                         if replySession?.id == session.id { replySession = nil }
-                    }.disabled(working || replyPictures.loading)
+                    }.disabled(working || value.preparingPictures)
                 }
                 ToolbarItem(placement:.confirmationAction) {
                     Button("发布") {
@@ -3276,7 +3419,7 @@ struct Discussion: View {
                         publish(reply:item,editor:session)
                     }
                     .disabled(!activeReply(session) || working || value.pending != nil || value.localReceipt != nil ||
-                              postHeld(item) || replyPictures.loading ||
+                              postHeld(item) || value.preparingPictures ||
                               (value.text.trimmed.isEmpty && replyPictures.photos.isEmpty))
                 }
             }
@@ -3284,7 +3427,7 @@ struct Discussion: View {
                 await Task.yield()
                 if !Task.isCancelled,activeReply(session) { replyEditing = true }
             }
-        }.presentationDetents([.medium,.large]).interactiveDismissDisabled(working || replyPictures.loading)
+        }.presentationDetents([.medium,.large]).interactiveDismissDisabled(working || value.preparingPictures)
     }
     private func beginReply(_ item:Remark) {
         guard canAct,!working,target == nil,openedThread == nil,conversation == nil,
@@ -3315,7 +3458,12 @@ struct Discussion: View {
             pendingNotice(value,reply:false)
             Group {
             if library.account != nil {
-                PicturePicker(draft:pictures,use:.comment)
+                if videoActions {
+                    VideoReplyPictures(draft:value,subject:subject,root:root?.id,recipient:nil,
+                        current:{ canAct && target == nil && !working && !picture && !inputDisabled &&
+                                  openedThread == nil && composerDraft === value })
+                        .id(value.session)
+                } else { PicturePicker(draft:pictures,use:.comment) }
                 if root == nil && target == nil && (editing || !draft.trimmed.isEmpty || !pictures.photos.isEmpty) {
                     Toggle("同时公开发布到动态",isOn:Binding(get:{ value.syncDynamic },set:{ value.syncDynamic = $0 })).font(.footnote)
                 }
@@ -3332,7 +3480,7 @@ struct Discussion: View {
                         .textFieldStyle(.roundedBorder).focused($editing).accessibilityIdentifier("comment-compose")
                 }
                 Button("发布") { publish() }.buttonStyle(.borderedProminent)
-                    .disabled(working || value.localReceipt != nil || postHeld(nil) || pictures.loading ||
+                    .disabled(working || value.localReceipt != nil || postHeld(nil) || value.preparingPictures ||
                               (draft.trimmed.isEmpty && pictures.photos.isEmpty))
             }
             }.disabled(working || value.pending != nil)
@@ -3646,7 +3794,7 @@ struct Discussion: View {
     // must not replace the cancellation handle of the first upload.
     private func publish(reply recipient:Remark? = nil,editor:ReplyEditor? = nil) {
         let value = editor?.value ?? composerDraft
-        guard publishing == nil,postTicket == nil,!working,value.pending == nil,value.localReceipt == nil,
+        guard publishing == nil,postTicket == nil,!working,!value.preparingPictures,value.pending == nil,value.localReceipt == nil,
               !postHeld(recipient),replyScene == .active,!library.privacy.locked,!library.showLogin else { return }
         let scope = library.historyScope
         let version = value.version
@@ -3682,7 +3830,7 @@ struct Discussion: View {
         let privacyAtSend = privateComments
         let attachments = value.attachments
         let message = value.text
-        guard !attachments.loading,!message.trimmed.isEmpty || !attachments.photos.isEmpty else { return }
+        guard !value.preparingPictures,!message.trimmed.isEmpty || !attachments.photos.isEmpty else { return }
         let key = listKey
         let current = page
         let thread = root ?? recipient

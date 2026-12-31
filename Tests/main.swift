@@ -32207,5 +32207,44 @@ private func checkCaptionStyle711j() {
 }
 checkCaptionStyle711j()
 
+private func checkVideoCommentPictures711j() {
+    typealias Selection = ReplyThreadPolicy.PictureSelection
+    typealias Version = ReplyThreadPolicy.DraftVersion
+    let scope = HistoryScope(primary:88)
+    let subject = Subject(id:"900",type:1)
+    let session = UUID(),first = UUID(),second = UUID()
+    let draft = Version(session:session,revision:UUID(),photos:[first,second])
+    func ticket(root:String? = nil,target:String? = nil,viewer:Int = 88,photos:[UUID]? = nil) -> Selection? {
+        Selection(scope:scope,viewer:viewer,subject:subject,root:root,recipient:target,
+                  draft:Version(session:session,revision:draft.revision,photos:photos ?? draft.photos),privacy:false)
+    }
+    guard let main = ticket(),let direct = ticket(target:"11"),let child = ticket(root:"11",target:"12") else {
+        check(false,"711j 主评论、楼层和子回复选图范围"); return
+    }
+    let editedText = Version(session:session,revision:UUID(),photos:draft.photos)
+    check(main.accepts(scope:scope,viewer:88,subject:subject,root:nil,recipient:nil,draft:editedText,privacy:false) &&
+          direct.accepts(scope:scope,viewer:88,subject:subject,root:"11",recipient:nil,draft:draft,privacy:false),
+          "711j 文字变化不覆盖图片，同楼层的直接回复按原草稿识别")
+    func accepts(_ version:Version,_ account:HistoryScope,_ target:String,_ privacy:Bool) -> Bool {
+        child.accepts(scope:account,viewer:88,subject:subject,root:"11",recipient:target,draft:version,privacy:privacy)
+    }
+    check(accepts(draft,scope,"12",false) && !accepts(draft,scope,"13",false) &&
+          !accepts(draft,scope,"12",true) && !accepts(draft,.init(primary:88),"12",false) &&
+          !child.accepts(scope:scope,viewer:88,subject:.init(id:"901",type:1),
+                         root:"11",recipient:"12",draft:draft,privacy:false),
+          "711j 切换目标、视频、隐私状态或同号重新登录后丢弃迟到选图")
+    check(!accepts(.init(session:UUID(),revision:draft.revision,photos:draft.photos),scope,"12",false) &&
+          !accepts(.init(session:session,revision:draft.revision,photos:[second,first]),scope,"12",false) &&
+          !accepts(.init(session:session,revision:draft.revision,photos:[first]),scope,"12",false),
+          "711j 重开草稿、移除图片或改变原有顺序后旧选择不可写回")
+    check(ticket(viewer:99) == nil && ticket(root:"0") == nil &&
+          ticket(photos:Array(repeating:first,count:9)) == nil,
+          "711j 账号不符、错误楼层或已有九张图不能再开始选图")
+    let indices = Selection.distinct(["a","b","a",nil,nil,"c","d","d","e","f","g","h"])
+    check(indices == [0,1,3,4,5,6,8,9,10] && Selection.distinct([]).isEmpty,
+          "711j 按首次选择顺序去重并取前九张，无相册标识时保留到图片内容比较")
+}
+checkVideoCommentPictures711j()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

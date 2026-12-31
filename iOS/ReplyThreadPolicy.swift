@@ -28,6 +28,52 @@ enum ReplyThreadPolicy {
             visible && expected == pending && completed(by:current,loading:loading)
         }
     }
+    // CommentInputDialog.imagePickerDraftKey. Picking belongs to the
+    // attachment tray, not the current text selection or cursor position.
+    struct PictureSelection:Equatable {
+        let id = UUID()
+        let scope:HistoryScope
+        let subject:Subject
+        let root,target:String?
+        let session:UUID
+        let existing:[UUID]
+        let privacy:Bool
+        init?(scope:HistoryScope,viewer:Int?,subject:Subject,root:String?,recipient:String?,
+              draft:DraftVersion,privacy:Bool) {
+            func valid(_ value:String) -> Bool {
+                guard let number = Int(value),number > 0 else { return false }
+                return String(number) == value
+            }
+            guard scope.primary > 0,viewer == scope.primary,subject.type == 1,valid(subject.id),
+                  root.map(valid) != false,recipient.map(valid) != false,
+                  draft.photos.count < 9 else { return nil }
+            self.scope = scope
+            self.subject = subject
+            self.root = root ?? recipient
+            target = recipient ?? root
+            session = draft.session
+            existing = draft.photos
+            self.privacy = privacy
+        }
+        func accepts(scope current:HistoryScope,viewer:Int?,subject:Subject,root:String?,recipient:String?,
+                     draft:DraftVersion,privacy:Bool) -> Bool {
+            scope.accepts(current,loggedIn:viewer) && self.subject == subject && self.privacy == privacy &&
+                self.root == (root ?? recipient) && target == (recipient ?? root) &&
+                session == draft.session && existing == draft.photos
+        }
+        // Stable asset identifiers are optional on iOS. Anonymous items
+        // still pass through the exact JPEG comparison when inserted.
+        static func distinct(_ identifiers:[String?]) -> [Int] {
+            var seen = Set<String>()
+            var indices = [Int]()
+            for (index,key) in identifiers.enumerated() {
+                if let key,!key.isEmpty,!seen.insert(key).inserted { continue }
+                indices.append(index)
+                if indices.count == 9 { break }
+            }
+            return indices
+        }
+    }
     // VideoCommentViewModel.sendComment. A portrait sheet and a newly
     // presented detail may have different draft objects for the same target.
     // Carry just the request state across them, never text or attachments.
