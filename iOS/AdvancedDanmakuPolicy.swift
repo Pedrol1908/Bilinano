@@ -1426,8 +1426,14 @@ extension AdvancedDanmaku {
         let start = Double(startTimeMs)
         return ((start-100)/1000,(start+Double(durationMs)+100)/1000)
     }
-    static func fontSize(scale:Double) -> CGFloat {
-        25 * (scale.isFinite ? min(2,max(0.3,scale)) : 1)
+    // DanmakuManager styles the authored 25 sp caption first. The user's
+    // AdvancedDanmakuOverlay scale is independent of the plugin size limit.
+    static func styledBase(_ pluginScale:Double) -> Double {
+        guard pluginScale.isFinite,pluginScale > 0,abs(Float(pluginScale)-1) > 0.01 else { return 25 }
+        return min(120,max(8,25 * pluginScale))
+    }
+    static func fontSize(scale:Double,pluginScale:Double = 1) -> CGFloat {
+        styledBase(pluginScale) * (scale.isFinite ? min(2,max(0.3,scale)) : 1)
     }
     struct Placement {
         let center:CGPoint
@@ -1435,8 +1441,14 @@ extension AdvancedDanmaku {
     }
     func placement(media:Double,bounds:CGRect,text:CGSize) -> Placement? {
         let (start,end) = displayWindow
-        guard media >= start,media <= end,
-              let elapsed = Int(exactly:(media*1000 - Double(startTimeMs)).rounded(.down)) else { return nil }
+        guard media >= start,media <= end else { return nil }
+        // Restore exact millisecond timestamps after Double seconds round
+        // down by one ULP. Keep genuine sub-millisecond samples before a
+        // delay boundary on the earlier frame, also when seeking backwards.
+        let ms = media*1000
+        let whole = ms.rounded()
+        let clock = abs(ms-whole) <= ms.ulp ? whole : ms
+        guard let elapsed = Int(exactly:(clock - Double(startTimeMs)).rounded(.down)) else { return nil }
         let point = position(at:elapsed)
         // graphicsLayer translates from the top left and rotates about the
         // center. Upstream keeps rotateY in the model without flattening text.

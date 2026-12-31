@@ -33,7 +33,29 @@ extension DanmakuTypeface {
 // per canvas. Movement, seek, fade and animated color do not reshape text.
 private final class BasCaptionLayouts {
     private let entries = NSCache<NSString,Layout>()
-    init() { entries.countLimit = 96; entries.totalCostLimit = 2*1024*1024 }
+    private let measurements = NSCache<NSString,NSValue>()
+    init() {
+        entries.countLimit = 96
+        entries.totalCostLimit = 2*1024*1024
+        measurements.countLimit = 96
+        measurements.totalCostLimit = 512*1024
+    }
+    // AdvancedDanmakuOverlay.RenderSingleAdvancedDanmaku moves an already
+    // sized layer. Reuse only the local dimensions, never an old canvas,
+    // color, alpha or position. A viewport or type change forces reflow.
+    func mode7(_ text:GraphicsContext.ResolvedText,content:String,size:CGFloat,level:Int,
+               viewport:CGSize,environment:EnvironmentValues) -> CGSize {
+        let key = ("\(Double(viewport.width).bitPattern)/\(Double(viewport.height).bitPattern)/" +
+                   "\(Double(size).bitPattern)/\(level)/\(environment.displayScale)/" +
+                   "\(environment.layoutDirection)/\(environment.dynamicTypeSize)/" +
+                   "\(environment.legibilityWeight == .bold)/\(environment.locale.identifier)/\(content)") as NSString
+        if let value = measurements.object(forKey:key) { return value.cgSizeValue }
+        let result = text.measure(in:viewport)
+        if result.width.isFinite,result.height.isFinite,result.width > 0,result.height > 0 {
+            measurements.setObject(NSValue(cgSize:result),forKey:key,cost:128 + key.length*2)
+        }
+        return result
+    }
     func layout(scene:UUID,index:Int,element:BasScene.Element,text:String,size:CGFloat,level:Int) -> Layout {
         let key = "\(scene.uuidString)/\(index)/\(level)/\(Double(size).bitPattern)/\(text)" as NSString
         if let hit = entries.object(forKey:key) { return hit }
@@ -295,7 +317,7 @@ struct AdvancedBulletCanvas:View,Equatable {
             let bounds = valid ? videoBounds : CGRect(origin:.zero,size:size)
             context.clip(to:Path(bounds))
             if !bas {
-                paintAdvanced(in:context,bounds:bounds,media:media)
+                paintAdvanced(in:context,bounds:bounds,media:media,captions:captions)
                 return
             }
             var buttons:[BulletHitMap.Button] = []
@@ -317,15 +339,16 @@ struct AdvancedBulletCanvas:View,Equatable {
             }
         }
     }
-    private func paintAdvanced(in context:GraphicsContext,bounds:CGRect,media:Double) {
-        let base = AdvancedDanmaku.fontSize(scale:scale)
+    private func paintAdvanced(in context:GraphicsContext,bounds:CGRect,media:Double,captions:BasCaptionLayouts) {
         for row in rows {
             guard let spec = row.advanced else { continue }
-            let size = row.pluginScale == 1 ? base : min(120,max(8,base * CGFloat(row.pluginScale)))
+            let size = AdvancedDanmaku.fontSize(scale:scale,pluginScale:row.pluginScale)
             let font = DanmakuTypeface.font(size:size,level:typeWeight)
             let text = context.resolve(Text(spec.content).font(font).foregroundColor(Color(pai:row.color)))
-            let metrics = text.measure(in:bounds.size)
-            guard let pose = spec.placement(media:media,bounds:bounds,text:metrics) else { continue }
+            let metrics = captions.mode7(text,content:spec.content,size:size,level:typeWeight,
+                                         viewport:bounds.size,environment:context.environment)
+            guard metrics.width.isFinite,metrics.height.isFinite,metrics.width > 0,metrics.height > 0,
+                  let pose = spec.placement(media:media,bounds:bounds,text:metrics),pose.alpha > 0 else { continue }
             var layer = context
             layer.translateBy(x:pose.center.x,y:pose.center.y)
             layer.opacity = pose.alpha

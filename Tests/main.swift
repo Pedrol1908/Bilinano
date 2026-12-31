@@ -33388,5 +33388,49 @@ private func mediaInvocation711n() {
 }
 mediaInvocation711n()
 
+// AdvancedDanmakuParserTest, DanmakuPluginPipelineTest and AdvancedDanmakuOverlay.
+private func checkMode7Layer711n() {
+    typealias A = AdvancedDanmaku
+    let json = #"[0,0,"1-0",1,"移动文字",90,0,336,219,0.001,0]"#
+    var original = Bullet(start:1,mode:7,size:48)
+    guard original.decodeContent(json),let animation = original.advanced else {
+        check(false,"模式 7 单毫秒短位移数据应可解析")
+        return
+    }
+    func projected(_ factor:Double) -> Bullet {
+        var copy = original
+        DanmakuFilterStyle(textColor:nil,backgroundColor:nil,bold:false,scale:factor).apply(to:&copy)
+        return copy
+    }
+    let larger = projected(12),smaller = projected(0.1),subtitle = projected(1.05)
+    check(A.fontSize(scale:2,pluginScale:larger.pluginScale) == 240 &&
+          A.fontSize(scale:0.5,pluginScale:smaller.pluginScale) == 4,
+          "模式 7 先按 8 至 120 限制插件字号，最后应用用户缩放")
+    check(A.fontSize(scale:1,pluginScale:subtitle.pluginScale) == 26.25 &&
+          A.fontSize(scale:2,pluginScale:2.5) == 125 &&
+          A.fontSize(scale:0.1,pluginScale:0.5) == 3.75,
+          "使用作者默认字号而非普通弹幕协议字号，组合缩放不再二次限幅")
+    check(A.fontSize(scale:.nan,pluginScale:.infinity) == 25 &&
+          A.fontSize(scale:1,pluginScale:1.005) == 25 &&
+          original.pluginScale == 1 && original.advanced == larger.advanced,
+          "无效或可忽略的缩放保持默认，重复投影不改写高级弹幕原文和轨迹")
+    var ordinary = Bullet(text:"普通")
+    DanmakuFilterStyle(textColor:nil,backgroundColor:nil,bold:false,scale:12).apply(to:&ordinary)
+    check(ordinary.pluginScale == 4,"模式 7 的字号规则不改变普通弹幕")
+    let frame = CGRect(x:10,y:20,width:360,height:180)
+    let glyphs = CGSize(width:100,height:40)
+    let before = animation.placement(media:1.0009,bounds:frame,text:glyphs)
+    let boundary = animation.placement(media:1.001,bounds:frame,text:glyphs)
+    let turned = animation.placement(media:1.001,bounds:CGRect(x:20,y:30,width:180,height:360),
+                                     text:CGSize(width:80,height:50))
+    check(before?.center == CGPoint(x:60,y:40) && boundary?.center == CGPoint(x:240,y:130) &&
+          boundary?.degrees == 90 && abs((boundary?.alpha ?? 0)-0.999) < 0.000001,
+          "秒数往返 1001 毫秒时仍到达短位移终点，前一亚毫秒不提前，透明度独立按总时长插值")
+    check(turned?.center == CGPoint(x:150,y:235) && turned?.alpha == boundary?.alpha &&
+          animation.placement(media:1,bounds:frame,text:glyphs)?.center == before?.center,
+          "旋转后沿用同一动画时刻，依据新视口和字形重新确定旋转中心，回退时恢复起点")
+}
+checkMode7Layer711n()
+
 precondition(failedChecks == 0, "\(failedChecks) of \(checks) policy and model checks failed")
 print("Passed \(checks) BiliPai policy and model checks.")

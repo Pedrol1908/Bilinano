@@ -54,7 +54,9 @@ struct DanmakuFilterStyle:Equatable,Sendable {
             if !row.special { row.pluginOpacity = Double((textColor >> 24) & 255)/255 }
         }
         if !row.special { row.bold = row.bold || bold }
-        if abs(scale-1) > 0.01 { row.pluginScale = min(4,max(0.3,scale)) }
+        if abs(scale-1) > 0.01 {
+            row.pluginScale = row.advanced != nil ? AdvancedDanmaku.styledBase(scale)/25 : min(4,max(0.3,scale))
+        }
     }
 }
 
